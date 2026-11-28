@@ -33,13 +33,13 @@ import java.io.File
  * [ApplyResult.Validated] para que T1 traduzca e instale.
  *
  * Limitaciones conocidas de Gson, documentadas no escondidas:
- * - Gson estricto rechaza los literales `NaN`/`Infinity` (no son JSON
- *   válido) antes de que `isFinite()` los vea; `1e999` sí parsea (a
- *   Infinity) y lo caza el chequeo `isFinite()` valor por valor y con
- *   un recorrido de todo el árbol antes de cualquier otra comprobación.
- *   Los literales NaN/Infinity se señalan con un escaneo del cuerpo
- *   crudo (sin el contenido de los strings) en el camino de "JSON
- *   inválido".
+ * - Gson convierte los literales `NaN`/`Infinity` en STRING ("NaN") sin
+ *   avisar: ni el parse estricto ni el permisivo los rechazan
+ *   (verificado con Gson 2.15.0). `1e999` sí parsea como número (a
+ *   Infinity). Se compensan comprobando `isFinite()` valor por valor y
+ *   con un recorrido de todo el árbol antes de cualquier otra
+ *   comprobación: el chequeo marca también los strings que son
+ *   exactamente el literal no-finito.
  * - Claves JSON duplicadas: Gson conserva la última sin avisar; el
  *   perfil se valida sobre el valor superviviente.
  *
@@ -916,16 +916,7 @@ private class ProfileValidator(
         val root = try {
             JsonParser.parseString(body)
         } catch (e: JsonSyntaxException) {
-            // NaN/Infinity no son JSON válido: el parse estricto los
-            // rechaza como "JSON inválido" antes de que checkFinite()
-            // los vea. Si el cuerpo trae uno como valor, se señala
-            // además como "no finito" (la puerta designada, ver doc de
-            // la clase y hasNonFiniteLiteral).
-            val reasons = mutableListOf("\$: JSON inválido (${e.message})")
-            if (hasNonFiniteLiteral(body)) {
-                reasons.add("\$: número no finito (NaN/Infinity no se admiten)")
-            }
-            return ProfileApplier.ValidationResult.Invalid(reasons)
+            return ProfileApplier.ValidationResult.Invalid(listOf("\$: JSON inválido (${e.message})"))
         }
         if (!root.isJsonObject) {
             return ProfileApplier.ValidationResult.Invalid(listOf("\$: la raíz debe ser un objeto"))
@@ -1130,35 +1121,6 @@ private class ProfileValidator(
     // (b) Recorrido del árbol: no-finitos y campos prohibidos.
     // ------------------------------------------------------------------
 
-    /**
-     * ¿El cuerpo trae un literal no-finito (NaN/Infinity) como VALOR?
-     * NaN no es JSON válido y el parse estricto lo rechaza antes de que
-     * checkFinite() lo vea; este escaneo es el que lo señala como "no
-     * finito". Ignora el contenido de los strings: un track llamado
-     * "NaN" es válido y no se marca. Solo importan los literales como
-     * valores (tras `:`, `[` o `,`); el `-` de "-Infinity" no importa
-     * para detectarlo (el token es el que manda).
-     */
-    private fun hasNonFiniteLiteral(body: String): Boolean {
-        // Cuerpo sin el contenido de los strings, para buscar literales.
-        val code = StringBuilder(body.length)
-        var inString = false
-        var escaped = false
-        for (c in body) {
-            if (inString) {
-                if (escaped) escaped = false
-                else if (c == '\\') escaped = true
-                else if (c == '"') { inString = false; code.append(' ') }
-            } else {
-                if (c == '"') { inString = true; code.append(' ') }
-                else code.append(c)
-            }
-        }
-        return NON_FINITE_LITERAL_REGEX.containsMatchIn(code)
-    }
-
-    private val NON_FINITE_LITERAL_REGEX = Regex("""(?<!\w)(NaN|Infinity)(?!\w)""")
-
     private fun checkFinite(el: JsonElement, path: String) {
         when {
             el.isJsonPrimitive -> {
@@ -1166,6 +1128,18 @@ private class ProfileValidator(
                 if (p.isNumber) {
                     val d = p.asDouble
                     if (!d.isFinite()) err(path, "número no finito ($d): NaN/Infinity no se admiten")
+                } else if (p.isString) {
+                    // Gson no rechaza el literal NaN/Infinity: lo
+                    // convierte en STRING ("NaN") sin avisar (verificado
+                    // con Gson 2.15.0, parse estricto y permisivo). Un
+                    // string que ES el literal no-finito es un número
+                    // no-finito disfrazado: se marca igual. (Un track
+                    // llamado "NaN" caería aquí también: rechazo
+                    // fail-closed, no aceptación.)
+                    val s = p.asString
+                    if (s == "NaN" || s == "Infinity" || s == "-Infinity" || s == "+Infinity") {
+                        err(path, "número no finito ($s): NaN/Infinity no se admiten")
+                    }
                 }
             }
             el.isJsonArray -> el.asJsonArray.forEachIndexed { i, child -> checkFinite(child, "$path[$i]") }
