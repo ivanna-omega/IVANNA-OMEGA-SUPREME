@@ -6,10 +6,8 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.JsonSyntaxException
-import com.google.gson.stream.JsonReader
 import com.ivanna.omega.audio.IvannaAudioProfile
 import java.io.File
-import java.io.StringReader
 
 /**
  * ProfileApplier — validación fail-closed de perfiles `.ivanna.json`
@@ -35,9 +33,13 @@ import java.io.StringReader
  * [ApplyResult.Validated] para que T1 traduzca e instale.
  *
  * Limitaciones conocidas de Gson, documentadas no escondidas:
- * - Gson es permisivo al parsear (`NaN`/`Infinity` literales, `1e999`):
- *   se compensan comprobando `isFinite()` valor por valor y con un
- *   recorrido de todo el árbol antes de cualquier otra comprobación.
+ * - Gson estricto rechaza los literales `NaN`/`Infinity` (no son JSON
+ *   válido) antes de que `isFinite()` los vea; `1e999` sí parsea (a
+ *   Infinity) y lo caza el chequeo `isFinite()` valor por valor y con
+ *   un recorrido de todo el árbol antes de cualquier otra comprobación.
+ *   Los literales NaN/Infinity se señalan con un escaneo del cuerpo
+ *   crudo (sin el contenido de los strings) en el camino de "JSON
+ *   inválido".
  * - Claves JSON duplicadas: Gson conserva la última sin avisar; el
  *   perfil se valida sobre el valor superviviente.
  *
@@ -912,16 +914,18 @@ private class ProfileValidator(
             )
         }
         val root = try {
-            // Gson estricto rechaza los literales NaN/Infinity (no son
-            // JSON válido) ANTES de que checkFinite() pueda señalarlos:
-            // el parse debe ser permisivo para que el no-finito llegue
-            // al chequeo valor por valor, que es la puerta designada
-            // (ver doc de la clase). Los errores de estructura siguen
-            // siendo JsonSyntaxException → "JSON inválido".
-            val reader = JsonReader(StringReader(body)).apply { isLenient = true }
-            JsonParser.parseReader(reader)
+            JsonParser.parseString(body)
         } catch (e: JsonSyntaxException) {
-            return ProfileApplier.ValidationResult.Invalid(listOf("\$: JSON inválido (${e.message})"))
+            // NaN/Infinity no son JSON válido: el parse estricto los
+            // rechaza como "JSON inválido" antes de que checkFinite()
+            // los vea. Si el cuerpo trae uno como valor, se señala
+            // además como "no finito" (la puerta designada, ver doc de
+            // la clase y hasNonFiniteLiteral).
+            val reasons = mutableListOf("\$: JSON inválido (${e.message})")
+            if (hasNonFiniteLiteral(body)) {
+                reasons.add("\$: número no finito (NaN/Infinity no se admiten)")
+            }
+            return ProfileApplier.ValidationResult.Invalid(reasons)
         }
         if (!root.isJsonObject) {
             return ProfileApplier.ValidationResult.Invalid(listOf("\$: la raíz debe ser un objeto"))
@@ -1125,6 +1129,35 @@ private class ProfileValidator(
     // ------------------------------------------------------------------
     // (b) Recorrido del árbol: no-finitos y campos prohibidos.
     // ------------------------------------------------------------------
+
+    /**
+     * ¿El cuerpo trae un literal no-finito (NaN/Infinity) como VALOR?
+     * NaN no es JSON válido y el parse estricto lo rechaza antes de que
+     * checkFinite() lo vea; este escaneo es el que lo señala como "no
+     * finito". Ignora el contenido de los strings: un track llamado
+     * "NaN" es válido y no se marca. Solo importan los literales como
+     * valores (tras `:`, `[` o `,`); el `-` de "-Infinity" no importa
+     * para detectarlo (el token es el que manda).
+     */
+    private fun hasNonFiniteLiteral(body: String): Boolean {
+        // Cuerpo sin el contenido de los strings, para buscar literales.
+        val code = StringBuilder(body.length)
+        var inString = false
+        var escaped = false
+        for (c in body) {
+            if (inString) {
+                if (escaped) escaped = false
+                else if (c == '\\') escaped = true
+                else if (c == '"') { inString = false; code.append(' ') }
+            } else {
+                if (c == '"') { inString = true; code.append(' ') }
+                else code.append(c)
+            }
+        }
+        return NON_FINITE_LITERAL_REGEX.containsMatchIn(code)
+    }
+
+    private val NON_FINITE_LITERAL_REGEX = Regex("""(?<!\w)(NaN|Infinity)(?!\w)""")
 
     private fun checkFinite(el: JsonElement, path: String) {
         when {
