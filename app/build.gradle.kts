@@ -135,6 +135,15 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Robolectric (v2.5.510, FGS del Organismo): sin esto AGP no
+        // genera test_config.properties y Robolectric corre SIN el
+        // Manifest fusionado ni recursos: el PackageManager sale vacío
+        // (getServiceInfo → NameNotFoundException, sin permisos
+        // declarados) y el SDK cae al FALLBACK_SDK_VERSION (API 16),
+        // donde startForeground(id, Notification, int) (API 29+) no
+        // existe → NoSuchMethodError. Con el flag, Robolectric lee el
+        // Manifest real (servicio microphone, permiso) y el targetSdk 35.
+        unitTests.isIncludeAndroidResources = true
     }
 
     // LINT — EXCEPCIÓN DOCUMENTADA, NO SILENCIO (v2.5.471, Repair 5):

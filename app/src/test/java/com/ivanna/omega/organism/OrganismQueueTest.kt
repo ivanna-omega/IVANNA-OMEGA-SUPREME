@@ -237,12 +237,17 @@ class OrganismQueueTest {
 
     @Test
     fun `discardPayloadOlderThan borra solo los de version vieja o sin versionar`() {
-        queue.enqueue("s1", 0, versionedBody(1)) // vigente
+        // La v1 es la versión que produce el teléfono (PAYLOAD_VERSION),
+        // pero frente a un mínimo 2 TAMBIÉN es obsoleta: el servidor solo
+        // acepta >= 2, y un chunk v1 recién encolado caería en el próximo
+        // sondeo (ver handlePayloadVersionSignal). "Vigente" no es
+        // "aceptable para el servidor".
+        queue.enqueue("s1", 0, versionedBody(1)) // versión del teléfono, obsoleta frente al mínimo 2
         queue.enqueue("s1", 1, versionedBody(0)) // versionado a 0
         queue.enqueue("s1", 2, body(2)) // sin telemetry (pre-C24)
         queue.enqueue("s1", 3, versionedBody(2)) // nuevo
-        assertEquals(2, queue.discardPayloadOlderThan(2L))
-        assertEquals(listOf(0, 3), queue.listAll().map { it.chunkId })
+        assertEquals(3, queue.discardPayloadOlderThan(2L))
+        assertEquals(listOf(3), queue.listAll().map { it.chunkId })
         // Idempotente: el segundo pase no borra nada.
         assertEquals(0, queue.discardPayloadOlderThan(2L))
         // Un mínimo igual a la versión no descarta nada.

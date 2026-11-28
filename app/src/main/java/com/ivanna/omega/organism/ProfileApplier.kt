@@ -6,8 +6,10 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.JsonSyntaxException
+import com.google.gson.stream.JsonReader
 import com.ivanna.omega.audio.IvannaAudioProfile
 import java.io.File
+import java.io.StringReader
 
 /**
  * ProfileApplier — validación fail-closed de perfiles `.ivanna.json`
@@ -910,7 +912,14 @@ private class ProfileValidator(
             )
         }
         val root = try {
-            JsonParser.parseString(body)
+            // Gson estricto rechaza los literales NaN/Infinity (no son
+            // JSON válido) ANTES de que checkFinite() pueda señalarlos:
+            // el parse debe ser permisivo para que el no-finito llegue
+            // al chequeo valor por valor, que es la puerta designada
+            // (ver doc de la clase). Los errores de estructura siguen
+            // siendo JsonSyntaxException → "JSON inválido".
+            val reader = JsonReader(StringReader(body)).apply { isLenient = true }
+            JsonParser.parseReader(reader)
         } catch (e: JsonSyntaxException) {
             return ProfileApplier.ValidationResult.Invalid(listOf("\$: JSON inválido (${e.message})"))
         }

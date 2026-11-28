@@ -578,8 +578,15 @@ class ProfileApplierTest {
         val validated = valid().profile
         val ivanna = ProfileApplier.translate(validated, status = "rolled_back", profileId = null, base = baseProfile())
         assertEquals(ProfileApplier.LIVE_PROFILE_ID, ivanna.id)
-        assertFalse(ivanna.description.contains("omega-"))
-        assertTrue(ivanna.description.contains("rolled_back"))
+        // Sin profileId la descripción no lleva el segmento del id, pero
+        // la `source` del perfil SÍ embebe el id de sesión MuseLink
+        // ("MuseLink omega-1795857152818-9lec ..."), así que un
+        // contains("omega-") a secas nunca puede ser falso: la aserción
+        // exacta es la descripción completa sin el segmento del id.
+        assertEquals(
+            "MuseLink · ${validated.source} · rolled_back",
+            ivanna.description
+        )
     }
 
     // T1/510 — diario: el candidato commitea sin promover el estable.
