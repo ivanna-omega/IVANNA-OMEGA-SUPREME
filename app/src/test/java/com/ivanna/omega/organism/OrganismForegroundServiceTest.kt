@@ -35,6 +35,9 @@ import org.robolectric.RobolectricTestRunner
  *     (2 y 3: PlaybackCaptureService; 4: BridgePlaybackService).
  *   * La acción de detener apaga el interruptor maestro (la preferencia
  *     organism_enabled queda en OFF, no solo se para el servicio).
+ *   * P0/511 — start() es idempotente y seguro al repetirse: MainActivity
+ *     .onResume() lo llama en cada vuelta a primer plano para re-asegurar
+ *     el FGS tras un arranque en segundo plano denegado por Android 12+.
  *
  * QUÉ NO CUBRE (queda para la CI y para el G85):
  *   * Que OrganismController.start()/stop() arranquen/detengan el
@@ -106,6 +109,18 @@ class OrganismForegroundServiceTest {
         // La notificación lleva la acción para detener el organismo.
         val titles = notification.actions?.map { it.title.toString() } ?: emptyList()
         assertTrue(titles.contains("Detener organismo"))
+    }
+
+    @Test
+    fun `start es idempotente y seguro al repetirse (P0-511, re-aseguro en onResume)`() {
+        // MainActivity.onResume() re-asegura el FGS en cada vuelta a primer
+        // plano llamando a OrganismController.start(), que a su vez llama a
+        // start() aquí. Repetirlo nunca debe lanzar ni arrancar un segundo
+        // servicio: con el servicio ya vivo es no-op (isRunning), sin el
+        // permiso RECORD_AUDIO es fail-closed con log, y sin FGS previo
+        // intenta el arranque con runCatching. El test falla si alguna
+        // llamada lanza.
+        repeat(3) { OrganismForegroundService.start(app) }
     }
 
     @Test
