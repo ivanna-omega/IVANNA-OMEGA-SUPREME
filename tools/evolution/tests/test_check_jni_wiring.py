@@ -54,6 +54,14 @@ EXPECTED_DEFERRED = {
     "com.ivanna.omega.core.IvannaNativeLib.nativeGetPerceptualCues",
     "com.ivanna.omega.core.IvannaNativeLib.nativeRunNeuralBenchmarks",
     "com.ivanna.omega.core.IvannaNativeLib.nativeSetBinauralPositionRad",
+    # 4 más (v2.5.509/510): diferidas intencionales ya registradas en
+    # knowledge/deferred_jni_api.json con reason + unlocks_when; el
+    # EXPECTED_DEFERRED no se actualizó con la 510 y la Puerta quedó
+    # roja en main. 20 + 4 = 24.
+    "com.ivanna.omega.core.IvannaNativeLib.nativeSetOrbeEnabled",
+    "com.ivanna.omega.core.IvannaNativeLib.nativeSetHolosEq",
+    "com.ivanna.omega.core.IvannaNativeLib.nativeGetAdaptiveLambdaT",
+    "com.ivanna.omega.audio.FusedControlsBridge.nativeSetFusedControlsRamped",
 }
 
 
@@ -105,7 +113,7 @@ class TestCheckJniWiringIntegration(unittest.TestCase):
             capture_output=True, text=True, timeout=300)
         self.assertEqual(p.returncode, 0, p.stdout[-2000:] + p.stderr[-2000:])
         self.assertIn("[PASS] 0 hallazgos de cableado JNI.", p.stdout)
-        self.assertIn("[DEFERRED] APIs JNI diferidas sin llamador (20", p.stdout)
+        self.assertIn("[DEFERRED] APIs JNI diferidas sin llamador (24", p.stdout)
 
 
 if __name__ == "__main__":

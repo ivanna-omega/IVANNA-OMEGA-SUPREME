@@ -163,8 +163,12 @@ class TestPerfectionGateThresholds(unittest.TestCase):
         # crece de 1675 a 1677 (+2: DefaultIsRealFrontendOn y
         # ApexLimiterCeilingAtFullScale), medido con `ctest -N` en el build
         # clang++-18 completo.
-        self.assertEqual(gate.THRESHOLDS["ctest_expected_total"], 1677)
-        self.assertEqual(gate.THRESHOLDS["ctest_expected_passed"], 1677)
+        # 2026-11-29 (v2.5.511): la suite crece de 1677 a 1848 (+171 de la
+        # 510, sin subir el candado; Puerta roja en main desde la 510).
+        # Medido por la propia Puerta en el PR #15 (run 46300275168):
+        # CTest 1848/1848, 0 fallos.
+        self.assertEqual(gate.THRESHOLDS["ctest_expected_total"], 1848)
+        self.assertEqual(gate.THRESHOLDS["ctest_expected_passed"], 1848)
         self.assertEqual(gate.THRESHOLDS["sofa_expected_total"], 694)
         self.assertTrue(gate.THRESHOLDS_VERSION)
 

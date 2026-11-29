@@ -272,6 +272,29 @@ class MainActivity : ComponentActivity() {
         setContent { com.ivanna.omega.ui.AcousticConsentGate { OmegaApp() } }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // P0/511 — re-asegurar el foreground service del Organismo en cada
+        // vuelta a primer plano. El arranque en Application.onCreate
+        // (PersistedStateRestorer) puede ser denegado por Android 12+ si
+        // el proceso nace en segundo plano (BOOT_COMPLETED) y nada lo
+        // reintentaba: la app quedaba en CEM con el mic silenciado
+        // (verificado por SSH 2026-11-29 13:02: startForegroundCount=0,
+        // infoAllowStartForeground DENIED, cola vacía). El «reintento en
+        // la próxima apertura» del comentario de OrganismForegroundService
+        // no existía: MainActivity no tenía gancho. OrganismController.
+        // start() es idempotente y re-asegura el servicio ANTES de su
+        // early-return de scope != null; en primer plano el inicio está
+        // permitido. Respeta el interruptor maestro (OFF = no arranca) y
+        // re-programa el trabajo T8. Síncrono a propósito: el inicio del
+        // FGS debe pedirse mientras la app está en primer plano.
+        runCatching {
+            com.ivanna.omega.organism.OrganismController.start(applicationContext)
+        }.onFailure {
+            android.util.Log.w("IVANNA.Organism", "No se pudo re-asegurar el organismo en onResume", it)
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         // FIX (HRTF «Renderer no inicializado» tras girar la pantalla): onDestroy también corre en
