@@ -138,8 +138,14 @@ THRESHOLDS = {
     # — flag NEURO ON por defecto — y P1AdversarialMatrix.ApexLimiterCeilingAtFullScale
     # — techo final a 0 dBFS). Medido con `ctest -N` en el build clang++-18
     # completo (1677).
-    "ctest_expected_total": 1677,
-    "ctest_expected_passed": 1677,
+    # 2026-11-29 (v2.5.511, Puerta roja en main desde la 510): la suite
+    # crece de 1677 a 1848 (+171: tests nuevos de la 510 — Fases 0–6,
+    # CORONA, P6/P7/P8 y FGS del Organismo — sin subir el candado).
+    # Medido por la propia Puerta en el PR #15 (run 46300275168):
+    # CTest 1848/1848, 0 fallos. El umbral sigue la medición real, no
+    # se baja para dar cero; si la suite pierde tests, la Puerta lo caza.
+    "ctest_expected_total": 1848,
+    "ctest_expected_passed": 1848,
     "sofa_expected_total": 694,
 }
 
