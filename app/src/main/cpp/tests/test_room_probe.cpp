@@ -294,7 +294,7 @@ static std::vector<float> synthRoomRecording(bool musicPlaying, bool silentMic) 
     const int total = static_cast<int>((1.0f + 0.3f + 0.5f + 27 * 1.0f + 2.0f) * kSr);
     std::vector<float> rec(total, 0.f);
     std::srand(ivanna::test::IvannaTestSeed32(6));
-    auto noise = [] { return 0.0002f * (float(std::rand()) / RAND_MAX - 0.5f) * 2.f; };
+    auto noise = [] { return 0.0002f * (static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX) - 0.5f) * 2.f; };
     auto music1k = [](int i) { return 0.02f * std::sin(2 * kPi * 1000.f * i / kSr + 1.3f); };
     for (int i = 0; i < total; ++i) {
         if (silentMic) { rec[i] = 0.f; continue; }
