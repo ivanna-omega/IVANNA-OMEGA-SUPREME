@@ -31,6 +31,10 @@ class OemViewModel(app: Application) : AndroidViewModel(app) {
 
     val expertMode: StateFlow<Boolean> = _expertMode.asStateFlow()
 
+    // BUG 513 #1 (Ruta B): baseline del contador adaptive_apply_blocks del
+    // efecto para detectar AVANCE entre polls. -1 = sin baseline todavía
+    // (la primera observación solo fija la baseline, no confirma que corre).
+    private var prevAdaptiveBlocks: Long = -1L
 
     init {
         // poll() consulta JNI, temperatura y telemetría del daemon/socket. En
@@ -196,6 +200,24 @@ class OemViewModel(app: Application) : AndroidViewModel(app) {
         val spatialWidth   = if (pipeOk) pipe[6] else 1f
         val adaptiveActive = if (pipeOk) pipe[7] else 0f
 
+        // BUG 513 #1 (Ruta B, "Motor adaptativo Inactivo"): pipe[7] solo
+        // cuenta Ruta A (g_lastAdaptiveApplied solo se incrementa en
+        // nativeProcess). En Ruta B (activeRoute == 2f) el motor real es
+        // AdaptiveEngineV2 del efecto: solo el AVANCE de adaptive_apply_blocks
+        // entre polls cuenta como "corre". Contador congelado, disabled o
+        // evidencia ausente = Inactivo, sin inventar. Al salir de Ruta B la
+        // baseline se resetea para no comparar contra una sesión vieja.
+        val adaptiveRunning = if (activeRoute == 2f) {
+            val ev = runCatching { OmegaEngineBridge.requestAdaptiveEvidence() }.getOrNull()
+            val running = ev != null && ev.adaptiveEnabled &&
+                prevAdaptiveBlocks >= 0L && ev.adaptiveApplyBlocks > prevAdaptiveBlocks
+            if (ev != null) prevAdaptiveBlocks = ev.adaptiveApplyBlocks
+            running
+        } else {
+            prevAdaptiveBlocks = -1L
+            adaptiveActive > 0.5f
+        }
+
         // Clasificador: rasgos nativos de nativeGetAudioCharacteristics() con el contrato REAL
         // ([2]=percusividad [3]=tonalidad [6]=centroide Hz). Ver OemClassifierMath (probado en JVM).
         val chars = if (loaded) runCatching {
@@ -268,7 +290,7 @@ class OemViewModel(app: Application) : AndroidViewModel(app) {
             exciterRed     = exciterRed,
             spatialWidth   = spatialWidth,
             adaptiveActive = adaptiveActive,
-            adaptiveRunning= adaptiveActive > 0.5f,
+            adaptiveRunning= adaptiveRunning,
             probVoice      = pVoice,
             probMusic      = pMusic,
             probBass       = pBass,
