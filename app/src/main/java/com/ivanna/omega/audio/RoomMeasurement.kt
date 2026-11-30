@@ -2,7 +2,9 @@ package com.ivanna.omega.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
@@ -80,6 +82,28 @@ object RoomMeasurement {
 
     private fun db(x: Float): Float = 20f * log10(max(x, 1e-9f))
 
+    /** Fuerza el micrófono integrado como entrada preferida del AudioRecord.
+     * Portado de GeneziSweepRecorder (FIX 2.5.492): sin esto, con el DAC USB
+     * conectado Android rutea la entrada al mic del audífono USB (vacío) y
+     * la grabación sale en silencio. Devuelve true si el mic integrado quedó
+     * como preferido; false si no se pudo (entonces el ruteo por defecto
+     * sigue vigente, sin romper nada). */
+    private fun forceBuiltinMic(context: Context, recorder: AudioRecord): Boolean {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return false
+            val builtin = am.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+                ?: return false
+            val ok = recorder.setPreferredDevice(builtin)
+            Log.i(TAG, "mic integrado forzado: $ok (${builtin.productName})")
+            ok
+        } catch (t: Throwable) {
+            Log.w(TAG, "no se pudo forzar el mic integrado: ${t.message}")
+            false
+        }
+    }
+
     /** Ejecuta la medición completa. El llamador debe tener RECORD_AUDIO concedido. */
     suspend fun run(context: Context, onProgress: (Float) -> Unit): Outcome = withContext(Dispatchers.IO) {
         if (!IvannaNativeLib.isLoaded) return@withContext Outcome.Failure("El motor nativo no está cargado")
@@ -103,6 +127,13 @@ object RoomMeasurement {
             }
             val rcd: AudioRecord = recorder ?: return@withContext Outcome.Failure("No se pudo abrir el micrófono")
             if (rcd.state != AudioRecord.STATE_INITIALIZED) return@withContext Outcome.Failure("No se pudo abrir el micrófono")
+            // Bug #6 (513) — paridad con GeneziSweepRecorder (FIX 2.5.492):
+            // con el DAC JieLi conectado, Android rutea la entrada al mic
+            // del audífono USB (vacío: el aux no trae mic) y la grabación
+            // sale en silencio -> "No se oyó la señal de prueba" aunque la
+            // ráfaga sonó por las bocinas. El barrido ya lo forzaba; la
+            // medición de sala no. Sin esto, el mic integrado no se usa.
+            forceBuiltinMic(context, rcd)
 
             val trk: AudioTrack = AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder()
