@@ -79,6 +79,9 @@ TEST(FusedChain, NeutralIsBitExactDouble) {
 TEST(FusedChain, HrtfGateWhenOrbeOff) {
     FusedControls c;
     c.setNeutral();
+    // Fix ORBE (v2.5.513): el default de headTracking es true; la puerta
+    // HRTF solo se prueba con el flag explícitamente en false.
+    c.spatial.headTracking = false;
     c.spatial.amount = 0.0f;
     c.spatial.hrtfWet = 1.0f;  // como lo deja el slider al apagar ORBE
     c.spatial.mode = ivanna::OmegaOutputMode::HEADPHONES;
@@ -97,6 +100,21 @@ TEST(FusedChain, HrtfGateWhenOrbeOff) {
     const NullResult nr = nullTest(rIn.data(), r.data(), n);
     EXPECT_TRUE(nl.bitExact) << "residual L " << nl.residualDb << " dB";
     EXPECT_TRUE(nr.bitExact) << "residual R " << nr.residualDb << " dB";
+
+    // Fix ORBE (v2.5.513): con headTracking=true (nuevo default) la puerta
+    // NO cierra: la HRTF es la escena (ver PitchAudibleViaHrtfStage).
+    FusedControls ct;
+    ct.setNeutral();
+    ct.spatial.amount = 0.0f;
+    ct.spatial.hrtfWet = 1.0f;
+    ct.spatial.mode = ivanna::OmegaOutputMode::HEADPHONES;
+    EXPECT_TRUE(ct.spatial.headTracking);  // default true desde el fix ORBE
+    FusedChain chainT;
+    chainT.prepare(kFs);
+    chainT.setControls(ct);
+    EXPECT_FLOAT_EQ(chainT.controls().spatial.hrtfWet, 1.0f);
+    EXPECT_FALSE(chainT.controls().spatial.isNeutral());
+    EXPECT_FALSE(chainT.isNeutral());
 }
 
 TEST(FusedChain, NeutralIsBitExactFloat) {

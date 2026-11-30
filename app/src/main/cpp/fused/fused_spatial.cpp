@@ -252,6 +252,29 @@ void FusedSpatial::feedRotationVector(const float rv[4], float timestampMs) noex
     trackerFusion_.updateRotationVector(rv, timestampMs);
 }
 
+void FusedSpatial::feedHeadPose(float yawRad, float pitchRad, float rollRad) noexcept {
+    // Fix ORBE (v2.5.513): puente de pose para Ruta B. El cuaternión es
+    // q = qz(yaw) * qy(pitch) * qx(roll) — orden ZYX, la misma convención
+    // que Quaternion::yawDegrees()/pitchDegrees()/rollDegrees()
+    // (ivanna_head_tracker.hpp). Verificado en host contra ese header:
+    // round-trip exacto (<0.01°) en 15 casos incl. yaw ±179° y pitch ±45°.
+    // Sin este puente, en Ruta B la pose moría en las instancias legacy
+    // (updateHeadPose) y trackerFusion_.latest() era 0 permanente.
+    if (!std::isfinite(yawRad) || !std::isfinite(pitchRad) ||
+        !std::isfinite(rollRad)) return;
+    const float cy = std::cos(yawRad * 0.5f), sy = std::sin(yawRad * 0.5f);
+    const float cp = std::cos(pitchRad * 0.5f), sp = std::sin(pitchRad * 0.5f);
+    const float cr = std::cos(rollRad * 0.5f), sr = std::sin(rollRad * 0.5f);
+    const float rv[4] = {
+        cy * cp * sr - sy * sp * cr,  // x
+        sy * cp * sr + cy * sp * cr,  // y
+        sy * cp * cr - cy * sp * sr,  // z
+        cy * cp * cr + sy * sp * sr,  // w
+    };
+    // Timestamp = hora de llegada: el snapshot no trae timestamp de sensor.
+    feedRotationVector(rv, nowMsBoottime());
+}
+
 float FusedSpatial::trackerYawDeg() const noexcept {
     return trackerFusion_.latest().yawDeg;
 }

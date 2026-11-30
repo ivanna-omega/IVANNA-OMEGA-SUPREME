@@ -122,6 +122,16 @@ public:
     // rotación Android (Sensor.TYPE_ROTATION_VECTOR, [x,y,z,w]) + timestamp
     // en ms. Sin ella el yaw fusionado es 0 (sin parallax inventado).
     void feedRotationVector(const float rv[4], float timestampMs) noexcept;
+    // Alimentación de pose en ángulos de Euler (rad, convención ZYX del
+    // Quaternion: yaw alrededor de Z, pitch alrededor de Y, roll alrededor
+    // de X — la misma que yawDegrees()/pitchDegrees()/rollDegrees()).
+    // Es el puente de Ruta B: el snapshot del daemon solo trae yaw/pitch
+    // (roll 0), no un vector de rotación; se construye el cuaternión ZYX y
+    // se alimenta por feedRotationVector. El timestamp es la hora de llegada
+    // (no hay timestamp de sensor en el snapshot): la telemetría
+    // sensor→JNI de trackingTelemetry() lee ~0 en Ruta B, lo cual es
+    // correcto — esa latencia no existe en esta ruta. RT-safe, sin allocs.
+    void feedHeadPose(float yawRad, float pitchRad, float rollRad) noexcept;
     // Yaw fusionado vigente, en grados (telemetría; 0 sin sensor).
     float trackerYawDeg() const noexcept;
     // Pitch / roll fusionados vigentes, en grados (SO(3) completo, v2.5.472).

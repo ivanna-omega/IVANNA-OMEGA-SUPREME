@@ -57,7 +57,7 @@ struct SpatialControls {
     OmegaOutputMode mode = OmegaOutputMode::HEADPHONES;  // audífonos / bocinas (Genezi).
     float wfsSpread = 0.0f;         // apertura WFS 0..1 (0 = WFS apagado).
     float hrtfWet = 1.0f;           // wet HRTF 0..1.
-    bool headTracking = false;      // seguimiento de cabeza (yaw). v2.5.471: la pose la alimenta IvannaHeadTracker (sensor → feedRotationVector en Ruta A, SET_HEAD_POSE en Ruta B); el default se mantiene en false (opt-in) porque activarlo sin pose medida cambia el THD+N activo (ver test ThdAtEngaged).
+    bool headTracking = true;       // seguimiento de cabeza (yaw). v2.5.471: la pose la alimenta IvannaHeadTracker (sensor → feedRotationVector en Ruta A, SET_HEAD_POSE en Ruta B). Default true desde v2.5.513 (fix ORBE): el head-tracking es función anunciada y en false no suena en instalación limpia. Nota: el comentario anterior lo justificaba por THD+N (ver test ThdAtEngaged), pero ese test no ejercita el flag — no hay medición del delta THD+N del flag en el repo; si se mide un coste, que se cite el test que lo mide.
     bool xtcEnabled = false;        // cancelación de diafonía (altavoces).
     bool upmixEnabled = false;      // upmixer HOA (off por defecto).
     float upmixImmersivity = 1.25f; // inmersividad del upmixer 0..2.
