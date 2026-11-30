@@ -1,5 +1,7 @@
 package com.ivanna.omega.ui
 
+import android.content.Context
+import android.media.AudioManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.ivanna.omega.ai.BrainAppliedState
 import com.ivanna.omega.audio.AntiDolbyTelemetry
 import com.ivanna.omega.audio.FusedBrainMode
+import com.ivanna.omega.audio.RouteBDeviceGate
 import com.ivanna.omega.audio.FusedControls
 import com.ivanna.omega.audio.FusedControlsBridge
 import com.ivanna.omega.audio.FusedHearingProfile
@@ -104,6 +107,24 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
     var controls by remember { mutableStateOf(fusedStore.loadFusedControls()) }
     var thdDb by remember { mutableStateOf(Float.NaN) }
     var antiDolby by remember { mutableStateOf(AntiDolbyTelemetry()) }
+    // FUSIÓN (botón Fusión · Genezi, §3.5.1): el botón solo se habilita
+    // con DAC USB presente (RouteBDeviceGate.hasUsbDac); sin DAC, solo
+    // con override manual explícito persistido (fusionOverride). Sin
+    // ambos, fail-closed a SPEAKERS, nunca a FUSIÓN. La presencia del
+    // DAC se re-muestrea en el poll de telemetría (500 ms): al
+    // desenchufar el DAC con FUSIÓN activa, el modo cae a SPEAKERS.
+    var usbDacPresent by remember { mutableStateOf(false) }
+    var fusionOverride by remember {
+        mutableStateOf(SpatialAudioPrefs.load(context).fusionOverride)
+    }
+    fun refreshUsbDac() {
+        usbDacPresent = runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val types = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                ?.map { it.type }?.toIntArray()
+            types?.let { RouteBDeviceGate.hasUsbDac(it) } ?: false
+        }.getOrDefault(false)
+    }
     // v2.5.473 §2.3: último barrido Genezi (prefs "genezi_sweep", las
     // escribe GeneziSweepRecorder; sin barrido, "Sin barrido registrado").
     val sweepSummary = remember {
@@ -229,10 +250,20 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
 
     // ── Telemetría en vivo (poll 500 ms, como EnginesStatusScreen) ───────
     LaunchedEffect(Unit) {
+        refreshUsbDac()
         while (true) {
             thdDb = runCatching { FusedControlsBridge.safeGetFusedThdDb() }.getOrDefault(Float.NaN)
             antiDolby = runCatching { FusedControlsBridge.safeGetAntiDolbyTelemetry() }
                 .getOrDefault(AntiDolbyTelemetry())
+            // FUSIÓN §3.5.1: re-muestrear el DAC y, si FUSIÓN quedó sin
+            // DAC y sin override (desenchufado en caliente), caer a
+            // SPEAKERS por el fundido de modo existente.
+            refreshUsbDac()
+            if (controls.spatial.mode == FusedSpatialMode.GENEZI &&
+                !RouteBDeviceGate.fusionAllowed(usbDacPresent, fusionOverride)
+            ) {
+                update(controls.copy(spatial = controls.spatial.copy(mode = FusedSpatialMode.SPEAKERS)))
+            }
             delay(500L)
         }
     }
@@ -392,13 +423,46 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                         hint = "Ancho 0..2 (1 = neutro)",
                         spec = FusedControlSpecs.orbeWidth,
                     ) { update(controls.copy(spatial = s.copy(width = it))) }
+                    // FUSIÓN (botón Fusión · Genezi, §3.5.1): la opción
+                    // existe siempre junto a Audífonos/Bocinas; elegirla
+                    // sin DAC USB y sin override manual explícito cae a
+                    // SPEAKERS (fail-closed, nunca a FUSIÓN). La Fase 2
+                    // reubicará este selector a la sección "Sistemas 2.0+".
                     FusedOptionRow(
                         label = "Modo",
                         options = FusedSpatialMode.entries.map { it.label },
                         selected = s.mode.ordinal,
                         spec = FusedControlSpecs.outputMode,
                     ) {
-                        update(controls.copy(spatial = s.copy(mode = FusedSpatialMode.entries[it])))
+                        val requested = FusedSpatialMode.entries[it]
+                        val resolved = RouteBDeviceGate.resolveFusionMode(
+                            requested, usbDacPresent, fusionOverride)
+                        update(controls.copy(spatial = s.copy(mode = resolved)))
+                    }
+                    if (!RouteBDeviceGate.fusionAllowed(usbDacPresent, fusionOverride)) {
+                        Text(
+                            "FUSIÓN requiere DAC USB conectado (o el override manual de abajo).",
+                            color = TextMuted, fontSize = 11.sp,
+                        )
+                    }
+                    // Override manual explícito de FUSIÓN (§3.5.1): solo
+                    // visible sin DAC USB. Persistido en SpatialAudioPrefs;
+                    // al apagarlo con FUSIÓN activa, el modo cae a SPEAKERS.
+                    if (!usbDacPresent) {
+                        FusedSwitchRow(
+                            label = "FUSIÓN sin DAC USB (override manual)",
+                            checked = fusionOverride,
+                        ) { checked ->
+                            fusionOverride = checked
+                            SpatialAudioPrefs.save(
+                                context,
+                                SpatialAudioPrefs.load(context)
+                                    .copy(fusionOverride = checked)
+                            )
+                            if (!checked && controls.spatial.mode == FusedSpatialMode.GENEZI) {
+                                update(controls.copy(spatial = controls.spatial.copy(mode = FusedSpatialMode.SPEAKERS)))
+                            }
+                        }
                     }
                     FusedSliderRow(
                         label = "Apertura WFS", value = s.wfsSpread, range = 0f..1f,
