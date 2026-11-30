@@ -2851,6 +2851,27 @@ endif()
 gtest_discover_tests(test_pal_asrc_output_path PROPERTIES LABELS daemon)
 
 
+# Presupuesto de latencia Captura→DAC, Bug #3 (v2.5.513): retardo real del
+# ASRC + modelo de cola con las constantes del código Kotlin (espejo citado).
+# Host contract test; el retardo de impulso se mide en la ejecución.
+add_executable(test_latency_budget_513
+  test_latency_budget_513.cpp
+  ../../../../../hal_integration/PalAsrcBridge.cpp
+)
+target_include_directories(test_latency_budget_513 PRIVATE
+  ..
+  ../include
+  ../../../../../hal_integration
+)
+target_link_libraries(test_latency_budget_513 PRIVATE GTest::gtest_main Threads::Threads)
+target_compile_options(test_latency_budget_513 PRIVATE -Wall -Wextra)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_latency_budget_513 PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_latency_budget_513 PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_latency_budget_513 PROPERTIES LABELS daemon)
+
+
 # Compile the Moto G85 write-stage header in host CI. This validates the
 # source-level adapter and PAL byte-count callback contract; it is not a
 # substitute for compiling against Motorola's private target PalApi.h.
