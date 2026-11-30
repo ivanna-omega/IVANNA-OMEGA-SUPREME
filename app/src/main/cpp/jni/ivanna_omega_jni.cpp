@@ -3498,25 +3498,25 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
 
 // ── S12/510 — FUNDIDO DE APLICACIÓN POR HOP (SLEW) ───────────────────────
 // nativeSetFusedControlsRamped: MISMA firma que nativeSetFusedControls (61
-// parámetros, mismo orden) + `rampHops` al final. La aplica el Organismo
-// (ProfileApplier, Dispatchers.IO) al aplicar un perfil descargado, en
-// lugar del push inmediato: la cadena interpola EQ/trim/compresor/
-// operadores desde el valor vigente hasta el objetivo sin escalón audible.
-//   rampHops < 0 → AUTO: FusedChain::rampHopsFor (≤0.5 dB por hop; la
-//     v1.1 pide 8 hops, ~21 ms @ 48 kHz).
+// parámetros, mismo orden) + `rampHops` al final. F3c (v2.5.512): es el
+// ÚNICO camino de escritura de controles a Ruta A — TODOS los pushes
+// (sliders del panel, perfiles, restore) llegan aquí vía
+// FusedControlsBridge.safeSetFusedControls → applyToNative, con hops
+// EFECTIVOS 15–30 (40–80 ms @ 48 kHz, hop 128) calculados por
+// FusedRampPolicy; NUNCA rampHops = -1 sin traducir (el auto nativo
+// pediría 7 hops ~18.7 ms para un cambio solo de amount, bajo el piso
+// del consejo). La cadena interpola EQ/trim/compresor/operadores desde
+// el valor vigente hasta el objetivo sin escalón audible.
+//   rampHops < 0 → AUTO: FusedChain::rampHopsFor (≤0.5 dB por hop).
+//     Solo lo usa quien llame directo al JNI; Kotlin ya no lo pasa.
 //   rampHops == 0 → inmediato, idéntico a nativeSetFusedControls.
 //   rampHops > 0 → ese número de hops (acotado a 32 en la cadena).
 // El espejo a los atomics es IDÉNTICO al del push inmediato: sin él, el
 // sync por bloque reescribiría los campos mapeados con los valores viejos
 // al terminar la rampa. El desempaquetado se duplica deliberadamente (no
 // se refactoriza la función viva): la entrada inmediata queda byte a byte
-// intacta y esta entrada solo existe cuando Kotlin la declara.
-// DECLARACIÓN KOTLIN PENDIENTE (agente de cableado — NO en este cambio):
-//   @JvmStatic external fun nativeSetFusedControlsRamped(
-//       <los mismos 61 parámetros en el mismo orden>, rampHops: Int)
-// en FusedControlsBridge, llamada desde el camino de aplicación de
-// perfiles con rampHops = -1 (auto). Sin esa declaración esta entrada es
-// código muerto sin llamador (no afecta al comportamiento).
+// intacta. Declaración Kotlin: FusedControlsBridge.
+// nativeSetFusedControlsRamped (FusedControls.kt), cableada en F3c.
 JNIEXPORT void JNICALL
 Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
     JNIEnv* /*env*/, jobject /*thiz*/,
