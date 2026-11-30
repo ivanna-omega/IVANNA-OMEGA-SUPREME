@@ -3396,8 +3396,11 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     c.spatial.azimuthDeg = spatialAzimuthDeg;
     c.spatial.distanceM = spatialDistanceM;
     c.spatial.width = spatialWidth;
-    c.spatial.mode = (spatialMode == 1) ? ivanna::OmegaOutputMode::SPEAKERS
-                                        : ivanna::OmegaOutputMode::HEADPHONES;
+    // FUSIÓN (GENEZI, botón Fusión · Genezi): 2 → GENEZI; 1 → SPEAKERS;
+    // cualquier otro valor → HEADPHONES (fail-closed, nunca GENEZI).
+    c.spatial.mode = (spatialMode == 2) ? ivanna::OmegaOutputMode::GENEZI
+                     : (spatialMode == 1) ? ivanna::OmegaOutputMode::SPEAKERS
+                                          : ivanna::OmegaOutputMode::HEADPHONES;
     c.spatial.wfsSpread = spatialWfsSpread;
     c.spatial.hrtfWet = spatialHrtfWet;
     c.spatial.headTracking = (spatialHeadTracking == JNI_TRUE);
@@ -3552,8 +3555,11 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
     c.spatial.azimuthDeg = spatialAzimuthDeg;
     c.spatial.distanceM = spatialDistanceM;
     c.spatial.width = spatialWidth;
-    c.spatial.mode = (spatialMode == 1) ? ivanna::OmegaOutputMode::SPEAKERS
-                                        : ivanna::OmegaOutputMode::HEADPHONES;
+    // FUSIÓN (GENEZI, botón Fusión · Genezi): 2 → GENEZI; 1 → SPEAKERS;
+    // cualquier otro valor → HEADPHONES (fail-closed, nunca GENEZI).
+    c.spatial.mode = (spatialMode == 2) ? ivanna::OmegaOutputMode::GENEZI
+                     : (spatialMode == 1) ? ivanna::OmegaOutputMode::SPEAKERS
+                                          : ivanna::OmegaOutputMode::HEADPHONES;
     c.spatial.wfsSpread = spatialWfsSpread;
     c.spatial.hrtfWet = spatialHrtfWet;
     c.spatial.headTracking = (spatialHeadTracking == JNI_TRUE);
