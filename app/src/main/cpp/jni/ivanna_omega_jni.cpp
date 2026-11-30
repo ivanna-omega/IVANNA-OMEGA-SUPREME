@@ -51,6 +51,7 @@
 #include "../spatial/OmegaOperator.hpp"  // Ω (v2.5.444): operador universal (equipo + firma)
 #include "../spatial/OmniField.hpp"  // IVANNA (v2.5.375): operador unificado de campo espacial
 #include "fused/fused_chain.hpp"  // FUSIÓN MAGISTRAL (2026-11-18): núcleo compartido Ruta A/Ruta B
+#include "applied_status.hpp"  // BUG #2 (513): motivo explícito de Applied == 0 (resolutor puro)
 #include "fused/new_physics_engine.hpp"  // FÍSICA NUEVA (Fase 2, v2.5.472): LGN 3D + Ω·Σ + Laguerre + lazo F
 #include "fused/np483_defaults.hpp"  // v2.5.483: valores por defecto de los órganos v3 (sub-graves, Klippel H2+H3, cola rir_0101)
 #include "../include/GainStage.h"
@@ -1072,6 +1073,24 @@ static std::atomic<float> g_lastBandLow{0.0f};
 static std::atomic<float> g_lastBandMid{0.0f};
 static std::atomic<float> g_lastBandHigh{0.0f};
 static std::atomic<uint64_t> g_lastAdaptiveApplied{0};
+// ── BUG #2 (513) — procedencia del RMS y del estado aplicado ─────────────
+// g_lastRawRms/g_lastRawPeak tenían TRES escritores (Ruta A, Ruta B,
+// captura) que se pisaban sin etiqueta: un RMS 0.0005 no decía ni quién lo
+// escribió ni hace cuánto. Cada escritor fija ahora fuente + marca de
+// tiempo (ms, steady_clock). g_lastRouteAProcessMs marca el último bloque
+// de nativeProcess (el único consumidor de estados ADE). La sonda pasiva
+// (g_appliedProbeSeq) observa publish() sin robar secuencias: cada
+// consumidor lleva su propio lastSeenSeq, así que este probe solo lee.
+// Solo lectura desde getters JNI; sin locks, sin I/O, seguro fuera de RT.
+static std::atomic<int> g_lastRawRmsSource{0};  // 0 ? · 1 Ruta A · 2 Ruta B · 3 captura
+static std::atomic<std::uint64_t> g_lastRawRmsMs{0};
+static std::atomic<std::uint64_t> g_lastRouteAProcessMs{0};
+static std::atomic<bool> g_appliedProbePublishedEver{false};
+static std::atomic<std::uint64_t> g_appliedProbeSeq{0};
+static std::uint64_t nowSteadyMs() noexcept {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 // 0=NONE 1=RouteA_BridgePlayer 2=RouteB_OmegaEffect
 static std::atomic<int> g_activeRoute{0};
 // Snapshot persistente AdaptiveState (independiente del audio callback)
@@ -1328,6 +1347,8 @@ static void audioRouteBridgeLoop() {
             ivanna::experimental::RawMetricsBus::Source::RouteB_OmegaEffect, rawM);
         g_lastRawRms.store(rms,   std::memory_order_relaxed);
         g_lastRawPeak.store(peak, std::memory_order_relaxed);
+        g_lastRawRmsSource.store(2, std::memory_order_relaxed);  // BUG #2 (513): fuente Ruta B
+        g_lastRawRmsMs.store(nowSteadyMs(), std::memory_order_relaxed);
         g_lastRawGrDb.store(grDb, std::memory_order_relaxed);
         g_activeRoute.store(2, std::memory_order_relaxed);
         // La actuación SYSTEM_WIDE pertenece al ADE per-instance del
@@ -2943,6 +2964,9 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeProcess(
         // Snapshot para telemetría (getters JNI, fuera del audio thread).
         g_lastRawRms.store(rms,     std::memory_order_relaxed);
         g_lastRawPeak.store(peakAbs, std::memory_order_relaxed);
+        g_lastRawRmsSource.store(1, std::memory_order_relaxed);  // BUG #2 (513): fuente Ruta A
+        g_lastRawRmsMs.store(nowSteadyMs(), std::memory_order_relaxed);
+        g_lastRouteAProcessMs.store(nowSteadyMs(), std::memory_order_relaxed);
         g_lastRawGrDb.store(grDb,    std::memory_order_relaxed);
         g_activeRoute.store(1, std::memory_order_relaxed);
         // 5) Consumir el último AdaptiveState publicado por el hilo de
@@ -3323,6 +3347,8 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeProcess(
     g_lastRawRms.store((float)std::sqrt(capSumSq / (double)(2 * std::max(n, 1))),
                        std::memory_order_relaxed);
     g_lastRawPeak.store(capPeakAbs, std::memory_order_relaxed);
+    g_lastRawRmsSource.store(3, std::memory_order_relaxed);  // BUG #2 (513): fuente captura
+    g_lastRawRmsMs.store(nowSteadyMs(), std::memory_order_relaxed);
     env->ReleaseFloatArrayElements(buf, data, 0);
     // Cierre del gobernador de shed: alimenta la deuda/EMA con el coste
     // REAL de la cadena (incluye preemption del hilo: si el planificador
@@ -6876,6 +6902,10 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetBandEnergies(
 //   [5] excReduction      (0..1)
 //   [6] spatialWidth      (0..1.5)
 //   [7] adaptiveActive    (1.0 si ADE running y applied>0)
+//       BUG #2 (513): [7] NO puede ser 1.0 en Ruta B — applied solo lo
+//       mueve nativeProcess (Ruta A) y el ADE per-instance de omega_effect
+//       no publica su contador en el snapshot. Ver nativeGetAppliedStatus,
+//       que da el motivo explícito en vez de un 0.0 mudo.
 JNIEXPORT jfloatArray JNICALL
 Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetUnifiedPipelineStatus(
     JNIEnv* env, jobject) {
@@ -6893,6 +6923,69 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetUnifiedPipelineStatus(
          g_lastAdaptiveApplied.load(std::memory_order_relaxed) > 0) ? 1.0f : 0.0f
     };
     env->SetFloatArrayRegion(arr, 0, 8, v);
+    return arr;
+}
+// ── nativeGetAppliedStatus — BUG #2 (513): Applied CON motivo ─────────────
+// Reemplaza la lectura muda "Applied: N%" (nativeGetAdaptiveTelemetry()[9]
+// es un CONTADOR, no un porcentaje, y en Ruta B es 0 por construcción).
+// FloatArray[10]:
+//   [0] appliedCount      (nº de estados ADE consumidos por nativeProcess, Ruta A)
+//   [1] reasonCode        (ivanna::applied::AppliedReason: 0 aplicando,
+//                          1 ADE sin arrancar, 2 sin estados publicados,
+//                          3 Ruta A sin consumir, 4 Ruta B sin consumidor,
+//                          5 sin ruta activa)
+//   [2] rms               [3] peak (mismos atómicos que la telemetría vieja)
+//   [4] rmsSource         (0 sin fuente, 1 Ruta A, 2 Ruta B, 3 captura)
+//   [5] rmsAgeMs          (ms desde el último RMS; -1 = sin dato)
+//   [6] fusedActiveOps    (operadores FusedChain activos en el último bloque, 0..7)
+//   [7] fusedTotalBlocks  (bloques procesados por FusedChain en Ruta A)
+//   [8] routeALastProcessAgeMs (ms desde el último bloque nativeProcess; -1 = nunca)
+//   [9] publishedEver     (1.0 si el ADE publicó algún estado desde el arranque)
+// La sonda de publicación es pasiva: consumeIfNewer con secuencia propia
+// (cada consumidor lleva la suya), así que observar no roba estados del
+// hilo de audio. Solo lectura de atómicos; sin locks, sin I/O.
+JNIEXPORT jfloatArray JNICALL
+Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetAppliedStatus(
+    JNIEnv* env, jobject) {
+    jfloatArray arr = env->NewFloatArray(10);
+    if (!arr) return nullptr;
+    ivanna::experimental::AdaptiveState probeSt{};
+    std::uint64_t probeSeq = g_appliedProbeSeq.load(std::memory_order_relaxed);
+    if (g_adaptiveEngine.adaptiveState.consumeIfNewer(probeSt, probeSeq)) {
+        g_appliedProbePublishedEver.store(true, std::memory_order_relaxed);
+    }
+    g_appliedProbeSeq.store(probeSeq, std::memory_order_relaxed);
+    const std::uint64_t nowMs = nowSteadyMs();
+    const std::uint64_t rmsMs = g_lastRawRmsMs.load(std::memory_order_relaxed);
+    const std::uint64_t routeAMs = g_lastRouteAProcessMs.load(std::memory_order_relaxed);
+    ivanna::applied::AppliedStatusInput in;
+    in.engineStarted = g_adaptiveEngineStarted.load(std::memory_order_acquire);
+    in.engineRunning = g_adaptiveEngine.running();
+    in.publishedEver = g_appliedProbePublishedEver.load(std::memory_order_relaxed);
+    in.appliedCount = g_lastAdaptiveApplied.load(std::memory_order_relaxed);
+    in.activeRoute = g_activeRoute.load(std::memory_order_relaxed);
+    in.routeALastProcessAgeMs =
+        (routeAMs == 0) ? UINT64_MAX : (nowMs - routeAMs);
+    in.rmsSource = g_lastRawRmsSource.load(std::memory_order_relaxed);
+    in.rmsAgeMs = (rmsMs == 0) ? UINT64_MAX : (nowMs - rmsMs);
+    in.fusedActiveOps = g_fusedChainRouteA.appliedOperatorCount();
+    in.fusedTotalBlocks = g_fusedChainRouteA.stats().totalBlocks;
+    const ivanna::applied::AppliedStatus st =
+        ivanna::applied::resolveAppliedStatus(in);
+    const float v[10] = {
+        static_cast<float>(st.appliedCount),
+        static_cast<float>(static_cast<int>(st.reason)),
+        g_lastRawRms.load(std::memory_order_relaxed),
+        g_lastRawPeak.load(std::memory_order_relaxed),
+        static_cast<float>(st.rmsSource),
+        (st.rmsAgeMs == UINT64_MAX) ? -1.0f : static_cast<float>(st.rmsAgeMs),
+        static_cast<float>(st.fusedActiveOps),
+        static_cast<float>(st.fusedTotalBlocks),
+        (in.routeALastProcessAgeMs == UINT64_MAX)
+            ? -1.0f : static_cast<float>(in.routeALastProcessAgeMs),
+        in.publishedEver ? 1.0f : 0.0f
+    };
+    env->SetFloatArrayRegion(arr, 0, 10, v);
     return arr;
 }
 // ── nativeGetEffectAmounts — amounts de los 4 efectos principales ───────
