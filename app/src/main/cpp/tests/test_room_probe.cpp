@@ -241,3 +241,103 @@ TEST(BiquadFloat64, LowBandSteadyStateAndCleanDecay) {
     for (size_t i = 36000; i < z.size(); ++i) tailMax = std::max(tailMax, std::fabs(z[i]));
     EXPECT_LT(tailMax, 1e-4f) << "la cola de silencio debe decaer limpia";
 }
+
+// ── Bug #6 (513): puerta de la ráfaga ──────────────────────────────────────
+// La puerta histórica era muda: el mismo "No se oyó la señal de prueba" para
+// mic en silencio, música sonando o volumen bajo. RoomProbe::burstGate
+// clasifica la causa con los valores medidos; estos tests fijan que la
+// condición de "se oyó" es EXACTAMENTE la histórica (nada audible cambia)
+// y que cada causa de fallo se distingue.
+
+TEST(RoomProbeBurstGate, HeardMatchesHistoricGateExactly) {
+    // Heard <=> nivel >= 1e-4 Y margen >= 12 dB, en toda la rejilla.
+    // Ambos lados usan el mismo toDb(), así que la comparación es exacta.
+    const float levels[] = {0.f, 1e-5f, 9.9e-5f, 1e-4f, 1.01e-4f, 1e-3f, 0.05f};
+    const float noises[] = {0.f, 1e-6f, 1e-4f, 1e-3f, 0.01f, 0.02f, 0.05f};
+    for (float mx : levels) {
+        for (float nk : noises) {
+            const bool historic = mx >= kBurstMinLevel && (toDb(mx) - toDb(nk)) >= kBurstMinMarginDb;
+            EXPECT_EQ(burstGate(mx, nk) == BurstGate::kHeard, historic)
+                << "maxLevel=" << mx << " noise1k=" << nk;
+        }
+    }
+}
+
+TEST(RoomProbeBurstGate, ClassifiesTheThreeFailureCauses) {
+    EXPECT_EQ(burstGate(0.f, 0.f), BurstGate::kSilentMic);                    // mic mudo
+    EXPECT_EQ(burstGate(1e-5f, 1e-6f), BurstGate::kSilentMic);                // bajo el piso absoluto
+    EXPECT_EQ(burstGate(0.05f, 0.02f), BurstGate::kNoisyBackground);          // música: margen ~8 dB, ruido -34 dBFS
+    EXPECT_EQ(burstGate(0.0004f, 0.0005f), BurstGate::kTooQuiet);             // ráfaga débil, ruido -66 dBFS
+    EXPECT_EQ(burstGate(0.05f, 2.8e-6f), BurstGate::kHeard);                  // sala en silencio
+    EXPECT_EQ(burstGate(0.05f, 0.05f * std::pow(10.f, -12.5f / 20.f)), BurstGate::kHeard);  // margen 12.5 dB
+    EXPECT_EQ(burstGate(0.05f, 0.05f * std::pow(10.f, -11.5f / 20.f)), BurstGate::kNoisyBackground);  // margen 11.5 dB, ruido -37.5 dBFS
+    EXPECT_EQ(burstGate(std::nanf(""), 0.f), BurstGate::kSilentMic);         // NaN -> mudo, nunca Heard
+}
+
+// Réplica exacta del escaneo de RoomMeasurement.analyze(): ventana de ruido
+// 0.1-0.9 s, envolvente de 20 ms con paso de 10 ms por lock-in a 1 kHz.
+static void scanBurstGate(const std::vector<float>& rec, float* maxLevel, float* noise1k) {
+    const int win = static_cast<int>(0.02f * kSr), hop = static_cast<int>(0.01f * kSr);
+    const std::vector<float> noiseWin(rec.begin() + static_cast<int>(0.1f * kSr),
+                                      rec.begin() + static_cast<int>(0.9f * kSr));
+    *noise1k = lockInAmplitude(noiseWin.data(), noiseWin.size(), kSr, 1000.f);
+    *maxLevel = 0.f;
+    for (int p = 0; p + win <= static_cast<int>(rec.size()) - static_cast<int>(0.3f * kSr); p += hop) {
+        *maxLevel = std::max(*maxLevel, lockInAmplitude(rec.data() + p, win, kSr, 1000.f));
+    }
+}
+
+static std::vector<float> synthRoomRecording(bool musicPlaying, bool silentMic) {
+    // Secuencia real: 1.0 s silencio + 0.3 s ráfaga 1 kHz (amp 0.2) + 0.5 s gap
+    // + tonos 27x(0.9 s + 0.1 s) + 2.0 s cola. La ráfaga llega al mic atenuada a 0.05.
+    // Con música sonando, la música está durante TODA la grabación (como en vivo).
+    const int total = static_cast<int>((1.0f + 0.3f + 0.5f + 27 * 1.0f + 2.0f) * kSr);
+    std::vector<float> rec(total, 0.f);
+    std::srand(ivanna::test::IvannaTestSeed32(6));
+    auto noise = [] { return 0.0002f * (float(std::rand()) / RAND_MAX - 0.5f) * 2.f; };
+    auto music1k = [](int i) { return 0.02f * std::sin(2 * kPi * 1000.f * i / kSr + 1.3f); };
+    for (int i = 0; i < total; ++i) {
+        if (silentMic) { rec[i] = 0.f; continue; }
+        const float t = i / kSr;
+        float v = noise();
+        if (musicPlaying) v += music1k(i);
+        if (t >= 1.0f && t < 1.3f) v += 0.05f * std::sin(2 * kPi * 1000.f * i / kSr);
+        rec[i] = v;
+    }
+    return rec;
+}
+
+TEST(RoomProbeBurstGate, EndToEndEmittedBurstIsDetected) {
+    const auto rec = synthRoomRecording(false, false);
+    float mx = 0.f, nk = 0.f;
+    scanBurstGate(rec, &mx, &nk);
+    std::printf("[ROOM] ráfaga emitida->detectada: maxLevel=%.4f (%.1f dBFS) ruido=%.2e (%.1f dBFS) margen=%.1f dB\n",
+                mx, toDb(mx), nk, toDb(nk), toDb(mx) - toDb(nk));
+    EXPECT_NEAR(mx, 0.05f, 0.005f) << "la ráfaga atenuada a 0.05 debe recuperarse por lock-in";
+    EXPECT_GT(toDb(mx) - toDb(nk), 12.f);
+    EXPECT_EQ(burstGate(mx, nk), BurstGate::kHeard);
+}
+
+TEST(RoomProbeBurstGate, EndToEndMusicFailsAsNoisyBackground) {
+    // Escenario de Esse (decisión #5): la ráfaga se emitió y llegó al mic,
+    // pero la música sonando contamina la ventana de "silencio" y la puerta
+    // de 12 dB falla. El sistema debe decir FONDO RUIDOSO, no silencio mudo.
+    const auto rec = synthRoomRecording(true, false);
+    float mx = 0.f, nk = 0.f;
+    scanBurstGate(rec, &mx, &nk);
+    std::printf("[ROOM] con música: maxLevel=%.4f (%.1f dBFS) ruido=%.4f (%.1f dBFS) margen=%.1f dB\n",
+                mx, toDb(mx), nk, toDb(nk), toDb(mx) - toDb(nk));
+    EXPECT_GE(mx, 1e-4f) << "la ráfaga SÍ llegó al mic (pasa el piso absoluto)";
+    EXPECT_LT(toDb(mx) - toDb(nk), 12.f) << "el margen contra la música no llega a 12 dB";
+    EXPECT_EQ(burstGate(mx, nk), BurstGate::kNoisyBackground);
+}
+
+TEST(RoomProbeBurstGate, EndToEndSilentMicReportsSilentMic) {
+    // Ruta de entrada equivocada (mic del audífono USB vacío con el DAC
+    // conectado): grabación en silencio aunque la ráfaga sonó.
+    const auto rec = synthRoomRecording(false, true);
+    float mx = 0.f, nk = 0.f;
+    scanBurstGate(rec, &mx, &nk);
+    EXPECT_LT(mx, 1e-4f);
+    EXPECT_EQ(burstGate(mx, nk), BurstGate::kSilentMic);
+}
