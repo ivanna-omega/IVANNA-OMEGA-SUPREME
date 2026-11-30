@@ -280,6 +280,18 @@ public:
 
     FusedChainStats stats() const noexcept { return stats_; }
     FusedTelemetry telemetry() const noexcept { return telemetry_; }
+    // ── BUG #2 release 513 (FÉLIX) ─────────────────────────────────────────
+    // Operadores activos en el ÚLTIMO bloque procesado (telemetry_.active,
+    // lo fija process() en cada bloque). Es la respuesta de la cadena a
+    // "¿se está aplicando algo?": con controles enganchados es > 0 cuando
+    // process() corre. Antes nadie lo leía fuera de tests: la UI mostraba
+    // el contador ADE (Ruta A) como si fuera la cadena. Solo lectura.
+    int appliedOperatorCount() const noexcept {
+        int n = 0;
+        for (int i = 0; i < kNumOperators; ++i)
+            n += telemetry_.active[static_cast<std::size_t>(i)] ? 1 : 0;
+        return n;
+    }
     void resetStats() noexcept;
 
     // Acceso directo a los operadores (telemetría / tests).
