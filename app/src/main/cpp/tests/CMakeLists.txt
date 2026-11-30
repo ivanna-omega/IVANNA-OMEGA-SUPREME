@@ -3010,6 +3010,23 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_route_a_asrc_bypass PROPERTIES LABELS daemon)
 
+# ── Bug #4 (513): puerta de salida de BYPASS 0033 con reloj válido ───
+# decideAsrcRevival() (dsp/asrc_revival.hpp, header-only) + reset() que
+# preserva la decisión. Mismo patrón que test_route_a_asrc_bypass (el
+# .cpp del ASRC no está en ivanna_dsp_under_test).
+add_executable(test_asrc_revival
+  test_asrc_revival.cpp
+  ../ivanna_route_a_asrc.cpp
+)
+target_link_libraries(test_asrc_revival PRIVATE GTest::gtest_main ivanna_dsp_under_test)
+target_include_directories(test_asrc_revival PRIVATE .. ../include host_stubs ../../../../../hal_integration/moto_g85/pal_preload_probe)
+target_compile_options(test_asrc_revival PRIVATE -Wall -Wextra)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_asrc_revival PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_asrc_revival PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_asrc_revival PROPERTIES LABELS daemon)
+
 # ── 0031: gobernador de shed POR RUTA (tronidos continuos en la 458) ──
 # Un solo DspLoadShedGovernor global servía a BridgePlayer (41.3 ms) y
 # captura (6.67 ms): la deuda de la captura hacía soltar ~20% de los
