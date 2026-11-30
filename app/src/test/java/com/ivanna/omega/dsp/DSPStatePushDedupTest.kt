@@ -215,14 +215,22 @@ class DSPStatePushDedupTest {
         first.pushToNative()
         val second = first.copy(wet = 0.6f)
         second.pushToNative()
-        // Tras el republish, el snapshot registrado sigue siendo el segundo:
-        // un push del primero (distinto) debe empujar, uno del segundo no.
+        // El republish re-emite el último snapshot (el segundo), no el primero.
         assertTrue(DSPState.republishLastPushed("daemon-reconnect"))
         assertEquals(3L, DSPState.executedPushCount)
+        // Tras el republish, el snapshot registrado sigue siendo el segundo:
+        // empujarlo de nuevo se suprime. (Esta comprobación va ANTES de
+        // empujar el primero: un push ejecutado actualiza el registrado.)
+        second.pushToNative()
+        assertEquals(3L, DSPState.executedPushCount)
+        assertEquals(1L, DSPState.dedupSkippedCount)
+        // Un push del primero (distinto del registrado) sí empuja, y al
+        // hacerlo el registrado pasa a ser el primero: el segundo vuelve
+        // a ser un cambio y empuja de nuevo.
         first.pushToNative()
         assertEquals(4L, DSPState.executedPushCount)
         second.pushToNative()
-        assertEquals(4L, DSPState.executedPushCount)
+        assertEquals(5L, DSPState.executedPushCount)
         assertEquals(1L, DSPState.dedupSkippedCount)
     }
 
