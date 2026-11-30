@@ -504,6 +504,24 @@ object OmegaEngineBridge {
     fun disableRoom(): Boolean = setRoom(0f,0f)
 
     /**
+     * F-3 (matriz root/sin-root, 2026-11-30): dinámica espacial temporal
+     * (transducer.temporalAmount, 0..1) hacia Ruta B. El responder ya lo
+     * soporta (daemon_command_responder.h: SET_TEMPORAL_FIELD, claves
+     * "temporalAmount" / "temporalEnabled" / "temporalAuto"); ningún `.kt`
+     * construía esa acción. temporalEnabled sigue al monto (0 = apagado);
+     * temporalAuto no existe en FusedControls y se conserva el vigente
+     * (ausente = no tocar).
+     */
+    fun setTemporalField(amount: Float): Boolean {
+        val a = SafmusUniversalKernel.sanitizeControlValue(amount, 0f, 1f) ?: return false
+        return sendCommand(JSONObject().apply {
+            put("action", "SET_TEMPORAL_FIELD")
+            put("temporalAmount", a)
+            put("temporalEnabled", if (a > 0f) 1 else 0)
+        })
+    }
+
+    /**
      * F-2 (matriz root/sin-root, 2026-11-30): flag XTC (cancelación de
      * diafonía, altavoces) hacia Ruta B. El responder ya lo soporta
      * (daemon_command_responder.h: SET_XTC / SET_CROSSTALK, claves

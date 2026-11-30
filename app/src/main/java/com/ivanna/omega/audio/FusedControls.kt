@@ -1278,6 +1278,8 @@ object FusedControlsBridge {
         val roomCorrDb: List<Float>,
         // F-2: flag XTC (cancelación de diafonía, altavoces).
         val xtcEnabled: Boolean,
+        // F-3: dinámica espacial temporal (transductor, 0..1).
+        val temporalAmount: Float,
     )
 
     private var lastRouteBExtras: RouteBExtraFields? = null
@@ -1287,6 +1289,7 @@ object FusedControlsBridge {
         val extras = RouteBExtraFields(
             roomCorrDb = effectiveRoomCorrDb(c),
             xtcEnabled = c.spatial.xtcEnabled,
+            temporalAmount = c.transducer.temporalAmount,
         )
         val prev = synchronized(rampLock) {
             val p = lastRouteBExtras
@@ -1303,6 +1306,12 @@ object FusedControlsBridge {
         if (prev == null || prev.xtcEnabled != extras.xtcEnabled) {
             if (!OmegaEngineBridge.setXtcEnabled(extras.xtcEnabled)) {
                 Log.w(TAG, "pushFusedToDaemon: SET_XTC no llegó al daemon")
+            }
+        }
+        // F-3: SET_TEMPORAL_FIELD (temporalAmount → Ruta B).
+        if (prev == null || prev.temporalAmount != extras.temporalAmount) {
+            if (!OmegaEngineBridge.setTemporalField(extras.temporalAmount)) {
+                Log.w(TAG, "pushFusedToDaemon: SET_TEMPORAL_FIELD no llegó al daemon")
             }
         }
     }
