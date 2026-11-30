@@ -344,8 +344,8 @@ struct omega_effect_context_t {
     // 1.0 = xrun real del HAL) y bloques sobre 0.80 (umbral cpuShed).
     // Se exponen por omega_effect_get_cpu_stats() (extern "C", al final del
     // archivo, mismo patrón que omega_test_*). NO van al snapshot SHM: la
-    // ABI v17 tiene sizeof fijo 808 (static_assert) y añadir campos rompería
-    // la app; la visibilidad en vivo por snapshot es propuesta ABI v18
+    // ABI v18 tiene sizeof fijo 856 (static_assert) y añadir campos rompería
+    // la app; la visibilidad en vivo por snapshot es propuesta ABI v19
     // (ver docs/REFINE_P6P7_MEDICION_VIVO.md). calloc => 0.
     uint64_t cpuBlockCount;
     uint64_t cpuUsedNsTotal;
@@ -547,6 +547,12 @@ static inline bool omega_output_is_genezi(const ivanna::OmegaDspSnapshot& s) noe
 // audioserver); la app tiene las suyas en new_physics_controls_bridge.cpp.
 extern std::atomic<float>   g_np_amount;
 extern std::atomic<float>   g_np_lgn_mix;
+// F-6 (ABI v18): wet HRTF — el sync de la cadena fusionada
+// (syncFusedControlsFromAtomics) reescribe spatial.hrtfWet cada bloque
+// desde este atomic, así que el monto va por aquí, no por setFusedControls
+// (mismo patrón que la Ruta A por JNI, ivanna_omega_jni.cpp:3515).
+// Definición en hrtf_globals_effect.cpp (target omega_effect).
+extern std::atomic<float>   g_hrtf_wet_dry;
 extern std::atomic<float>   g_np_bs_damp;
 extern std::atomic<float>   g_np_torso_mix;
 extern std::atomic<float>   g_np_head_radius_m;
@@ -769,6 +775,40 @@ static inline void omega_apply_snapshot(IvannaFusionEngine* fc,
                                   std::clamp(s.consv_energy_cap, 0.f, 1.f),
                                   std::clamp(s.consv_phase_coherence, 0.f, 1.f),
                                   std::clamp(s.consv_inertia, 0.f, 0.99f));
+    }
+    // CAMPOS FUSIONADOS — ABI v18 (F-6, 2026-11-30): los 12 controles que
+    // no tenían campo en el snapshot llegan ahora por fused_* y se aplican
+    // a la FusedChain de Ruta B por el mismo camino que Ruta A
+    // (setFusedControls, con clamp). syncFusedControlsFromAtomics() los
+    // preserva entre bloques porque NO los gobierna ningún atomic: parte
+    // de los controles actuales y solo reescribe los campos con atomic.
+    // Excepciones preexistentes (no de este fix): tonal.curve lo fuerza a
+    // 0 el sync si EvoEQ está apagado (m_evoEqEnabled false, default) y
+    // transducer.correction lo fuerza a 0 si Volterra está apagado
+    // (m_volterraEnabled); el snapshot sigue llevando el valor del usuario
+    // y se aplica en cuanto el interruptor correspondiente se enciende.
+    // hrtfWet NO va por setFusedControls (el sync lo reescribe cada bloque
+    // desde g_hrtf_wet_dry): va por el atomic, tras setHrtfEnabled().
+    if (std::isfinite(s.fused_azimuth_deg) && std::isfinite(s.fused_field_pumping) &&
+        std::isfinite(s.fused_field_coherence) && std::isfinite(s.fused_room_size_m) &&
+        std::isfinite(s.fused_trim_db) && std::isfinite(s.fused_dyn_safety) &&
+        std::isfinite(s.fused_dyn_voice) && std::isfinite(s.fused_transducer_correction) &&
+        std::isfinite(s.fused_hrtf_wet)) {
+        auto c = fc->fusedControls();
+        c.spatial.azimuthDeg = std::clamp(s.fused_azimuth_deg, -180.f, 180.f);
+        c.field.pumping = std::clamp(s.fused_field_pumping, 0.f, 1.f);
+        c.field.coherence = std::clamp(s.fused_field_coherence, 0.f, 1.f);
+        c.listenerRoom.roomSizeM = std::clamp(s.fused_room_size_m, 2.f, 12.f);
+        c.listenerRoom.hearingProfile = std::clamp(s.fused_hearing_profile, 0, 2);
+        c.tonal.curve = std::clamp(s.fused_tonal_curve, 0, 2);
+        c.tonal.trimDb = std::clamp(s.fused_trim_db, -24.f, 24.f);
+        c.tonal.loudnessComp = s.fused_loudness_comp != 0u;
+        c.dynamics.safety = std::clamp(s.fused_dyn_safety, 0.f, 1.f);
+        c.dynamics.voice = std::clamp(s.fused_dyn_voice, 0.f, 1.f);
+        c.transducer.correction = std::clamp(s.fused_transducer_correction, 0.f, 1.f);
+        fc->setFusedControls(c);
+        g_hrtf_wet_dry.store(std::clamp(s.fused_hrtf_wet, 0.f, 1.f),
+                             std::memory_order_relaxed);
     }
     // Spatial width: si HOA, WFS, ORBE u HOLOS están activos, el ensanchador M/S se
     // neutraliza para no alterar la física del frente de onda ni introducir

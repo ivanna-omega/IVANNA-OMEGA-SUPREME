@@ -241,7 +241,25 @@ constexpr uint32_t OMEGA_CTRL_MAGIC   = 0x4F4D4543u; // "OMEC"
 // crc32 en 804, static_assert pasa a <= 808. Mismo contrato que v9..v16:
 // el bump invalida snapshots viejos; el reader cae a defaults (consv_amount
 // 0 = bypass bit-exacto) hasta que el daemon publique con la ABI nueva.
-constexpr uint16_t OMEGA_CTRL_VERSION = 17u;  // v17: consv_* (SET_PERCEPTUAL_STATE, conservación perceptual) en el snapshot.
+// ABI v18 (2026-11-30, campos fusionados F-6, matriz root/sin-root):
+// añadidos los 12 campos fused_* al FINAL (antes de crc32): 48 bytes
+// (12×4). sizeof 808 -> 856, crc32 en 852, static_assert pasa a <= 856.
+// Mismo contrato que v9..v17: el bump invalida snapshots viejos; el
+// reader cae a defaults hasta que el daemon publique con la ABI nueva.
+// NOTA: la propuesta ABI v18 de docs/REFINE_P6P7_MEDICION_VIVO.md
+// (resumen de CPU en el snapshot) pasa a propuesta v19: el número v18
+// ya lo ocupa esta extensión.
+// Campos: azimuthDeg, field.pumping/coherence, roomSizeM,
+// hearingProfile, tonal.curve, tonal.trimDb, tonal.loudnessComp,
+// dynamics.safety/voice, transducer.correction (monto), spatial.hrtfWet
+// (monto). Los 12 los pone la app en SET_PERCEPTUAL_STATE
+// (buildFusedPerceptualFields, FusedControls.kt); el daemon los parsea
+// (daemon_command_responder.h) y los aplica al snapshot
+// (perceptual_state.h); el efecto los aplica a la FusedChain de Ruta B
+// (omega_apply_snapshot). Compatibilidad de prefijo: un lector v17 puede
+// leer los primeros 808 bytes de un snapshot v18 y seguir viendo sus
+// campos en su sitio; solo ignora la cola fused_* y rechaza la versión.
+constexpr uint16_t OMEGA_CTRL_VERSION = 18u;  // v18: fused_* (SET_PERCEPTUAL_STATE, campos fusionados F-6) en el snapshot.
 constexpr int      OMEGA_CTRL_EQ_BANDS = 10;
 constexpr int      OMEGA_CTRL_SAF_Q    = 7;   // Dim del morph vector Φ_SAF
 constexpr int      OMEGA_CTRL_WFS_SPEAKERS = 7; // FL,FR,SL,SR,TL,TR,SW
@@ -845,6 +863,38 @@ struct OmegaDspSnapshot {
     float    consv_phase_coherence;
     float    consv_inertia;
 
+    // ── CAMPOS FUSIONADOS (ABI v18, 2026-11-30, F-6) ──────────────────────
+    // Los 12 controles fusionados que NO tenían campo en el snapshot y por
+    // eso no llegaban a Ruta B (matriz root/sin-root §1.7). Al FINAL (antes
+    // de crc32) para no desplazar ningún offset existente. sizeof 808 -> 856.
+    // fused_azimuth_deg: azimut espacial -180..180 deg (distinto de
+    //   np_az_deg, que es el azimut de Física Nueva v1; este es el de ORBE).
+    // fused_field_pumping: bombeo HOLOS 0..1 (target 0.0, magistral).
+    // fused_field_coherence: coherencia HOLOS 0..1 (default 0.8).
+    // fused_room_size_m: tamaño de sala 2..12 m (sala de Esse: 4.0×7.0 m).
+    // fused_hearing_profile: perfil auditivo 0 plano, 1 Harman, 2 personalizado.
+    // fused_tonal_curve: curva tonal 0 plana, 1 Harman 2018, 2 élite.
+    // fused_trim_db: trim maestro -24..+24 dB (compensador P8, ganancia neta).
+    // fused_loudness_comp: compensación de loudness ISO 226 (0/1).
+    // fused_dyn_safety: seguridad / limitador 0..1 (1 = activo).
+    // fused_dyn_voice: voz / prosodia 0..1.
+    // fused_transducer_correction: monto de corrección Volterra 0..1
+    //   (antes solo on/off vía volterra_enabled).
+    // fused_hrtf_wet: monto wet HRTF 0..1 (antes solo on/off vía
+    //   SET_AUDIO_FEATURES hrtfEnabled).
+    float    fused_azimuth_deg;
+    float    fused_field_pumping;
+    float    fused_field_coherence;
+    float    fused_room_size_m;
+    int32_t  fused_hearing_profile;
+    int32_t  fused_tonal_curve;
+    float    fused_trim_db;
+    uint32_t fused_loudness_comp;
+    float    fused_dyn_safety;
+    float    fused_dyn_voice;
+    float    fused_transducer_correction;
+    float    fused_hrtf_wet;
+
     // ── Integridad ────────────────────────────────────────────────────────────
     uint32_t crc32;            // CRC32 de bytes [magic .. crc32) (todo el struct salvo crc32)
 
@@ -1009,6 +1059,22 @@ struct OmegaDspSnapshot {
         s.consv_energy_cap = 1.0f;
         s.consv_phase_coherence = 0.5f;
         s.consv_inertia = 0.82f;
+        // ABI v18: campos fusionados F-6 con los defaults de FusedControls
+        // (Kotlin): azimut 0, pumping 0 (target magistral), coherencia 0.8,
+        // sala 5.0 m, perfil plano, curva Harman, trim 0, loudness on,
+        // safety 1, voice 0, corrección Volterra 1.0, wet HRTF 1.0.
+        s.fused_azimuth_deg = 0.0f;
+        s.fused_field_pumping = 0.0f;
+        s.fused_field_coherence = 0.8f;
+        s.fused_room_size_m = 5.0f;
+        s.fused_hearing_profile = 0;
+        s.fused_tonal_curve = 1;
+        s.fused_trim_db = 0.0f;
+        s.fused_loudness_comp = 1u;
+        s.fused_dyn_safety = 1.0f;
+        s.fused_dyn_voice = 0.0f;
+        s.fused_transducer_correction = 1.0f;
+        s.fused_hrtf_wet = 1.0f;
         // FIX (v2.5.400, retumbo 2026-11-11): default neutro y fail-closed.
         // Antes el daemon publicaba en cada arranque Volterra + los 5 Ejes
         // Supremos + Reality Recon, ~10 motores encendidos que coloreaban
@@ -1105,6 +1171,23 @@ struct OmegaDspSnapshot {
         s.consv_energy_cap = 1.0f;
         s.consv_phase_coherence = 0.5f;
         s.consv_inertia = 0.82f;
+        // ABI v18: neutro = identidad acústica (espejo de
+        // FusedControls.setNeutral() en Kotlin): azimut 0, pumping 0,
+        // coherencia 0.8, sala 5.0 m, perfil plano, curva PLANA (0),
+        // trim 0, loudness OFF (el neutro no compensa), safety 0
+        // (limitador apagado), voice 0, corrección 0, wet HRTF 0.
+        s.fused_azimuth_deg = 0.0f;
+        s.fused_field_pumping = 0.0f;
+        s.fused_field_coherence = 0.8f;
+        s.fused_room_size_m = 5.0f;
+        s.fused_hearing_profile = 0;
+        s.fused_tonal_curve = 0;
+        s.fused_trim_db = 0.0f;
+        s.fused_loudness_comp = 0u;
+        s.fused_dyn_safety = 0.0f;
+        s.fused_dyn_voice = 0.0f;
+        s.fused_transducer_correction = 0.0f;
+        s.fused_hrtf_wet = 0.0f;
         s.cochlear_intensity = 0.0f;
         s.high_cut_hz = 24000.f;
         s.saf_gain = 1.0f; s.saf_q_valid = 0u;
@@ -1138,8 +1221,8 @@ struct OmegaDspSnapshot {
 };
 
 // Validar tamaño en tiempo de compilación (host + ARM64)
-static_assert(sizeof(OmegaDspSnapshot) <= 808,
-    "OmegaDspSnapshot supera 808 bytes — revisar campos o padding");
+static_assert(sizeof(OmegaDspSnapshot) <= 856,
+    "OmegaDspSnapshot supera 856 bytes — revisar campos o padding");
 static_assert(std::is_trivially_copyable<OmegaDspSnapshot>::value,
     "OmegaDspSnapshot debe ser trivialmente copiable (POD) para seqlock + mmap");
 
@@ -1161,7 +1244,15 @@ static_assert(std::is_trivially_copyable<OmegaDspSnapshot>::value,
 // (antes de crc32): 16 bytes (4×4). v16 era 792 (crc32 en 788); v17 es 808
 // (crc32 en 804). consv_amount en 788, consv_energy_cap en 792,
 // consv_phase_coherence en 796, consv_inertia en 800.
-static_assert(sizeof(OmegaDspSnapshot) == 808, "ABI v17: sizeof debe ser 808");
+// ABI v18 (campos fusionados F-6, 2026-11-30): añade 12 campos al FINAL
+// (antes de crc32): 48 bytes (12×4). v17 era 808 (crc32 en 804); v18 es
+// 856 (crc32 en 852). fused_azimuth_deg en 804, fused_field_pumping en
+// 808, fused_field_coherence en 812, fused_room_size_m en 816,
+// fused_hearing_profile en 820, fused_tonal_curve en 824,
+// fused_trim_db en 828, fused_loudness_comp en 832, fused_dyn_safety en
+// 836, fused_dyn_voice en 840, fused_transducer_correction en 844,
+// fused_hrtf_wet en 848.
+static_assert(sizeof(OmegaDspSnapshot) == 856, "ABI v18: sizeof debe ser 856");
 static_assert(offsetof(OmegaDspSnapshot, effect_frames) == 440, "ABI: effect_frames se movió");
 static_assert(offsetof(OmegaDspSnapshot, raw_rms) == 412, "ABI: raw_rms se movió");
 static_assert(offsetof(OmegaDspSnapshot, raw_peak) == 416, "ABI: raw_peak se movió");
@@ -1205,7 +1296,19 @@ static_assert(offsetof(OmegaDspSnapshot, consv_amount) == 788, "ABI v17: consv_a
 static_assert(offsetof(OmegaDspSnapshot, consv_energy_cap) == 792, "ABI v17: consv_energy_cap");
 static_assert(offsetof(OmegaDspSnapshot, consv_phase_coherence) == 796, "ABI v17: consv_phase_coherence");
 static_assert(offsetof(OmegaDspSnapshot, consv_inertia) == 800, "ABI v17: consv_inertia");
-static_assert(offsetof(OmegaDspSnapshot, crc32) == 804, "ABI v17: crc32");
+static_assert(offsetof(OmegaDspSnapshot, fused_azimuth_deg) == 804, "ABI v18: fused_azimuth_deg");
+static_assert(offsetof(OmegaDspSnapshot, fused_field_pumping) == 808, "ABI v18: fused_field_pumping");
+static_assert(offsetof(OmegaDspSnapshot, fused_field_coherence) == 812, "ABI v18: fused_field_coherence");
+static_assert(offsetof(OmegaDspSnapshot, fused_room_size_m) == 816, "ABI v18: fused_room_size_m");
+static_assert(offsetof(OmegaDspSnapshot, fused_hearing_profile) == 820, "ABI v18: fused_hearing_profile");
+static_assert(offsetof(OmegaDspSnapshot, fused_tonal_curve) == 824, "ABI v18: fused_tonal_curve");
+static_assert(offsetof(OmegaDspSnapshot, fused_trim_db) == 828, "ABI v18: fused_trim_db");
+static_assert(offsetof(OmegaDspSnapshot, fused_loudness_comp) == 832, "ABI v18: fused_loudness_comp");
+static_assert(offsetof(OmegaDspSnapshot, fused_dyn_safety) == 836, "ABI v18: fused_dyn_safety");
+static_assert(offsetof(OmegaDspSnapshot, fused_dyn_voice) == 840, "ABI v18: fused_dyn_voice");
+static_assert(offsetof(OmegaDspSnapshot, fused_transducer_correction) == 844, "ABI v18: fused_transducer_correction");
+static_assert(offsetof(OmegaDspSnapshot, fused_hrtf_wet) == 848, "ABI v18: fused_hrtf_wet");
+static_assert(offsetof(OmegaDspSnapshot, crc32) == 852, "ABI v18: crc32");
 
 
 // ══════════════════════════════════════════════════════════════════════════════

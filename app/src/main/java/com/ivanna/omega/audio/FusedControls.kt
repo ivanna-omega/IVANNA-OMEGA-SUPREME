@@ -1129,28 +1129,23 @@ object FusedControlsBridge {
      *
      * Campos fusionados SIN equivalente en SET_PERCEPTUAL_STATE (no viajan
      * en este fix; necesitan su propia acción del daemon):
-     *  - spatial.azimuthDeg (no hay campo de azimut en el snapshot).
-     *  - field.pumping, field.coherence (sin campo HOLOS en el snapshot).
-     *  - listenerRoom.roomSizeM, hearingProfile (sin campo en el snapshot).
      *  - listenerRoom.roomCorrDb[10] (sin equivalente en
      *    SET_PERCEPTUAL_STATE: a Ruta A va por la firma JNI fusionada
-     *    (S3/510) y a Ruta B por SET_ROOM_CORRECTION, no por aquí).
+     *    (S3/510) y a Ruta B por SET_ROOM_CORRECTION (F-1), no por aquí).
      *  - transducer.emfEnabled (sin campo Back-EMF en el snapshot).
-     *  - transducer.correction: solo on/off via volterraEnabled (el monto
-     *    0..1 no viaja; no hay campo de corrección en el snapshot).
-     *  - tonal.curve, tonal.trimDb, tonal.loudnessComp (sin campo en el
-     *    snapshot; el trim es Matched-LUFS de Ruta A).
-     *  - dynamics.safety, dynamics.voice (sin campo en el snapshot).
      *  - dynamics.upmixImmersivity (comparte upmixingImmersivity con el
      *    espacial; se envía el valor espacial).
-     *  - spatial.hrtfWet (solo on/off: no hay monto wet en el snapshot;
-     *    además hrtfEnabled es SET_AUDIO_FEATURES, no SET_PERCEPTUAL_STATE).
      *  - spatial.wfsSpread/wfsEnabled (SET_WFS), transducer.temporalAmount
-     *    (SET_TEMPORAL_FIELD), dynamics.punch (SET_PUNCH),
+     *    (SET_TEMPORAL_FIELD, F-3), dynamics.punch (SET_PUNCH, F-5),
      *    dynamics.compRatio (SET_ADAPTIVE_STATE como compAmount),
-     *    brain.adaptation (SET_INTENSITY), brain.mode (SET_NPE),
-     *    spatial.xtcEnabled (SET_XTC; el XTC de Φ sí viaja por
+     *    brain.adaptation (SET_INTENSITY), brain.mode (SET_NPE, F-4),
+     *    spatial.xtcEnabled (SET_XTC, F-2; el XTC de Φ sí viaja por
      *    hyperXtcEnabled), listenerRoom.rt60Sec/roomWet (SET_ROOM_RT60).
+     *  - F-6 (ABI v18): spatial.azimuthDeg, field.pumping, field.coherence,
+     *    listenerRoom.roomSizeM, hearingProfile, tonal.curve, tonal.trimDb,
+     *    tonal.loudnessComp, dynamics.safety, dynamics.voice,
+     *    transducer.correction (monto), spatial.hrtfWet (monto) YA viajan
+     *    en este mapa como fused_* del snapshot (antes no tenían campo).
      *
      * Devuelve el mapa campo → valor (puro, sin Android) para poder
      * unit-testear el mapeo sin el socket.
@@ -1235,6 +1230,24 @@ object FusedControlsBridge {
             "consvEnergyCap" to twinConsvEnergyCap,
             "consvPhaseCoherence" to clamped.conservation.phaseCoherence,
             "consvInertia" to clamped.conservation.inertia,
+            // CAMPOS FUSIONADOS (ABI v18, F-6, 2026-11-30): los 12 controles
+            // que no tenían campo en el snapshot. El daemon los parsea en
+            // SET_PERCEPTUAL_STATE y los publica como fused_*; el efecto
+            // los aplica a la FusedChain de Ruta B (omega_apply_snapshot).
+            // Prioridad: trimDb (ganancia neta, compensador P8) y roomSizeM
+            // (sala 4.0×7.0 m de Esse).
+            "azimuthDeg" to clamped.spatial.azimuthDeg,
+            "fieldPumping" to clamped.field.pumping,
+            "fieldCoherence" to clamped.field.coherence,
+            "roomSizeM" to clamped.listenerRoom.roomSizeM,
+            "hearingProfile" to clamped.listenerRoom.hearingProfile.jni.toFloat(),
+            "tonalCurve" to clamped.tonal.curve.jni.toFloat(),
+            "trimDb" to clamped.tonal.trimDb,
+            "loudnessComp" to if (clamped.tonal.loudnessComp) 1f else 0f,
+            "dynSafety" to clamped.dynamics.safety,
+            "dynVoice" to clamped.dynamics.voice,
+            "transducerCorrection" to clamped.transducer.correction,
+            "hrtfWet" to clamped.spatial.hrtfWet,
         )
         // F3b (v2.5.512) — AUTORIDAD ÚNICA: en AUTO el cerebro es el único
         // escritor de sus 7 campos y el panel NO debe solaparlos en el
