@@ -68,6 +68,15 @@ object DSPBridge {
             // valor no cambia nada, pero cierra la ventana de orden).
             pendingBypass?.let { nativeSetBypass(it) }
         }
+        // F6 (v2.5.512, Lote 8) — epoch del motor nativo: (re)inicializar
+        // parte del store nativo limpio, así que el próximo pushToNative()
+        // debe re-emitir aunque el snapshot sea idéntico al último
+        // empujado (mismo patrón que el reenvío de pendingBypass de arriba).
+        // Se invalida aunque !loaded: si la lib carga después, el primer
+        // empuje no debe ser suprimido por un dedup registrado cuando el
+        // nativo aún no existía. init() solo se llama en (re)inicios
+        // reales (boot, arranque de ruta, SelfHealingAgent), nunca por tick.
+        DSPState.invalidatePushCache("dsp-init")
     }
 
     fun setParams(

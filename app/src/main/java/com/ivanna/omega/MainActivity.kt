@@ -380,6 +380,15 @@ fun OmegaApp() {
     val dsp = remember { mutableStateOf(DSPStatePrefs.load(appContext)) }
     LaunchedEffect(Unit) {
         // Re-aplicar al DSP nativo/daemon lo que se acaba de restaurar.
+        // F6 (v2.5.512, Lote 8): pushToNative() deduplica por snapshot +
+        // epoch — en (re)creación de la Activity (rotación, cambio de
+        // configuración) este empuje se SUPRIME si el estado no cambió;
+        // en proceso nuevo el primer empuje siempre pasa (statics a cero).
+        // onResume NO re-empuja (solo Organismo + re-arme F5) y onStart no
+        // existe en MainActivity: este LaunchedEffect era el único
+        // re-empuje por recreación de la Activity; los otros dos
+        // LaunchedEffect(Unit) del Dashboard re-aplican el perfil y pasan
+        // por el mismo dedup dentro de pushToNative().
         runCatching { dsp.value.pushToNative() }
         runCatching {
             com.ivanna.omega.ui.SupremeAxesPrefs.applyToNative(
