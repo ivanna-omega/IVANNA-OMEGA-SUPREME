@@ -504,6 +504,22 @@ object OmegaEngineBridge {
     fun disableRoom(): Boolean = setRoom(0f,0f)
 
     /**
+     * F-5 (matriz root/sin-root, 2026-11-30): pegada (dynamics.punch,
+     * 0..1) hacia Ruta B. El responder ya lo soporta
+     * (daemon_command_responder.h: SET_PUNCH, clave "punchAmount"); solo
+     * existía el comentario de IvannaNativeLib.kt:627 ("Ruta B vía daemon
+     * (SET_PUNCH)") sin emisor real. El monto se codifica en ext_flags16
+     * bits 0..3 (omega_punch_encode) al aplicar en perceptual_state.h.
+     */
+    fun setPunch(amount: Float): Boolean {
+        val a = SafmusUniversalKernel.sanitizeControlValue(amount, 0f, 1f) ?: return false
+        return sendCommand(JSONObject().apply {
+            put("action", "SET_PUNCH")
+            put("punchAmount", a)
+        })
+    }
+
+    /**
      * F-4 (matriz root/sin-root, 2026-11-30): modo del cerebro NEURO·Ω
      * (brain.mode) hacia Ruta B. El responder ya lo soporta
      * (daemon_command_responder.h: SET_NPE, clave "enabled" más

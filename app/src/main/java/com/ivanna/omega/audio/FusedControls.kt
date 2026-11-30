@@ -1282,6 +1282,8 @@ object FusedControlsBridge {
         val temporalAmount: Float,
         // F-4: modo del cerebro (AUTO = NPE on, MANUAL = NPE off).
         val npeAuto: Boolean,
+        // F-5: pegada (dinámica, 0..1).
+        val punch: Float,
     )
 
     private var lastRouteBExtras: RouteBExtraFields? = null
@@ -1293,6 +1295,7 @@ object FusedControlsBridge {
             xtcEnabled = c.spatial.xtcEnabled,
             temporalAmount = c.transducer.temporalAmount,
             npeAuto = c.brain.mode == FusedBrainMode.AUTO,
+            punch = c.dynamics.punch,
         )
         val prev = synchronized(rampLock) {
             val p = lastRouteBExtras
@@ -1321,6 +1324,12 @@ object FusedControlsBridge {
         if (prev == null || prev.npeAuto != extras.npeAuto) {
             if (!OmegaEngineBridge.setNpeEnabled(extras.npeAuto)) {
                 Log.w(TAG, "pushFusedToDaemon: SET_NPE no llegó al daemon")
+            }
+        }
+        // F-5: SET_PUNCH (pegada → Ruta B).
+        if (prev == null || prev.punch != extras.punch) {
+            if (!OmegaEngineBridge.setPunch(extras.punch)) {
+                Log.w(TAG, "pushFusedToDaemon: SET_PUNCH no llegó al daemon")
             }
         }
     }
