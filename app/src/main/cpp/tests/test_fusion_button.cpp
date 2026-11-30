@@ -63,12 +63,6 @@ constexpr double kAmp = 0.7071;         // −3 dBFS
 
 double db10(double x) { return 10.0 * std::log10(std::max(x, 1e-300)); }
 
-double rmsDb(const std::vector<double>& v, int from, int to) {
-    double s = 0.0;
-    for (int i = from; i < to; ++i) s += v[i] * v[i];
-    return db10(s / (to - from));
-}
-
 double goertzelDb(const std::vector<double>& v, int from, int to, double f0) {
     const int n = to - from;
     const double w = 2.0 * kPi * f0 / kFs;
