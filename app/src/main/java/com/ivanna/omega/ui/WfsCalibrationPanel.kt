@@ -170,6 +170,9 @@ fun WfsCalibrationPanel() {
         }
 
         WfsCard("4D · Campo anticipado", null) {
+            // LEGACY (Fase 2 UI, mapa §B.2): lead / profundidad / arco
+            // duplican FourDPredictionPanel (canónico).
+            LegacyBanner("Music Intelligence · FourDPredictionPanel")
             // Mismo cableado que FourDPredictionPanel, pero SIN ROOT como vía
             // primaria: primero el motor nativo en proceso (Ivanna4DNative),
             // que es lo que suena; el envío al daemon (FourDRouteB, Ruta B)

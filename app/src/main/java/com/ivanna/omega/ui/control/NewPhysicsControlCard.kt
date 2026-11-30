@@ -194,6 +194,8 @@ fun NewPhysicsControlCard(
             NpSlider("Compensación de Aire", state.airCompMix, 0f..1f, "%.2f") {
                 apply(state.copy(airCompMix = it))
             }
+            // LEGACY (Fase 2 UI, mapa §B.2): segunda vía de escritura del
+            // radio de cabeza; la canónica es MEDIR CABEZA (HeadMeasureScreen).
             NpSlider(
                 "Radio Cabeza Personal (${"%.1f".format(state.headRadiusM * 100f)} cm)",
                 state.headRadiusM, 0.065f..0.115f, "%.3f"

@@ -165,6 +165,11 @@ fun Iso226CalibratorPanel(
             }
         }
 
+        // VÍA ALTERNATIVA (Fase 2 UI, mapa §B.2): herramienta de
+        // calibración por phon (motor NAEL nativo); el interruptor de uso
+        // diario es FUSIÓN · ARMONÍA · Loudness.
+        LegacyBanner("FUSIÓN · ARMONÍA · Compensación de loudness (FusedOperatorsScreen)")
+
         // ── Slider: listenPhon ─────────────────────────────────────────────────
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

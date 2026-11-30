@@ -122,6 +122,9 @@ fun OemSpatialScreen(
                 Text("CONTROLES ESPACIALES", color = TextMuted, fontSize = 8.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
+                // LEGACY (Fase 2 UI, mapa §B.2): Anchura y Ángulo duplican
+                // FUSIÓN · ORBE; el toggle HRTF duplica el modo Audífonos.
+                com.ivanna.omega.ui.LegacyBanner("FUSIÓN · ORBE (FusedOperatorsScreen)")
 
                 var width by remember { mutableFloatStateOf(state.spatialWidth.coerceIn(0f, 2f)) }
                 OemSliderRow("Anchura espacial", width, 0f, 2f, "${"%.2f".format(width)}×") {
