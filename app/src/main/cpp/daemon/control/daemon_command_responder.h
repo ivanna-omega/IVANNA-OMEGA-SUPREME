@@ -141,6 +141,11 @@ struct CommandPlaneState {
     // publicó su estado"; con perceptualGen > 0 significa "la app lo
     // puso en 0" (decisión del usuario, no un fallo).
     std::atomic<uint64_t> snapshotGeneration{0};
+    // HALLAZGO-01 (513): el bucle principal espeja aquí si el escritor del
+    // bus está abierto. GET_HEALTH lo lee de aquí, no del singleton
+    // controlBus() (que el daemon v2 no abre: publicaba con un bus local,
+    // así que generation era siempre 0 y healthy siempre false).
+    std::atomic<bool> busWriterOpen{false};
     std::atomic<float> snapshotOrbeAmount{0.f};
     std::atomic<float> snapshotHolosAmount{0.f};
 };
@@ -631,6 +636,12 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         }
         ivanna::audio::WriteStageAsrcSample ws{};
         const bool wsOk = ivanna::audio::readWriteStageAsrc(ws);
+        // Bug #4: la ausencia del write-stage ya no es muda — el motivo
+        // (v5 retirado 2026-11-14 / dump viejo / dump inválido) viaja en
+        // write_stage_reason. Campo aditivo: ningún campo existente cambia.
+        const char* wsReason = wsOk ? "write-stage-activo"
+            : ivanna::audio::writeStageAbsenceReason(
+                  ivanna::audio::classifyWriteStageAbsence());
         char buf[1024];
         std::snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"command\":\"GET_CLOCK_TELEMETRY\","
@@ -641,7 +652,7 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
             "\"write_stage_drift_ppm\":%.3f,\"write_stage_kalman_ppm\":%.3f,"
             "\"write_stage_clock\":\"%s\",\"write_stage_opens\":%llu,\"write_stage_ok\":%llu,"
             "\"write_stage_sat\":%d,\"write_stage_fir_taps\":%d,\"write_stage_neon\":%d,"
-            "\"write_stage_age_ms\":%llu}",
+            "\"write_stage_age_ms\":%llu,\"write_stage_reason\":\"%s\"}",
             cbOk ? cb.observedSampleRateHz : 0.0, cbOk ? cb.driftPpm : 0, cbOk ? "true" : "false",
             hwOk ? hw.measuredSampleRateHz : 0.0, hwOk ? hw.driftPpm : 0, hwOk ? "true" : "false",
             asrcOk ? static_cast<int>(asrc.state) : -1,
@@ -653,7 +664,7 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
             wsOk ? static_cast<unsigned long long>(ws.opens) : 0ULL,
             wsOk ? static_cast<unsigned long long>(ws.ok) : 0ULL,
             wsOk ? ws.sat : 0, wsOk ? ws.firTaps : 0, wsOk ? ws.neon : 0,
-            wsOk ? static_cast<unsigned long long>(ws.ageMs) : 0ULL);
+            wsOk ? static_cast<unsigned long long>(ws.ageMs) : 0ULL, wsReason);
         return std::string(buf);
     }
     if (action == "GET_PROCESSOR_EVIDENCE") {
@@ -729,18 +740,22 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
     }
     if (action == "GET_HEALTH") {
         // v2.5.486 (ABI v16): relevo del servidor viejo (command_server.cpp:1136).
-        // generation = último snapshot publicado por el daemon (bus);
+        // generation = último snapshot publicado por el daemon (bus),
+        // leída del ESTADO que espeja el bucle principal (igual que
+        // GET_STATUS), NO del singleton controlBus(): el daemon v2 publica
+        // con un bus local y jamás abre el singleton, así que leerlo daba
+        // generation 0 y bus_open false siempre (HALLAZGO-01).
         // consumer = "omega_effect" solo si el efecto procesa o está
         // habilitado e inactivo (beacon); bus_open = el escritor del bus
         // está abierto. "healthy" exige: generación > 0, consumidor
         // enganchado y bus abierto — lo demás es parcial.
-        const uint64_t gen = ivanna::controlBus().lastPublishedGeneration();
+        const uint64_t gen = st.snapshotGeneration.load(std::memory_order_relaxed);
         uint64_t dspFrames = 0, dspAppliedGen = 0;
         const EffectBeaconState beacon =
             readEffectBeacon(2000ull, OMEGA_EFFECT_BEACON_PATH, &dspFrames, &dspAppliedGen);
         const bool hasConsumer = (beacon == EffectBeaconState::Processing) ||
                                  (beacon == EffectBeaconState::EnabledIdle);
-        const bool busOpen = ivanna::controlBus().isWriterOpen();
+        const bool busOpen = st.busWriterOpen.load(std::memory_order_relaxed);
         const bool healthy = (gen > 0) && hasConsumer && busOpen;
         char buf[512];
         std::snprintf(buf, sizeof(buf),
@@ -1294,7 +1309,8 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
 // Una conexión: auth, recv con acumulador (JSON con balanceo de llaves o
 // comando de texto de una línea), una respuesta, close. Sin datos en
 // 150 ms se cierra sin responder (conexión silenciosa; ver nota Modo B
-// arriba). Fallo 5: el viejo hacía un solo recv() de 4096 B — un JSON
+// arriba). Deadline total 1000 ms por conexión (HALLAZGO-05): un cliente
+// que gotea no retiene el hilo de accept más de ~1 s. Fallo 5: el viejo hacía un solo recv() de 4096 B — un JSON
 // fragmentado se perdía. El acumulador lee hasta 16 KiB con balanceo de
 // llaves (consciente de strings/escapes); un JSON incompleto al agotar el
 // timeout se descarta sin responder (nunca aplicar un comando a medias).
@@ -1302,6 +1318,22 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
 inline void handleCommandConnection(int cfd, CommandPlaneState& st,
                                     bool enforcePeerAuth) noexcept {
     if (enforcePeerAuth && !ivanna::security::isAuthorizedControlPeer(cfd)) {
+        // HALLAZGO-02 (513): el rechazo era MUDO (close sin responder y
+        // sin loguear): indistinguible del bug accept()+close() de la
+        // v2.5.401-439. Eso es lo que midió T02: el probe corría con UID
+        // Termux 10385 (no autorizado) y el RESET se leyó como "el daemon
+        // no responde", cuando el responder funciona para peers
+        // autorizados (root/app). Se loguea limitado (1ª vez + cada 1000,
+        // como el servidor viejo) con el UID; se sigue sin responder.
+        if (ivanna::security::shouldLogRejectedPeer()) {
+            struct RejectedPeerCreds { pid_t pid; uid_t uid; gid_t gid; } peer{};
+            socklen_t peerLen = sizeof(peer);
+            uid_t uid = static_cast<uid_t>(-1);
+            if (::getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &peer, &peerLen) == 0 &&
+                peerLen == sizeof(peer)) uid = peer.uid;
+            OMEGA_CTRL_LOGW("rechazo peer no autorizado en @omega_daemon_socket (uid=%u)",
+                            static_cast<unsigned>(uid));
+        }
         ::close(cfd);
         return;
     }
@@ -1325,13 +1357,21 @@ inline void handleCommandConnection(int cfd, CommandPlaneState& st,
     }
     struct timeval rcvTv{0, 150000};
     ::setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &rcvTv, sizeof(rcvTv));
+    // HALLAZGO-05 (513): deadline TOTAL por conexión (1000 ms desde
+    // accept). El RCVTIMEO de 150 ms solo cubre la espera SIN datos: un
+    // cliente que gotea 1 byte cada <150 ms retenía el ÚNICO hilo de
+    // accept indefinidamente (hasta 16 KiB) y dejaba el GET_STATUS de la
+    // app en el backlog (4). Con deadline, la retención máxima es ~1 s
+    // + un recv; el JSON incompleto se descarta igual que antes.
+    const uint64_t connStartMs = effectBeaconNowMs();
     std::string req;
     req.reserve(1024);
     char chunk[2048];
     int depth = 0;
     bool started = false, inStr = false, esc = false, complete = false;
     bool isJson = false, decided = false;
-    while (req.size() < 16384 && !complete) {
+    while (req.size() < 16384 && !complete &&
+           (effectBeaconNowMs() - connStartMs) < 1000) {
         const ssize_t n = ::recv(cfd, chunk, sizeof(chunk), 0);
         if (n <= 0) break;
         for (ssize_t i = 0; i < n; ++i) {

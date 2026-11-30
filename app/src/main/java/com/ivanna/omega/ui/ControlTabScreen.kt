@@ -107,7 +107,7 @@ fun ControlTabScreen(
     // el mismo permiso y la misma reversión, sin duplicar la lógica. El resto
     // de la pantalla sigue leyendo estos alias; las escrituras van por
     // roomLauncher.toggle/clear/launch.
-    val roomLauncher = rememberRoomMeasureLauncher()
+    val roomLauncher = rememberRoomMeasureLauncher(onPausePlayback = onPausePlayback)
     val roomGains = roomLauncher.gains
     val roomEnabled = roomLauncher.enabled
     val roomBusy = roomLauncher.busy

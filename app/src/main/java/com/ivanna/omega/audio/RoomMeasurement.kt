@@ -2,7 +2,9 @@ package com.ivanna.omega.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
@@ -80,6 +82,28 @@ object RoomMeasurement {
 
     private fun db(x: Float): Float = 20f * log10(max(x, 1e-9f))
 
+    /** Fuerza el micrófono integrado como entrada preferida del AudioRecord.
+     * Portado de GeneziSweepRecorder (FIX 2.5.492): sin esto, con el DAC USB
+     * conectado Android rutea la entrada al mic del audífono USB (vacío) y
+     * la grabación sale en silencio. Devuelve true si el mic integrado quedó
+     * como preferido; false si no se pudo (entonces el ruteo por defecto
+     * sigue vigente, sin romper nada). */
+    private fun forceBuiltinMic(context: Context, recorder: AudioRecord): Boolean {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return false
+            val builtin = am.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+                ?: return false
+            val ok = recorder.setPreferredDevice(builtin)
+            Log.i(TAG, "mic integrado forzado: $ok (${builtin.productName})")
+            ok
+        } catch (t: Throwable) {
+            Log.w(TAG, "no se pudo forzar el mic integrado: ${t.message}")
+            false
+        }
+    }
+
     /** Ejecuta la medición completa. El llamador debe tener RECORD_AUDIO concedido. */
     suspend fun run(context: Context, onProgress: (Float) -> Unit): Outcome = withContext(Dispatchers.IO) {
         if (!IvannaNativeLib.isLoaded) return@withContext Outcome.Failure("El motor nativo no está cargado")
@@ -103,6 +127,13 @@ object RoomMeasurement {
             }
             val rcd: AudioRecord = recorder ?: return@withContext Outcome.Failure("No se pudo abrir el micrófono")
             if (rcd.state != AudioRecord.STATE_INITIALIZED) return@withContext Outcome.Failure("No se pudo abrir el micrófono")
+            // Bug #6 (513) — paridad con GeneziSweepRecorder (FIX 2.5.492):
+            // con el DAC JieLi conectado, Android rutea la entrada al mic
+            // del audífono USB (vacío: el aux no trae mic) y la grabación
+            // sale en silencio -> "No se oyó la señal de prueba" aunque la
+            // ráfaga sonó por las bocinas. El barrido ya lo forzaba; la
+            // medición de sala no. Sin esto, el mic integrado no se usa.
+            forceBuiltinMic(context, rcd)
 
             val trk: AudioTrack = AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder()
@@ -136,6 +167,10 @@ object RoomMeasurement {
             writer.join()
             if (got < rec.size) return@withContext Outcome.Failure("La grabación se interrumpió")
         } catch (t: Throwable) {
+            // Hallazgo app 513 (H8): tragar CancellationException rompe la
+            // cancelación de la corrutina (el job termina como éxito con
+            // Failure en vez de cancelarse). Se re-lanza.
+            if (t is kotlin.coroutines.cancellation.CancellationException) throw t
             Log.w(TAG, "medición falló: ${t.message}")
             return@withContext Outcome.Failure("Error de audio: ${t.message}")
         } finally {
@@ -285,8 +320,26 @@ object RoomMeasurement {
             env.add(a); maxLevel = max(maxLevel, a)
             p += hop
         }
-        if (maxLevel < 1e-4f || db(maxLevel) - db(noise1k) < 12f)
-            return Outcome.Failure("No se oyó la señal de prueba: sube un poco el volumen o acerca el teléfono a las bocinas")
+        // Bug #6 (513): la puerta histórica era muda — el mismo texto para
+        // mic en silencio, música sonando o volumen bajo. Se clasifica con
+        // los valores medidos (RoomProbe::burstGate, nativo; 0=se oyó,
+        // 1=mic en silencio, 2=fondo ruidoso, 3=ráfaga débil) y el motivo
+        // con números va en el texto. Si el símbolo nativo falta, se cae
+        // al mensaje histórico (sin romper la medición).
+        val burstDb = db(maxLevel)
+        val noiseDb = db(noise1k)
+        val marginDb = burstDb - noiseDb
+        val gate = runCatching { IvannaNativeLib.nativeRoomBurstGate(maxLevel, noise1k) }.getOrDefault(-1)
+        if (gate != 0) {
+            val fmt = { v: Float -> "%.1f".format(java.util.Locale.ROOT, v) }
+            val why = when (gate) {
+                1 -> "el micrófono grabó en silencio (ráfaga ${fmt(burstDb)} dBFS): revisa que el micrófono del teléfono esté libre y que el DAC USB no desvíe la entrada"
+                2 -> "hay música o ruido durante la medición (ruido a 1 kHz ${fmt(noiseDb)} dBFS, ráfaga ${fmt(burstDb)} dBFS, margen ${fmt(marginDb)} dB < 12 dB): pausa la música y repite en silencio"
+                3 -> "la ráfaga llegó demasiado débil (ráfaga ${fmt(burstDb)} dBFS, ruido ${fmt(noiseDb)} dBFS, margen ${fmt(marginDb)} dB < 12 dB): sube un poco el volumen o acerca el teléfono a las bocinas"
+                else -> "sube un poco el volumen o acerca el teléfono a las bocinas"
+            }
+            return Outcome.Failure("No se oyó la señal de prueba: $why")
+        }
         val thr = max(noise1k * 4f, maxLevel * 0.3f)
         val onsetIdx = env.indexOfFirst { it >= thr }
         if (onsetIdx < 0) return Outcome.Failure("No se detectó el inicio de la señal de prueba")

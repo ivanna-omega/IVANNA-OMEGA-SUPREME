@@ -60,7 +60,10 @@ data class WriteStageAsrcTelemetry(
     val saturated: Boolean = false,
     val firTaps: Int = 0,
     val neon: Boolean = false,
-    val ageMs: Long = 0L
+    val ageMs: Long = 0L,
+    // Bug #4 residual (513): el motivo de ausencia del write-stage
+    // (write_stage_reason) lo emite el daemon pero nadie lo leia.
+    val reason: String = ""
 )
 
 /**
@@ -157,12 +160,15 @@ class AudioEngine {
             if (direct.callbackValid || direct.hardwareClockValid) return direct
             val d = DaemonClockRelay.fetch() ?: return direct
             return AudioClockTelemetry(
-                callbackValid = d.optBoolean("callbackValid", false),
-                callbackRateHz = d.optDouble("callbackRateHz", 0.0).toFloat(),
-                callbackDriftPpm = d.optDouble("callbackDriftPpm", 0.0).toFloat(),
-                hardwareClockValid = d.optBoolean("hardwareValid", false),
-                hardwareRateHz = d.optDouble("hardwareRateHz", 0.0).toFloat(),
-                hardwareDriftPpm = d.optDouble("hardwareDriftPpm", 0.0).toFloat()
+                // Hallazgo app 513 (H1): el respondedor vivo emite snake_case
+                // (callback_valid, ...); el camelCase era del command_server
+                // muerto. Con camelCase todo leia false siempre.
+                callbackValid = d.optBoolean("callback_valid", false),
+                callbackRateHz = d.optDouble("callback_rate_hz", 0.0).toFloat(),
+                callbackDriftPpm = d.optDouble("callback_drift_ppm", 0.0).toFloat(),
+                hardwareClockValid = d.optBoolean("hardware_valid", false),
+                hardwareRateHz = d.optDouble("hardware_rate_hz", 0.0).toFloat(),
+                hardwareDriftPpm = d.optDouble("hardware_drift_ppm", 0.0).toFloat()
             )
         }
 
@@ -179,13 +185,13 @@ class AudioEngine {
             if (direct.valid) return direct
             // /data/vendor/ivanna_audio/asrc_state es 0660 root: la app no lo abre. Relevo por el daemon.
             val d = DaemonClockRelay.fetch() ?: return direct
-            if (!d.optBoolean("asrcValid", false)) return direct
+            if (!d.optBoolean("asrc_valid", false)) return direct
             return AsrcSoftwareTelemetry(
                 valid = true,
-                state = asrcStateFromCode(d.optInt("asrcState", -1)),
-                driftPpm = d.optDouble("asrcDriftPpm", 0.0).toFloat(),
-                targetPpm = d.optDouble("asrcTargetPpm", 0.0).toFloat(),
-                appliedRatio = d.optDouble("asrcRatio", 1.0).toFloat()
+                state = asrcStateFromCode(d.optInt("asrc_state", -1)),
+                driftPpm = d.optDouble("asrc_drift_ppm", 0.0).toFloat(),
+                targetPpm = d.optDouble("asrc_target_ppm", 0.0).toFloat(),
+                appliedRatio = d.optDouble("asrc_ratio", 1.0).toFloat()
             )
         }
 
@@ -197,21 +203,27 @@ class AudioEngine {
          */
         fun getWriteStageAsrcStatic(): WriteStageAsrcTelemetry {
             val d = DaemonClockRelay.fetch() ?: return WriteStageAsrcTelemetry()
-            if (!d.optBoolean("writeStageValid", false)) return WriteStageAsrcTelemetry()
+            // Hallazgo app 513 (H1/H4): claves snake_case del respondedor
+            // vivo; el motivo viaja aunque valid=false (es el caso que
+            // importa: v5 retirado). El respondedor no emite pid: queda 0.
+            val reason = d.optString("write_stage_reason", "")
+            if (!d.optBoolean("write_stage_valid", false))
+                return WriteStageAsrcTelemetry(reason = reason)
             return WriteStageAsrcTelemetry(
                 valid = true,
-                pid = d.optInt("writeStagePid", 0),
-                enabled = d.optBoolean("writeStageEnabled", false),
-                ratio = d.optDouble("writeStageRatio", 1.0).toFloat(),
-                driftPpm = d.optDouble("writeStageDriftPpm", 0.0).toFloat(),
-                kalmanDriftPpm = d.optDouble("writeStageKalmanDriftPpm", 0.0).toFloat(),
-                clock = d.optString("writeStageClock", "unknown"),
-                opens = d.optLong("writeStageOpens", 0L),
-                ok = d.optLong("writeStageOk", 0L),
-                saturated = d.optInt("writeStageSat", 0) != 0,
-                firTaps = d.optInt("writeStageFirTaps", 0),
-                neon = d.optInt("writeStageNeon", 0) != 0,
-                ageMs = d.optLong("writeStageAgeMs", 0L)
+                pid = 0,
+                enabled = d.optBoolean("write_stage_enabled", false),
+                ratio = d.optDouble("write_stage_ratio", 1.0).toFloat(),
+                driftPpm = d.optDouble("write_stage_drift_ppm", 0.0).toFloat(),
+                kalmanDriftPpm = d.optDouble("write_stage_kalman_ppm", 0.0).toFloat(),
+                clock = d.optString("write_stage_clock", "unknown"),
+                opens = d.optLong("write_stage_opens", 0L),
+                ok = d.optLong("write_stage_ok", 0L),
+                saturated = d.optInt("write_stage_sat", 0) != 0,
+                firTaps = d.optInt("write_stage_fir_taps", 0),
+                neon = d.optInt("write_stage_neon", 0) != 0,
+                ageMs = d.optLong("write_stage_age_ms", 0L),
+                reason = reason
             )
         }
 

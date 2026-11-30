@@ -10,7 +10,7 @@
  * el daemon reconstruía `flags` desde cero sin ellos: control muerto en el audio del sistema.
  *
  * CAMINO REAL (mismo patrón que SET_UPMIXING / SET_WFS):
- *   JNI -> socket abstracto "omega_command_socket" -> CommandServer (SET_USER_FLAGS)
+ *   JNI -> socket abstracto "omega_daemon_socket" -> daemon responder (SET_USER_FLAGS)
  *       -> estado del daemon (mask/value) -> publishCurrentState() -> snapshot.flags -> omega_effect
  *
  * Este header tiene dos partes:
@@ -91,7 +91,7 @@ inline void omegaSendJson(const char* json, size_t len) noexcept {
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";            // socket abstracto: sun_path[0] = '\0'
+    const char* name = "omega_daemon_socket";             // socket abstracto: sun_path[0] = '\0'
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     const socklen_t alen = static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name));

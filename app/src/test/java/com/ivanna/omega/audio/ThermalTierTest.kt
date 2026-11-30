@@ -15,6 +15,9 @@ class ThermalTierTest {
         assertEquals(ThermalTier.FULL, ThermalTier.of(0.0f))
         assertEquals(ThermalTier.FULL, ThermalTier.of(0.29f))
         assertEquals(ThermalTier.REDUCED, ThermalTier.of(0.3f))
+        // Bug #3 (v2.5.513): carga térmica 58 % en vivo -> REDUCED
+        // (exciter -40 %), a 0.02 de LIMITED (0.6: espacial -25 %).
+        assertEquals(ThermalTier.REDUCED, ThermalTier.of(0.58f))
         assertEquals(ThermalTier.LIMITED, ThermalTier.of(0.6f))
         assertEquals(ThermalTier.PROTECTED, ThermalTier.of(0.8f))
         assertEquals(ThermalTier.PROTECTED, ThermalTier.of(1.5f))

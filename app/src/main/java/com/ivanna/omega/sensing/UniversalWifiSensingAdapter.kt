@@ -64,6 +64,15 @@ object UniversalWifiSensingAdapter {
     private val providers = CopyOnWriteArrayList<CsiProvider>()
     private val history = ArrayDeque<List<WifiObservation>>()
     private const val HISTORY_LIMIT = 8
+
+    /**
+     * Techo de confianza del fallback RSSI (Bug #6/513): sin CSI, la
+     * confianza es solo un conteo de APs emparejados entre escaneos y se
+     * capa en 0.55 por diseño. 45-55% es el rango NORMAL con 6-8+ APs, no
+     * señal débil. La política solo exige >= 0.25, así que el RSSI no
+     * bloquea la re-medición acústica.
+     */
+    const val RSSI_CONFIDENCE_CEILING = 0.55
     @Volatile private var activeProvider: CsiProvider? = null
 
     fun registerProvider(provider: CsiProvider) {
@@ -171,7 +180,7 @@ object UniversalWifiSensingAdapter {
             else -> OccupancyHint.NO_SIGNIFICANT_CHANGE
         }
         val confidence = when {
-            deltas.size >= 4 -> min(0.55, 0.15 + deltas.size * 0.05)
+            deltas.size >= 4 -> min(RSSI_CONFIDENCE_CEILING, 0.15 + deltas.size * 0.05)
             deltas.isNotEmpty() -> 0.15
             else -> 0.0
         }

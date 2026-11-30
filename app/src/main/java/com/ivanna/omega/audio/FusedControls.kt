@@ -125,7 +125,7 @@ data class SpatialControls(
     val mode: FusedSpatialMode = FusedSpatialMode.HEADPHONES, // audífonos / bocinas (Genezi).
     val wfsSpread: Float = 0.0f,         // apertura WFS 0..1 (0 = WFS apagado).
     val hrtfWet: Float = 1.0f,           // wet HRTF 0..1.
-    val headTracking: Boolean = false,   // seguimiento de cabeza (yaw). v2.5.471: la pose la alimenta IvannaHeadTracker; el default se mantiene en false (opt-in) porque activarlo sin pose medida cambia el THD+N activo (ver test ThdAtEngaged).
+    val headTracking: Boolean = true,    // seguimiento de cabeza (yaw). v2.5.471: la pose la alimenta IvannaHeadTracker; default true desde v2.5.513 (fix ORBE, espejo de SpatialControls en C++).
     val xtcEnabled: Boolean = false,     // cancelación de diafonía (altavoces).
     val upmixEnabled: Boolean = false,   // upmixer HOA (off por defecto).
     val upmixImmersivity: Float = 1.25f, // inmersividad del upmixer 0..2.

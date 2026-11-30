@@ -554,8 +554,13 @@ int CommandServer::handleJsonCommand(const char* json, char* reply, int reply_sz
         // lee y lo releva aquí, igual que el estado ASRC software. Solo
         // lectura y fail-closed: sin dump fresco y válido, writeStageValid
         // es false y la app muestra "no disponible", nunca un valor simulado.
+        // Bug #4: la ausencia ya no es muda — writeStageReason clasifica
+        // el porqué (v5 retirado 2026-11-14 / dump viejo / dump inválido).
         ivanna::audio::WriteStageAsrcSample ws{};
         const bool wsOk = ivanna::audio::readWriteStageAsrc(ws);
+        const char* wsReason = wsOk ? "write-stage-activo"
+            : ivanna::audio::writeStageAbsenceReason(
+                  ivanna::audio::classifyWriteStageAbsence());
         n = snprintf(reply, reply_sz,
             "{\"ok\":true,\"action\":\"GET_CLOCK_TELEMETRY\","
             "\"callbackValid\":%s,\"callbackRateHz\":%.3f,\"callbackDriftPpm\":%d,"
@@ -564,7 +569,8 @@ int CommandServer::handleJsonCommand(const char* json, char* reply, int reply_sz
             "\"writeStageValid\":%s,\"writeStagePid\":%d,\"writeStageEnabled\":%s,"
             "\"writeStageRatio\":%.9f,\"writeStageDriftPpm\":%.3f,\"writeStageKalmanDriftPpm\":%.3f,"
             "\"writeStageClock\":\"%s\",\"writeStageOpens\":%llu,\"writeStageOk\":%llu,"
-            "\"writeStageSat\":%d,\"writeStageFirTaps\":%d,\"writeStageNeon\":%d,\"writeStageAgeMs\":%llu}",
+            "\"writeStageSat\":%d,\"writeStageFirTaps\":%d,\"writeStageNeon\":%d,\"writeStageAgeMs\":%llu,"
+            "\"writeStageReason\":\"%s\"}",
             cbOk ? "true" : "false", cbOk ? cb.observedSampleRateHz : 0.0, cbOk ? (int)cb.driftPpm : 0,
             hwOk ? "true" : "false", hwOk ? hw.measuredSampleRateHz : 0.0, hwOk ? (int)hw.driftPpm : 0,
             asrcOk ? "true" : "false", asrcOk ? (int)asrc.state : 0,
@@ -575,7 +581,7 @@ int CommandServer::handleJsonCommand(const char* json, char* reply, int reply_sz
             wsOk ? (unsigned long long)ws.opens : 0ULL,
             wsOk ? (unsigned long long)ws.ok : 0ULL,
             wsOk ? ws.sat : 0, wsOk ? ws.firTaps : 0, wsOk ? ws.neon : 0,
-            wsOk ? (unsigned long long)ws.ageMs : 0ULL);
+            wsOk ? (unsigned long long)ws.ageMs : 0ULL, wsReason);
 
     } else if (strcmp(action,"SET_SCENE_POSE")==0) {
         // Pose de la escena en Ruta B = azimut/elevación (yaw/pitch del bus v8, MISMO camino y ack que SET_HEAD_POSE)

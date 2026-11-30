@@ -42,7 +42,7 @@ static bool publishSafLatentToAudioProcess(const float q[7]) noexcept {
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     sockaddr_un addr{};
     addr.sun_family = AF_UNIX;
-    constexpr char name[] = "omega_command_socket";
+    constexpr char name[] = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, sizeof(name) - 1);
     const socklen_t addrLen = static_cast<socklen_t>(

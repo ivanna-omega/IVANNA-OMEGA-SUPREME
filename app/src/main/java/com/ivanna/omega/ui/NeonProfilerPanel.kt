@@ -170,6 +170,15 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
             "BEACON DEL EFECTO GLOBAL", AuroraCyan,
             "Callback = cadencia software; hardware = válido solo con productor PCM correlacionado"
         ) {
+            // FIX 513-BUG5: sin reloj hardware el beacon no deja las filas en
+            // blanco ("—"): declara el motivo. El beacon ocupa 72/72 B y no
+            // cabe un campo motivo sin romper la ABI, así que el motivo se
+            // deriva aquí de los dos bits que el beacon sí expone:
+            // efecto no activo (sin cadencia de callback) vs efecto
+            // procesando sin productor PCM validado.
+            val hwNoClockReason = if (!effectClockTelemetry.callbackValid)
+                "sin datos (efecto no activo en audioserver o daemon sin conexión)"
+            else "sin productor validado · nadie abrió el PCM"
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LiveRow("Callback", if (effectClockTelemetry.callbackValid) "disponible" else "sin datos (efecto no activo en audioserver o daemon sin conexión)")
                 LiveRow(
@@ -180,14 +189,14 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
                     "Deriva callback",
                     if (effectClockTelemetry.callbackValid) "%+.1f ppm".format(effectClockTelemetry.callbackDriftPpm) else "—"
                 )
-                LiveRow("Reloj hardware", if (effectClockTelemetry.hardwareClockValid) "medición correlacionada disponible" else "sin productor validado · nadie abrio el PCM")
+                LiveRow("Reloj hardware", if (effectClockTelemetry.hardwareClockValid) "medición correlacionada disponible" else hwNoClockReason)
                 LiveRow(
                     "Tasa hardware",
-                    if (effectClockTelemetry.hardwareClockValid) "%.2f Hz".format(effectClockTelemetry.hardwareRateHz) else "—"
+                    if (effectClockTelemetry.hardwareClockValid) "%.2f Hz".format(effectClockTelemetry.hardwareRateHz) else hwNoClockReason
                 )
                 LiveRow(
                     "Deriva hardware",
-                    if (effectClockTelemetry.hardwareClockValid) "%+.1f ppm".format(effectClockTelemetry.hardwareDriftPpm) else "—"
+                    if (effectClockTelemetry.hardwareClockValid) "%+.1f ppm".format(effectClockTelemetry.hardwareDriftPpm) else hwNoClockReason
                 )
             }
         }
@@ -209,7 +218,9 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
                 LiveRow(
                     "Estado",
                     when {
-                        !RouteAAsrc.asrcEnabled -> RouteAAsrc.statusLabel(false)
+                        // Hallazgo app 513 (H2): statusLabel(false) es mudo;
+                        // statusDetail() lleva el motivo del bypass (Bug #4).
+                        !RouteAAsrc.asrcEnabled -> RouteAAsrc.statusDetail()
                         !metrics.clockTimestampAvailable -> "sin AudioTrack propio activo (reproductor puente inactivo)"
                         metrics.clockServoLocked -> "corrigiendo activamente (Ruta A)"
                         else -> "adquiriendo muestras"
@@ -245,7 +256,9 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
                 LiveRow(
                     "Estado",
                     when {
-                        !RouteAAsrc.asrcEnabled -> RouteAAsrc.statusLabel(false)
+                        // Hallazgo app 513 (H2): statusLabel(false) es mudo;
+                        // statusDetail() lleva el motivo del bypass (Bug #4).
+                        !RouteAAsrc.asrcEnabled -> RouteAAsrc.statusDetail()
                         !metrics.clockTimestampAvailable -> "sin AudioTrack propio activo (reproductor puente inactivo)"
                         metrics.clockServoLocked -> "corrigiendo en la ruta viva (Ruta A)"
                         else -> "adquiriendo muestras"

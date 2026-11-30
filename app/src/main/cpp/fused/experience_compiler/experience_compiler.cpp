@@ -229,7 +229,17 @@ CompileResult compile(const ExperienceVector& target,
     }
     result.trimDb = -gain;
     result.netGainDb = gain + result.trimDb;  // 0.0 por construcción
-    result.ok = true;
+    // HALLAZGO-04 (513): ok=false solo si la entrada es TOTALMENTE no
+    // finita (NaN total, el caso del header). Antes ok era siempre true y
+    // la guarda `!compiled.ok` de FusedChain::applyCompiledExperience()
+    // era código muerto (el diseño P8.4 §6 paso 5 también la asumía).
+    // Un solo componente NaN sigue compilando (ok=true, Unreachable,
+    // punto más cercano en 0): lo fija el test "intencion con NaN".
+    bool anyFinite = false;
+    for (std::size_t i = 0; i < kNumComponents; ++i) {
+        if (std::isfinite(target.v[i])) { anyFinite = true; break; }
+    }
+    result.ok = anyFinite;
     return result;
 }
 

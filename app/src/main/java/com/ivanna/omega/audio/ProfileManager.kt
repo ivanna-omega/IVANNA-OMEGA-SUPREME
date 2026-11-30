@@ -71,7 +71,7 @@ data class SpatialProfileParams(
     val orbeSpread: Float = 1.0f,
     val orbeProximityDb: Float = 3.0f,
     val orbeDiffuse: Float = 0.5f,
-    val orbeHeadTracking: Boolean = false,
+    val orbeHeadTracking: Boolean = true,
     val orbeAzimuthDeg: Float = 0.0f,
     val orbeWidth: Float = 1.0f,
     val orbeHeadRadiusM: Float = 0.0875f

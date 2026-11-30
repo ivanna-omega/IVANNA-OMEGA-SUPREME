@@ -19,7 +19,8 @@
 //      passthrough.
 //   6. Kill switch del músculo (pal_asrc.off, CON la c) fuerza passthrough.
 //   7. Safe-mode tras 3 lecturas malas del SHM, latched (no se recupera
-//      en caliente aunque el SHM vuelva).
+//      en caliente aunque el SHM vuelva). Bug #4: el latch ya no es mudo —
+//      safeModeReason() dice qué lo latchó ("shm-lectura-fallo").
 //   8. Los xruns se cuentan con noteXrun() y se publican.
 #include <gtest/gtest.h>
 
@@ -178,6 +179,8 @@ TEST(IvannaHalStage, NoShmProcessDoesNotCrash) {
     stage.processBlock(l.data(), r.data(), 128, 48000);
     EXPECT_TRUE(stage.isPassthrough());
     EXPECT_FALSE(stage.isSafeMode());
+    // Bug #4: sin safe-mode, el motivo es "none".
+    EXPECT_STREQ(stage.safeModeReason(), "none");
 }
 
 TEST(IvannaHalStage, PublishesMuscleBlockAndPassesThroughOnBypass) {
@@ -202,6 +205,20 @@ TEST(IvannaHalStage, PublishesMuscleBlockAndPassesThroughOnBypass) {
     EXPECT_GT(cur.frames_passthrough, 0u);
     EXPECT_GE(cur.dsp_us_avg, 0.0f);
     EXPECT_EQ(cur.asrc_bypass, 1u);  // el cerebro lo publicó en bypass
+    // 513-BUG5: par write-timing completo — el timestamp de escritura se
+    // estampa con los frames (antes clock_write_ns quedaba en 0 y el
+    // daemon no podía construir ninguna muestra de reloj). El par mmap
+    // sigue en 0: aquí no hay HWSYNC del kernel y no se inventa uno.
+    EXPECT_GT(cur.clock_write_ns, 0);
+    EXPECT_EQ(cur.clock_mmap_ns, 0);
+    EXPECT_EQ(cur.clock_mmap_frames, 0u);
+    const int64_t firstWriteNs = cur.clock_write_ns;
+    const uint32_t firstWritten = cur.frames_written;
+    stage.processBlock(l.data(), r.data(), 128, 48000);
+    ASSERT_TRUE(ivanna_fusion_read(shm.mem, &cur));
+    EXPECT_EQ(cur.frames_written, firstWritten + 128u);  // posición avanza
+    EXPECT_GE(cur.clock_write_ns, firstWriteNs);          // reloj monotónico, nunca atrás
+    EXPECT_GT(cur.clock_write_ns, 0);
 }
 
 TEST(IvannaHalStage, EngageGateNeedsFreshBrainLoadedAndAsrcEnabled) {
@@ -269,6 +286,8 @@ TEST(IvannaHalStage, SafeModeAfterThreeBadReadsIsLatched) {
         stage.processBlock(l.data(), r.data(), 128, 48000);
     EXPECT_TRUE(stage.isSafeMode());
     EXPECT_TRUE(stage.isPassthrough());
+    // Bug #4: el safe-mode ya no es mudo — dice que lo latchó la lectura.
+    EXPECT_STREQ(stage.safeModeReason(), "shm-lectura-fallo");
     // Restaurar el SHM: el safe-mode NO se recupera en caliente.
     IvannaFusionState good = bad;
     good.magic = IVANNA_FUSION_MAGIC;
@@ -277,6 +296,8 @@ TEST(IvannaHalStage, SafeModeAfterThreeBadReadsIsLatched) {
     stage.processBlock(l.data(), r.data(), 128, 48000);
     EXPECT_TRUE(stage.isSafeMode());
     EXPECT_TRUE(stage.isPassthrough());
+    // El motivo persiste con el latch (hasta reiniciar el proceso).
+    EXPECT_STREQ(stage.safeModeReason(), "shm-lectura-fallo");
 }
 
 TEST(IvannaHalStage, XrunsAreCountedAndPublished) {

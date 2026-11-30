@@ -345,6 +345,26 @@ target_link_libraries(test_daemon_command_responder PRIVATE Threads::Threads)
 add_test(NAME test_daemon_command_responder COMMAND test_daemon_command_responder)
 set_tests_properties(test_daemon_command_responder PROPERTIES LABELS daemon)
 
+# ── test_rutab_npe_link: regresión BUG 513 #1 (Ruta B: NPE "sin daemon") ───
+# El emisor JNI conectaba a @omega_command_socket, que nadie bindea en
+# producción; el daemon vivo solo bindea @omega_daemon_socket. Este test fija
+# el contrato del otro extremo: el JSON exacto del JNI llega al responder por
+# socket (ok:true + accepted_pending_consumer, stash + snapshot), sin servidor
+# el envío es false sin crash, y el nombre viejo está muerto aunque el
+# servidor viva (mismo patrón round-trip que test_daemon_command_responder).
+add_executable(test_rutab_npe_link
+  test_rutab_npe_link.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../daemon/core/omega_control_bus.cpp
+)
+target_include_directories(test_rutab_npe_link PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/..
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+)
+target_compile_options(test_rutab_npe_link PRIVATE -Wall -Wextra)
+target_link_libraries(test_rutab_npe_link PRIVATE Threads::Threads)
+add_test(NAME test_rutab_npe_link COMMAND test_rutab_npe_link)
+set_tests_properties(test_rutab_npe_link PROPERTIES LABELS daemon)
+
 # ── test_route_b_perceptual_state: regresión Ruta B neutra (2026-11-14) ─────
 # La app envía ORBE/HOLOS solo por SET_PERCEPTUAL_STATE, pero el daemon v2
 # respondía "unsupported" a todo SET_* y republicaba makeDefault() (ORBE 0 /
@@ -2851,6 +2871,27 @@ endif()
 gtest_discover_tests(test_pal_asrc_output_path PROPERTIES LABELS daemon)
 
 
+# Presupuesto de latencia Captura→DAC, Bug #3 (v2.5.513): retardo real del
+# ASRC + modelo de cola con las constantes del código Kotlin (espejo citado).
+# Host contract test; el retardo de impulso se mide en la ejecución.
+add_executable(test_latency_budget_513
+  test_latency_budget_513.cpp
+  ../../../../../hal_integration/PalAsrcBridge.cpp
+)
+target_include_directories(test_latency_budget_513 PRIVATE
+  ..
+  ../include
+  ../../../../../hal_integration
+)
+target_link_libraries(test_latency_budget_513 PRIVATE GTest::gtest_main Threads::Threads)
+target_compile_options(test_latency_budget_513 PRIVATE -Wall -Wextra)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_latency_budget_513 PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_latency_budget_513 PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_latency_budget_513 PROPERTIES LABELS daemon)
+
+
 # Compile the Moto G85 write-stage header in host CI. This validates the
 # source-level adapter and PAL byte-count callback contract; it is not a
 # substitute for compiling against Motorola's private target PalApi.h.
@@ -3009,6 +3050,23 @@ if(IVANNA_SAN_FLAGS)
   target_link_options(test_route_a_asrc_bypass PRIVATE ${IVANNA_SAN_FLAGS})
 endif()
 gtest_discover_tests(test_route_a_asrc_bypass PROPERTIES LABELS daemon)
+
+# ── Bug #4 (513): puerta de salida de BYPASS 0033 con reloj válido ───
+# decideAsrcRevival() (dsp/asrc_revival.hpp, header-only) + reset() que
+# preserva la decisión. Mismo patrón que test_route_a_asrc_bypass (el
+# .cpp del ASRC no está en ivanna_dsp_under_test).
+add_executable(test_asrc_revival
+  test_asrc_revival.cpp
+  ../ivanna_route_a_asrc.cpp
+)
+target_link_libraries(test_asrc_revival PRIVATE GTest::gtest_main ivanna_dsp_under_test)
+target_include_directories(test_asrc_revival PRIVATE .. ../include host_stubs ../../../../../hal_integration/moto_g85/pal_preload_probe)
+target_compile_options(test_asrc_revival PRIVATE -Wall -Wextra)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_asrc_revival PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_asrc_revival PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_asrc_revival PROPERTIES LABELS daemon)
 
 # ── 0031: gobernador de shed POR RUTA (tronidos continuos en la 458) ──
 # Un solo DspLoadShedGovernor global servía a BridgePlayer (41.3 ms) y
@@ -3393,6 +3451,23 @@ if(IVANNA_SAN_FLAGS)
   target_link_options(test_fused_chain PRIVATE ${IVANNA_SAN_FLAGS})
 endif()
 gtest_discover_tests(test_fused_chain PROPERTIES LABELS fused)
+
+# ── BUG #2 (513, FÉLIX): Applied 0% con motivo explícito ────────────────────
+# Resolutor puro (applied_status.hpp) + FusedChain aplica 7/7 + reproducción
+# con el ADE real (Ruta B: contador 0 con motivo; Ruta A: contador avanza).
+add_executable(test_applied_status
+  test_applied_status.cpp
+  ${FUSED_CHAIN_SOURCES}
+  ../experimental/adaptive_engine/adaptive_decision_engine.cpp
+)
+target_include_directories(test_applied_status PRIVATE .. ../include ../neuromorphic ../dsp host_stubs ../experimental/adaptive_engine)
+target_compile_options(test_applied_status PRIVATE -Wall -Wextra)
+target_link_libraries(test_applied_status PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_applied_status PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_applied_status PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_applied_status PROPERTIES LABELS fused)
 
 # ── P1 (2026-11-22): matriz adversarial bypass vs IVANNA vs cada operador ─
 # El núcleo de medición es el del banco adversarial (tests/adversarial, C++17,
@@ -3856,6 +3931,28 @@ if(IVANNA_SAN_FLAGS)
 endif()
 add_test(NAME test_experience_compiler COMMAND test_experience_compiler)
 set_tests_properties(test_experience_compiler PROPERTIES LABELS fused)
+
+# P8.4 (2026-11-30): adaptador + suite T1–T16 (mismo patrón).
+add_executable(test_experience_adapter
+  ../fused/experience_compiler/experience_adapter_test.cpp
+  ../fused/experience_compiler/experience_adapter.cpp
+  ../fused/experience_compiler/experience_compiler.cpp
+)
+target_include_directories(test_experience_adapter PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/..
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../fused/experience_compiler
+)
+target_compile_options(test_experience_adapter PRIVATE -Wall -Wextra)
+set_source_files_properties(../fused/experience_compiler/experience_adapter_test.cpp
+  PROPERTIES COMPILE_OPTIONS "-O0")
+target_link_libraries(test_experience_adapter PRIVATE Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_experience_adapter PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_experience_adapter PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+add_test(NAME test_experience_adapter COMMAND test_experience_adapter)
+set_tests_properties(test_experience_adapter PROPERTIES LABELS fused)
 
 add_executable(test_living_room
   ../fused/living_room/living_room_test.cpp
