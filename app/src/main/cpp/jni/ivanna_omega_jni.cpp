@@ -1093,6 +1093,21 @@ static std::uint64_t nowSteadyMs() noexcept {
 }
 // 0=NONE 1=RouteA_BridgePlayer 2=RouteB_OmegaEffect
 static std::atomic<int> g_activeRoute{0};
+// Ruta EFECTIVA con frescura (hallazgo auditoria app 513, H3):
+// g_activeRoute solo se escribe con 1/2 y nunca se limpia; sin esto, tras
+// la primera reproduccion la ruta queda latchada para siempre (kNoRoute
+// inalcanzable, OEM cree seguir en Ruta B y los getters espaciales
+// devuelven telemetria de Ruta B estando en Ruta A o parado). Una ruta
+// solo cuenta si su ultimo bloque es reciente (<= 2000 ms, mismo umbral
+// que el beacon de efecto). Solo lectura de atomicos; sin locks, sin I/O.
+static int effectiveActiveRoute(std::uint64_t nowMs) noexcept {
+    const std::uint64_t routeAMs = g_lastRouteAProcessMs.load(std::memory_order_relaxed);
+    const std::uint64_t rmsMs = g_lastRawRmsMs.load(std::memory_order_relaxed);
+    const int src = g_lastRawRmsSource.load(std::memory_order_relaxed);
+    if (src == 2 && rmsMs != 0 && (nowMs - rmsMs) <= 2000ULL) return 2;
+    if (routeAMs != 0 && (nowMs - routeAMs) <= 2000ULL) return 1;
+    return 0;
+}
 // Snapshot persistente AdaptiveState (independiente del audio callback)
 static std::atomic<float> g_adaptiveTargetGainSnapshot{1.0f};
 static std::atomic<float> g_adaptiveSpatialSnapshot{1.0f};
@@ -1251,7 +1266,7 @@ extern "C" float ivanna_get_routeB_subsample_delay() noexcept {
     return g_routeB_subsampleDelay.load(std::memory_order_relaxed);
 }
 extern "C" bool ivanna_is_routeB_active() noexcept {
-    return g_activeRoute.load(std::memory_order_relaxed) == 2;
+    return effectiveActiveRoute(nowSteadyMs()) == 2;
 }
 static void audioRouteBridgeLoop() {
     // Última lectura vista, para no republicar/loguear si omega_effect no
@@ -6924,7 +6939,7 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetUnifiedPipelineStatus(
     jfloatArray arr = env->NewFloatArray(8);
     if (!arr) return nullptr;
     const float v[8] = {
-        (float)g_activeRoute.load(std::memory_order_relaxed),
+        (float)effectiveActiveRoute(nowSteadyMs()),
         g_lastRawRms.load(std::memory_order_relaxed),
         g_lastRawPeak.load(std::memory_order_relaxed),
         g_lastAdaptiveVoiceProtect.load(std::memory_order_relaxed),
@@ -6975,7 +6990,7 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetAppliedStatus(
     in.engineRunning = g_adaptiveEngine.running();
     in.publishedEver = g_appliedProbePublishedEver.load(std::memory_order_relaxed);
     in.appliedCount = g_lastAdaptiveApplied.load(std::memory_order_relaxed);
-    in.activeRoute = g_activeRoute.load(std::memory_order_relaxed);
+    in.activeRoute = effectiveActiveRoute(nowMs);
     in.routeALastProcessAgeMs =
         (routeAMs == 0) ? UINT64_MAX : (nowMs - routeAMs);
     in.rmsSource = g_lastRawRmsSource.load(std::memory_order_relaxed);
