@@ -25,6 +25,30 @@ data class OmegaMetrics(
     var yamnetCategory: String = "—",
     var yamnetConfidence: Float = 0f,
     var dspActive: Boolean = false,
+    // F4a (v2.5.512, Lote 5) — ruta activa y frescura de los niveles.
+    // La resolución vive en RouteMetricsResolver (puro, testeable); aquí
+    // solo se guardan sus salidas. rmsLevel/peakLevel son el ÚLTIMO valor
+    // conocido y SOLO son actuales cuando levelsFreshness == FRESH: con
+    // STALE se muestran como desactualizados (con su edad) y con
+    // UNAVAILABLE no se muestran (nunca se finge un 0).
+    var activeRoute: ActiveRoute = ActiveRoute.UNKNOWN,
+    var routeBConfirmed: Boolean = false,
+    var routeBProcessing: Boolean = false,
+    var levelsSource: LevelsSource = LevelsSource.NONE,
+    var levelsFreshness: MetricFreshness = MetricFreshness.UNAVAILABLE,
+    var levelsAgeMs: Long? = null,
+    // F4a — estado de sesión del daemon (GET_STATUS, SIN niveles: esa
+    // respuesta no trae RMS/peak). routeBEvidenceAgeMs/freshness se
+    // recalculan en cada refresco desde el instante de la última
+    // evidencia; null = nunca se obtuvo evidencia (no se finge edad).
+    var daemonReachable: Boolean = false,
+    var daemonSnapshotGeneration: Long = 0,
+    var daemonProcessedFrames: Long = 0,
+    var daemonEffectState: Int = -1,
+    var daemonStatus: String = "—",
+    var daemonSessionPackage: String = "",
+    var routeBEvidenceFreshness: MetricFreshness = MetricFreshness.UNAVAILABLE,
+    var routeBEvidenceAgeMs: Long? = null,
     var hrtfActive: Boolean = false,
     var spatialWidth: Float = 0f,
     var audioRoute: String = "—",  // 4D: ruta de salida detectada por AudioRoutingManager
@@ -143,7 +167,26 @@ data class OmegaMetrics(
          * Lo llama [com.ivanna.omega.ui.ControlTabScreen] mientras la pestaña
          * CONTROL está visible, para que ENGINE no dependa de que el bridge
          * esté reproduciendo.
+         *
+         * F4a (v2.5.512): dspActive incluye el beacon de Ruta B
+         * (`RouteArbiter.systemWideEffectProcessing()`); la ruta activa y la
+         * fuente de RMS/peak salen de `nativeGetUnifiedPipelineStatus()`
+         * ([0]=ruta, [1]=rms, [2]=peak) con fallback a la telemetría sin
+         * atribuir. Cuando la ruta activa es la B, RMS/peak son los medidos
+         * por el efecto (puente nativo, bus local del efecto); cuando es la
+         * A, los del motor in-process. Sin fuente viva los niveles quedan
+         * UNAVAILABLE (nunca 0 fingido); congelados >5 s con la ruta viva,
+         * STALE con su edad. La evidencia del daemon (GET_STATUS) NO se
+         * consulta aquí: es un socket con timeout de hasta 3 s y no puede
+         * ir en el refresco de 500 ms — la trae [refreshRouteBEvidence],
+         * con throttle, desde su propio bucle en IO.
          */
+        // Estado interno F4a (no va al StateFlow: solo alimenta al resolver).
+        private var lastRouteMetricsState: RouteMetricsState = RouteMetricsResolver.initial()
+        private var lastEvidenceAttemptMs: Long = Long.MIN_VALUE
+        private var lastEvidenceAtMs: Long? = null
+        private var prevEvidenceFramesForLiveness: Long? = null
+
         fun refreshFromNative() {
             val lib = com.ivanna.omega.core.IvannaNativeLib
             if (!lib.isLoaded) return
@@ -151,6 +194,49 @@ data class OmegaMetrics(
             val capturing = com.ivanna.omega.audio.PlaybackCaptureService.isCapturing.value
             val hrtf = runCatching { lib.nativeGetSpatialState().contains("HRTF_ON") }.getOrDefault(false)
             val tele = runCatching { lib.nativeGetAdaptiveTelemetry() }.getOrNull()
+            // F4a — beacon Ruta B (dos lecturas del mismo beacon, cada una
+            // con su papel): RouteArbiter es la autoridad de "B procesa"
+            // para dspActive; DSPBridge.effectState distingue PROCESSING
+            // (bloques reales) de ENABLED_IDLE (insertado, en espera).
+            val routeBProcessingBeacon = runCatching {
+                com.ivanna.omega.audio.RouteArbiter.systemWideEffectProcessing()
+            }.getOrDefault(false)
+            val effectState = runCatching {
+                com.ivanna.omega.dsp.DSPBridge.effectState()
+            }.getOrNull()
+            val routeBProcessing = effectState ==
+                com.ivanna.omega.dsp.DSPBridge.EffectState.PROCESSING
+            val routeBIdle = effectState ==
+                com.ivanna.omega.dsp.DSPBridge.EffectState.ENABLED_IDLE
+            // F4a — telemetría con atribución de ruta (unified) + fallback
+            // sin atribuir (telemetría). [1]/[2] del unified son los mismos
+            // átomos que [0]/[1] de tele (g_lastRawRms/g_lastRawPeak).
+            val unified = runCatching { lib.nativeGetUnifiedPipelineStatus() }.getOrNull()
+            val unifiedRoute = unified?.getOrNull(0)?.toInt()
+            val rms = unified?.getOrNull(1) ?: tele?.getOrNull(0)
+            val peak = unified?.getOrNull(2) ?: tele?.getOrNull(1)
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            // F4a — vida de Ruta B por evidencia del daemon: los frames
+            // procesados avanzaron desde la evidencia anterior.
+            val evidenceFrames = _shared.value.daemonProcessedFrames
+            val livenessConfirmed = prevEvidenceFramesForLiveness != null &&
+                evidenceFrames > (prevEvidenceFramesForLiveness ?: 0L)
+            prevEvidenceFramesForLiveness = evidenceFrames
+            val resolved = RouteMetricsResolver.resolve(
+                lastRouteMetricsState,
+                RouteMetricsInput(
+                    engineRunning = running,
+                    capturing = capturing,
+                    routeBProcessing = routeBProcessingBeacon || routeBProcessing,
+                    routeBEnabledIdle = routeBIdle,
+                    unifiedActiveRoute = unifiedRoute,
+                    rms = rms?.takeIf { it.isFinite() },
+                    peak = peak?.takeIf { it.isFinite() },
+                    nowMs = nowMs,
+                    routeBLivenessConfirmed = livenessConfirmed
+                )
+            )
+            lastRouteMetricsState = resolved
             // Género / confianza reales del NPE (misma fuente que el HUD de CONTROL).
             val npeReady = com.ivanna.omega.neuromorphic.IvannaNpeEngine.isReady
             val genre = if (npeReady) runCatching { com.ivanna.omega.neuromorphic.IvannaNpeEngine.getDetectedGenre() }.getOrNull() else null
@@ -159,13 +245,69 @@ data class OmegaMetrics(
             _shared.value = cur.copy(
                 yamnetCategory   = genre?.takeIf { it.isNotBlank() } ?: "\u2014",
                 yamnetConfidence = if (genre.isNullOrBlank() || genre == "\u2014") 0f else (conf ?: 0f).coerceIn(0f, 1f),
-                dspActive      = running || capturing,
+                dspActive      = resolved.dspActive,
                 hrtfActive     = hrtf,
-                rmsLevel       = tele?.getOrNull(0) ?: cur.rmsLevel,
-                peakLevel      = tele?.getOrNull(1) ?: cur.peakLevel,
+                // F4a: RMS/peak SOLO cuando hay fuente viva; sin fuente se
+                // conserva el último conocido SIN presentarlo como actual
+                // (levelsFreshness == UNAVAILABLE lo prohíbe al panel).
+                rmsLevel       = if (resolved.levelsSource != LevelsSource.NONE) {
+                    resolved.rms ?: cur.rmsLevel
+                } else cur.rmsLevel,
+                peakLevel      = if (resolved.levelsSource != LevelsSource.NONE) {
+                    resolved.peak ?: cur.peakLevel
+                } else cur.peakLevel,
                 // OJO: tele[3] es target_gain (0..2), NO carga de CPU. La carga DSP real la
                 // publica PlaybackCaptureService (AudioThreadBudgetGuard); aquí no se toca.
-                spatialWidth   = tele?.getOrNull(6) ?: cur.spatialWidth
+                spatialWidth   = unified?.getOrNull(6) ?: tele?.getOrNull(6) ?: cur.spatialWidth,
+                activeRoute    = resolved.activeRoute,
+                routeBConfirmed = resolved.routeBConfirmed,
+                routeBProcessing = resolved.routeBProcessing,
+                levelsSource   = resolved.levelsSource,
+                levelsFreshness = resolved.levelsFreshness,
+                levelsAgeMs    = resolved.levelsAgeMs,
+                // La edad de la evidencia del daemon crece entre fetches:
+                // se recalcula en cada refresco, no solo al recibirla.
+                routeBEvidenceFreshness = RouteMetricsResolver.classifyEvidenceFreshness(
+                    nowMs, lastEvidenceAtMs
+                ),
+                routeBEvidenceAgeMs = RouteMetricsResolver.evidenceAgeMs(nowMs, lastEvidenceAtMs)
+            )
+        }
+
+        /**
+         * F4a — Evidencia del daemon para el panel (GET_STATUS: estado de
+         * sesión, generación, frames, effectState; SIN niveles).
+         *
+         * El `fetch` lo inyecta el llamador (ControlTabScreen, con
+         * `OmegaEngineBridge.requestControlPlaneEvidence()` mapeado a
+         * [RouteBEvidence]) para que este módulo no dependa del puente
+         * Magisk. Pensado para un bucle propio en Dispatchers.IO cada ~2 s:
+         * NUNCA dentro de [refreshFromNative] (socket con timeout de 3 s).
+         * Throttle interno: como mucho 1 intento cada
+         * [RouteMetricsResolver.EVIDENCE_MIN_INTERVAL_MS]. Solo consulta
+         * cuando el beacon confirma Ruta B; si el fetch falla o devuelve
+         * null, la evidencia anterior se conserva y su edad crece hasta
+         * STALE (nunca se borra el último dato conocido ni se finge uno).
+         */
+        fun refreshRouteBEvidence(fetch: () -> RouteBEvidence?) {
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (lastEvidenceAttemptMs != Long.MIN_VALUE &&
+                nowMs - lastEvidenceAttemptMs < RouteMetricsResolver.EVIDENCE_MIN_INTERVAL_MS
+            ) return
+            lastEvidenceAttemptMs = nowMs
+            if (!_shared.value.routeBConfirmed) return
+            val evidence = runCatching { fetch() }.getOrNull() ?: return
+            lastEvidenceAtMs = nowMs
+            val cur = _shared.value
+            _shared.value = cur.copy(
+                daemonReachable = true,
+                daemonSnapshotGeneration = evidence.snapshotGeneration,
+                daemonProcessedFrames = evidence.processedFrames,
+                daemonEffectState = evidence.effectState,
+                daemonStatus = evidence.status,
+                daemonSessionPackage = evidence.sessionPackage,
+                routeBEvidenceFreshness = MetricFreshness.FRESH,
+                routeBEvidenceAgeMs = 0L
             )
         }
 
