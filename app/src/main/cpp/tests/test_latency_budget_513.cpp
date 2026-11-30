@@ -84,8 +84,13 @@ TEST(LatencyBudget513, AsrcLatencyIsSixteenFramesAndImpulsePeakInsideWindow) {
     cfg.sincTaps = 48;
     omega::PalAsrcBridge bridge;
     ASSERT_TRUE(bridge.configure(cfg));
-    // Latencia algorítmica declarada: ahead_ = 16 frames = 0.33 ms.
-    EXPECT_EQ(bridge.latencyFrames(), 16u);
+    // Latencia algorítmica declarada: ahead_ = taps/2 = 24 frames = 0.500 ms
+    // (PalAsrcBridge.cpp:405 ahead = sinc ? taps/2 : 2; :458 latencyFrames_
+    // = ahead). El 16 era el inicializador por defecto sin configurar
+    // (PalAsrcBridge.h:249), que configure() sobrescribe: con sincTaps=48
+    // la latencia real es 24, no 16. Corregido 2026-11-30 tras el fallo
+    // host: medido latencyFrames=24, pico de impulso en el frame 24.
+    EXPECT_EQ(bridge.latencyFrames(), 24u);
     std::printf("[513] asrc latencyFrames=%u (%.3f ms)\n", bridge.latencyFrames(),
                 bridge.latencyFrames() * 1000.0 / kSampleRateHz);
 
@@ -121,9 +126,10 @@ TEST(LatencyBudget513, AsrcLatencyIsSixteenFramesAndImpulsePeakInsideWindow) {
                 "peak_frame=%d peak=%.6f (%.3f ms)\n",
                 (unsigned long long)consumed, (unsigned long long)produced,
                 first, peakFrame, peak, peakFrame * 1000.0 / kSampleRateHz);
-    // El núcleo FIR abarca back_+ahead_+1 = 32 taps (PalAsrcBridge.h):
-    // el pico de la respuesta al impulso cae dentro de esa ventana, con
-    // centro en ahead_ = 16. El ASRC aporta 0.33 ms: inocente del Bug #3.
+    // El núcleo FIR abarca back_+ahead_+1 = 48 taps (taps=48: back=23,
+    // ahead=24): el pico de la respuesta al impulso cae dentro de esa
+    // ventana, con centro en ahead_ = 24. El ASRC aporta 0.500 ms:
+    // inocente del Bug #3.
     EXPECT_GE(first, 0);
     EXPECT_LE(first, 16);
     EXPECT_GE(peakFrame, 8);
