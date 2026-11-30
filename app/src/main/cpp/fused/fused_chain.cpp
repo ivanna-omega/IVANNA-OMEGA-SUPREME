@@ -939,8 +939,9 @@ bool FusedChain::applyCompiledExperience(
     // vendería una "ganancia neta 0.0 dB" falsa. Hasta que exista la tabla
     // nominal GENEZI medida (re-derivación LOO en GENEZI, trabajo P8
     // pendiente), los amounts compilados SÍ se aplican pero el trim NO:
-    // trim interino 0.0 dB (§3.4) y la cadena neta queda ≈ −14 dB @1 kHz
-    // hasta medir — caída de nivel honesta, sin clip ni falso 0.0 dB.
+    // trim interino 0.0 dB (§3.4) y la cadena neta queda ≈ −11.8 dB @1 kHz
+    // (medido en test_fusion_button, LOO ALL7 −11.754 dB): caída de nivel
+    // honesta, sin clip ni falso 0.0 dB.
     // NO re-derivar la tabla aquí: es trabajo del coordinador P8.
     const bool fusionMode =
         userControls_.spatial.mode == ivanna::OmegaOutputMode::GENEZI;
