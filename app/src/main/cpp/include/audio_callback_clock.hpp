@@ -8,6 +8,18 @@ namespace ivanna::audio {
 // Measures the callback's observed frame cadence against CLOCK_MONOTONIC.
 // This is a software callback clock monitor, NOT a DAC/hardware clock sensor.
 // It must not be used as a hardware phase reference for the geometric PLL.
+//
+// FIX 513-BUG5 (2026-11-30): la estima es una VENTANA VIVA de ~2 s, no un
+// promedio acumulativo desde el primer bloque. Antes startNs_ se fijaba una
+// vez y jamás se re-anclaba: cualquier hueco sin bloques (pausa, cambio de
+// stream) crecía `elapsed` sin crecer `windowFrames_` y empujaba la deriva
+// a negativo para siempre (en vivo: -6602 ppm con música sonando; una sola
+// pausa de 2 s en 300 s de sesión da -6667 ppm y 60 s más de música perfecta
+// no la devuelven de -5556 ppm). Ahora, al cerrar la ventana, el bloque
+// actual abre una ventana nueva (misma semántica que el primer observe) y
+// la estima se recupera en <= 100 ms + una ventana. Solo alimenta
+// diagnóstico y chooseEffectSampleRate en la creación del núcleo (ventana
+// de 200 ms, anterior a cualquier re-anclaje): sin cambio audible.
 struct CallbackClockStatus {
     bool valid = false;
     uint64_t elapsedNs = 0;
@@ -38,6 +50,15 @@ public:
         }
 
         lastNs_ = monotonicNs;
+        // Ventana cerrada (>= 2 s desde su apertura): la estima vieja caduca.
+        // El bloque actual abre la ventana nueva (no se cuenta, igual que el
+        // primer observe): una pausa ya no envenena la deriva para siempre.
+        if (monotonicNs - startNs_ >= kWindowNs) {
+            startNs_ = monotonicNs;
+            lastNs_ = monotonicNs;
+            windowFrames_ = 0;
+            return {};
+        }
         windowFrames_ += frameCount;
         const uint64_t elapsed = monotonicNs - startNs_;
         // Ignore short windows: scheduling jitter dominates sub-100ms estimates.
@@ -61,6 +82,7 @@ public:
 
 private:
     static constexpr uint64_t kMinWindowNs = 100000000ull;
+    static constexpr uint64_t kWindowNs = 2000000000ull;  // 513-BUG5: ventana viva de deriva
     bool initialized_ = false;
     uint64_t startNs_ = 0;
     uint64_t lastNs_ = 0;
