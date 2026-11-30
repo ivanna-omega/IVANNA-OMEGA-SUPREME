@@ -132,18 +132,23 @@ class MasterTimingController(
 
         // 2. Deriva positiva sostenida: la cola excede el target + 2x tolerancia.
         // v2.5.513 (Bug #3, latencia 101.5 ms) — DRENADO DE NIVEL: con 1 frame
-        // cada 32 bloques (4,7 frames/s = 0,098 ms/s) un exceso de nivel de
-        // 28,5 ms (1368 f, el medido en vivo) tardaba ~292 s en drenar por
-        // slip; el servo ppm (±500 ppm = 24 f/s) tampoco puede con un error
-        // de nivel, y el resync catastrófico es inalcanzable en esta ruta
-        // (objetivo + 250 ms > capacidad del track). Mientras el exceso
-        // supere 2x la tolerancia, el slip se aplica EN CADA BLOQUE (1
-        // frame/bloque = 150 f/s = 3,1 ms/s; el exceso de 28,5 ms drena en
-        // ~9 s). El cambio de tempo máximo es 1/320 = 0,31 %, solo en el
-        // canal delta (el original sigue sonando por su vía a 0 ms) y solo
-        // mientras dure el exceso. En régimen nominal (deriva ≤ 2x
-        // tolerancia) el comportamiento es EXACTAMENTE el anterior: ningún
-        // slip.
+        // cada 32 bloques (4,7 frames/s = 0,098 ms/s) drenar los 408 f por
+        // encima del suelo (exceso 1368 f sobre el objetivo AL, 28,5 ms)
+        // tardaba 87,04 s; el servo ppm (±500 ppm = 24 f/s) tarda 40 s en
+        // drenar el suelo (960 f), y el resync catastrófico es inalcanzable
+        // en esta ruta (objetivo + 250 ms > capacidad del track). Mientras
+        // el exceso supere 2x la tolerancia, el slip se aplica EN CADA
+        // BLOQUE (1 frame/bloque = 150 f/s = 3,1 ms/s; los 408 f drenan en
+        // 2,72 s, 32x más rápido, hasta el suelo de 4464 f = 93,0 ms).
+        // CORRECCIÓN AGL-CORE: el slip NO drena hasta el objetivo — se
+        // detiene en el suelo de 2x tolerancia (960 f sobre el objetivo).
+        // Por debajo del suelo mandan el pacing (3 bloques para 960 f) o el
+        // ppm (40 s). El fix acota la excursión y la recorta rápido; no es
+        // el controlador de nivel. El cambio de tempo máximo es 1/320 =
+        // 0,31 %, solo en el canal delta (el original sigue sonando por su
+        // vía a 0 ms) y solo mientras dure el exceso. En régimen nominal
+        // (deriva ≤ 2x tolerancia) el comportamiento es EXACTAMENTE el
+        // anterior: ningún slip.
         if (driftFrames > slipToleranceFrames * 2 && inFrames > 16) {
             slipCooldownBlocks = 0
             totalSlipsApplied++
