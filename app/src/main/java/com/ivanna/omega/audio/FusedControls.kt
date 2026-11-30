@@ -41,20 +41,28 @@ private fun clampf(v: Float, lo: Float, hi: Float): Float =
 /**
  * Modo de salida (Operador Espacial).
  *
- * CONTRATO JNI: 0 = HEADPHONES, 1 = SPEAKERS. El enum C++
- * `OmegaOutputMode` (omega_control_bus.h) es OTRO: UNKNOWN = 0,
- * HEADPHONES = 1, SPEAKERS = 2. El nativo que implementa
- * [FusedControlsBridge.nativeSetFusedControls] DEBE traducir:
- * 0 → OmegaOutputMode::HEADPHONES, 1 → OmegaOutputMode::SPEAKERS.
+ * CONTRATO JNI: 0 = HEADPHONES, 1 = SPEAKERS, 2 = GENEZI ("Fusión ·
+ * Genezi", botón FUSIÓN: holograma ORBE+HOLOS + XTC/AuxField en una
+ * sola pasada). El enum C++ `OmegaOutputMode` (omega_control_bus.h)
+ * es OTRO: UNKNOWN = 0, HEADPHONES = 1, SPEAKERS = 2, GENEZI = 3.
+ * El nativo que implementa [FusedControlsBridge.nativeSetFusedControls]
+ * DEBE traducir: 0 → OmegaOutputMode::HEADPHONES,
+ * 1 → OmegaOutputMode::SPEAKERS, 2 → OmegaOutputMode::GENEZI.
  * Pasar el Int JNI tal cual al campo C++ pondría UNKNOWN = 0, que es
- * fail-closed y deja el audio en silencio.
+ * fail-closed y deja el audio en silencio. Un valor desconocido cae a
+ * HEADPHONES (fromJni), nunca a GENEZI.
  */
 enum class FusedSpatialMode(val jni: Int, val label: String) {
     HEADPHONES(0, "Audífonos"),
-    SPEAKERS(1, "Bocinas · Genezi");
+    SPEAKERS(1, "Bocinas · Genezi"),
+    GENEZI(2, "Fusión · Genezi");
 
     companion object {
-        fun fromJni(v: Int): FusedSpatialMode = if (v == 1) SPEAKERS else HEADPHONES
+        fun fromJni(v: Int): FusedSpatialMode = when (v) {
+            1 -> SPEAKERS
+            2 -> GENEZI
+            else -> HEADPHONES
+        }
     }
 }
 
@@ -632,9 +640,10 @@ object FusedControlsBridge {
      * Empuja los 7 operadores al nativo de una sola vez.
      *
      * Mapeo de enteros (contrato JNI, NO los valores crudos del C++):
-     *  - spatialMode: 0 = HEADPHONES, 1 = SPEAKERS. El nativo traduce a
-     *    OmegaOutputMode (HEADPHONES = 1u, SPEAKERS = 2u); jamás pasar el
-     *    Int tal cual al campo C++ (0 crudo = UNKNOWN = silencio fail-closed).
+     *  - spatialMode: 0 = HEADPHONES, 1 = SPEAKERS, 2 = GENEZI (botón
+     *    FUSIÓN). El nativo traduce a OmegaOutputMode (HEADPHONES = 1u,
+     *    SPEAKERS = 2u, GENEZI = 3u); jamás pasar el Int tal cual al campo
+     *    C++ (0 crudo = UNKNOWN = silencio fail-closed).
      *  - fieldPhiPreset: 0 = teléfono, 1 = sala, 2 = auto.
      *  - roomHearingProfile: 0 = plano, 1 = Harman, 2 = personalizado.
      *  - tonalCurve: 0 = plana, 1 = Harman 2018, 2 = élite.
@@ -1172,7 +1181,11 @@ object FusedControlsBridge {
         // que el audio NO cambia — solo se vuelve VISIBLE y verificable.
         // El amount del usuario (> 0) y un techo fijado (< 1.0) mandan.
         // En audífonos no se aplica (la calibración del Genezi no aplica).
-        val twinSpeakers = clamped.spatial.mode == FusedSpatialMode.SPEAKERS
+        // FUSIÓN (GENEZI) es speakers-like como SPEAKERS: la FusedChain
+        // aplica la misma calibración del Genezi (escala 0.80), así que el
+        // snapshot muestra los mismos defaults del gemelo.
+        val twinSpeakers = clamped.spatial.mode == FusedSpatialMode.SPEAKERS ||
+            clamped.spatial.mode == FusedSpatialMode.GENEZI
         val twinConsvAmount =
             if (twinSpeakers && clamped.conservation.amount <= 0f) 0.5f
             else clamped.conservation.amount
