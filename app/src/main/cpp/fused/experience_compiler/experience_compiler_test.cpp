@@ -209,6 +209,15 @@ int main() {
         }
         check(amountsOk && std::fabs(r.netGainDb) <= 1e-9,
               "intencion con NaN: amounts en [0,1], ganancia 0.0 dB");
+        // HALLAZGO-04 (513): NaN TOTAL (los 7 componentes no finitos) es
+        // la única entrada no compilable del header: ok=false. Antes ok
+        // era siempre true y la guarda `!compiled.ok` de
+        // applyCompiledExperience() era código muerto.
+        ExperienceVector allNan = vec({0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5});
+        for (double& x : allNan.v) x = std::nan("");
+        CompileResult rn = compile(allNan, region);
+        check(!rn.ok && rn.reachability == Reachability::kUnreachable,
+              "HALLAZGO-04: NaN total -> ok=false, inalcanzable (no se aplica)");
         // Intenciones de referencia del plan (§3.2 paso 5): conservar
         // sala / conservar voces / conservar agresividad.
         ExperienceVector sala = vec({0.5, 0.9, 0.8, 0.5, 0.5, 0.8, 0.5});
