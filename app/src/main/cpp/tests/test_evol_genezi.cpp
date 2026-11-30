@@ -591,11 +591,13 @@ TEST(EvolGenezi, GeneziTri21PathHasNoMeasuredData) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 2) NOTCH DE ENGANCHE −15.8 dB a 977 Hz
+// 2) NOTCH DE ENGANCHE −16.2 dB a 977 Hz (re-baseline ORBE 2026-11-30; antes −15.8 dB)
 // ═══════════════════════════════════════════════════════════════════════════
 
-// Reproducción: P0-engaged a 977 Hz ≈ −14.94 dB (ablación §2.3);
-// ARMONÍA plana ≈ −15.85 dB. Atribución apagando APEX, TΩ, D10 y safety
+// Reproducción: P0-engaged a 977 Hz ≈ −16.21 dB (re-baseline ORBE 2026-11-30,
+// headTracking ON: el azimut 30° vive en el yaw de ORBE; antes −14.94 dB con
+// headTracking OFF, ablación §2.3);
+// ARMONÍA plana ≈ −17.23 dB (re-baseline ORBE 2026-11-30; antes −15.85 dB). Atribución apagando APEX, TΩ, D10 y safety
 // uno a uno + LOO de NEURO. La TΩ no corre en HEADPHONES por diseño
 // (solo SPEAKERS), así que se mide también en SPEAKERS para no
 // exonerarla sin medirla.
@@ -603,10 +605,12 @@ TEST(EvolGenezi, EngageNotchAttribution977) {
     const ToneResult p0 = runTone(p0EngagedControls(), 977.0);
     const double p0m = meanLr(p0.netL, p0.netR);
     std::printf("[NOTCH] P0-engaged 977 Hz: netL=%+.3f netR=%+.3f media=%+.3f "
-                "(ref ablación: -14.938)\n", p0.netL, p0.netR, p0m);
-    EXPECT_NEAR(p0m, -14.938, 1.0);
+                "(ref re-baseline ORBE headTracking ON 2026-11-30: -16.214)\n", p0.netL, p0.netR, p0m);
+    // Re-baseline ORBE 2026-11-30 (headTracking ON): medido -16.214 en run1/run2.
+    EXPECT_NEAR(p0m, -16.214, 1.0);
 
-    // ARMONÍA plana (curva 0, low/mid/high 0) sobre base P0: ref −15.846.
+    // ARMONÍA plana (curva 0, low/mid/high 0) sobre base P0: ref −17.231
+    // (re-baseline ORBE 2026-11-30, headTracking ON; antes −15.846).
     FusedControls flat = p0EngagedControls();
     flat.tonal.curve = 0;
     flat.tonal.lowDb = 0.0f;
@@ -616,8 +620,9 @@ TEST(EvolGenezi, EngageNotchAttribution977) {
     const ToneResult flatRes = runTone(flat, 977.0);
     const double flatM = meanLr(flatRes.netL, flatRes.netR);
     std::printf("[NOTCH] P0 + ARMONIA plana 977 Hz: media=%+.3f "
-                "(ref ablación: -15.846)\n", flatM);
-    EXPECT_NEAR(flatM, -15.846, 1.0);
+                "(ref re-baseline ORBE headTracking ON 2026-11-30: -17.231)\n", flatM);
+    // Re-baseline ORBE 2026-11-30 (headTracking ON): medido -17.231 en run1/run2.
+    EXPECT_NEAR(flatM, -17.231, 1.0);
 
     // Atribución sobre ALL7 a 977 Hz (ref ablación ALL7: −14.150 media).
     const ToneResult all7 = runTone(all7Controls(), 977.0);
@@ -753,12 +758,20 @@ TEST(EvolGenezi, Interaction11500Attribution) {
     }
     const double interaction = all7m - sumLoo;
     std::printf("[11K5] suma marginales=%+.3f total=%+.3f interacción=%+.3f dB "
-                "(ref puerta-HRTF: -4.08 dB; antes -17.35 dB con la reserva activa)\n", sumLoo, all7m, interaction);
-    // Tras la puerta HRTF (phone-loop): el run sin-ORBE ya no renderiza
-    // la HRTF de reserva, así que la interacción "contaminada" colapsa
-    // de -17.35 a -4.08 dB — el valor del LOO limpio (-3.90 dB). La
-    // puerta hace que el LOO normal sea limpio por construcción.
-    EXPECT_NEAR(interaction, -4.08, 3.0);
+                "(ref re-baseline ORBE headTracking ON 2026-11-30: -17.466 dB; con tracking ON la\n"
+                "excepción de la puerta HRTF mantiene hrtfWet=1.0 con amount=0 y el\n"
+                "LOO no limpio vuelve a medir la HRTF de reserva, como antes -17.35 dB)\n", sumLoo, all7m, interaction);
+    // Tras la puerta HRTF (phone-loop) la interacción no limpia colapsó
+    // de -17.35 a -4.08 dB. RE-BASELINE ORBE 2026-11-30 (headTracking ON):
+    // con el flag en true la excepción de la puerta (fused_controls.hpp:
+    // con headTracking el HRTF SÍ es la escena) ya no cierra hrtfWet
+    // cuando amount=0, así que el LOO sin-ORBE vuelve a renderizar la
+    // HRTF de reserva y la interacción vuelve a ≈ -17.47 dB (medido
+    // -17.466 en run1/run2, ≈ el -17.35 pre-puerta). El LOO LIMPIO
+    // (-3.81 dB, sin mover) sigue siendo el que valida el veredicto
+    // «la interacción es la HRTF de reserva»; este valor solo fija el
+    // LOO no limpio bajo el nuevo default. Tolerancia sin cambio (3.0).
+    EXPECT_NEAR(interaction, -17.466, 3.0);
 
     // ── VEREDICTO (corrida 8): la "interacción" es la etapa HRTF de
     // reserva. Quitar ORBE (amount=0) con hrtfWet=1.0 (default) NO lo
