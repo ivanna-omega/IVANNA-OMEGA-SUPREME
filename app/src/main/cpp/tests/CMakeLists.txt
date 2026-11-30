@@ -3398,6 +3398,7 @@ set(FUSED_CHAIN_SOURCES
   # pruebas sin call site en la cadena (su target propio está abajo).
   ../fused/total_conservation/total_conservation.cpp
   ../fused/experience_compiler/experience_compiler.cpp
+  ../fused/experience_compiler/experience_adapter.cpp  # P8.4: el llamador (FusedChain) lo usa (2026-11-30)
   ../fused/living_room/living_room.cpp
   ../fused/fused_spatial.cpp
   ../fused/fused_field.cpp
@@ -3931,6 +3932,43 @@ if(IVANNA_SAN_FLAGS)
 endif()
 add_test(NAME test_experience_compiler COMMAND test_experience_compiler)
 set_tests_properties(test_experience_compiler PROPERTIES LABELS fused)
+
+# P8.4 (2026-11-30): adaptador + suite T1–T16 (mismo patrón).
+add_executable(test_experience_adapter
+  ../fused/experience_compiler/experience_adapter_test.cpp
+  ../fused/experience_compiler/experience_adapter.cpp
+  ../fused/experience_compiler/experience_compiler.cpp
+)
+target_include_directories(test_experience_adapter PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/..
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../fused/experience_compiler
+)
+target_compile_options(test_experience_adapter PRIVATE -Wall -Wextra)
+set_source_files_properties(../fused/experience_compiler/experience_adapter_test.cpp
+  PROPERTIES COMPILE_OPTIONS "-O0")
+target_link_libraries(test_experience_adapter PRIVATE Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_experience_adapter PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_experience_adapter PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+add_test(NAME test_experience_adapter COMMAND test_experience_adapter)
+set_tests_properties(test_experience_adapter PROPERTIES LABELS fused)
+
+# P8.4 — llamador real en FusedChain (2026-11-30): el adaptador cruzado
+# con intenciones declaradas + cambios de sesión (sin audio en vivo).
+add_executable(test_p8_caller
+  test_p8_caller.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_p8_caller PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_options(test_p8_caller PRIVATE -Wall -Wextra)
+target_link_libraries(test_p8_caller PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_p8_caller PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_p8_caller PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_p8_caller PROPERTIES LABELS fused)
 
 add_executable(test_living_room
   ../fused/living_room/living_room_test.cpp

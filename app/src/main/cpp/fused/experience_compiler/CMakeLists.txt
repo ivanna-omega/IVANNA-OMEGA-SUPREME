@@ -28,3 +28,16 @@ set_source_files_properties(experience_compiler_test.cpp
   PROPERTIES COMPILE_OPTIONS "-O0")
 
 add_test(NAME test_experience_compiler COMMAND test_experience_compiler)
+
+# P8.4 (2026-11-30): adaptador + suite T1–T16. Mismo patrón standalone.
+add_executable(test_experience_adapter
+  experience_adapter_test.cpp
+  experience_adapter.cpp
+  experience_compiler.cpp
+)
+target_include_directories(test_experience_adapter PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_experience_adapter PRIVATE -Wall -Wextra)
+set_source_files_properties(experience_adapter_test.cpp
+  PROPERTIES COMPILE_OPTIONS "-O0")
+
+add_test(NAME test_experience_adapter COMMAND test_experience_adapter)
