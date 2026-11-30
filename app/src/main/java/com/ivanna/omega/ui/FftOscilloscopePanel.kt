@@ -125,6 +125,9 @@ internal fun FftOscilloscopePanel(modifier: Modifier = Modifier) {
                     Text("${"%.0f".format(fundHz)} Hz", color = AmberSignal,
                         fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
                 }
+                // LEGACY (Fase 2 UI, mapa §B.1): fundHz solo afina la
+                // visualización del osciloscopio (prefs); no existe ninguna
+                // función DSP que lo consuma. Se mantiene por compatibilidad.
                 Slider(value = fundHz, onValueChange = { v ->
                         fundHz = v
                         prefs.edit().putFloat("fundHz", v).apply()
