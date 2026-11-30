@@ -77,6 +77,25 @@ object IvannaNativeLib {
     external fun nativeResetClipCount()
 
     // ═══════════════════════════════════════════════════════════════════════
+    //  P8.4 — Compilador de Experiencia: llamador real (2026-11-30)
+    // ═══════════════════════════════════════════════════════════════════════
+    // La cadena (FusedChain) es el llamador: guarda el objetivo E vigente
+    // y el estado del adaptador. Sin objetivo declarado no aplica nada.
+    // nativeSetExperienceTarget: declara una intención E nueva (7
+    // componentes + 7 incertidumbres en [0,1], ambas obligatorias: con
+    // incertidumbre media > 0.80 el modo seguro la guarda sin aplicar).
+    // Hoy SIN llamador Kotlin (la UI/P8.5 la alimentará tras la prueba
+    // ciega); existe para que ese llamador tenga ABI estable.
+    // nativeNoteExperienceSessionChange: cambio de sesión/pista
+    // confirmado por el daemon; la llama el watchdog de
+    // IvannaGlobalEffectManager en cada sesión fresca y viva.
+    // nativeGetExperienceStatus: [hasTarget, hasApplied,
+    // reappliedInCurrentTrack, amounts 0..6, trimDb] (solo lectura).
+    external fun nativeSetExperienceTarget(e: FloatArray, uncertainty: FloatArray): Boolean
+    external fun nativeNoteExperienceSessionChange(sessionId: Int, sessionGen: Long)
+    external fun nativeGetExperienceStatus(): FloatArray
+
+    // ═══════════════════════════════════════════════════════════════════════
     //  PDEngine: NHO + BiquadEnvelopeBank + CueBasedSpatial
     // ═══════════════════════════════════════════════════════════════════════
     external fun nativeInitPILSTM()

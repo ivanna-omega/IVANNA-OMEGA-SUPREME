@@ -118,7 +118,7 @@ add_library(ivanna_omega SHARED
     # pruebas, sin call site de audio; su cableado es CTest.
     fused/total_conservation/total_conservation.cpp
     fused/experience_compiler/experience_compiler.cpp
-    fused/experience_compiler/experience_adapter.cpp  # P8.4 (2026-11-30): sin llamador aun; sin efecto en runtime sin caller
+    fused/experience_compiler/experience_adapter.cpp  # P8.4 (2026-11-30): llamador en FusedChain + JNI + watchdog GET_STATUS; sin objetivo declarado no aplica nada
     fused/living_room/living_room.cpp
     # ── FÍSICA NUEVA (LGN, 2026-11-18) — cableada en HrtfManager::synthesizeHrtf.
     # geodesic_pinna_model.cpp (Ley Geodésica del Notch) + physical_head_model.cpp
@@ -587,7 +587,7 @@ add_library(omega_effect SHARED
     # P10 NO va aquí: banco de pruebas, sin call site de audio (CTest).
     fused/total_conservation/total_conservation.cpp
     fused/experience_compiler/experience_compiler.cpp
-    fused/experience_compiler/experience_adapter.cpp  # P8.4 (2026-11-30): sin llamador aun; sin efecto en runtime sin caller
+    fused/experience_compiler/experience_adapter.cpp  # P8.4 (2026-11-30): llamador en FusedChain + JNI + watchdog GET_STATUS; sin objetivo declarado no aplica nada
     fused/living_room/living_room.cpp
     # ── FÍSICA NUEVA (LGN + Ley de Curvatura, 2026-11-18) ── ver comentario
     # en ivanna_omega (mismo motivo: HrtfManager::synthesizeHrtf las usa en

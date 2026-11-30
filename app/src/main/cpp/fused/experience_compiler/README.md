@@ -41,6 +41,22 @@ la app, sin tocar audio: solo compila intenciones a parámetros.
   re-compila en vivo por movimiento).
 - `experience_adapter_test.cpp` — suite T1–T16: **57 checks, 0 fallos**
   (clang++-18 + ccache, standalone + registrada en `tests/CMakeLists.txt`).
+- **Llamador REAL (2026-11-30, rama feature/p8-caller-nominal):** la
+  cadena ES el llamador (`FusedChain::setExperienceTarget()` /
+  `noteExperienceSessionChange()` + `experienceTrackToken()`): guarda el
+  `AdapterState` y el objetivo E vigente y los cruza con los dos eventos
+  de producción — intención E nueva (JNI `nativeSetExperienceTarget`,
+  hoy sin llamador Kotlin; la UI/P8.5 la alimentará tras la prueba
+  ciega) y cambio de sesión/pista confirmado por el daemon (el watchdog
+  de `IvannaGlobalEffectManager` notifica por JNI
+  `nativeNoteExperienceSessionChange` en cada sesión fresca y viva de
+  GET_STATUS, ≤3 s). El JNI espeja los amounts ORBE/HOLOS aplicados a
+  los atomics de Ruta A (si no, `syncFusedControlsRouteA()` los
+  reescribiría en el siguiente bloque). Sin objetivo declarado el
+  llamador no aplica nada (fail-closed). Test `test_p8_caller.cpp`:
+  primera aplicación inmediata, diferido mid-track, aplicación en
+  cambio de sesión con rate-limit 0.20, 1 por pista, modo seguro,
+  flag OFF, neta 0.0 dB.
 - **HUECO-1 (diseño §6 paso 9 vs §4.5/T8):** la referencia de distancia
   es el punto EFECTIVAMENTE aplicado, no `candidato.nearestPoint` — con
   nearestPoint, T8 daría 2 re-aplicaciones en vez de 1. Documentado en
@@ -49,13 +65,13 @@ la app, sin tocar audio: solo compila intenciones a parámetros.
   la 2ª el residuo es 0.10 < 0.20 y la 3ª es kKeep (SALA VIVA se queda
   en 0.40, no llega a 0.30). Cerrar la convergencia exige una enmienda
   de diseño (regla de "convergencia pendiente"), no implementada.
-- **Sin llamador:** nadie invoca `compileExperience()` /
-  `applyCompiledExperience()` fuera de tests (verificado por grep
-  2026-11-30); el adaptador tampoco tiene quién lo cruce. Cablearlo
-  exige un llamador con eventos de pista/intención + ABX de Esse.
-  `experience_adapter.cpp` va en los .so de la app (junto al
-  compilador) para que el futuro llamador lo tenga disponible; sin
-  llamador no tiene efecto en runtime.
+- **Pendiente (no es código, es escucha y UI):** la intención E solo
+  llega por JNI (`nativeSetExperienceTarget`); ningún llamador Kotlin
+  la alimenta todavía — eso es P8.5 (intenciones predefinidas en prueba
+  ciega) y exige ABX + decisión de Esse. La re-aplicación en cambio de
+  pista y el umbral 0.20 como escalón también exigen su escucha. El
+  gate P8.4 completo (moverse 2 m con conservación real) sigue
+  bloqueado en fuente de posición + P8.2 medido + ABX.
 - **P8.2 (camino listo, sin medir):** la región alcanzable sigue sin
   medirse. Lo que la sesión de 9 posiciones debe entregar es, por
   componente E, `[min, max]` medido + flag `measured=true` en

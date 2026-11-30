@@ -959,6 +959,96 @@ bool FusedChain::applyCompiledExperience(
     return true;
 }
 
+// P8.4 — llamador real: la cadena cruza el adaptador con los eventos
+// de producción (intención nueva / cambio de sesión). Ver header.
+std::uint64_t FusedChain::experienceTrackToken(
+    std::int32_t sessionId, std::uint64_t sessionGen) noexcept {
+    // (gen << 32) | id: el gen distingue rotaciones por pista con el
+    // mismo ID (Qobuz reabre el player reutilizándolo) y el ID
+    // distingue sesiones con el mismo gen tras un reinicio del daemon.
+    return ((sessionGen & 0xFFFFFFFFULL) << 32) |
+           static_cast<std::uint64_t>(static_cast<std::uint32_t>(sessionId));
+}
+
+void FusedChain::setExperienceRegion(
+    const experience_compiler::ReachableRegion& region) noexcept {
+    experienceRegion_ = region;
+}
+
+bool FusedChain::evaluateAndApplyExperience(
+    const experience_compiler::ExperienceVector& target,
+    std::uint64_t trackId, bool trackChanged) noexcept {
+    namespace ec = experience_compiler;
+    const ec::AdapterDecision decision = ec::evaluate(
+        target, experienceRegion_, trackId, trackChanged,
+        experienceAdapterState_, ec::AdapterConfig{});
+    if (decision == ec::AdapterDecision::kRecompileAndApply) {
+        // Compilar es determinista: devuelve lo mismo que evaluó
+        // evaluate(). Con rate-limit solo si ya había algo aplicado
+        // (la primera aplicación no tiene referencia).
+        ec::CompileResult candidate = compileExperience(target, experienceRegion_);
+        if (!candidate.ok) {
+            // evaluate() ya lo habría rechazado; defensa en profundidad:
+            // sin aplicar, pero el token de pista sí avanza.
+            experienceAdapterState_ =
+                ec::noteTrackChange(experienceAdapterState_, trackId);
+            return false;
+        }
+        ec::CompileResult toApply = candidate;
+        if (experienceAdapterState_.hasApplied) {
+            toApply = ec::rateLimitedResult(
+                candidate, experienceAdapterState_.lastApplied.amounts,
+                ec::AdapterConfig{}.maxDeltaPerRecompile);
+        }
+        if (!applyCompiledExperience(toApply)) {
+            // Flag OFF (o compilado no-ok): nada aplicado; el token de
+            // pista sí avanza para no dejar el estado rancio.
+            experienceAdapterState_ =
+                ec::noteTrackChange(experienceAdapterState_, trackId);
+            return false;
+        }
+        experienceAdapterState_ = ec::recordApplied(
+            experienceAdapterState_, toApply, trackId, 0 /* solo telemetría */);
+        return true;
+    }
+    // kKeep o kDeferToNextTrack: sin aplicar. Con cambio de pista el
+    // llamador DEBE persistir noteTrackChange (contrato del adaptador
+    // punto 4): si no, reappliedInCurrentTrack quedaría rancio y la
+    // pista siguiente diferiría lo que ya podía aplicar.
+    if (trackChanged) {
+        experienceAdapterState_ =
+            ec::noteTrackChange(experienceAdapterState_, trackId);
+    }
+    return false;
+}
+
+bool FusedChain::setExperienceTarget(
+    const experience_compiler::ExperienceVector& target) noexcept {
+    if (!target.isValid()) return false;  // NaN / fuera de [0,1]: no se guarda
+    experienceTarget_ = target;
+    hasExperienceTarget_ = true;
+    return evaluateAndApplyExperience(
+        target, experienceAdapterState_.lastTrackId, false);
+}
+
+bool FusedChain::noteExperienceSessionChange(std::uint64_t trackId) noexcept {
+    if (!hasExperienceTarget_) {
+        // Sin objetivo no hay nada que re-evaluar, pero el token sí
+        // avanza: la próxima intención declarada parte del token vigente.
+        experienceAdapterState_ = experience_compiler::noteTrackChange(
+            experienceAdapterState_, trackId);
+        return false;
+    }
+    // El cambio lo decide el TOKEN, no la llamada: repetir el aviso con
+    // el mismo token no es un cambio de pista (sin esto, un watchdog
+    // que re-notificara aplicaría lo diferido sin que nada cambiara).
+    const bool trackChanged =
+        !experienceAdapterState_.hasTrackId ||
+        trackId != experienceAdapterState_.lastTrackId;
+    return evaluateAndApplyExperience(experienceTarget_, trackId,
+                                      trackChanged);
+}
+
 // P9: delegación pura al simulador con la geometría por defecto. Ningún
 // modo se aplica como efecto: NO hay camino de audio hacia living_room.
 living_room::RoomGeometry FusedChain::livingRoomGeometry() const noexcept {

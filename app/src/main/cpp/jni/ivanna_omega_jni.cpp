@@ -4596,6 +4596,101 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetLoudnessTrimEnabled(
     g_loudness_trim_enabled.store(enabled == JNI_TRUE, std::memory_order_relaxed);
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// JNI API: P8.4 — llamador real del Compilador de Experiencia (2026-11-30)
+// ═══════════════════════════════════════════════════════════════════════════
+// La cadena (g_fusedChainRouteA) ES el llamador: guarda el objetivo E
+// vigente y el estado del adaptador. Los eventos llegan por aquí:
+//   · nativeSetExperienceTarget: intención E nueva (hoy sin llamador
+//     Kotlin; la UI/P8.5 la alimentará después). Las 7 incertidumbres
+//     son OBLIGATORIAS: con el default 1.0 el modo seguro rechaza la
+//     intención (diseño §4.4, fail-closed). Devuelve true si aplicó ahora.
+//   · nativeNoteExperienceSessionChange: cambio de sesión/pista
+//     confirmado por el daemon (GET_STATUS, watchdog de
+//     IvannaGlobalEffectManager, ≤3 s). sessionId<=0 se ignora (sin
+//     sesión no hay pista que anotar). El token combina (id, gen).
+//   · nativeGetExperienceStatus: telemetría de solo lectura
+//     [hasTarget, hasApplied, reappliedInCurrentTrack, amounts 0..6,
+//     trimDb] para UI/diagnóstico.
+// ESPEJO DE ATOMICS: si algo aplicó, los amounts ORBE/HOLOS se espejan
+// a g_orbe_amount/g_holos_amount. Sin esto, syncFusedControlsRouteA()
+// (1× por bloque de audio) reescribiría esos dos campos con los valores
+// viejos de la UI y la aplicación P8 duraría un bloque. Los otros 5
+// amounts (SALA VIVA, VOLTERRA, ARMONÍA, PULSO, NEURO) y el trim NO
+// tienen atomic en el sync y sobreviven sin espejo. Mismo patrón que
+// nativeSetParams ("Espejo a los atomics"). El espejo SOLO corre cuando
+// algo aplicó de verdad: si no, el slider del usuario manda.
+static void mirrorExperienceAppliedAmounts() noexcept {
+    const auto applied = g_fusedChainRouteA.experienceLastApplied();
+    if (!applied.ok) return;
+    g_orbe_amount.store(static_cast<float>(applied.amounts[0]),
+                        std::memory_order_relaxed);
+    g_holos_amount.store(static_cast<float>(applied.amounts[1]),
+                         std::memory_order_relaxed);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetExperienceTarget(
+    JNIEnv* env, jobject, jfloatArray e, jfloatArray uncertainty) {
+    if (env == nullptr || e == nullptr || uncertainty == nullptr) return JNI_FALSE;
+    if (env->GetArrayLength(e) < 7 || env->GetArrayLength(uncertainty) < 7) {
+        return JNI_FALSE;
+    }
+    jfloat ev[7];
+    jfloat uv[7];
+    env->GetFloatArrayRegion(e, 0, 7, ev);
+    env->GetFloatArrayRegion(uncertainty, 0, 7, uv);
+    ivanna::fused::experience_compiler::ExperienceVector target;
+    for (int i = 0; i < 7; ++i) {
+        const double v = static_cast<double>(ev[i]);
+        const double u = static_cast<double>(uv[i]);
+        if (!std::isfinite(v) || !std::isfinite(u) || v < 0.0 || v > 1.0 ||
+            u < 0.0 || u > 1.0) {
+            return JNI_FALSE;  // fail-closed en la frontera JNI
+        }
+        target.v[static_cast<std::size_t>(i)] = v;
+        target.uncertainty[static_cast<std::size_t>(i)] = u;
+    }
+    const bool applied = g_fusedChainRouteA.setExperienceTarget(target);
+    if (applied) mirrorExperienceAppliedAmounts();
+    return applied ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_ivanna_omega_core_IvannaNativeLib_nativeNoteExperienceSessionChange(
+    JNIEnv*, jobject, jint sessionId, jlong sessionGen) {
+    if (sessionId <= 0) return;  // sin sesión descubierta no hay pista
+    const std::uint64_t token = ivanna::fused::FusedChain::experienceTrackToken(
+        static_cast<std::int32_t>(sessionId),
+        static_cast<std::uint64_t>(sessionGen));
+    const bool applied = g_fusedChainRouteA.noteExperienceSessionChange(token);
+    if (applied) mirrorExperienceAppliedAmounts();
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetExperienceStatus(
+    JNIEnv* env, jobject) {
+    jfloatArray out = env->NewFloatArray(11);
+    if (!out) return nullptr;
+    const auto st = g_fusedChainRouteA.experienceAdapterState();
+    const auto applied = g_fusedChainRouteA.experienceLastApplied();
+    const jfloat vals[11] = {
+        g_fusedChainRouteA.hasExperienceTarget() ? 1.0f : 0.0f,
+        st.hasApplied ? 1.0f : 0.0f,
+        st.reappliedInCurrentTrack ? 1.0f : 0.0f,
+        static_cast<jfloat>(applied.amounts[0]),
+        static_cast<jfloat>(applied.amounts[1]),
+        static_cast<jfloat>(applied.amounts[2]),
+        static_cast<jfloat>(applied.amounts[3]),
+        static_cast<jfloat>(applied.amounts[4]),
+        static_cast<jfloat>(applied.amounts[5]),
+        static_cast<jfloat>(applied.amounts[6]),
+        static_cast<jfloat>(applied.trimDb),
+    };
+    env->SetFloatArrayRegion(out, 0, 11, vals);
+    return out;
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetAudioSpectrum(
     JNIEnv* env, jobject) {

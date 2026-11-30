@@ -48,6 +48,7 @@ import android.os.SystemClock
 import android.util.Log
 import java.util.UUID
 import com.ivanna.omega.safmus.SafmusUniversalKernel
+import com.ivanna.omega.core.IvannaNativeLib
 import java.util.concurrent.ConcurrentHashMap
 
 @kotlinx.serialization.Serializable
@@ -1282,6 +1283,22 @@ class IvannaGlobalEffectManager(
                 Log.w(TAG, "Sesión descubierta $discoveredId no válida como sesión viva (gen=$discoveredGen, prevGen=$prevDiscoveredGen, paquete=$discoveredPackage) — sin attach este ciclo")
             }
             return false
+        }
+        // P8.4 — llamador real (2026-11-30): sesión fresca Y viva = cambio
+        // de sesión/pista confirmado por el daemon (el gen delata la
+        // rotación por pista aunque el ID se reutilice). Se notifica a la
+        // cadena (FusedChain) ANTES de decidir el attach: el adaptador
+        // aplica lo diferido si sigue justificado y, si no, solo avanza
+        // el token (noteTrackChange obligatorio aunque sea kKeep). Sin
+        // objetivo E declarado la notificación es solo bookkeeping y no
+        // mueve ningún control. runCatching: un fallo JNI jamás debe
+        // romper el ciclo del watchdog ni el attach de Ruta B.
+        if (isFreshSession) {
+            runCatching {
+                IvannaNativeLib.nativeNoteExperienceSessionChange(discoveredId, discoveredGen)
+            }.onFailure {
+                Log.w(TAG, "P8.4: nativeNoteExperienceSessionChange falló (sesión $discoveredId gen=$discoveredGen): ${it.message}")
+            }
         }
         // 0038-addendum: si la sesión descubierta cambió, la supresión de
         // huérfano ya no aplica (una sesión nueva sí puede acoplarse). Si la
