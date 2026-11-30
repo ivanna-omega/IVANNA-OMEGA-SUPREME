@@ -56,6 +56,26 @@ constexpr float kBandQ        = 1.41f;       // ~1 octava
 /// Frecuencia (Hz) del punto de sonda i = 0..26 (rejilla de 1/3 de octava desde 25 Hz).
 inline float probeHz(int i) noexcept { return 25.0f * std::exp2(static_cast<float>(i) / 3.0f); }
 
+/// Amplitud (lineal, pico) de la componente a `f` Hz en x[0..n), por detección síncrona con ventana Hann.
+inline float lockInAmplitude(const float* x, std::size_t n, float sampleRate, float f) noexcept {
+    if (x == nullptr || n < 16 || !(sampleRate > 0.0f) || !(f > 0.0f) || f >= 0.5f * sampleRate) return 0.0f;
+    const double w0 = 2.0 * 3.14159265358979323846 * static_cast<double>(f) / static_cast<double>(sampleRate);
+    double si = 0.0, sq = 0.0, sw = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double s = static_cast<double>(x[i]);
+        if (!std::isfinite(s)) continue;
+        const double win = 0.5 - 0.5 * std::cos(2.0 * 3.14159265358979323846 * static_cast<double>(i) / static_cast<double>(n - 1));
+        const double ph = w0 * static_cast<double>(i);
+        si += win * s * std::cos(ph);
+        sq += win * s * std::sin(ph);
+        sw += win;
+    }
+    if (sw <= 0.0) return 0.0f;
+    return static_cast<float>(2.0 * std::sqrt(si * si + sq * sq) / sw);
+}
+
+inline float toDb(float lin) noexcept { return 20.0f * std::log10(std::max(lin, 1.0e-9f)); }
+
 // ── Puerta de la ráfaga de sincronía (Bug #6, release 513) ────────────────
 // Clasifica POR QUÉ (no) se oyó la señal de prueba, en vez del fallo mudo
 // histórico ("No se oyó la señal de prueba", mismo texto para mic en
@@ -79,6 +99,7 @@ inline float probeHz(int i) noexcept { return 25.0f * std::exp2(static_cast<floa
 //   kTooQuiet: ráfaga demasiado débil para la sala (volumen/distancia).
 //     Solo dispara con la ráfaga débil: con ráfaga sana (0.05) el mismo
 //     interferente de -66 dBFS no tumba la puerta (análisis, escenario D).
+// NOTA: definida tras toDb, del que depende.
 enum class BurstGate : int {
     kHeard = 0,           // se oyó: nivel y margen pasan la puerta histórica
     kSilentMic = 1,       // el micrófono grabó (casi) silencio
@@ -96,26 +117,6 @@ inline BurstGate burstGate(float maxLevel, float noise1k) noexcept {
     if (toDb(noise1k) > kNoiseNotSilentDb) return BurstGate::kNoisyBackground;
     return BurstGate::kTooQuiet;
 }
-
-/// Amplitud (lineal, pico) de la componente a `f` Hz en x[0..n), por detección síncrona con ventana Hann.
-inline float lockInAmplitude(const float* x, std::size_t n, float sampleRate, float f) noexcept {
-    if (x == nullptr || n < 16 || !(sampleRate > 0.0f) || !(f > 0.0f) || f >= 0.5f * sampleRate) return 0.0f;
-    const double w0 = 2.0 * 3.14159265358979323846 * static_cast<double>(f) / static_cast<double>(sampleRate);
-    double si = 0.0, sq = 0.0, sw = 0.0;
-    for (std::size_t i = 0; i < n; ++i) {
-        const double s = static_cast<double>(x[i]);
-        if (!std::isfinite(s)) continue;
-        const double win = 0.5 - 0.5 * std::cos(2.0 * 3.14159265358979323846 * static_cast<double>(i) / static_cast<double>(n - 1));
-        const double ph = w0 * static_cast<double>(i);
-        si += win * s * std::cos(ph);
-        sq += win * s * std::sin(ph);
-        sw += win;
-    }
-    if (sw <= 0.0) return 0.0f;
-    return static_cast<float>(2.0 * std::sqrt(si * si + sq * sq) / sw);
-}
-
-inline float toDb(float lin) noexcept { return 20.0f * std::log10(std::max(lin, 1.0e-9f)); }
 
 /// Magnitud (dB) a `f` Hz de un filtro peaking RBJ (fc, gainDb, Q) — la misma fórmula que AutoEqFilter::setBand.
 inline float peakingMagDb(float fc, float gainDb, float q, float f, float sampleRate) noexcept {
