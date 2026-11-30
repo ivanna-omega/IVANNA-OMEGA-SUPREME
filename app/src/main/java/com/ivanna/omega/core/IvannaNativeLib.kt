@@ -896,6 +896,9 @@ object IvannaNativeLib {
     /** Amplitud (lineal) de la componente a `freqHz` en samples[0..count) — detección síncrona nativa (RoomProbe). */
     external fun nativeRoomLockIn(samples: FloatArray, count: Int, sampleRate: Int, freqHz: Float): Float
 
+    /** Puerta de la ráfaga (RoomProbe::burstGate, Bug #6/513): 0=se oyó, 1=micrófono en silencio, 2=fondo ruidoso (música), 3=ráfaga débil. */
+    external fun nativeRoomBurstGate(maxLevel: Float, noise1k: Float): Int
+
     /** Diseña la corrección a partir de 27 niveles (dB) y 27 SNR (dB). Devuelve 10 ganancias, o vacío si no hay referencia fiable. */
     external fun nativeRoomDesign(levelsDb: FloatArray, snrDb: FloatArray, sampleRate: Int): FloatArray
 

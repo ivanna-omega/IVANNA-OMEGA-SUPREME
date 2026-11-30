@@ -6344,6 +6344,14 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeRoomLockIn(
     return a;
 }
 
+/** Clasificación de la puerta de ráfaga (RoomProbe::burstGate, Bug #6/513):
+ * 0=se oyó, 1=micrófono en silencio, 2=fondo ruidoso (música), 3=ráfaga débil. */
+JNIEXPORT jint JNICALL
+Java_com_ivanna_omega_core_IvannaNativeLib_nativeRoomBurstGate(
+    JNIEnv*, jobject, jfloat maxLevel, jfloat noise1k) {
+    return static_cast<jint>(ivanna::room::burstGate(maxLevel, noise1k));
+}
+
 /** Diseña la corrección (10 ganancias en dB) a partir de 27 niveles (dB) y 27 SNR (dB). Vacío si no hay referencia. */
 JNIEXPORT jfloatArray JNICALL
 Java_com_ivanna_omega_core_IvannaNativeLib_nativeRoomDesign(
