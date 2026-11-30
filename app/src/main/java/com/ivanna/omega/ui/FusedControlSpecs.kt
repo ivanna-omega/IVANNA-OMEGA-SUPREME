@@ -355,4 +355,43 @@ object FusedControlSpecs {
         whenUse = "0.60 es el valor vivo; por encima de 0.50 el eco / comb filtering vuelve.",
         whenAvoid = "No la subas por encima de 0.50: el original suena al 100% y la copia ya no se funde como cuerpo."
     )
+    // ── Fase 2 UI (reorganización, 2026-11-30) ──────────────────────────
+    // Controles nuevos del §C.1 del mapa: campos que viajaban por JNI sin
+    // ningún control. Niveles: solo el valor por defecto del código; sin
+    // referencia de escucha no se inventa recomendación.
+    val orbeUpmixImmersivity = SpecInfo(
+        title = "ORBE · Inmersividad upmix",
+        what = "Cuánto empuja el upmixer HOA la escena (0–2).",
+        purpose = "Intensidad del upmix: cuánto se abre el estéreo en campo espacial.",
+        whenUse = "Solo con el upmixer HOA encendido.",
+        whenAvoid = "No lo subas con el upmixer apagado: no hace nada."
+    )
+    val holosOmni = SpecInfo(
+        title = "HOLOS · OmniField",
+        what = "Cantidad del campo omnidireccional OmniField (0–1, 1 = pleno).",
+        purpose = "El campo que envuelve por igual en todas direcciones; base de HOLOS.",
+        whenUse = "1.0 es el valor por defecto.",
+        whenAvoid = "No lo confundas con la cantidad de HOLOS: son dos mandos del mismo campo."
+    )
+    val holosDiffuse = SpecInfo(
+        title = "HOLOS · Difusión",
+        what = "Cola difusa del campo HOLOS (0–1).",
+        purpose = "Cuánta reverberación difusa aporta el campo.",
+        whenUse = "0.85 es el valor por defecto (ATREVIDA 502).",
+        whenAvoid = "No la subas para 'más sala': eso lo manda SALA VIVA, no la cola difusa."
+    )
+    val salaRoomCorr = SpecInfo(
+        title = "SALA VIVA · Corrección por banda",
+        what = "Corrección de sala en 10 bandas (31.5 Hz–16 kHz), solo corte (−12..0 dB).",
+        purpose = "Recorta lo que la sala y las bocinas exageran, banda por banda.",
+        whenUse = "En 0.0 dB en las 10 bandas manda la medición guardada (si está activada); al mover una banda, manda tu ajuste.",
+        whenAvoid = "Nunca subas: solo corta. Sin medición, 0.0 dB en todo es lo correcto."
+    )
+    val dynUpmixImmersivity = SpecInfo(
+        title = "PULSO · Inmersividad upmix (dinámica)",
+        what = "Inmersividad del upmixer en la dinámica (0–2, 0 = apagado).",
+        purpose = "Cuánto empuja la dinámica al upmix espacial.",
+        whenUse = "Solo con upmixer activo.",
+        whenAvoid = "No lo toques sin comparar: es el segundo mando de inmersividad (el primero está en ORBE)."
+    )
 }
