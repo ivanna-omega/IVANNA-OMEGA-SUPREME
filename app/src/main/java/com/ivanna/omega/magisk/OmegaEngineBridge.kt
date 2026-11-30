@@ -504,6 +504,20 @@ object OmegaEngineBridge {
     fun disableRoom(): Boolean = setRoom(0f,0f)
 
     /**
+     * F-2 (matriz root/sin-root, 2026-11-30): flag XTC (cancelación de
+     * diafonía, altavoces) hacia Ruta B. El responder ya lo soporta
+     * (daemon_command_responder.h: SET_XTC / SET_CROSSTALK, claves
+     * "enabled" o "xtcEnabled"); ningún `.kt` construía esa acción. El
+     * XTC de Φ sí viajaba por hyperXtcEnabled en SET_PERCEPTUAL_STATE;
+     * este es el interruptor del CrosstalkCanceller (FusedSpatial).
+     */
+    fun setXtcEnabled(enabled: Boolean): Boolean =
+        sendCommand(JSONObject().apply {
+            put("action", "SET_XTC")
+            put("enabled", if (enabled) 1 else 0)
+        })
+
+    /**
      * F-1 (matriz root/sin-root, 2026-11-30): corrección de sala medida
      * (10 bandas, cut-only −12..0 dB) hacia Ruta B. El responder ya lo
      * soporta (daemon_command_responder.h: SET_ROOM_CORRECTION, claves

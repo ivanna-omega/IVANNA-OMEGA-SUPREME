@@ -1276,13 +1276,18 @@ object FusedControlsBridge {
     private data class RouteBExtraFields(
         // F-1: corrección de sala medida (efectiva: espejo o medida guardada).
         val roomCorrDb: List<Float>,
+        // F-2: flag XTC (cancelación de diafonía, altavoces).
+        val xtcEnabled: Boolean,
     )
 
     private var lastRouteBExtras: RouteBExtraFields? = null
 
     private fun pushRouteBExtraFields(controls: FusedControls) {
         val c = controls.clamp()
-        val extras = RouteBExtraFields(roomCorrDb = effectiveRoomCorrDb(c))
+        val extras = RouteBExtraFields(
+            roomCorrDb = effectiveRoomCorrDb(c),
+            xtcEnabled = c.spatial.xtcEnabled,
+        )
         val prev = synchronized(rampLock) {
             val p = lastRouteBExtras
             lastRouteBExtras = extras
@@ -1292,6 +1297,12 @@ object FusedControlsBridge {
         if (prev == null || prev.roomCorrDb != extras.roomCorrDb) {
             if (!OmegaEngineBridge.setRoomCorrection(extras.roomCorrDb)) {
                 Log.w(TAG, "pushFusedToDaemon: SET_ROOM_CORRECTION no llegó al daemon")
+            }
+        }
+        // F-2: SET_XTC (flag XTC → Ruta B).
+        if (prev == null || prev.xtcEnabled != extras.xtcEnabled) {
+            if (!OmegaEngineBridge.setXtcEnabled(extras.xtcEnabled)) {
+                Log.w(TAG, "pushFusedToDaemon: SET_XTC no llegó al daemon")
             }
         }
     }
