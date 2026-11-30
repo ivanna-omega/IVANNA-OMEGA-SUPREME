@@ -5944,7 +5944,7 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetSpatialWet(
 //   - En Ruta A/C (proceso app): controla únicamente g_cochlearEngine (manteniendo
 //     g_liveAudioPipeline.cochlearEngine() apagado para impedir doble procesado).
 //   - En Ruta B (daemon + audioserver): publica en effectControlBus() y envía
-//     SET_COCHLEAR_INVERSE_ENABLED / SET_COCHLEAR_INTENSITY por @omega_command_socket.
+//     SET_COCHLEAR_INVERSE_ENABLED / SET_COCHLEAR_INTENSITY por @omega_daemon_socket.
 static void omegaSendCochlearToDaemon(bool enabled, float intensity) noexcept {
     {
         auto& bus = ivanna::effectControlBus();
@@ -5957,26 +5957,37 @@ static void omegaSendCochlearToDaemon(bool enabled, float intensity) noexcept {
             bus.publish(snap);
         }
     }
-    int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) return;
-    struct timeval tv{0, 200000};
-    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
-    addr.sun_path[0] = '\0';
-    std::memcpy(addr.sun_path + 1, name, std::strlen(name));
-    socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
-    if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), len) == 0) {
-        char json[160];
-        int n = std::snprintf(json, sizeof(json),
-            "{\"action\":\"SET_COCHLEAR_INVERSE_ENABLED\",\"enabled\":%d}\n"
-            "{\"action\":\"SET_COCHLEAR_INTENSITY\",\"intensity\":%.4f}",
-            enabled ? 1 : 0, static_cast<double>(intensity));
-        if (n > 0) (void)::write(fd, json, static_cast<size_t>(n));
-    }
-    ::close(fd);
+    // BUG 513 (resto del #1): el daemon vivo solo bindea @omega_daemon_socket
+    // (ivanna_daemon.cpp:151). El responder procesa UN objeto JSON por
+    // conexion (daemon_command_responder.h:1300-1301, :1370: corta al primer
+    // '}' balanceado), asi que los dos comandos van en dos conexiones: un
+    // solo write con ambos objetos dejaba caer SET_COCHLEAR_INTENSITY.
+    auto sendOne = [](const char* json, size_t len) noexcept {
+        int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd < 0) return;
+        struct timeval tv{0, 200000};
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
+        addr.sun_family = AF_UNIX;
+        const char* name = "omega_daemon_socket";
+        addr.sun_path[0] = '\0';
+        std::memcpy(addr.sun_path + 1, name, std::strlen(name));
+        socklen_t slen = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
+        if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), slen) == 0) {
+            (void)::write(fd, json, len);
+        }
+        ::close(fd);
+    };
+    char json[128];
+    int n = std::snprintf(json, sizeof(json),
+        "{\"action\":\"SET_COCHLEAR_INVERSE_ENABLED\",\"enabled\":%d}",
+        enabled ? 1 : 0);
+    if (n > 0) sendOne(json, static_cast<size_t>(n));
+    n = std::snprintf(json, sizeof(json),
+        "{\"action\":\"SET_COCHLEAR_INTENSITY\",\"intensity\":%.4f}",
+        static_cast<double>(intensity));
+    if (n > 0) sendOne(json, static_cast<size_t>(n));
 }
 
 extern "C" void ivanna_cochlear_set_enabled(bool on) noexcept {
@@ -6049,7 +6060,7 @@ static void omegaSendUpmixingToDaemon(bool enabled, float immersivity) noexcept 
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket"; // '@' abstract -> sun_path[0]='\0'
+    const char* name = "omega_daemon_socket"; // '@' abstract -> sun_path[0]='\0'
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -6106,7 +6117,7 @@ static void omegaSendWfsToDaemon(bool enabled, float spread) noexcept {
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -6129,7 +6140,7 @@ static void omegaSendAuxFieldToDaemon(bool enabled, float xoverHz, float coheren
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -6206,7 +6217,7 @@ static void omegaSendRoomCorrectionToDaemon(const float* g) noexcept {
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -6288,7 +6299,7 @@ extern "C" void ivanna_send_crosstalk_to_daemon(bool on) noexcept {
     ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -6411,7 +6422,7 @@ static void omegaSendTemporalFieldToDaemon(bool enabled, float amount, bool auto
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -6528,7 +6539,7 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetWfsSpeakerLayout(
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t slen = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
