@@ -58,6 +58,28 @@ data class OmegaMetrics(
     var bufferHealthPercent: Float = 100f,
     var activeCodec: String = "—",
     var budgetBypasses: Int = 0,
+    // F7c (v2.5.512, Lote 9) — contadores del shed/anillo y coste por etapa.
+    // TODOS con fuente REAL (ningun stub, ningun 0 fingido):
+    // - peakLoadPercent: pico del % de carga DSP
+    //   (AudioThreadBudgetGuard.peakLoadPercent). OJO: el campo existia solo
+    //   en el guard; OmegaMetrics NUNCA lo publicaba (el Lote 5 expuso
+    //   budgetBypasses y dspLoadPercent, no este).
+    // - ringDroppedBlocks: bloques descartados por CaptureBlockRing.offer()
+    //   al llenarse el anillo (16 slots); contador del productor, en vivo.
+    // - stageAvgNs: media movil (1/8) del coste por etapa en ns, en el orden
+    //   de BudgetStage.values() = [DSP_BRIDGE, CINEMATIC_ENGINE,
+    //   SPATIAL_AUDIO, VIBRATORY_NPE, OUTPUT_STAGE]. La etapa que se dispara
+    //   a 132 ms se identifica AQUI, no por hipotesis.
+    // - shedDspMix: mezcla actual del shed F7a (1 = DSP completo, 0 = shed).
+    // - underrunCount (ya existente): underruns REALES del AudioTrack
+    //   (AdaptiveLatencyController los espeja desde track.underrunCount con
+    //   baseline de arranque); ya se publicaba desde publishHaasTelemetry.
+    // Percentiles p50/p95/p99/max: el guard NO los mide (solo ultimo valor
+    // y media movil por etapa); NO se inventan ni se fingen con la media.
+    var peakLoadPercent: Float = 0f,
+    var ringDroppedBlocks: Long = 0,
+    var stageAvgNs: List<Long> = listOf(0L, 0L, 0L, 0L, 0L),
+    var shedDspMix: Float = 1f,
     var antiPopEvents: Int = 0,
     var resyncCount: Int = 0,
     // Motor predictivo (observador de solo lectura): válido solo cuando hay modelo fiable.
@@ -122,7 +144,13 @@ data class OmegaMetrics(
             audioRoute: String? = null,
             budgetBypasses: Int? = null,
             antiPopEvents: Int? = null,
-            resyncCount: Int? = null
+            resyncCount: Int? = null,
+            // F7c (v2.5.512, Lote 9): pico de carga DSP, drops del anillo,
+            // coste medio por etapa y mezcla del shed (todos con fuente real).
+            peakLoadPercent: Float? = null,
+            ringDroppedBlocks: Long? = null,
+            stageAvgNs: List<Long>? = null,
+            shedDspMix: Float? = null
         ) {
             if (peakLatencyMs != null) peakQueueMsShared = peakLatencyMs
             if (resyncCount != null) resyncCountShared = resyncCount
@@ -132,6 +160,10 @@ data class OmegaMetrics(
                 jitterMs            = jitterMs            ?: cur.jitterMs,
                 underrunCount       = underrunCount       ?: cur.underrunCount,
                 dspLoadPercent      = dspLoadPercent      ?: cur.dspLoadPercent,
+                peakLoadPercent     = peakLoadPercent     ?: cur.peakLoadPercent,
+                ringDroppedBlocks   = ringDroppedBlocks   ?: cur.ringDroppedBlocks,
+                stageAvgNs          = stageAvgNs          ?: cur.stageAvgNs,
+                shedDspMix          = shedDspMix          ?: cur.shedDspMix,
                 bufferHealthPercent = bufferHealthPercent ?: cur.bufferHealthPercent,
                 activeCodec         = activeCodec         ?: cur.activeCodec,
                 audioRoute          = audioRoute          ?: cur.audioRoute,
