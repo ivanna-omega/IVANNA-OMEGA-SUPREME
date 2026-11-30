@@ -235,6 +235,32 @@ int main() {
         CHECK(OMEGA_EFFECT_EVIDENCE_SIZE == static_cast<std::size_t>(256), "0043: evidencia 256 B (misma que precreate del daemon)");
     }
 
+    // 9. 513-BUG5: reloj hardware del beacon — round-trip real y, sin
+    // publicar, inválido (nunca un número inventado). El callback lleva los
+    // números de Esse en vivo (-6602 ppm): cadencia software, no hardware,
+    // y publicar callback NO contamina el reloj hardware.
+    {
+        const std::string hp = path + "_hwclock";
+        ::unlink(hp.c_str());
+        EffectBeaconWriter wh;
+        CHECK(wh.open(hp.c_str()), "BUG5: writer abre archivo de reloj hardware");
+        EffectHardwareClockStatus hw{};
+        CHECK(!readEffectHardwareClockStatus(hw, hp.c_str()), "BUG5: sin publicar hardware -> inválido (nunca un número inventado)");
+        EffectCallbackClockStatus cb{};
+        CHECK(!readEffectCallbackClockStatus(cb, hp.c_str()), "BUG5: sin publicar callback -> inválido");
+        wh.onHardwareClockEstimate(48000.0, -70.0);
+        CHECK(readEffectHardwareClockStatus(hw, hp.c_str()) && hw.valid, "BUG5: publicar hardware -> válido");
+        CHECK(hw.measuredSampleRateHz == 48000.0, "BUG5: tasa hardware leída == 48000 Hz");
+        CHECK(hw.driftPpm == -70, "BUG5: deriva hardware leída == -70 ppm");
+        wh.onClockEstimate(47683.104, -6602.0);
+        CHECK(readEffectCallbackClockStatus(cb, hp.c_str()) && cb.valid, "BUG5: publicar callback -> válido");
+        CHECK(cb.observedSampleRateHz == 47683.104, "BUG5: cadencia callback leída == 47683.104 Hz (-6602 ppm de Esse)");
+        CHECK(cb.driftPpm == -6602, "BUG5: deriva callback leída == -6602 ppm");
+        CHECK(readEffectHardwareClockStatus(hw, hp.c_str()) && hw.valid && hw.driftPpm == -70,
+              "BUG5: el callback no contamina el reloj hardware");
+        ::unlink(hp.c_str());
+    }
+
     ::unlink(path.c_str());
     std::printf(failures ? "RESULT: %d FAILED\n" : "RESULT: all passed\n", failures);
     return failures ? 1 : 0;
