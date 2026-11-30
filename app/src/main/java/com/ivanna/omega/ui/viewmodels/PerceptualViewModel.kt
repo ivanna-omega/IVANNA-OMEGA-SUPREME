@@ -79,6 +79,10 @@ class PerceptualViewModel(application: Application) : AndroidViewModel(applicati
                 // sobre el DSP. Default AUTO = comportamiento previo.
                 // Unificación 2.5.509 (paso 6): se pasa lo fusionado que ya
                 // se cargó (evita una segunda lectura de prefs por tick).
+                // F3a (v2.5.512): el `fused` cargado aquí YA NO se pasa al
+                // engine — dispatchDecision envía SOLO los 7 campos del
+                // cerebro y no lee el panel. La carga se conserva SOLO para
+                // la puerta AUTO de abajo (brain.mode == AUTO).
                 val fused = runCatching {
                     com.ivanna.omega.core.ParameterStore(application.applicationContext)
                         .loadFusedControls()
@@ -86,7 +90,7 @@ class PerceptualViewModel(application: Application) : AndroidViewModel(applicati
                 val brainAuto = fused?.brain?.mode == com.ivanna.omega.audio.FusedBrainMode.AUTO
                     || fused == null
                 if (brainAuto && !EffectsOffTransition.isNeutralOffActive()) {
-                    decisionEngine.dispatchDecision(measured, fused = fused)
+                    decisionEngine.dispatchDecision(measured)
                 }
             }
         }
