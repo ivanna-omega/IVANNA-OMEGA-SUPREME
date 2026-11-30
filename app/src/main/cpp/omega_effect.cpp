@@ -30,6 +30,7 @@
 #include "include/omega_effect_no_effect.h" // v2.5.470: re-arme del auto-enable tras DISABLE espurio
 #include "include/audio_callback_clock.hpp" // reloj de cadencia software; nunca referencia de fase DAC
 #include "include/effect_sample_rate.hpp"   // EVOL-LIVEPATH: tasa del FusionCore desde el reloj de callback medido (SET_CONFIG no llega)
+#include "include/omega_effect_creation_block.hpp" // F1 (v2.5.512): passthrough del bloque de creación del FusionEngine
 #include "include/audio_hardware_clock.hpp" // estimador de frecuencia desde posiciones reales del driver
 #include "include/audio_hardware_clock_bridge.hpp" // IPC HAL -> callback; productor del HAL real
 #include "supreme/SupremeTransitionEnvelope.hpp"
@@ -1305,6 +1306,7 @@ enum class PassthroughReason : int {
     kFusionCoreNull,
     kBypassBeginBlockFail,
     kRtBuffersNull,
+    kFusionCoreCreated,  // F1 (v2.5.512): bloque de creación exitosa -> passthrough puro
     kCount,
 };
 inline void logPassthroughThrottled(PassthroughReason reason, const char* /*msg*/) {
@@ -1572,6 +1574,8 @@ static int32_t omega_process(effect_handle_t self,
     // alocaciones con `new` plano -> std::terminate). Si la creación falla
     // aquí, el efecto queda en passthrough y audioserver sigue vivo.
     IvannaFusionEngine* fc = ctx->fusionCore;
+    const bool hadEngineBefore = (fc != nullptr);  // F1: el engine ya existía antes de este bloque
+    bool createdThisBlock = false;  // F1 (v2.5.512): creado con éxito EN ESTE bloque
     if (!fc && !ctx->fusionCoreInitAttempted) {
         // EVOL-LIVEPATH (2026-11-26): la tasa del núcleo ya no es solo
         // lastConfiguredSr. En este HAL SET_CONFIG jamás llega, así que
@@ -1605,6 +1609,7 @@ static int32_t omega_process(effect_handle_t self,
         if (fc) {
             fc->initSpatial(coreSr, 4096);
             ctx->fusionCore = fc;
+            createdThisBlock = true;  // F1: este bloque es passthrough puro, sin DSP
             // FALLO 5 (VOLTERRA·Ω, Ruta B): el .ivk1 que cargó el motor
             // legacy en EFFECT_CMD_INIT se aplica ahora al transductor
             // fusionado (una sola vez; el paquete ya está validado, así
@@ -1636,6 +1641,32 @@ static int32_t omega_process(effect_handle_t self,
     if (!fc) {
         logPassthroughThrottled(PassthroughReason::kFusionCoreNull,
                                 "fusionCore NULO (motor no inicializado)");
+        if (outBuf->raw != inBuf->raw) {
+            memmove(outBuf->raw, inBuf->raw, (size_t)frames * frameBytes);
+        }
+        return 0;
+    }
+
+    // ── F1 (v2.5.512) — passthrough del bloque de creación ─────────────────
+    // El bloque que crea el FusionEngine NO recibe DSP del motor recién
+    // creado: pagaba construcción + procesado y llegaba tarde a
+    // AudioFlinger (xrun -> tronido al enganchar). Passthrough PURO
+    // (condición del consejo): sin DSP en este bloque, sin pre-carga que
+    // toque DSP/mezcla/efectos; el procesado empieza en el siguiente
+    // bloque, con el engine ya listo. La entrada al DSP de ese primer
+    // bloque procesado ya está suavizada por la rampa existente de
+    // masterBypassEnv + el fade de frescura del snapshot (sin rampas
+    // nuevas). La construcción sigue siendo lazy, nothrow, un solo
+    // intento, NUNCA en omega_create_effect ni en dlopen (anti-bootloop).
+    // Referencia PCM — DECISIÓN R1, OPCIÓN B: PCM post-ASRC. El puente
+    // ASRC ya corrió a la entrada de omega_process() in-place sobre inBuf
+    // (PCM16 estéreo; para FLOAT no toca el audio), así que esta copia
+    // inBuf->outBuf preserva la corrección de reloj sin DSP.
+    if (ivanna::shouldPassthroughCreationBlock(ivanna::creationBlockDisposition(
+            hadEngineBefore, createdThisBlock, fc == nullptr,
+            ctx->fusionCoreInitAttempted))) {
+        logPassthroughThrottled(PassthroughReason::kFusionCoreCreated,
+                                "FusionEngine creado EN ESTE bloque -> passthrough puro (F1)");
         if (outBuf->raw != inBuf->raw) {
             memmove(outBuf->raw, inBuf->raw, (size_t)frames * frameBytes);
         }
