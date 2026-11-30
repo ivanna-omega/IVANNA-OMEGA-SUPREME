@@ -56,6 +56,47 @@ constexpr float kBandQ        = 1.41f;       // ~1 octava
 /// Frecuencia (Hz) del punto de sonda i = 0..26 (rejilla de 1/3 de octava desde 25 Hz).
 inline float probeHz(int i) noexcept { return 25.0f * std::exp2(static_cast<float>(i) / 3.0f); }
 
+// ── Puerta de la ráfaga de sincronía (Bug #6, release 513) ────────────────
+// Clasifica POR QUÉ (no) se oyó la señal de prueba, en vez del fallo mudo
+// histórico ("No se oyó la señal de prueba", mismo texto para mic en
+// silencio, música sonando o volumen bajo). La condición de "se oyó" es
+// EXACTAMENTE la histórica (RoomMeasurement.kt / GeneziSweepRecorder.kt):
+// nivel >= 1e-4 Y margen >= 12 dB sobre el ruido a 1 kHz de la ventana de
+// silencio. Nada audible cambia: solo se distingue la causa del fallo.
+//   kSilentMic: nada llegó al mic (piso absoluto). Causa típica: la entrada
+//     se ruteó al mic del audífono USB (vacío) con el DAC conectado —
+//     GeneziSweepRecorder lo corrige con forceBuiltinMic (FIX 2.5.492);
+//     RoomMeasurement no lo tenía (Bug #6, causa R1).
+//   kNoisyBackground: la ventana de "silencio" no está en silencio
+//     (ruido a 1 kHz > -60 dBFS). Causa típica: música sonando durante la
+//     medición — la puerta mide el margen contra la música, no contra el
+//     ruido de sala (Bug #6, causa R2). El umbral -60 dBFS es heurístico
+//     con anclajes medidos en el análisis del bug: el lock-in de 0.8 s
+//     promedia el ruido incoherente ~40 dB hacia abajo (ruido blanco
+//     ±0.0002 -> -111 dBFS a 1 kHz), así que el silencio real mide
+//     <= ~-80 dBFS, mientras que música a nivel de escucha mide >= -50
+//     dBFS (escenario C del análisis: -34 dBFS); -60 queda entre ambos.
+//   kTooQuiet: ráfaga demasiado débil para la sala (volumen/distancia).
+//     Solo dispara con la ráfaga débil: con ráfaga sana (0.05) el mismo
+//     interferente de -66 dBFS no tumba la puerta (análisis, escenario D).
+enum class BurstGate : int {
+    kHeard = 0,           // se oyó: nivel y margen pasan la puerta histórica
+    kSilentMic = 1,       // el micrófono grabó (casi) silencio
+    kNoisyBackground = 2, // la ventana de silencio contiene música/ruido
+    kTooQuiet = 3,        // la ráfaga llegó demasiado débil
+};
+constexpr float kBurstMinLevel = 1e-4f;    // piso absoluto histórico (-80 dBFS)
+constexpr float kBurstMinMarginDb = 12.f;  // margen histórico sobre el ruido
+constexpr float kNoiseNotSilentDb = -60.f; // la ventana de silencio no lo es
+
+inline BurstGate burstGate(float maxLevel, float noise1k) noexcept {
+    if (!(maxLevel >= kBurstMinLevel)) return BurstGate::kSilentMic;  // NaN -> mudo
+    const float marginDb = toDb(maxLevel) - toDb(noise1k);
+    if (marginDb >= kBurstMinMarginDb) return BurstGate::kHeard;
+    if (toDb(noise1k) > kNoiseNotSilentDb) return BurstGate::kNoisyBackground;
+    return BurstGate::kTooQuiet;
+}
+
 /// Amplitud (lineal, pico) de la componente a `f` Hz en x[0..n), por detección síncrona con ventana Hann.
 inline float lockInAmplitude(const float* x, std::size_t n, float sampleRate, float f) noexcept {
     if (x == nullptr || n < 16 || !(sampleRate > 0.0f) || !(f > 0.0f) || f >= 0.5f * sampleRate) return 0.0f;
