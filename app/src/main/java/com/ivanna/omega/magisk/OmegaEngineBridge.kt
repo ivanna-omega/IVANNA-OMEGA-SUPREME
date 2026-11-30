@@ -504,6 +504,21 @@ object OmegaEngineBridge {
     fun disableRoom(): Boolean = setRoom(0f,0f)
 
     /**
+     * F-4 (matriz root/sin-root, 2026-11-30): modo del cerebro NEURO·Ω
+     * (brain.mode) hacia Ruta B. El responder ya lo soporta
+     * (daemon_command_responder.h: SET_NPE, clave "enabled" más
+     * lateralInhib/ohc/masterDb opcionales); ningún `.kt` construía esa
+     * acción. Mapeo: AUTO (adapta) = NPE encendido, MANUAL (observa, no
+     * actúa) = NPE apagado. La cantidad de adaptación ya viaja por
+     * SET_INTENSITY (brain.adaptation); aquí solo va el modo on/off.
+     */
+    fun setNpeEnabled(enabled: Boolean): Boolean =
+        sendCommand(JSONObject().apply {
+            put("action", "SET_NPE")
+            put("enabled", if (enabled) 1 else 0)
+        })
+
+    /**
      * F-3 (matriz root/sin-root, 2026-11-30): dinámica espacial temporal
      * (transducer.temporalAmount, 0..1) hacia Ruta B. El responder ya lo
      * soporta (daemon_command_responder.h: SET_TEMPORAL_FIELD, claves
