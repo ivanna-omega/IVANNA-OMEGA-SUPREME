@@ -466,6 +466,20 @@ data class AntiDolbyTelemetry(
 object FusedControlsBridge {
     private const val TAG = "FusedControlsBridge"
 
+    /**
+     * F3b (v2.5.512) — Keys del mapa del panel que SOLAPAN con campos del
+     * cerebro: dynamics.width → "spatialWidth", dynamics.compThresholdDb
+     * → "compressor", dynamics.exciter → "harmonicGain". Son 3 de los 7
+     * campos propios del cerebro (PerceptualDecisionEngine.BRAIN_FIELD_KEYS).
+     * En AUTO buildFusedPerceptualFields las quita del mapa; en MANUAL
+     * las incluye (el panel es el único escritor). Los otros 4 campos del
+     * cerebro (exciterRed, highCut, loudnessTarget, antiDolby) no tienen
+     * slider en el panel y nunca viajan en este mapa.
+     */
+    val PANEL_BRAIN_OVERLAP_KEYS: Set<String> = setOf(
+        "spatialWidth", "compressor", "harmonicGain"
+    )
+
     val isLoaded: Boolean = NativeLibraryLoader.ensureLoaded()
 
     // ── Escritura: cadena completa ──────────────────────────────────────
@@ -864,7 +878,7 @@ object FusedControlsBridge {
         val twinConsvEnergyCap =
             if (twinSpeakers && clamped.conservation.energyCap >= 1f) 0.8f
             else clamped.conservation.energyCap
-        return mapOf(
+        val fields = mapOf(
             // ORBE·Ω (espacial). orbeSpread = ancho espacial (0..2 → 0..1.5).
             "orbeAmount" to clamped.spatial.amount,
             "orbeDistanceM" to clamped.spatial.distanceM,
@@ -900,6 +914,10 @@ object FusedControlsBridge {
             // como dato; la HRTF de Ruta B sigue KEMAR hasta ABI v15).
             "orbeHeadRadiusM" to clamped.spatial.headRadiusM,
             // PULSO (dinámica): ancho M/S + umbral del compresor + exciter.
+            // F3b (v2.5.512): estas 3 keys SON 3 de los 7 campos del
+            // cerebro (ver PANEL_BRAIN_OVERLAP_KEYS) — en AUTO el panel
+            // NO las escribe (se quitan del mapa al final de esta función)
+            // y el daemon conserva los valores del cerebro por merge.
             "spatialWidth" to clamped.dynamics.width,
             "compressor" to clamped.dynamics.compThresholdDb,
             "harmonicGain" to clamped.dynamics.exciter,
@@ -917,6 +935,31 @@ object FusedControlsBridge {
             "consvPhaseCoherence" to clamped.conservation.phaseCoherence,
             "consvInertia" to clamped.conservation.inertia,
         )
+        // F3b (v2.5.512) — AUTORIDAD ÚNICA: en AUTO el cerebro es el único
+        // escritor de sus 7 campos y el panel NO debe solaparlos en el
+        // SET_PERCEPTUAL_STATE. Las 3 keys que el panel mapeaba a campos
+        // del cerebro (dynamics.width → spatialWidth, compThresholdDb →
+        // compressor, exciter → harmonicGain) se QUITAN del mapa: el
+        // daemon hace merge (ausente = se conserva el vigente;
+        // daemon_command_responder.h:174 + perceptual_state.h:330), así
+        // que los valores del cerebro quedan intactos y el panel sigue
+        // escribiendo todo lo demás (orbe/holos, EQ, conservación…).
+        // En MANUAL el panel es el único escritor y las 3 keys viajan.
+        // Los otros 4 campos del cerebro (exciterRed, highCut,
+        // loudnessTarget, antiDolby) NUNCA los escribió el panel — en
+        // MANUAL simplemente conservan su último valor aplicado.
+        // OJO (riesgo residual, NO cambiado aquí): "compressor" del panel
+        // es un umbral en dB (-60..0) y el del cerebro un amount 0.1..0.95
+        // — misma key del daemon, unidades distintas. En AUTO ya no hay
+        // pelea; en MANUAL manda el valor del panel, como antes.
+        // Esta función es el punto ÚNICO de salida del panel al daemon
+        // (pushFusedToDaemon, restore, perfiles, voz, ABX, conservación),
+        // así que el gate aquí cubre TODOS los writers del panel a la vez.
+        return if (clamped.brain.mode == FusedBrainMode.AUTO) {
+            fields - PANEL_BRAIN_OVERLAP_KEYS
+        } else {
+            fields
+        }
     }
 
     /**

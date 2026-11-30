@@ -351,6 +351,7 @@ object PersistedStateRestorer {
         // loudnessTarget/exciterRed pasan por el gate (neutro en bocinas
         // planas; binaural del usuario + general neutro en GENEZI).
         sendGeneralToDaemon(
+            ctx = ctx,
             harmonicGain = if (exciterEnabled) harmonicGain else 0f,
             antiDolby = antiDolby,
             output = routeBOutput
@@ -595,7 +596,25 @@ object PersistedStateRestorer {
             "auxCoherence" to profile.auxCoherence,
         )
 
-    private fun sendGeneralToDaemon(harmonicGain: Float, antiDolby: Float, output: RouteBOutput) {
+    private fun sendGeneralToDaemon(ctx: Context, harmonicGain: Float, antiDolby: Float, output: RouteBOutput) {
+        // F3b (v2.5.512) — AUTORIDAD ÚNICA: este restore escribía los 7
+        // campos del cerebro con valores FIJOS (compressor -5.5,
+        // exciterRed 0.15, loudnessTarget -16, highCut 19500,
+        // spatialWidth 1.55/1.0, harmonicGain/antiDolby de prefs) en
+        // CADA arranque, pisando los valores del cerebro en AUTO. En AUTO
+        // el cerebro es el único escritor: se omite el envío y el primer
+        // dispatch del cerebro (≤500 ms tras arrancar, sin dedup previo)
+        // re-pone los 7 campos. En MANUAL el panel/restore manda y el
+        // envío se conserva (el restore fusionado, que corre DESPUÉS,
+        // re-pone spatialWidth/compressor/harmonicGain con los valores
+        // del panel; exciterRed/highCut/loudnessTarget/antiDolby quedan
+        // con estos valores legacy hasta que algo los cambie).
+        // La lectura del modo es la ÚNICA fuente (ParameterStore,
+        // "fused_brain_mode", default AUTO); si no se puede leer, AUTO.
+        val mode = runCatching {
+            com.ivanna.omega.core.ParameterStore(ctx).loadFusedControls().brain.mode
+        }.getOrDefault(com.ivanna.omega.audio.FusedBrainMode.AUTO)
+        if (mode == com.ivanna.omega.audio.FusedBrainMode.AUTO) return
         if (!OmegaEngineBridge.isConnected) return
         // 0032 extensión: compressor/loudnessTarget/exciterRed también
         // pasan por el gate (neutro en bocinas). Sin esto, el volumen
@@ -655,6 +674,7 @@ object PersistedStateRestorer {
         val harmonicGain = hePrefs.getFloat("harmonicGain", 0.78f)
         val antiDolby = hePrefs.getFloat("antiDolby", 0.85f)
         sendGeneralToDaemon(
+            ctx = ctx,
             harmonicGain = if (exciterEnabled) harmonicGain else 0f,
             antiDolby = antiDolby,
             output = output

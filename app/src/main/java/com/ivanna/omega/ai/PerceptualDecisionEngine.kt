@@ -2,6 +2,7 @@ package com.ivanna.omega.ai
 import com.ivanna.omega.ai.SAFCore
 
 import com.ivanna.omega.audio.RouteBOutput
+import com.ivanna.omega.audio.FusedBrainMode
 import com.ivanna.omega.magisk.OmegaEngineBridge
 import com.ivanna.omega.saf.SaFRoomBridge
 // coerceIn is stdlib — no import needed
@@ -34,6 +35,49 @@ object SpatialModeHysteresis {
             spatialWidth >= SURROUND_ENTER -> "3D_SURROUND"
             else -> "STEREO_NEUTRAL"
         }
+    }
+}
+
+/**
+ * F3b (v2.5.512) — Puerta ÚNICA de escritura del cerebro sobre sus 7 campos.
+ *
+ * Función pura (sin Android, sin socket): el cerebro solo puede despachar
+ * en modo AUTO y con la cadena encendida. En MANUAL el cerebro observa
+ * (la decisión se calcula y se muestra) pero NO actúa: ni el poll de
+ * 500 ms ni setAggressiveness ni ningún otro llamador de dispatchDecision
+ * deben enviar nada. La puerta vive aquí para que TODOS los callers la
+ * compartan — un solo `if`, no un guard copiado en cada sitio — y para
+ * poder unit-testearla en host (PerceptualBrainModeTest).
+ *
+ * La fuente del modo es UNA sola: FusedControls.brain.mode, persistido
+ * en ParameterStore ("fused_brain_mode", default AUTO). Esta puerta NO
+ * guarda modo: solo lo recibe.
+ */
+object BrainWriteGate {
+    fun mayDispatch(mode: FusedBrainMode, neutralOffActive: Boolean): Boolean =
+        mode == FusedBrainMode.AUTO && !neutralOffActive
+}
+
+/**
+ * F3b (v2.5.512) — Últimos 7 campos del cerebro EFECTIVAMENTE aplicados.
+ *
+ * Telemetría de solo lectura: dispatchDecision publica aquí el payload
+ * mínimo SOLO cuando OmegaEngineBridge.sendCommand() devuelve true
+ * (el daemon lo aceptó). Es el valor VIVO aplicado — no el calculado ni
+ * el propuesto — y es lo que el panel de Fusión muestra en AUTO para
+ * los 3 campos solapados (spatialWidth, compressor, harmonicGain) y en
+ * la tarjeta NEURO·Ω para los 7. null = el cerebro aún no ha despachado
+ * nada en esta sesión (la UI muestra "—", nunca un valor inventado).
+ *
+ * NO es un almacén de modo ni un escritor: nadie escribe el DSP desde
+ * aquí; solo el cerebro publica y la UI lee.
+ */
+object BrainAppliedState {
+    private val _fields = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Float>?>(null)
+    val fields: kotlinx.coroutines.flow.StateFlow<Map<String, Float>?> = _fields
+
+    internal fun publish(fields: Map<String, Float>) {
+        _fields.value = fields
     }
 }
 
@@ -229,6 +273,9 @@ class PerceptualDecisionEngine {
                 if (OmegaEngineBridge.sendCommand(json)) {
                     lastDispatchedFields = fields
                     lastDispatchMs = nowMs
+                    // F3b: publicar el valor EFECTIVAMENTE aplicado para
+                    // que el panel lo muestre en AUTO (BrainAppliedState).
+                    BrainAppliedState.publish(fields)
                 }
             }
         }.onFailure { android.util.Log.w("PerceptualDecisionEngine", "dispatch SEND falló: ${it.message}") }

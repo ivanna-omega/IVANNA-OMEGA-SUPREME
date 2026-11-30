@@ -34,6 +34,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ivanna.omega.ai.BrainAppliedState
 import com.ivanna.omega.audio.AntiDolbyTelemetry
 import com.ivanna.omega.audio.FusedBrainMode
 import com.ivanna.omega.audio.FusedControls
@@ -121,6 +123,19 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
     val scope = rememberCoroutineScope()
     var pushJob by remember { mutableStateOf<Job?>(null) }
 
+    // F3b (v2.5.512) — Últimos 7 campos del cerebro EFECTIVAMENTE
+    // aplicados (BrainAppliedState: solo se publica tras un SEND aceptado
+    // por el daemon). En AUTO los 3 sliders solapados muestran ESTOS
+    // valores en solo-lectura; null = el cerebro aún no ha despachado
+    // (se muestra "—", nunca un valor inventado). En MANUAL el bloque
+    // NEURO muestra el último aplicado con su etiqueta de "observa".
+    val brainApplied by BrainAppliedState.fields.collectAsState()
+    // El modo es la ÚNICA fuente de autoridad (FusedControls.brain.mode,
+    // persistido en ParameterStore): AUTO = manda el cerebro, MANUAL =
+    // manda el panel. ORBE/HOLOS no se tocan en este lote (siguen siendo
+    // del panel en ambos modos).
+    val isBrainAuto = controls.brain.mode == FusedBrainMode.AUTO
+
     // Empuje al nativo con debounce: el arrastre de un slider no dispara un
     // JNI por frame; el último valor gana a los 120 ms.
     fun pushSoon(next: FusedControls) {
@@ -132,6 +147,20 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
             // último valor gana); así el reinicio no revierte a legacy.
             fusedStore.saveFusedControls(next)
         }
+    }
+
+    // F3b — Empuje INMEDIATO (sin debounce) para el cambio de modo: el
+    // cambio AUTO↔MANUAL es un traspaso de autoridad, no un arrastre de
+    // slider. El writer previo debe detenerse ANTES de activar el nuevo:
+    // el panel empuja el modo nuevo + sus valores en el acto (en MANUAL
+    // el mapa ya incluye las 3 keys del panel; en AUTO ya las omite), y
+    // el cerebro lo lee en su próximo tick (≤500 ms) y deja de despachar.
+    // Sin este fast path, un cambio rápido de modo dejaría hasta 120 ms
+    // de debounce + 500 ms de poll con el writer viejo aún activo.
+    fun pushNow(next: FusedControls) {
+        pushJob?.cancel()
+        FusedControlsBridge.safeSetFusedControls(next)
+        fusedStore.saveFusedControls(next)
     }
 
     // A/B por operador (Fase 2): B = ese operador en neutro (los mismos
@@ -160,8 +189,19 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                 abStash = abStash - changed
             }
         }
+        // F3b: el cambio de MODO es un traspaso de autoridad — el modo
+        // previo se guarda ANTES de asignar para detectarlo.
+        val modeChanged = next.brain.mode != controls.brain.mode
         controls = next.clamp()
-        pushSoon(controls)
+        if (modeChanged) {
+            // Sin debounce (pushNow): el writer previo se detiene ANTES
+            // de activar el nuevo; el cerebro lo lee en su próximo tick
+            // (≤500 ms) y deja de despachar. El resto de cambios sigue
+            // con debounce (pushSoon).
+            pushNow(controls)
+        } else {
+            pushSoon(controls)
+        }
     }
 
     fun toggleOperatorAb(key: String, toNeutral: (FusedControls) -> FusedControls) {
@@ -671,36 +711,74 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                         hint = "Pegada 0..1",
                         spec = FusedControlSpecs.dynPunch,
                     ) { update(controls.copy(dynamics = d.copy(punch = it))) }
-                    FusedSliderRow(
-                        label = "Ancho M/S", value = d.width, range = 0f..2f,
-                        format = { "%.2f".format(it) },
-                        hint = "Ancho 0..2 (1 = neutro)",
-                        spec = FusedControlSpecs.dynWidth,
-                    ) { update(controls.copy(dynamics = d.copy(width = it))) }
+                    // F3b — Las 3 filas siguientes mapean a campos DEL
+                    // CEREBRO (dynamics.width → spatialWidth,
+                    // compThresholdDb → compressor, exciter →
+                    // harmonicGain). En AUTO el cerebro es el único
+                    // escritor: NO son sliders — muestran el valor VIVO
+                    // aplicado (BrainAppliedState, último SEND aceptado
+                    // por el daemon; "—" si aún no hay dispatch). En
+                    // MANUAL el panel es el único escritor y vuelven a
+                    // ser sliders. Las demás filas (pegada, seguridad,
+                    // ratio, voz) no solapan con el cerebro y siguen
+                    // siendo del panel en ambos modos.
+                    if (isBrainAuto) {
+                        FusedReadOnlyRow(
+                            label = "Ancho M/S · spatialWidth",
+                            valueText = brainApplied?.get("spatialWidth")
+                                ?.let { "%.2f".format(it) } ?: "—",
+                            hint = "AUTO · lo manda el cerebro (vivo aplicado)"
+                        )
+                    } else {
+                        FusedSliderRow(
+                            label = "Ancho M/S", value = d.width, range = 0f..2f,
+                            format = { "%.2f".format(it) },
+                            hint = "Ancho 0..2 (1 = neutro)",
+                            spec = FusedControlSpecs.dynWidth,
+                        ) { update(controls.copy(dynamics = d.copy(width = it))) }
+                    }
                     FusedSliderRow(
                         label = "Seguridad (limitador)", value = d.safety, range = 0f..1f,
                         format = { "%.2f".format(it) },
                         hint = "Seguridad 0..1 (1 = activo)",
                         spec = FusedControlSpecs.dynSafety,
                     ) { update(controls.copy(dynamics = d.copy(safety = it))) }
-                    FusedSliderRow(
-                        label = "Umbral compresor (dB)", value = d.compThresholdDb, range = CanonicalRanges.compressorThresholdDb,
-                        format = { "%.0f dB".format(it) },
-                        hint = "Umbral −60..0 dB",
-                        spec = FusedControlSpecs.dynComp,
-                    ) { update(controls.copy(dynamics = d.copy(compThresholdDb = it))) }
+                    if (isBrainAuto) {
+                        FusedReadOnlyRow(
+                            label = "Compresor · compressor",
+                            valueText = brainApplied?.get("compressor")
+                                ?.let { "%.2f".format(it) } ?: "—",
+                            hint = "AUTO · lo manda el cerebro (amount 0..1, no dB)"
+                        )
+                    } else {
+                        FusedSliderRow(
+                            label = "Umbral compresor (dB)", value = d.compThresholdDb, range = CanonicalRanges.compressorThresholdDb,
+                            format = { "%.0f dB".format(it) },
+                            hint = "Umbral −60..0 dB",
+                            spec = FusedControlSpecs.dynComp,
+                        ) { update(controls.copy(dynamics = d.copy(compThresholdDb = it))) }
+                    }
                     FusedSliderRow(
                         label = "Ratio compresor", value = d.compRatio, range = CanonicalRanges.compressorRatio,
                         format = { "%.1f:1".format(it) },
                         hint = "Ratio 1..20 (1 = sin compresión)",
                         spec = FusedControlSpecs.dynComp,
                     ) { update(controls.copy(dynamics = d.copy(compRatio = it))) }
-                    FusedSliderRow(
-                        label = "Exciter", value = d.exciter, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Exciter 0..1",
-                        spec = FusedControlSpecs.dynExciter,
-                    ) { update(controls.copy(dynamics = d.copy(exciter = it))) }
+                    if (isBrainAuto) {
+                        FusedReadOnlyRow(
+                            label = "Exciter · harmonicGain",
+                            valueText = brainApplied?.get("harmonicGain")
+                                ?.let { "%.2f".format(it) } ?: "—",
+                            hint = "AUTO · lo manda el cerebro (ganancia armónica)"
+                        )
+                    } else {
+                        FusedSliderRow(
+                            label = "Exciter", value = d.exciter, range = 0f..1f,
+                            format = { "%.2f".format(it) },
+                            hint = "Exciter 0..1",
+                            spec = FusedControlSpecs.dynExciter,
+                        ) { update(controls.copy(dynamics = d.copy(exciter = it))) }
+                    }
                     FusedSliderRow(
                         label = "Voz / prosodia", value = d.voice, range = 0f..1f,
                         format = { "%.2f".format(it) },
@@ -738,6 +816,27 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                     hint = "Adaptación 0..1 (en MANUAL se fuerza a 0)",
                     spec = FusedControlSpecs.brainAdaptation,
                 ) { update(controls.copy(brain = b.copy(adaptation = it))) }
+                HorizontalDivider(color = ObsidianEdge)
+                // F3b — Valores del cerebro EN VIVO (los 7 campos). Fuente:
+                // BrainAppliedState (último SEND aceptado por el daemon).
+                // En AUTO son los valores APLICADOS (el cerebro manda); en
+                // MANUAL son el ÚLTIMO aplicado — el cerebro observa y la
+                // decisión se muestra, pero no actúa (el panel manda los 3
+                // que tiene; los otros 4 conservan su último valor).
+                // "—" = el cerebro aún no ha despachado en esta sesión.
+                Text(
+                    if (isBrainAuto) "VALORES DEL CEREBRO · APLICADOS (EN VIVO)"
+                    else "VALORES DEL CEREBRO · ÚLTIMO APLICADO (observa, no actúa)",
+                    color = AuroraCyan, fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp, letterSpacing = 0.8.sp
+                )
+                BrainFieldRow("Compresor", brainApplied?.get("compressor")?.let { "%.2f".format(it) })
+                BrainFieldRow("Reducción exciter", brainApplied?.get("exciterRed")?.let { "%.2f".format(it) })
+                BrainFieldRow("Corte de agudos", brainApplied?.get("highCut")?.let { "%.0f Hz".format(it) })
+                BrainFieldRow("Ancho espacial", brainApplied?.get("spatialWidth")?.let { "%.2f".format(it) })
+                BrainFieldRow("Sonoridad objetivo", brainApplied?.get("loudnessTarget")?.let { "%.1f LUFS".format(it) })
+                BrainFieldRow("Ganancia armónica", brainApplied?.get("harmonicGain")?.let { "%.2f".format(it) })
+                BrainFieldRow("AntiDolby", brainApplied?.get("antiDolby")?.let { "%.2f".format(it) })
                 HorizontalDivider(color = ObsidianEdge)
                 Text(
                     "PERFIL NEURO (SOLO LECTURA — lo manda el perfil activo)",
@@ -924,6 +1023,48 @@ private fun FusedSliderRow(
         // Fase 2: la explicación visible junto al control (antes solo vivía
         // detrás del botón ⓘ). La ficha no se reescribe: se muestra spec.what.
         if (spec != null) SpecInline(spec = spec)
+    }
+}
+
+/** Fila de solo lectura: etiqueta + valor vivo, sin slider. F3b: en AUTO
+ * los 3 controles de PULSO que solapan con el cerebro muestran aquí el
+ * valor VIVO aplicado (BrainAppliedState); el usuario no puede moverlos. */
+@Composable
+private fun FusedReadOnlyRow(
+    label: String,
+    valueText: String,
+    hint: String,
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(
+                valueText, color = AuroraCyan, fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold
+            )
+        }
+        Text(hint, color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+    }
+}
+
+/** Fila de valor del cerebro en la tarjeta NEURO·Ω (F3b): etiqueta + valor
+ * aplicado, o "—" si el cerebro aún no ha despachado en esta sesión. */
+@Composable
+private fun BrainFieldRow(label: String, valueText: String?) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+        Text(
+            valueText ?: "—", color = AuroraCyan, fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold
+        )
     }
 }
 
