@@ -235,14 +235,17 @@ void projectFund(const double* x, std::size_t n, double freqHz, double& amp,
 // La suma se mueve en la misma cantidad (−10.263 → −16.589) y la
 // interacción (+2.398, era −3.915). El total ALL7 NO cambia (−14.190
 // dB): solo cambia la ATRIBUCIÓN entre ORBE y la interacción, mismo
-// patrón que las actualizaciones anteriores. El vínculo P8 (neuroMarg
-// + interacción = nominal −15.067) se ROMPE de nuevo: ahora −8.764 dB
-// (brecha +6.303 dB). La tabla nominal NO se re-deriva en este fix
-// (eso es trabajo P8, pendiente); el test deja la brecha a la vista
-// en el printf y la identidad total = suma + interacción se sigue
-// verificando. Los demás marginales no cambian (HOLOS +0.047, SALA
-// −0.044, VOLTERRA 0.000, ARMONÍA +0.860, PULSO −0.008, NEURO −11.162
-// — NEURO a 0.008 dB de su ref −11.154, dentro de tolerancia).
+// patrón que las actualizaciones anteriores.
+// RE-DERIVACIÓN 2026-11-30 (P8, rama feature/p8-caller-nominal): la
+// tabla nominal se re-deriva con esta descomposición (ORBE −6.281,
+// NEURO −8.764 = LOO −11.162 + interacción +2.398; suma −19.482 dB,
+// trim +19.482 dB sin cambio). El vínculo P8 queda RESTAURADO:
+// neuroMarg + interacción = nominal −8.764 dB (brecha 0.000 dB en el
+// run de este worktree) y el test lo verifica con el assert del
+// vínculo, no solo con el printf. Los demás marginales no cambian
+// (HOLOS +0.047, SALA −0.044, VOLTERRA 0.000, ARMONÍA +0.860,
+// PULSO −0.008, NEURO −11.162 — NEURO a 0.008 dB de su ref −11.154,
+// dentro de tolerancia).
 TEST(P1P4Ablation, LeaveOneOutAt1kHz) {
     const ToneResult all7 = runTone(all7Controls(), 1000.0);
     std::printf("[P1P4-LOO] ALL7 trim0 1kHz: netL=%+.3f netR=%+.3f media=%+.3f "
@@ -295,19 +298,21 @@ TEST(P1P4Ablation, LeaveOneOutAt1kHz) {
                 sumLoo, total, interaction);
     EXPECT_NEAR(sumLoo, -16.589, 1.0);
     EXPECT_NEAR(interaction, +2.398, 1.0);
-    // El coeficiente nominal P8 de NEURO (−15.067) es LOO + interacción:
-    // el modelo nominal queda atado a la medición, no a un número suelto.
+    // El coeficiente nominal P8 de NEURO (−8.764, re-derivado 2026-11-30
+    // con headTracking ON) es LOO + interacción: el modelo nominal queda
+    // atado a la medición, no a un número suelto.
     const double neuroCoeff =
         experience_compiler::nominalGainDbPerUnit(6);
-    EXPECT_NEAR(neuroCoeff, -15.067, 0.05);
-    // VÍNCULO ROTO POR EL HEADTRACKING ON (2026-11-30, re-baseline
-    // ORBE): neuroMarg + interacción = −8.764 dB con el flag ON (era
-    // −15.066 dB con la puerta HRTF y el flag en false), frente al
-    // nominal −15.067 (brecha +6.303 dB). La tabla nominal NO se
-    // re-deriva en este fix — eso es trabajo P8, pendiente —; aquí se
-    // verifica la identidad de la descomposición (total = suma +
-    // interacción) y se deja la brecha a la vista; NO se ensancha la
-    // tolerancia ni se esconde el cambio de default.
+    EXPECT_NEAR(neuroCoeff, -8.764, 0.05);
+    // VÍNCULO P8 RESTAURADO (2026-11-30, re-derivación con headTracking
+    // ON): neuroMarg + interacción debe igualar el nominal −8.764 dB.
+    // Antes de la re-derivación era −8.764 dB frente al nominal −15.067
+    // (brecha +6.303 dB). La tolerancia NO se ensancha (0.05 dB, la
+    // misma que antes): si la descomposición medida se mueve, este
+    // assert lo delata y la tabla se re-deriva de nuevo, nunca se
+    // afloja el vínculo.
+    EXPECT_NEAR(neuroMarg + interaction, neuroCoeff, 0.05)
+        << "vínculo P8 roto: neuroMarg + interacción != nominal NEURO";
     EXPECT_NEAR(total, sumLoo + interaction, 0.01)
         << "la descomposición LOO no cuadra (total != suma + interacción)";
     std::printf("[P1P4-LOO] P8: neuroMarg + interacción = %+.3f dB "

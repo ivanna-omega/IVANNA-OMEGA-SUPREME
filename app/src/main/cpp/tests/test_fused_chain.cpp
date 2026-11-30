@@ -1339,8 +1339,11 @@ TEST(FusedChainCoronaWiring, P8FlagOnAppliesWithZeroNetNominal) {
     EXPECT_FLOAT_EQ(c.dynamics.punch, 0.5f);       // PULSO (pegada)
     EXPECT_FLOAT_EQ(c.brain.adaptation, 0.5f);     // NEURO
     // Trim recomputado solo sobre lo aplicado:
-    // (+0.022 + 0.057 − 0.044 + 0.000 + 0.858 − 5.308 − 15.067) * 0.5
+    // (−6.281 + 0.057 − 0.044 + 0.000 + 0.858 − 5.308 − 8.764) * 0.5
     // = −19.482 * 0.5 = −9.741 -> trim +9.741.
+    // (Re-derivación 2026-11-30, headTracking ON: ORBE +0.022 → −6.281 y
+    // NEURO −15.067 → −8.764; la suma sigue en −19.482 dB, así que el
+    // trim a 0.5 sigue siendo +9.741 dB.)
     // (Fix #1432, 2026-11-25: coeficientes NOMINALES sustituidos por los
     // MEDIDOS en la cadena real — antes la suma era +0.29 y el trim
     // −0.145; la suma medida es −19.482 dB a 1.0 (incluye la absorción
