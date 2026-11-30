@@ -285,7 +285,17 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
         // FIX PR-2: desregistrarse del listener
         runCatching { perceptualCortex.removeStateListener(this) }
         runCatching { audioCallbackManager.abandonAudioFocus() }
+        // F4b (v2.5.512, Lote 6) — Teardown en ORDEN INVERSO al arranque.
+        // Arranque: getMediaProjection → startForeground → startEngine
+        // (AudioRecord/AudioTrack). Teardown: stopEngine (motor + sus
+        // hilos + AudioRecord/Track + unregisterCallback) → stopProjection
+        // (MediaProjection.stop()) → wake lock → resto. ANTES la
+        // proyección NUNCA se detenía (projRef solo se leía para el
+        // reinicio): parar el servicio dejaba la MediaProjection viva
+        // en el sistema, con el token de captura colgando y la sesión
+        // de audio sin cerrar (condición del consejo, Rol 1).
         stopEngine()
+        stopProjection()
         releaseWakeLock()
         telemetryJob?.cancel()
         telemetryJob = null
@@ -372,6 +382,20 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
     }
 
     private fun stopEngine() = lock.withLock { stopEngineLocked() }
+
+    // F4b — Cierra la MediaProjection y suelta la referencia. Solo se
+    // llama desde onDestroy(), DESPUÉS de stopEngine(): el motor ya
+    // unregisteró su callback (cleanup) y soltó AudioRecord/Track, así
+    // que projection.stop() no dispara onProjLost ni reinicio. NO se
+    // llama en scheduleRestart(): el reinicio REUSA la misma proyección
+    // guardada (savedProj). projRef es atómico: no necesita el lock.
+    private fun stopProjection() {
+        projRef.getAndSet(null)?.let { projection ->
+            runCatching { projection.stop() }
+                .onFailure { Log.w(TAG, "MediaProjection.stop: ${it.message}") }
+            Log.i(TAG, "MediaProjection detenida (teardown inverso: motor -> proyección)")
+        }
+    }
 
     private fun stopEngineLocked() {
         telemetryJob?.cancel()

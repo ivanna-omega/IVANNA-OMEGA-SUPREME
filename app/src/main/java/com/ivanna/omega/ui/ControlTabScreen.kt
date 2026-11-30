@@ -43,6 +43,12 @@ fun ControlTabScreen(
     onOpenAdaptiveTab : () -> Unit = {},
     captureActive   : Boolean = false,
     onToggleCapture : () -> Unit = {},
+    // F4b (v2.5.512, Lote 6) — Selector de ruta (hoisteado en MainActivity
+    // desde RouteSelector.state; aquí solo se pasa al panel).
+    routeSelection : com.ivanna.omega.audio.RouteSelection = com.ivanna.omega.audio.RouteSelection.AUTO,
+    routeLifecycle : com.ivanna.omega.audio.RouteLifecycle = com.ivanna.omega.audio.RouteLifecycle.OFF,
+    routeDetail : String = "",
+    onSelectRoute : (com.ivanna.omega.audio.RouteSelection) -> Unit = {},
     onPausePlayback : () -> Unit = {},
     modifier : Modifier = Modifier
 ) {
@@ -329,6 +335,11 @@ fun ControlTabScreen(
         initialFusedVolterra = fusedControls.transducer.correction > 0f,
         initialSpatialModeSpeakers = fusedControls.spatial.mode == com.ivanna.omega.audio.FusedSpatialMode.SPEAKERS,
         initialCaptureActive = captureActive,
+        // F4b — selector de ruta junto al panel de métricas.
+        routeSelection = routeSelection,
+        routeLifecycle = routeLifecycle,
+        routeDetail = routeDetail,
+        onSelectRoute = onSelectRoute,
         fusedProfileName = currentProfileName,
         metrics              = metrics,
         adaptiveTelemetry    = adaptiveTelemetry,

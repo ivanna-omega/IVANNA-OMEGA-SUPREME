@@ -632,6 +632,31 @@ class IvannaGlobalEffectManager(
     // Los sessionIds son dinámicos (YTM era 297 y luego 14177): al cambiar
     // la sesión descubierta hay que liberar la anterior y re-acoplar.
     @Volatile private var discoveredAttachedSessionId: Int = 0
+    // F4b (v2.5.512, Lote 6) — Puerta de attach de Ruta B, gobernada por
+    // el selector (RouteSelector, autoridad única de la selección).
+    // false = NINGÚN camino puede acoplar omega: ni broadcast
+    // (AudioSessionReceiver → openSession), ni escáner, ni
+    // descubrimiento por daemon, ni reintento, ni doctor, ni
+    // recuperación de sesiones muertas. Es el choke point de Ruta B:
+    // todos esos caminos pasan por openSession / tryAttachOmega /
+    // tryAttachDiscoveredSession, y los tres consultan esta puerta.
+    // Default true = comportamiento actual (AUTO). El selector la
+    // cierra ANTES del detach (para que el watchdog no re-acople
+    // mientras se desmonta) y la reabre solo al armar Ruta B o AUTO.
+    @Volatile private var routeBAttachEnabled: Boolean = true
+
+    /** Lee la puerta de attach (el selector es su único escritor). */
+    fun isRouteBAttachEnabled(): Boolean = routeBAttachEnabled
+
+    fun setRouteBAttachEnabled(enabled: Boolean) {
+        if (routeBAttachEnabled == enabled) return
+        routeBAttachEnabled = enabled
+        Log.i(TAG, "Puerta de attach Ruta B ${if (enabled) "ABIERTA" else "CERRADA"} (selector)")
+    }
+
+    /** Instancias omega acopladas (sesiones + global). 0 = Ruta B suelta. */
+    val omegaAttachedCount: Int
+        get() = omegaSessionCount + if (globalOmega != null) 1 else 0
     // v2.5.461 (0038-addendum, SIN REVISAR POR EL CONSEJO): sesión de la que
     // el doctor desenganchó un efecto huérfano tras agotar los reintentos
     // (BEACON_NEVER_EXISTED con beacon sano = el efecto ocupa la cadena sin
@@ -808,6 +833,14 @@ class IvannaGlobalEffectManager(
             "openSession $audioSession source=$sourcePackage"
         )
         if (audioSession <= 0) return
+        // F4b — Puerta de attach cerrada (selector en Ruta A): ningún
+        // camino abre sesiones globales. Sin esto, el broadcast, el
+        // escáner o el descubrimiento re-acoplarían omega en ≤3 s y el
+        // detach del selector no serviría de nada.
+        if (!routeBAttachEnabled) {
+            Log.d(TAG, "openSession $audioSession omitida: puerta de attach Ruta B cerrada por el selector")
+            return
+        }
         // FIX 2.5.474 — La sesión reabrió dentro de la gracia de cierre:
         // cancela el cierre pendiente; la sesión sigue en activeSessions y
         // el containsKey de abajo sale temprano (sin re-attach, sin corte).
@@ -1107,6 +1140,9 @@ class IvannaGlobalEffectManager(
     //     no se toca nada.
     @Synchronized
     internal fun tryAttachDiscoveredSession(): Boolean {
+        // F4b — Puerta cerrada (selector en Ruta A): ni siquiera se
+        // consulta GET_STATUS; el attach está desactivado por completo.
+        if (!routeBAttachEnabled) return false
         val evidence = runCatching {
             com.ivanna.omega.magisk.OmegaEngineBridge.requestControlPlaneEvidence()
         }.getOrNull()
@@ -1316,6 +1352,10 @@ class IvannaGlobalEffectManager(
     // toca nada; si la reparación no se puede verificar, se reporta.
     @Synchronized
     internal fun runRouteBDoctorCycle() {
+        // F4b — Puerta cerrada (selector en Ruta A): el doctor no
+        // diagnostica ni repara nada; sus reparaciones son de attach
+        // (RETRY_ATTACH / RECREATE_ORPHAN) y están desactivadas.
+        if (!routeBAttachEnabled) return
         val evidence = buildRouteBEvidence()
         // Sin sesión descubierta ni acoplada no hay nada que diagnosticar
         // (el doctor no crea efectos sin sesión: fail-closed).
@@ -1451,6 +1491,10 @@ class IvannaGlobalEffectManager(
 
     @Synchronized
     internal fun scanActivePlaybackSessions(): Int {
+        // F4b — Puerta cerrada (selector en Ruta A): el sondeo no abre
+        // nada. El conjunto de sesiones en reproducción no se actualiza
+        // (el bucle de huérfano es moot sin sesión acoplada).
+        if (!routeBAttachEnabled) return 0
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return 0
         val am = audioManager ?: return 0
         val configs: List<AudioPlaybackConfiguration> =
@@ -1544,6 +1588,9 @@ class IvannaGlobalEffectManager(
     /** Devuelve cuantas sesiones se recrearon. */
     @Synchronized
     internal fun recoverDeadSessions(): Int {
+        // F4b — Puerta cerrada (selector en Ruta A): no se recrea nada;
+        // las sesiones ya están sueltas por el detach del selector.
+        if (!routeBAttachEnabled) return 0
         var recovered = 0
         for ((sid, fx) in activeSessions.entries.toList()) {
             val status = probeStatus(fx)
@@ -1572,6 +1619,8 @@ class IvannaGlobalEffectManager(
      */
     @Synchronized
     fun tryAttachOmega(sessionId: Int): Boolean {
+        // F4b — Puerta cerrada (selector en Ruta A): no se crea omega.
+        if (!routeBAttachEnabled) return false
         val fx = activeSessions[sessionId] ?: return false
         if (fx.omega != null) {
             omegaRetryAttempts.remove(sessionId)
@@ -1611,6 +1660,8 @@ class IvannaGlobalEffectManager(
      */
     @Synchronized
     internal fun retryOmegaAttachForSessions(): Int {
+        // F4b — Puerta cerrada (selector en Ruta A): no se reintenta nada.
+        if (!routeBAttachEnabled) return 0
         val now = System.currentTimeMillis()
         var attached = 0
         for ((sid, fx) in activeSessions.entries.toList()) {
@@ -1621,6 +1672,90 @@ class IvannaGlobalEffectManager(
             if (tryAttachOmega(sid)) attached++
         }
         return attached
+    }
+
+    // ── F4b (v2.5.512, Lote 6) — Detach SINCRONO de Ruta B ─────────────
+    // Diferencia con closeSession(): la gracia de 2 s (anti-flapping
+    // 2.5.474) es correcta para un cierre por broadcast, pero el
+    // selector necesita la liberación AHORA y CONFIRMADA antes de
+    // activar la ruta nueva. closeSessionNow() cancela el cierre
+    // pendiente (si lo hay) y libera de inmediato, en el hilo que
+    // llama (hilo de control del selector, nunca audio).
+    @Synchronized
+    internal fun closeSessionNow(audioSession: Int) {
+        pendingClose.remove(audioSession)?.cancel(false)
+        activeSessions.remove(audioSession)?.let { releaseEffects(it) }
+        omegaRetryAttempts.remove(audioSession)
+        omegaLastAttemptMs.remove(audioSession)
+        if (!isVideoStreamingActive) ContentProfileEngine.noteSource(null, false)
+        Log.i(TAG, "Sesión $audioSession cerrada AHORA (selector, sin gracia)")
+    }
+
+    /**
+     * F4b — Teardown LIMPIO de Ruta B (condición 3 del consejo).
+     *
+     * Orden (inverso al arranque; el arranque acopla global → sesión
+     * descubierta → escáner):
+     *  1. Puerta de attach OFF (defensivo: aunque el selector ya la
+     *     cerró, el detach implica desactivación; reabrirla es
+     *     explícito vía setRouteBAttachEnabled(true)).
+     *  2. Cancelar todos los cierres pendientes (gracia 2 s): no debe
+     *     quedar ningún release programado que toque el estado después.
+     *  3. Liberar TODAS las sesiones AHORA (detach explícito +
+     *     release + nulling: el mapa pierde la referencia; los objetos
+     *     AudioEffect quedan sin dueño en el proceso).
+     *  4. Liberar el omega global (sesión 0, preexistente).
+     *  5. Reset del estado de sesión ACOPLADA descubierta y de la
+     *     guarda de huérfano (las "referencias cruzadas" del lado app:
+     *     si discoveredAttachedSessionId quedara apuntando a una sesión
+     *     muerta, el watchdog re-acoplaría en ≤3 s; si la guarda de
+     *     huérfano quedara, bloquearía un attach futuro legítimo).
+     *     lastDiscoveredSessionId NO se resetea: es evidencia fresca
+     *     del daemon, se refresca en cada GET_STATUS.
+     *  6. Verificación local: cero instancias omega. El daemon NO
+     *     guarda referencias a nuestros AudioEffect (su descubrimiento
+     *     es por dumpsys, no por handle): no hay nada que soltar en el
+     *     daemon; lo que se confirma es que del lado app no queda
+     *     sesión viva, listener (el receiver pasa por openSession, ya
+     *     cerrado por la puerta) ni referencia que re-enganche.
+     *
+     * Se liberan también los efectos STOCK de las sesiones (no solo
+     * omega): en Ruta A la captura es el único procesado; un EQ/Bass
+     * stock sobre la misma sesión sería doble procesado con la
+     * captura (el manager entero es el lado B, no solo omega).
+     *
+     * @return informe con la confirmación local (verifiedLocalClean).
+     * La confirmación del beacon (efecto quieto en audioserver) la
+     * hace el selector aparte, con su propio tope.
+     */
+    @Synchronized
+    fun detachRouteBNow(): RouteBDetachReport {
+        routeBAttachEnabled = false
+        val sessions = activeSessions.keys.toList()
+        for (sid in sessions) closeSessionNow(sid)
+        val detached = sessions.size
+        val hadGlobal = globalOmega != null
+        releaseGlobalOmega()
+        omegaRetryAttempts.clear()
+        omegaLastAttemptMs.clear()
+        discoveredAttachedSessionId = 0
+        detachedOrphanSessionId = 0
+        detachedOrphanSessionAtMs = 0
+        orphanBeaconState = OrphanBeaconState(-1, 0)
+        lastDiscoveredGen = 0
+        ContentProfileEngine.noteSource(null, false)
+        val remaining = omegaAttachedCount
+        Log.i(
+            TAG,
+            "Ruta B desmontada por el selector: $detached sesiones liberadas, " +
+                "global=${if (hadGlobal) "sí" else "no"}, omega restantes=$remaining"
+        )
+        return RouteBDetachReport(
+            detachedSessions = detached,
+            hadGlobalOmega = hadGlobal,
+            omegaRemaining = remaining,
+            verifiedLocalClean = remaining == 0
+        )
     }
 
     // ── Cierra y libera efectos de una sesión ─────────────────────────────────

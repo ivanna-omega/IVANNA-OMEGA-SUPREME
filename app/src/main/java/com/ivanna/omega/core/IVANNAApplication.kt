@@ -229,6 +229,16 @@ class IVANNAApplication : Application() {
             Log.i("IVANNAApp", "AudioSessionReceiver dinámico registrado (RECEIVER_EXPORTED)")
         }.onFailure { Log.w("IVANNAApp", "AudioSessionReceiver dyn reg failed: ${it.message}") }
 
+        // F4b (v2.5.512, Lote 6) — Selector de ruta: restaurar la
+        // selección persistida ANTES de arrancar el escáner de sesiones.
+        // Con Ruta A persistida, la puerta de attach se cierra aquí y el
+        // watchdog ya no puede acoplar omega en ninguna sesión. El
+        // restore NUNCA arranca la captura (exige consentimiento de
+        // MediaProjection, gesto del usuario): solo arma las puertas.
+        runCatching {
+            com.ivanna.omega.audio.RouteSelector.restore(this)
+        }.onFailure { Log.w(TAG, "RouteSelector restore falló (no crítico): ${it.message}") }
+
         // v2.5.374 — Escáner de sesiones activas: el broadcast solo avisa
         // de sesiones creadas DESPUÉS de que la app empiece a escuchar.
         // Si la sesión ya existía (música sonando antes de abrir IVANNA) o

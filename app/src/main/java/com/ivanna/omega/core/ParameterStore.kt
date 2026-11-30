@@ -137,6 +137,10 @@ class ParameterStore(context: Context) {
         // .ivanna.json aplicado ("Voodoo Child (Slight Return) — Jimi
         // Hendrix"). Solo se muestra en CONTROL; no cambia el arranque.
         private const val KEY_OMEGA_FILE_LABEL = "omega_file_label"
+        // F4b (v2.5.512, Lote 6) — Selector de ruta AUTO / Ruta A / Ruta B.
+        // Una sola fuente: el valor es el nombre del enum RouteSelection.
+        // Desconocido o ausente = AUTO (fail-closed, comportamiento actual).
+        private const val KEY_ROUTE_SELECTION = "route_selector"
         private const val KEY_ADAPTIVE_MANUAL_MODE = "adaptive_manual_mode"
 
         // Preset de arranque sincronizado con la versión actual (IVANNA_OMEGA_SIGNATURE v2.3.18)
@@ -450,6 +454,14 @@ class ParameterStore(context: Context) {
 
     fun isAutoModeEnabled(): Boolean = safeGetBoolean(KEY_AUTO_MODE, true)
     fun setAutoModeEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_AUTO_MODE, enabled).apply()
+
+    // F4b (v2.5.512, Lote 6) — Selector de ruta AUTO / Ruta A / Ruta B.
+    // Una sola fuente (String con el nombre del enum). El parseo con
+    // fail-closed a AUTO vive en RouteSelection.parse(); aquí solo se
+    // guarda y se lee el String crudo.
+    fun getRouteSelection(): String? = safeGetString(KEY_ROUTE_SELECTION, null)
+    fun setRouteSelection(selection: String) =
+        prefs.edit().putString(KEY_ROUTE_SELECTION, selection).apply()
 
     fun getCompThreshold(): Float = safeGetFloat(KEY_COMP_THRESHOLD, 0.32f) // RESOLUCIÓN v3.4: 0.375→0.32 (-12dB, comprime menos material, más dinámicas)
     fun getCompRatio(): Float = safeGetFloat(KEY_COMP_RATIO, 0.042f) // RESOLUCIÓN v3.4: 0.105→0.042 | 3.0:1→1.8:1 (micro-transientes libres)
