@@ -3394,6 +3394,23 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_fused_chain PROPERTIES LABELS fused)
 
+# ── BUG #2 (513, FÉLIX): Applied 0% con motivo explícito ────────────────────
+# Resolutor puro (applied_status.hpp) + FusedChain aplica 7/7 + reproducción
+# con el ADE real (Ruta B: contador 0 con motivo; Ruta A: contador avanza).
+add_executable(test_applied_status
+  test_applied_status.cpp
+  ${FUSED_CHAIN_SOURCES}
+  ../experimental/adaptive_engine/adaptive_decision_engine.cpp
+)
+target_include_directories(test_applied_status PRIVATE .. ../include ../neuromorphic ../dsp host_stubs ../experimental/adaptive_engine)
+target_compile_options(test_applied_status PRIVATE -Wall -Wextra)
+target_link_libraries(test_applied_status PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_applied_status PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_applied_status PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_applied_status PROPERTIES LABELS fused)
+
 # ── P1 (2026-11-22): matriz adversarial bypass vs IVANNA vs cada operador ─
 # El núcleo de medición es el del banco adversarial (tests/adversarial, C++17,
 # sin dependencias); se compila su .cpp aquí y se añade su include. El banco
