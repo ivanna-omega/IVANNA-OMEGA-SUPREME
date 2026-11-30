@@ -241,6 +241,9 @@ object GeneziSweepRecorder {
             writer.join()
             if (got < rec.size) return@withContext LevelResult.Fail("La grabación se interrumpió")
         } catch (t: Throwable) {
+            // Hallazgo app 513 (H8): ver RoomMeasurement.kt — la cancelación
+            // se re-lanza, no se convierte en Fail.
+            if (t is kotlin.coroutines.cancellation.CancellationException) throw t
             Log.w(TAG, "barrido falló: ${t.message}")
             return@withContext LevelResult.Fail("Error de audio: ${t.message}")
         } finally {

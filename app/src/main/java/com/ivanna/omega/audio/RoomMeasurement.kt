@@ -167,6 +167,10 @@ object RoomMeasurement {
             writer.join()
             if (got < rec.size) return@withContext Outcome.Failure("La grabación se interrumpió")
         } catch (t: Throwable) {
+            // Hallazgo app 513 (H8): tragar CancellationException rompe la
+            // cancelación de la corrutina (el job termina como éxito con
+            // Failure en vez de cancelarse). Se re-lanza.
+            if (t is kotlin.coroutines.cancellation.CancellationException) throw t
             Log.w(TAG, "medición falló: ${t.message}")
             return@withContext Outcome.Failure("Error de audio: ${t.message}")
         } finally {

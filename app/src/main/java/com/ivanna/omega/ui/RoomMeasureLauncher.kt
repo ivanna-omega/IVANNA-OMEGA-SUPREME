@@ -128,6 +128,14 @@ class RoomMeasureLauncher internal constructor(
                     }
                 }
             } catch (t: Throwable) {
+                // Hallazgo app 513 (H8): ver RoomMeasurement.kt — la
+                // cancelación se re-lanza, pero DESPUÉS de restaurar el
+                // perfil previo (runVerified lo deshabilitó al empezar y
+                // una excepción/cancelación salta su rollback interno).
+                if (t is kotlin.coroutines.cancellation.CancellationException) {
+                    applyRoom(prevGains, prevEnabled)
+                    throw t
+                }
                 applyRoom(prevGains, prevEnabled)
                 status = "Falló la calibración; se restauró el perfil previo: ${t.message ?: "error desconocido"}"
             } finally {
