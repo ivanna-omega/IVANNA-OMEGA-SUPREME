@@ -631,6 +631,12 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         }
         ivanna::audio::WriteStageAsrcSample ws{};
         const bool wsOk = ivanna::audio::readWriteStageAsrc(ws);
+        // Bug #4: la ausencia del write-stage ya no es muda — el motivo
+        // (v5 retirado 2026-11-14 / dump viejo / dump inválido) viaja en
+        // write_stage_reason. Campo aditivo: ningún campo existente cambia.
+        const char* wsReason = wsOk ? "write-stage-activo"
+            : ivanna::audio::writeStageAbsenceReason(
+                  ivanna::audio::classifyWriteStageAbsence());
         char buf[1024];
         std::snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"command\":\"GET_CLOCK_TELEMETRY\","
@@ -641,7 +647,7 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
             "\"write_stage_drift_ppm\":%.3f,\"write_stage_kalman_ppm\":%.3f,"
             "\"write_stage_clock\":\"%s\",\"write_stage_opens\":%llu,\"write_stage_ok\":%llu,"
             "\"write_stage_sat\":%d,\"write_stage_fir_taps\":%d,\"write_stage_neon\":%d,"
-            "\"write_stage_age_ms\":%llu}",
+            "\"write_stage_age_ms\":%llu,\"write_stage_reason\":\"%s\"}",
             cbOk ? cb.observedSampleRateHz : 0.0, cbOk ? cb.driftPpm : 0, cbOk ? "true" : "false",
             hwOk ? hw.measuredSampleRateHz : 0.0, hwOk ? hw.driftPpm : 0, hwOk ? "true" : "false",
             asrcOk ? static_cast<int>(asrc.state) : -1,
@@ -653,7 +659,7 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
             wsOk ? static_cast<unsigned long long>(ws.opens) : 0ULL,
             wsOk ? static_cast<unsigned long long>(ws.ok) : 0ULL,
             wsOk ? ws.sat : 0, wsOk ? ws.firTaps : 0, wsOk ? ws.neon : 0,
-            wsOk ? static_cast<unsigned long long>(ws.ageMs) : 0ULL);
+            wsOk ? static_cast<unsigned long long>(ws.ageMs) : 0ULL, wsReason);
         return std::string(buf);
     }
     if (action == "GET_PROCESSOR_EVIDENCE") {

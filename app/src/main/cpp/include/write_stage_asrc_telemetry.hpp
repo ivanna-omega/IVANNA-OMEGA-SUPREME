@@ -201,4 +201,77 @@ inline bool readWriteStageAsrc(WriteStageAsrcSample& out,
     return parseWriteStageAsrcDumpLine(line, static_cast<uint64_t>(ageMs), out);
 }
 
+// ── Bug #4 (release 513): la ausencia del write-stage ya no es muda ────
+// El write-stage v5 está RETIRADO (RETIRO 2026-11-14:
+// magisk_module/post-fs-data.sh retira overlay.d/ivanna_audio.rc en cada
+// arranque; overlay.d.disabled/README.md: "la vía LD_PRELOAD está MUERTA").
+// Sin el .rc el HAL arranca STOCK, la .so v5 nunca se carga y el dump
+// nunca se escribe; `readWriteStageAsrc()` devuelve false y la app solo
+// mostraba "no disponible", sin distinguir "retirado" de "sin música" de
+// "dump corrupto". `classifyWriteStageAbsence()` clasifica la ausencia en
+// exactamente un motivo estable (totalidad + exclusión mutua, verificado
+// en Z3: bug4_z3_check.py). NO resucita nada: la resurrección automática
+// del v5 es ilegítima (el constructor de la .so corre dentro del HAL;
+// si falla, bootloop/brick — 3 bricks de la 384 + 6º reset de fábrica
+// del wrapper v2.5.403). El motivo existe para que la UI lo reporte,
+// no para rearmar el LD_PRELOAD.
+enum class WriteStageAbsence {
+    kActive,      // dump fresco y válido: el write-stage está cargado
+    kRetiredV5,   // sin dump: la .so v5 no está cargada (retirada; o sin música)
+    kStaleDump,   // dump presente pero viejo (>30 s): HAL sin write-stage o sin música
+    kCorruptDump  // dump presente y fresco pero inválido (cabecera/valores)
+};
+
+inline const char* writeStageAbsenceReason(WriteStageAbsence a) noexcept {
+    switch (a) {
+        case WriteStageAbsence::kActive:
+            return "write-stage-activo";
+        case WriteStageAbsence::kRetiredV5:
+            return "v5-retirado-2026-11-14: HAL STOCK sin LD_PRELOAD "
+                   "(riesgo bootloop); no se resucita solo";
+        case WriteStageAbsence::kStaleDump:
+            return "dump-viejo: HAL sin write-stage o sin musica (>30 s)";
+        case WriteStageAbsence::kCorruptDump:
+            return "dump-invalido: cabecera o valores fuera de rango";
+    }
+    return "unknown";
+}
+
+// Clasifica la ausencia del write-stage por el estado del dump en disco.
+// Solo lectura, como readWriteStageAsrc(). Si el archivo no existe o no
+// se puede abrir, es kRetiredV5: con el módulo instalado y música
+// sonando, el dump solo falta si la .so v5 no está cargada (retirada).
+inline WriteStageAbsence classifyWriteStageAbsence(
+        const char* path = kWriteStageAsrcDumpPath,
+        uint64_t maxAgeMs = kWriteStageAsrcMaxAgeMs) noexcept {
+    const int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return WriteStageAbsence::kRetiredV5;
+    struct stat st {};
+    if (::fstat(fd, &st) != 0) {
+        ::close(fd);
+        return WriteStageAbsence::kCorruptDump;
+    }
+    struct timespec now {};
+    if (::clock_gettime(CLOCK_REALTIME, &now) != 0) {
+        ::close(fd);
+        return WriteStageAbsence::kCorruptDump;
+    }
+    const int64_t ageMs = (static_cast<int64_t>(now.tv_sec) - static_cast<int64_t>(st.st_mtime)) * 1000LL +
+                          (static_cast<int64_t>(now.tv_nsec) - static_cast<int64_t>(st.st_mtim.tv_nsec)) / 1000000LL;
+    if (ageMs < 0 || static_cast<uint64_t>(ageMs) > maxAgeMs) {
+        ::close(fd);
+        return WriteStageAbsence::kStaleDump;
+    }
+    char line[4096]{};
+    const ssize_t n = ::read(fd, line, sizeof(line) - 1);
+    ::close(fd);
+    if (n <= 0) return WriteStageAbsence::kCorruptDump;
+    line[n] = '\0';
+    if (char* nl = std::strchr(line, '\n')) *nl = '\0';
+    WriteStageAsrcSample s;
+    if (!parseWriteStageAsrcDumpLine(line, static_cast<uint64_t>(ageMs), s))
+        return WriteStageAbsence::kCorruptDump;
+    return WriteStageAbsence::kActive;
+}
+
 } // namespace ivanna::audio
