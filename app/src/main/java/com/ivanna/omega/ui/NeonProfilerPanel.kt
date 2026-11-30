@@ -218,7 +218,9 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
                 LiveRow(
                     "Estado",
                     when {
-                        !RouteAAsrc.asrcEnabled -> RouteAAsrc.statusLabel(false)
+                        // Hallazgo app 513 (H2): statusLabel(false) es mudo;
+                        // statusDetail() lleva el motivo del bypass (Bug #4).
+                        !RouteAAsrc.asrcEnabled -> RouteAAsrc.statusDetail()
                         !metrics.clockTimestampAvailable -> "sin AudioTrack propio activo (reproductor puente inactivo)"
                         metrics.clockServoLocked -> "corrigiendo activamente (Ruta A)"
                         else -> "adquiriendo muestras"
@@ -254,7 +256,9 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
                 LiveRow(
                     "Estado",
                     when {
-                        !RouteAAsrc.asrcEnabled -> RouteAAsrc.statusLabel(false)
+                        // Hallazgo app 513 (H2): statusLabel(false) es mudo;
+                        // statusDetail() lleva el motivo del bypass (Bug #4).
+                        !RouteAAsrc.asrcEnabled -> RouteAAsrc.statusDetail()
                         !metrics.clockTimestampAvailable -> "sin AudioTrack propio activo (reproductor puente inactivo)"
                         metrics.clockServoLocked -> "corrigiendo en la ruta viva (Ruta A)"
                         else -> "adquiriendo muestras"
