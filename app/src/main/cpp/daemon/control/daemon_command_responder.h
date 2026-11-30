@@ -141,6 +141,11 @@ struct CommandPlaneState {
     // publicó su estado"; con perceptualGen > 0 significa "la app lo
     // puso en 0" (decisión del usuario, no un fallo).
     std::atomic<uint64_t> snapshotGeneration{0};
+    // HALLAZGO-01 (513): el bucle principal espeja aquí si el escritor del
+    // bus está abierto. GET_HEALTH lo lee de aquí, no del singleton
+    // controlBus() (que el daemon v2 no abre: publicaba con un bus local,
+    // así que generation era siempre 0 y healthy siempre false).
+    std::atomic<bool> busWriterOpen{false};
     std::atomic<float> snapshotOrbeAmount{0.f};
     std::atomic<float> snapshotHolosAmount{0.f};
 };
@@ -735,18 +740,22 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
     }
     if (action == "GET_HEALTH") {
         // v2.5.486 (ABI v16): relevo del servidor viejo (command_server.cpp:1136).
-        // generation = último snapshot publicado por el daemon (bus);
+        // generation = último snapshot publicado por el daemon (bus),
+        // leída del ESTADO que espeja el bucle principal (igual que
+        // GET_STATUS), NO del singleton controlBus(): el daemon v2 publica
+        // con un bus local y jamás abre el singleton, así que leerlo daba
+        // generation 0 y bus_open false siempre (HALLAZGO-01).
         // consumer = "omega_effect" solo si el efecto procesa o está
         // habilitado e inactivo (beacon); bus_open = el escritor del bus
         // está abierto. "healthy" exige: generación > 0, consumidor
         // enganchado y bus abierto — lo demás es parcial.
-        const uint64_t gen = ivanna::controlBus().lastPublishedGeneration();
+        const uint64_t gen = st.snapshotGeneration.load(std::memory_order_relaxed);
         uint64_t dspFrames = 0, dspAppliedGen = 0;
         const EffectBeaconState beacon =
             readEffectBeacon(2000ull, OMEGA_EFFECT_BEACON_PATH, &dspFrames, &dspAppliedGen);
         const bool hasConsumer = (beacon == EffectBeaconState::Processing) ||
                                  (beacon == EffectBeaconState::EnabledIdle);
-        const bool busOpen = ivanna::controlBus().isWriterOpen();
+        const bool busOpen = st.busWriterOpen.load(std::memory_order_relaxed);
         const bool healthy = (gen > 0) && hasConsumer && busOpen;
         char buf[512];
         std::snprintf(buf, sizeof(buf),

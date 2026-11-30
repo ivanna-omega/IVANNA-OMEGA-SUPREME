@@ -747,6 +747,19 @@ int main() {
                   "v16: GET_HEALTH en host -> gen 0, consumer null, bus_open false, healthy false");
         }
 
+        // HALLAZGO-01 (513): GET_HEALTH lee la generación y el bus del
+        // ESTADO que espeja el bucle principal (bus local), no del
+        // singleton controlBus() (que el daemon v2 no abre: antes, con el
+        // estado en 42, generation era 0 y healthy siempre false).
+        {
+            CommandPlaneState st5b;
+            st5b.snapshotGeneration.store(42, std::memory_order_relaxed);
+            st5b.busWriterOpen.store(true, std::memory_order_relaxed);
+            const std::string hb = handleCommand("{\"action\":\"GET_HEALTH\"}", st5b);
+            check(contains(hb, "\"generation\":42") && contains(hb, "\"bus_open\":true"),
+                  "HALLAZGO-01: GET_HEALTH con estado espejado -> gen 42, bus_open true");
+        }
+
         // Texto SET_PRESET:<nombre> (MagiskBridge.setPreset): forma del
         // servidor viejo ({"ok":true,"preset":"...","gen":...}).
         {
