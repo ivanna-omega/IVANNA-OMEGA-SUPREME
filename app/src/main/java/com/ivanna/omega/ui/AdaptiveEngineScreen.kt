@@ -136,6 +136,12 @@ internal fun AdaptiveEngineScreen(
             )
         }
 
+        // LEGACY (Fase 2 UI, mapa §B.2): los sliders de EQ, compresor,
+        // exciter, ancho y master de esta pantalla duplican FUSIÓN
+        // (canónica). El motor adaptativo en sí sigue vivo; solo sus
+        // controles duplicados quedan marcados.
+        LegacyBanner("FUSIÓN · ARMONÍA / PULSO (FusedOperatorsScreen)")
+
         // ── VU / GR Meters en tiempo real ───────────────────────────────────
         // I · ASRC Magistral: sin tarjeta ASRC con ese nombre en esta pantalla;
         // la telemetría en vivo es el equivalente más cercano (la ficha pide

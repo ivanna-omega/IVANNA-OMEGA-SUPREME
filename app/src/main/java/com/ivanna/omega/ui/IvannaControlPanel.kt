@@ -1172,6 +1172,10 @@ fun IvannaControlPanel(
         SectionLabel("CADENA DSP", MagistralGold)
 
         GlassCard(title = "DSP CORE", accent = AuroraCyan, subtitle = "EQ · Exciter · Widener · Gain") {
+            // LEGACY (Fase 2 UI, mapa §B.2): EQ, Exciter, Trim y Stereo
+            // Width duplican FUSIÓN (canónica). Se mantienen por
+            // compatibilidad; no se borran.
+            LegacyBanner("FUSIÓN · ARMONÍA / PULSO (FusedOperatorsScreen)")
             AuroraSlider("EXCITER", exciter, 0f..1f, unit = "×", spec = FusedControlSpecs.dynExciter, showSpecInline = true) { exciter = it; onExciterChange(it) }
             AuroraSlider("GRAVES", tonalLow, CanonicalRanges.eqBandDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalLow = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
             AuroraSlider("MEDIOS", tonalMid, CanonicalRanges.eqBandDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalMid = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
@@ -1202,6 +1206,7 @@ fun IvannaControlPanel(
         }
 
         GlassCard(title = "COMPRESOR", accent = AmberSignal, subtitle = "g_comp · dinámica lock-free") {
+            LegacyBanner("FUSIÓN · PULSO · Umbral / Ratio (FusedOperatorsScreen)")
             // Compresor en dB canónicos (−60…0 dB, ratio 1…20): el valor
             // guardado (dB fusionado) no cambia, solo el rango del control.
             // El alpha/beta normalizado legacy se deriva en el llamador.

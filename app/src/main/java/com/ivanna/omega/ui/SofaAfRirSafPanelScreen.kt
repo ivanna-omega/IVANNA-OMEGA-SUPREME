@@ -267,6 +267,12 @@ fun SofaAfRirSafPanelScreen(
 
         HorizontalDivider(color = ObsidianEdge, thickness = 0.5.dp)
 
+        // VÍA ALTERNATIVA (Fase 2 UI, mapa §B.2): este panel es el motor
+        // SOFA/RIR/SAF por OmegaEngineBridge, no la cadena fusionada. Para
+        // RT60 / Wet / HRTF la canónica es FUSIÓN; para SAF este panel es
+        // la única vía viva.
+        LegacyBanner("FUSIÓN · SALA VIVA / ORBE (FusedOperatorsScreen) · SAF: este panel")
+
         // ════════════════════════════════════════════════════════════════
         // SECCIÓN 1: SOFA / HRTF
         // ════════════════════════════════════════════════════════════════

@@ -310,6 +310,9 @@ fun EscuchaMagistralScreen(
         }
         MagistralAnimatedCard(visible = visible, index = 1) {
             MagistralSectionTitle("4 MAESTROS")
+            // LEGACY (Fase 2 UI, mapa §B.2): resumen duplicado exacto de
+            // FUSIÓN; la canónica es FusedOperatorsScreen.
+            LegacyBanner("FUSIÓN · 7 operadores (FusedOperatorsScreen)")
             AuroraSlider(
                 "ORBE · Ω", controls.spatial.amount, 0f..1f,
                 spec = FusedControlSpecs.orbeAmount, showSpecInline = true,
