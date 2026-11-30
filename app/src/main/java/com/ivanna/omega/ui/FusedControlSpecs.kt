@@ -201,6 +201,13 @@ object FusedControlSpecs {
         whenUse = "Plana si no tienes medición; Harman es la referencia élite.",
         whenAvoid = "No elijas 'Personalizada' sin una medición real: sería una curva inventada."
     )
+    val salaSignatureRoom = SpecInfo(
+        title = "SALA VIVA · Sala firma",
+        what = "Una sala medida de verdad (catálogo SOFA): una cabeza artificial grabada en una sala sin eco.",
+        purpose = "Usa la respuesta medida de una sala real como sala de escucha, en vez de la sala sintetizada.",
+        whenUse = "Pruébala una por vez con tu música de referencia; si ninguna te convence, déjala en Ninguna.",
+        whenAvoid = "No la elijas esperando 'la mejor': el código no recomienda una sala; cada una es una medición distinta."
+    )
     val salaMeasure = SpecInfo(
         title = "SALA VIVA · Medir sala",
         what = "Medición acústica con el micrófono (tonos + corrección).",

@@ -145,8 +145,9 @@ private val COM = RouteSection.COMPARTIDO
 /**
  * Mapa control → etiqueta. Cubre los 46 controles de FUSIÓN (tabla maestra
  * §A.1) + los 4 controles nuevos del §C.1 (omniAmount, diffuse, roomCorrDb,
- * upmixImmersivity dinámica). Niveles literales del mapa; donde el mapa dice
- * SIN DEFINIR, level es null y NO se inventa nada.
+ * upmixImmersivity dinámica) + el selector de sala firma (slot JNI 62).
+ * Niveles literales del mapa; donde el mapa dice SIN DEFINIR, level es null
+ * y NO se inventa nada.
  */
 fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
     when (spec) {
@@ -177,6 +178,7 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         holosDiffuse -> PlainLabel(COM, "0.85 (valor por defecto, ATREVIDA 502)")
         salaRoom -> PlainLabel(DOS, "0.34 s / 5.0 m / 0.22")
         salaHearing -> PlainLabel(DOS, "Plano sin medición; Harman como referencia")
+        salaSignatureRoom -> PlainLabel(DOS, "Ninguna (0) por defecto; qué sala elegir no tiene recomendación en el código")
         salaRoomCorr -> PlainLabel(DOS, "0.0 dB (sin corrección); lo fija la medición")
         volterraCorrection -> PlainLabel(DOS, "1.0")
         volterraTemporal -> PlainLabel(DOS, "0.0 (la escena no debe moverse sola)")

@@ -57,6 +57,7 @@ import com.ivanna.omega.audio.FusedHearingProfile
 import com.ivanna.omega.audio.FusedPhiPreset
 import com.ivanna.omega.audio.FusedSpatialMode
 import com.ivanna.omega.audio.FusedTonalCurve
+import com.ivanna.omega.audio.SignatureRooms
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.ui.theme.AmberSignal
 import com.ivanna.omega.ui.theme.AuroraCyan
@@ -487,6 +488,17 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                         spec = FusedControlSpecs.salaHearing,
                     ) {
                         update(controls.copy(listenerRoom = r.copy(hearingProfile = FusedHearingProfile.entries[it])))
+                    }
+                    FusedOptionRow(
+                        label = "Sala firma (medida)",
+                        options = listOf("Ninguna") + SignatureRooms.rooms.map { it.name },
+                        selected = r.signatureRoom,
+                        spec = FusedControlSpecs.salaSignatureRoom,
+                    ) {
+                        // applyTo pone signatureRoom + su RT60/tamaño/wet
+                        // medidos (0 solo quita la sala, el resto intacto).
+                        // El id viaja a Ruta A por el slot JNI 62.
+                        update(controls.copy(listenerRoom = SignatureRooms.applyTo(r, it)))
                     }
                     Text(
                         "Corrección de sala por banda (10 bandas, solo corte −12..0 dB). " +
