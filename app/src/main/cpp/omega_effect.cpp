@@ -29,6 +29,7 @@
 #include "include/omega_effect_beacon.h"   // señal real "el efecto procesa" para la app (Ruta A/B)
 #include "include/omega_effect_no_effect.h" // v2.5.470: re-arme del auto-enable tras DISABLE espurio
 #include "include/audio_callback_clock.hpp" // reloj de cadencia software; nunca referencia de fase DAC
+#include "daemon/hal/ivanna_hal_stage.hpp" // 514-T05: publicador del músculo (Ruta B, noteBlock por bloque)
 #include "include/effect_sample_rate.hpp"   // EVOL-LIVEPATH: tasa del FusionCore desde el reloj de callback medido (SET_CONFIG no llega)
 #include "include/omega_effect_creation_block.hpp" // F1 (v2.5.512): passthrough del bloque de creación del FusionEngine
 #include "include/audio_hardware_clock.hpp" // estimador de frecuencia desde posiciones reales del driver
@@ -439,6 +440,15 @@ struct omega_effect_context_t {
     ivanna::audio::CallbackClockMonitor* callbackClock; // solo diagnóstico de cadencia del callback
     ivanna::audio::HardwareClockReader* hardwareClockReader; // snapshot publicado por HAL/PCM
     ivanna::audio::HardwareClockTracker* hardwareClockTracker; // estima frecuencia física; no altera PCM
+    // 514-T05 (músculo mudo): IvannaHalStage no tenía llamador en
+    // producción (solo tests; la .so del HAL no existe). El efecto es el
+    // único proceso de producción que corre por bloque de audio: publica
+    // el par write-timing en el SHM de fusión con noteBlock() (medición
+    // pura, sin buffers: nunca toca el audio). Sin él el daemon veía
+    // muscle_health=0 (veredicto NO_CLOCK) y el snapshot de reloj HAL no
+    // existía (hardware_rate_millihz=0 en vivo).
+    ivanna::hal::IvannaHalStage* halStage = nullptr;
+    uint64_t halStageOpenAttemptMs = 0; // último intento de abrir el SHM (reintento 1 s)
 };
 
 // Bus LOCAL exclusivo de TELEMETRÍA de Ruta B. No comparte archivo ni
@@ -1481,6 +1491,39 @@ static int32_t omega_process(effect_handle_t self,
     // publica el conteo sin tocar el audio: el asrcd ya puede medir la
     // deriva de reloj aunque el resampler int16 no corra aquí.
     ivanna_asrc_bridge::reportFrames((int64_t)frames);
+    // FIX 514-T05 (músculo mudo, T05 BEACON): el músculo (IvannaHalStage)
+    // no tenía llamador en producción: nadie publicaba el par write-timing
+    // en el SHM de fusión, el daemon veía muscle_health=0 (veredicto
+    // NO_CLOCK, servo_updates=0) y el snapshot de reloj HAL no existía
+    // (hardware_rate_millihz=0 en vivo). El efecto es el único proceso de
+    // producción que corre por bloque de audio: publica aquí, en CADA
+    // bloque entregado (también en passthrough: el músculo mide el stream,
+    // no el DSP). noteBlock() es medición pura (sin buffers, sin motor,
+    // sin engage): nunca toca el audio. Apertura perezosa con reintento
+    // espaciado 1 s (mismo patrón que ctrlBusOpenAttemptMs): sin daemon
+    // aún, passthrough silencioso; open() es sin O_CREAT (el músculo
+    // nunca crea el SHM). Coste por bloque: ~2 memcpy del SHM (1 KB) +
+    // un clock_gettime vDSO; la apertura es un intento por segundo.
+    if (ctx->halStage) {
+        struct timespec halTs{};
+        ::clock_gettime(CLOCK_MONOTONIC, &halTs);
+        const uint64_t halNowMs = static_cast<uint64_t>(halTs.tv_sec) * 1000ull +
+                                  static_cast<uint64_t>(halTs.tv_nsec) / 1000000ull;
+        if (!ctx->halStage->isShmOpen() &&
+            halNowMs - ctx->halStageOpenAttemptMs >= 1000ull) {
+            ctx->halStageOpenAttemptMs = halNowMs;
+            (void)ctx->halStage->open();
+        }
+        if (ctx->halStage->isShmOpen()) {
+            const uint32_t muscleSr = (ctx->lastConfiguredSr >= 8000u &&
+                                       ctx->lastConfiguredSr <= 768000u)
+                                          ? ctx->lastConfiguredSr : 48000u;
+            const uint32_t muscleChMask = ctx->config.inputCfg.channels & 0x3FFFFu;
+            const uint32_t muscleChannels =
+                muscleChMask ? static_cast<uint32_t>(__builtin_popcount(muscleChMask)) : 2u;
+            ctx->halStage->noteBlock(frames, muscleSr, muscleChannels);
+        }
+    }
     // v2.5.380 — passthrough garantizado: este retorno temprano NO copiaba
     // input→output y callaba el hilo de salida; un efecto que no procesa
     // jamás debe silenciar el audio.
@@ -3407,6 +3450,7 @@ static int32_t omega_create_effect(const effect_uuid_t *uuid, int32_t sessionId,
     ctx->callbackClock = new (std::nothrow) ivanna::audio::CallbackClockMonitor();
     ctx->hardwareClockReader = new (std::nothrow) ivanna::audio::HardwareClockReader();
     ctx->hardwareClockTracker = new (std::nothrow) ivanna::audio::HardwareClockTracker();
+    ctx->halStage = new (std::nothrow) ivanna::hal::IvannaHalStage();  // 514-T05: el SHM se abre lazy en omega_process
     if (ctx->hardwareClockReader) {
         // Keep the reader object if the HAL file does not exist yet. SET_CONFIG
         // retries mapping off the realtime path after the HAL has opened its stream.
@@ -3598,6 +3642,10 @@ static int32_t omega_release_effect(effect_handle_t handle) {
         if (ctx->hardwareClockTracker) {
             delete ctx->hardwareClockTracker;
             ctx->hardwareClockTracker = nullptr;
+        }
+        if (ctx->halStage) {  // 514-T05
+            delete ctx->halStage;
+            ctx->halStage = nullptr;
         }
         if (ctx->adaptive) {
             ctx->adaptive->stop();
