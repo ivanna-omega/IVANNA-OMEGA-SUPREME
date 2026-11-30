@@ -39,7 +39,7 @@ class MasterTimingControllerTest {
         repeat(10) { k ->
             val out = ctrl.processAndCompensate(
                 buf, blockFrames, targetHeadroomFrames,
-                targetHeadroomFrames + 2_000L, null
+                targetHeadroomFrames + 2_000L, null, {}
             )
             assertEquals("bloque ${k}: debe soltar 1 frame", blockFrames - 1, out)
         }
@@ -54,7 +54,7 @@ class MasterTimingControllerTest {
         repeat(10) {
             val out = ctrl.processAndCompensate(
                 buf, blockFrames, targetHeadroomFrames,
-                targetHeadroomFrames + 100L, null
+                targetHeadroomFrames + 100L, null, {}
             )
             assertEquals(blockFrames, out)
         }
@@ -70,7 +70,7 @@ class MasterTimingControllerTest {
         repeat(40) {
             val out = ctrl.processAndCompensate(
                 buf, blockFrames, targetHeadroomFrames,
-                targetHeadroomFrames + 700L, null
+                targetHeadroomFrames + 700L, null, {}
             )
             assertEquals(blockFrames, out)
         }
@@ -85,7 +85,7 @@ class MasterTimingControllerTest {
         // queda y debe actuar.
         val out = ctrl.processAndCompensate(
             buf, blockFrames, targetHeadroomFrames,
-            targetHeadroomFrames + 14_400L, null
+            targetHeadroomFrames + 14_400L, null, {}
         )
         assertEquals(blockFrames - 1, out)
         assertTrue(ctrl.totalSlipsApplied >= 1L)
@@ -94,7 +94,7 @@ class MasterTimingControllerTest {
     @Test fun emptyQueue_passesBlockThrough513() {
         val ctrl = MasterTimingController(sampleRate)
         val buf = block()
-        val out = ctrl.processAndCompensate(buf, blockFrames, targetHeadroomFrames, 0L, null)
+        val out = ctrl.processAndCompensate(buf, blockFrames, targetHeadroomFrames, 0L, null, {})
         assertEquals(blockFrames, out)
         assertEquals(0L, ctrl.totalSlipsApplied)
     }
