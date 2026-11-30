@@ -3391,10 +3391,11 @@ JNIEXPORT void JNICALL Java_com_ivanna_omega_dsp_DSPBridge_nativeSetBypass(
 
 // ── FUSIÓN MAGISTRAL (2026-11-18) — puente JNI de controles fusionados ────
 // Corresponde a FusedControlsBridge (com.ivanna.omega.audio). La firma de
-// nativeSetFusedControls es la del Kotlin (61 parámetros, mismo orden;
-// 50 + tonalPresenceDb + roomCorrDb[10], S3/510 — antes la presencia no
-// tenía slot y la corrección de sala solo vivía en el espejo Kotlin y en
-// nativeSetRoomCorrection, así que el push fusionado no la empujaba).
+// nativeSetFusedControls es la del Kotlin (62 parámetros, mismo orden;
+// 50 + tonalPresenceDb + roomCorrDb[10] + roomSignatureRoom (slot 62),
+// S3/510 + sala firma — antes la presencia no tenía slot y la corrección
+// de sala solo vivía en el espejo Kotlin y en nativeSetRoomCorrection,
+// así que el push fusionado no la empujaba).
 // TRAMPA DEL MODO: el contrato JNI es 0=HEADPHONES/1=SPEAKERS, pero el enum
 // C++ OmegaOutputMode es UNKNOWN=0/HEADPHONES=1/SPEAKERS=2 — se traduce
 // aquí (pasar el Int tal cual pondría UNKNOWN=fail-closed). Los valores que
@@ -3430,7 +3431,10 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     jfloat roomCorrDb0, jfloat roomCorrDb1, jfloat roomCorrDb2,
     jfloat roomCorrDb3, jfloat roomCorrDb4, jfloat roomCorrDb5,
     jfloat roomCorrDb6, jfloat roomCorrDb7, jfloat roomCorrDb8,
-    jfloat roomCorrDb9) {
+    jfloat roomCorrDb9,
+    // Slot 62 — sala firma (ListenerRoomControls::signatureRoom, 0..3).
+    // Al final para no mover los 61 parámetros existentes.
+    jint roomSignatureRoom) {
     using ivanna::fused::FusedControls;
     FusedControls c = g_fusedChainRouteA.controls();
     c.spatial.amount = spatialAmount;
@@ -3463,6 +3467,10 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     c.listenerRoom.roomSizeM = roomSizeM;
     c.listenerRoom.roomWet = roomWet;
     c.listenerRoom.hearingProfile = roomHearingProfile;
+    // Slot 62 — sala firma (0 = ninguna, 1..3 = catálogo SOFA). El clamp
+    // (0..3) lo hace c.clamp() abajo; el banco HRTF se aplica tras
+    // setControls/setControlsRamped (applySignatureRoom, hilo de control).
+    c.listenerRoom.signatureRoom = roomSignatureRoom;
     // S3/510 — corrección de sala cut-only (10 bandas): por fin con slot
     // en la firma fusionada. El clamp (-12..0) lo hace c.clamp() abajo.
     {
@@ -3499,6 +3507,12 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     c.conservation.inertia = consvInertia;
     c.clamp();
     g_fusedChainRouteA.setControls(c);
+    // Slot 62 — sala firma: el id ya está en userControls_ (arriba) y
+    // aquí se aplica al banco HRTF (hilo de control; nunca en process()).
+    // Discreto: se aplica en el push aunque el modo quede en fundido
+    // pendiente; el HrtfManager conmuta con crossfade. No-op si el id ya
+    // es el vigente; sin .sofa no cambia nada (fail-closed).
+    g_fusedChainRouteA.applySignatureRoom(c.listenerRoom.signatureRoom);
     // FALLO 5 (SALA VIVA, Ruta A): la sala fusionada nace con su BRIR
     // Master Studio cargada (misma síntesis determinista que HOLOS·Ω,
     // con el RT60 de HOLOS para que ambas salas suenen idénticas). Sin
@@ -3538,7 +3552,7 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
 }
 
 // ── S12/510 — FUNDIDO DE APLICACIÓN POR HOP (SLEW) ───────────────────────
-// nativeSetFusedControlsRamped: MISMA firma que nativeSetFusedControls (61
+// nativeSetFusedControlsRamped: MISMA firma que nativeSetFusedControls (62
 // parámetros, mismo orden) + `rampHops` al final. F3c (v2.5.512): es el
 // ÚNICO camino de escritura de controles a Ruta A — TODOS los pushes
 // (sliders del panel, perfiles, restore) llegan aquí vía
@@ -3586,6 +3600,8 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
     jfloat roomCorrDb3, jfloat roomCorrDb4, jfloat roomCorrDb5,
     jfloat roomCorrDb6, jfloat roomCorrDb7, jfloat roomCorrDb8,
     jfloat roomCorrDb9,
+    // Slot 62 — sala firma (igual que la variante inmediata).
+    jint roomSignatureRoom,
     jint rampHops) {
     using ivanna::fused::FusedControls;
     FusedControls c = g_fusedChainRouteA.controls();
@@ -3619,6 +3635,10 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
     c.listenerRoom.roomSizeM = roomSizeM;
     c.listenerRoom.roomWet = roomWet;
     c.listenerRoom.hearingProfile = roomHearingProfile;
+    // Slot 62 — sala firma (0 = ninguna, 1..3 = catálogo SOFA). El clamp
+    // (0..3) lo hace c.clamp() abajo; el banco HRTF se aplica tras
+    // setControls/setControlsRamped (applySignatureRoom, hilo de control).
+    c.listenerRoom.signatureRoom = roomSignatureRoom;
     // S3/510 — corrección de sala cut-only (10 bandas): por fin con slot
     // en la firma fusionada. El clamp (-12..0) lo hace c.clamp() abajo.
     {
@@ -3660,6 +3680,10 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
         ? ivanna::fused::FusedChain::rampHopsFor(g_fusedChainRouteA.controls(), c)
         : static_cast<int>(rampHops);
     g_fusedChainRouteA.setControlsRamped(c, hops);
+    // Slot 62 — sala firma: igual que el push inmediato (discreto, en
+    // el push, no en el snap final de la rampa; el HrtfManager conmuta
+    // con crossfade). No-op si el id ya es el vigente.
+    g_fusedChainRouteA.applySignatureRoom(c.listenerRoom.signatureRoom);
     // FALLO 5 (SALA VIVA, Ruta A): igual que el push inmediato.
     g_fusedChainRouteA.listenerRoom().synthesizeMasterStudioBrir(c.field.roomRt60);
     // Espejo a los atomics (lo que el sync por bloque lee): sin esto el
@@ -3698,6 +3722,10 @@ JNIEXPORT void JNICALL
 Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedNeutral(
     JNIEnv* /*env*/, jobject /*thiz*/) {
     g_fusedChainRouteA.setNeutral();
+    // Slot 62 — el neutro es sin sala firma (fused_controls.hpp:406):
+    // el banco HRTF vuelve a IHR1/síntesis. Sin esto el .sofa cargado
+    // seguiría activo aunque los controles digan signatureRoom = 0.
+    g_fusedChainRouteA.applySignatureRoom(0);
 }
 
 JNIEXPORT jfloat JNICALL

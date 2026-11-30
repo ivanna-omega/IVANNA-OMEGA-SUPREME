@@ -300,6 +300,16 @@ public:
     FusedSpatial& spatial() noexcept { return spatial_; }
     FusedField& field() noexcept { return field_; }
     FusedListenerRoom& listenerRoom() noexcept { return listenerRoom_; }
+
+    // ── Sala firma (slot JNI 62, ListenerRoomControls::signatureRoom) ──
+    // Aplica el id al HRTF de ORBE (FusedSpatial::setSignatureRoom).
+    // HILO: solo hilo de control (JNI, tras setControls/setControlsRamped).
+    // NUNCA desde process(): el .sofa se parsea en el hilo que llama.
+    // No toca userControls_ (el JNI ya puso el id ahí); solo el banco
+    // HRTF. La rampa NO lo interpola (discreto): el JNI lo aplica en el
+    // push, no en el snap final. No-op si el id ya es el vigente; false
+    // sin tocar nada si el id es inválido o el .sofa no carga.
+    bool applySignatureRoom(int id) noexcept;
     FusedTransducer& transducer() noexcept { return transducer_; }
     FusedTonal& tonal() noexcept { return tonal_; }
     FusedDynamics& dynamics() noexcept { return dynamics_; }

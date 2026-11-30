@@ -700,7 +700,7 @@ object FusedControlsBridge {
         fieldOmniAmount: Float,
         fieldDiffuse: Float,
         // S3/510: presencia 4-8 kHz + corrección de sala cut-only
-        // (61 parámetros en total; al final para no mover los 50
+        // (62 parámetros en total; al final para no mover los 61
         // existentes — el orden debe ser idéntico al del C++).
         tonalPresenceDb: Float,
         roomCorrDb0: Float,
@@ -713,10 +713,13 @@ object FusedControlsBridge {
         roomCorrDb7: Float,
         roomCorrDb8: Float,
         roomCorrDb9: Float,
+        // Slot 62 — sala firma (ListenerRoomControls::signatureRoom,
+        // 0 = ninguna, 1..3 = catálogo SOFA). Al final, como S3/510.
+        roomSignatureRoom: Int,
     )
 
     /**
-     * Entrada con fundido por hop (S12/510): mismos 61 parámetros que
+     * Entrada con fundido por hop (S12/510): mismos 62 parámetros que
      * [nativeSetFusedControls] en el mismo orden + [rampHops].
      *
      * F3c (v2.5.512) — CABLEADA: [safeSetFusedControls] ya no llama a
@@ -801,6 +804,8 @@ object FusedControlsBridge {
         roomCorrDb7: Float,
         roomCorrDb8: Float,
         roomCorrDb9: Float,
+        // Slot 62 — sala firma (igual que la variante inmediata).
+        roomSignatureRoom: Int,
         rampHops: Int,
     )
 
@@ -885,7 +890,7 @@ object FusedControlsBridge {
         val roomCorr = effectiveRoomCorrDb(c)
         // F3c (v2.5.512) — ÚNICO camino de escritura a Ruta A: con
         // rampa (ver applyToNative). El desempaquetado inmediato de
-        // 61 parámetros que vivía aquí se movió SIN CAMBIOS a
+        // 62 parámetros que vivía aquí se movió SIN CAMBIOS a
         // routeANativeSink (rama hops <= 0, fallback); la variante
         // rampada de 62 parámetros vive en el mismo sink.
         applyToNative(c, roomCorr)
@@ -910,7 +915,7 @@ object FusedControlsBridge {
      * Sink del empuje a Ruta A. Producción: JNI real — hops <= 0 llama a
      * la variante inmediata (fallback preservado, byte a byte la llamada
      * que vivía en safeSetFusedControls) y hops > 0 a la variante
-     * rampada (mismos 61 parámetros + rampHops). El desempaquetado se
+     * rampada (mismos 62 parámetros + rampHops). El desempaquetado se
      * duplica deliberadamente entre ambas ramas (precedente C++ en
      * ivanna_omega_jni.cpp: la entrada inmediata queda intacta y la
      * rampada solo existe cuando Kotlin la declara).
@@ -990,6 +995,8 @@ object FusedControlsBridge {
                     roomCorrDb7 = roomCorr[7],
                     roomCorrDb8 = roomCorr[8],
                     roomCorrDb9 = roomCorr[9],
+                    // Slot 62 — sala firma.
+                    roomSignatureRoom = c.listenerRoom.signatureRoom,
                 )
             } else {
                 nativeSetFusedControlsRamped(
@@ -1058,6 +1065,8 @@ object FusedControlsBridge {
                     roomCorrDb7 = roomCorr[7],
                     roomCorrDb8 = roomCorr[8],
                     roomCorrDb9 = roomCorr[9],
+                    // Slot 62 — sala firma.
+                    roomSignatureRoom = c.listenerRoom.signatureRoom,
                     // F3c: hops EFECTIVOS 15–30 (40–80 ms), nunca -1.
                     rampHops = hops,
                 )
