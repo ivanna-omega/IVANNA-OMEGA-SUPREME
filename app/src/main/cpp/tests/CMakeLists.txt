@@ -345,6 +345,26 @@ target_link_libraries(test_daemon_command_responder PRIVATE Threads::Threads)
 add_test(NAME test_daemon_command_responder COMMAND test_daemon_command_responder)
 set_tests_properties(test_daemon_command_responder PROPERTIES LABELS daemon)
 
+# ── test_rutab_npe_link: regresión BUG 513 #1 (Ruta B: NPE "sin daemon") ───
+# El emisor JNI conectaba a @omega_command_socket, que nadie bindea en
+# producción; el daemon vivo solo bindea @omega_daemon_socket. Este test fija
+# el contrato del otro extremo: el JSON exacto del JNI llega al responder por
+# socket (ok:true + accepted_pending_consumer, stash + snapshot), sin servidor
+# el envío es false sin crash, y el nombre viejo está muerto aunque el
+# servidor viva (mismo patrón round-trip que test_daemon_command_responder).
+add_executable(test_rutab_npe_link
+  test_rutab_npe_link.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../daemon/core/omega_control_bus.cpp
+)
+target_include_directories(test_rutab_npe_link PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/..
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+)
+target_compile_options(test_rutab_npe_link PRIVATE -Wall -Wextra)
+target_link_libraries(test_rutab_npe_link PRIVATE Threads::Threads)
+add_test(NAME test_rutab_npe_link COMMAND test_rutab_npe_link)
+set_tests_properties(test_rutab_npe_link PROPERTIES LABELS daemon)
+
 # ── test_route_b_perceptual_state: regresión Ruta B neutra (2026-11-14) ─────
 # La app envía ORBE/HOLOS solo por SET_PERCEPTUAL_STATE, pero el daemon v2
 # respondía "unsupported" a todo SET_* y republicaba makeDefault() (ORBE 0 /

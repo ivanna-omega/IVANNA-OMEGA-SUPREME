@@ -29,7 +29,7 @@
 // El estado de Upmixing escrito desde la UI vive en el PROCESO APP; el DSP
 // system-wide corre en el PROCESO AUDIOSERVER (libomega_effect.so). Son
 // address-spaces separados: un std::atomic aqui jamas lo ve el efecto.
-// El canal oficial es: JNI -> socket @omega_command_socket -> daemon
+// El canal oficial es: JNI -> socket @omega_daemon_socket -> daemon
 // (command_server) -> OmegaControlBus (SHM seqlock) -> omega_effect.
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -5986,7 +5986,7 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetCochlearEnabled(
 
 // ── Puente app→daemon para Upmixing (HOA) ────────────────────────────────
 // Envia un comando JSON al socket de control del daemon (abstract namespace
-// "@omega_command_socket", el mismo que bindea ivanna_daemon.cpp). El daemon
+// "@omega_daemon_socket", el que bindea ivanna_daemon.cpp). El daemon
 // actualiza su OmegaDspState y publica el snapshot en el OmegaControlBus
 // (SHM seqlock); omega_effect.cpp lo lee en el callback de audio (RT-safe,
 // lock-free) y llama fc->setUpmixingEnabled()/setImmersivity().
@@ -6211,7 +6211,11 @@ static bool omegaSendNpeToDaemon(bool enabled, float lateral, float ohc, float m
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    // BUG 513 #1: el daemon vivo solo bindea @omega_daemon_socket
+    // (ivanna_daemon.cpp:151); @omega_command_socket no lo escucha nadie
+    // (CommandServer sin instanciar) y connect() fallaba siempre ->
+    // moduleLink NO_DAEMON con daemon vivo y SHM activa.
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);

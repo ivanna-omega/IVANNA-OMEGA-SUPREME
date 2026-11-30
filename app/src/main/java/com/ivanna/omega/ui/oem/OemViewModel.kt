@@ -31,6 +31,10 @@ class OemViewModel(app: Application) : AndroidViewModel(app) {
 
     val expertMode: StateFlow<Boolean> = _expertMode.asStateFlow()
 
+    // BUG 513 #1 (Ruta B): baseline del contador adaptive_apply_blocks del
+    // efecto para detectar AVANCE entre polls. -1 = sin baseline todavía
+    // (la primera observación solo fija la baseline, no confirma que corre).
+    private var prevAdaptiveBlocks: Long = -1L
 
     init {
         // poll() consulta JNI, temperatura y telemetría del daemon/socket. En
@@ -196,6 +200,23 @@ class OemViewModel(app: Application) : AndroidViewModel(app) {
         val spatialWidth   = if (pipeOk) pipe[6] else 1f
         val adaptiveActive = if (pipeOk) pipe[7] else 0f
 
+        // BUG 513 #1 (Ruta B, "Motor adaptativo Inactivo"): pipe[7] solo
+        // cuenta Ruta A (g_lastAdaptiveApplied solo se incrementa en
+        // nativeProcess). En Ruta B (activeRoute == 2f) el motor real es
+        // AdaptiveEngineV2 del efecto: solo el AVANCE de adaptive_apply_blocks
+        // entre polls cuenta como "corre". Contador congelado, disabled o
+        // evidencia ausente = Inactivo, sin inventar. Al salir de Ruta B la
+        // baseline se resetea para no comparar contra una sesión vieja.
+        val adaptiveRunning = if (activeRoute == 2f) {
+            val ev = runCatching { OmegaEngineBridge.requestAdaptiveEvidence() }.getOrNull()
+            val (running, baseline) = adaptiveRunningFromEvidence(ev, prevAdaptiveBlocks)
+            prevAdaptiveBlocks = baseline
+            running
+        } else {
+            prevAdaptiveBlocks = -1L
+            adaptiveActive > 0.5f
+        }
+
         // Clasificador: rasgos nativos de nativeGetAudioCharacteristics() con el contrato REAL
         // ([2]=percusividad [3]=tonalidad [6]=centroide Hz). Ver OemClassifierMath (probado en JVM).
         val chars = if (loaded) runCatching {
@@ -268,7 +289,7 @@ class OemViewModel(app: Application) : AndroidViewModel(app) {
             exciterRed     = exciterRed,
             spatialWidth   = spatialWidth,
             adaptiveActive = adaptiveActive,
-            adaptiveRunning= adaptiveActive > 0.5f,
+            adaptiveRunning= adaptiveRunning,
             probVoice      = pVoice,
             probMusic      = pMusic,
             probBass       = pBass,
@@ -370,6 +391,28 @@ class OemViewModel(app: Application) : AndroidViewModel(app) {
         // Cableado: sliders ANCHO ESPACIAL / ANCHURA ESPACIAL llaman aquí.
         runCatching {
             IvannaNativeLib.guardedNative(Unit) { IvannaNativeLib.nativeSetSpatialWidthDirect(w) }
+        }
+    }
+
+    companion object {
+        /**
+         * BUG 513 #1 (Ruta B): regla pura de "motor adaptativo corre" a partir
+         * de la evidencia del efecto. Solo el AVANCE del contador entre
+         * observaciones cuenta: la primera observación (prevBlocks < 0) solo
+         * fija la baseline y no confirma; congelado, disabled o evidencia
+         * nula = no corre. Devuelve (corre, nuevaBaseline); un fallo de
+         * lectura (ev == null) conserva la baseline anterior.
+         * Extraída de poll() para poder probarla en host (mismo patrón que
+         * parseControlPlaneEvidence / parseAdaptiveEvidence).
+         */
+        internal fun adaptiveRunningFromEvidence(
+            ev: OmegaEngineBridge.AdaptiveEvidence?,
+            prevBlocks: Long
+        ): Pair<Boolean, Long> {
+            if (ev == null) return false to prevBlocks
+            val running = ev.adaptiveEnabled && prevBlocks >= 0L &&
+                ev.adaptiveApplyBlocks > prevBlocks
+            return running to ev.adaptiveApplyBlocks
         }
     }
 }
