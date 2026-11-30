@@ -23,6 +23,7 @@
 // El socket de prueba usa nombre único por PID para no chocar bajo ctest -j.
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -397,6 +398,68 @@ int main() {
             const std::string rs = exchangeOnce(sockName, "STATUS");
             check(contains(rs, "\"ok\":true") && contains(rs, "\"command\":\"GET_STATUS\""),
                   "0044 T4: texto STATUS -> GET_STATUS");
+            running.store(false);
+            server.join();
+            ::close(listenFd);
+        }
+    }
+
+    // ── HALLAZGO-05 (513). Deadline total por conexión ──────────────────
+    // El RCVTIMEO de 150 ms solo cubre la espera SIN datos: un cliente que
+    // gotea 1 byte cada 100 ms retenía el único hilo de accept hasta 16 KiB
+    // y el GET_STATUS de la app quedaba en el backlog. Con deadline de
+    // 1000 ms, el goteo se corta a ~1 s y el siguiente cliente es servido.
+    // Sin el fix, el GET_STATUS (B) no recibe respuesta antes de su
+    // timeout de 3000 ms (el goteo dura 4 s) y el check falla.
+    {
+        const std::string sockName =
+            "ivanna_test_drip_" + std::to_string(static_cast<long long>(::getpid()));
+        const int listenFd = makeAbstractListener(sockName);
+        check(listenFd >= 0, "HALLAZGO-05: socket abstracto de prueba bindeado");
+        if (listenFd >= 0) {
+            CommandPlaneState st;
+            st.sessionId.store(329, std::memory_order_relaxed);
+            st.sessionGen.store(8, std::memory_order_relaxed);
+            st.verdict.store(IVANNA_VERDICT_LOADED, std::memory_order_relaxed);
+            st.startMs.store(1000, std::memory_order_relaxed);
+            std::atomic<bool> running{true};
+            std::thread server(serveCommandSocket, listenFd, std::ref(st),
+                               std::cref(running), false);
+            // Cliente A: conecta, envía "{" y gotea 1 byte cada 100 ms
+            // durante 4 s (sin completar jamás el JSON).
+            std::thread dripper([&sockName]() {
+                const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+                if (fd < 0) return;
+                struct sockaddr_un addr{};
+                addr.sun_family = AF_UNIX;
+                const socklen_t len = static_cast<socklen_t>(
+                    offsetof(struct sockaddr_un, sun_path) + 1 + sockName.size());
+                addr.sun_path[0] = '\0';
+                std::memcpy(addr.sun_path + 1, sockName.data(), sockName.size());
+                if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), len) != 0) {
+                    ::close(fd);
+                    return;
+                }
+                (void)::send(fd, "{", 1, MSG_NOSIGNAL);
+                for (int i = 0; i < 40; ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    if (::send(fd, " ", 1, MSG_NOSIGNAL) <= 0) break;
+                }
+                ::close(fd);
+            });
+            // Cliente B: GET_STATUS completo mientras A gotea. Con deadline
+            // responde a ~1 s; sin él, esperaría a que A terminara (4 s).
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            const auto t0 = std::chrono::steady_clock::now();
+            const std::string rb = exchangeOnce(sockName, "{\"action\":\"GET_STATUS\"}");
+            const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - t0).count();
+            check(contains(rb, "\"ok\":true") &&
+                  contains(rb, "\"discovered_session_id\":329"),
+                  "HALLAZGO-05: GET_STATUS responde mientras otro cliente gotea");
+            check(elapsedMs < 2500,
+                  "HALLAZGO-05: GET_STATUS con goteo responde en <2500 ms");
+            dripper.join();
             running.store(false);
             server.join();
             ::close(listenFd);

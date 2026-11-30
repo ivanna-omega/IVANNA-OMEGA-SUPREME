@@ -1309,7 +1309,8 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
 // Una conexión: auth, recv con acumulador (JSON con balanceo de llaves o
 // comando de texto de una línea), una respuesta, close. Sin datos en
 // 150 ms se cierra sin responder (conexión silenciosa; ver nota Modo B
-// arriba). Fallo 5: el viejo hacía un solo recv() de 4096 B — un JSON
+// arriba). Deadline total 1000 ms por conexión (HALLAZGO-05): un cliente
+// que gotea no retiene el hilo de accept más de ~1 s. Fallo 5: el viejo hacía un solo recv() de 4096 B — un JSON
 // fragmentado se perdía. El acumulador lee hasta 16 KiB con balanceo de
 // llaves (consciente de strings/escapes); un JSON incompleto al agotar el
 // timeout se descarta sin responder (nunca aplicar un comando a medias).
@@ -1356,13 +1357,21 @@ inline void handleCommandConnection(int cfd, CommandPlaneState& st,
     }
     struct timeval rcvTv{0, 150000};
     ::setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &rcvTv, sizeof(rcvTv));
+    // HALLAZGO-05 (513): deadline TOTAL por conexión (1000 ms desde
+    // accept). El RCVTIMEO de 150 ms solo cubre la espera SIN datos: un
+    // cliente que gotea 1 byte cada <150 ms retenía el ÚNICO hilo de
+    // accept indefinidamente (hasta 16 KiB) y dejaba el GET_STATUS de la
+    // app en el backlog (4). Con deadline, la retención máxima es ~1 s
+    // + un recv; el JSON incompleto se descarta igual que antes.
+    const uint64_t connStartMs = effectBeaconNowMs();
     std::string req;
     req.reserve(1024);
     char chunk[2048];
     int depth = 0;
     bool started = false, inStr = false, esc = false, complete = false;
     bool isJson = false, decided = false;
-    while (req.size() < 16384 && !complete) {
+    while (req.size() < 16384 && !complete &&
+           (effectBeaconNowMs() - connStartMs) < 1000) {
         const ssize_t n = ::recv(cfd, chunk, sizeof(chunk), 0);
         if (n <= 0) break;
         for (ssize_t i = 0; i < n; ++i) {
