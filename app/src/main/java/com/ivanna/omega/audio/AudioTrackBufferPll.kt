@@ -232,6 +232,27 @@ internal class AudioTrackBufferPll(private val nominalSampleRateHz: Int) {
                 // La 419 descartaba la estima de reloj y el integrador,
                 // pero dejaba que el P moviera el actuador con la cola
                 // distorsionada; el hold cierra ese hueco.
+                // v2.5.513 (Bug #3, latencia 101.5 ms) — EL NIVEL SÍ SE
+                // ANCLA: la pendiente frame/tiempo del intervalo inanido
+                // no es reloj, pero el NIVEL (submitted − consumed en
+                // este instante) es un hecho medido, no una estima. Antes
+                // el ancla de nivel quedaba en el sondeo previo al stall
+                // y estimateOccupancy() extrapolaba el consumo a ritmo
+                // nominal desde ahí: durante el stall el DAC no consumió
+                // nada, así que la estima subestimaba la cola real (hasta
+                // ~4800 f de error fantasma por cada 100 ms de stall) y
+                // el pacing de captura no descartaba justo cuando la cola
+                // se reconstruía tras cada underrun. Anclar el nivel aquí
+                // no toca el actuador (sigue en HOLD) ni la estima de
+                // reloj (sigue descartada): solo evita que el pacing se
+                // ciegue un sondeo entero (250 ms) por underrun.
+                previousTimestampNs = timestampNs
+                previousConsumedFrames = consumedFrames
+                occupancyFrames = queued
+                targetOccupancyFrames = (capacity / 2L).coerceAtLeast(1L)
+                phaseErrorFraction =
+                    ((queued - targetOccupancyFrames).toDouble() / capacity)
+                        .coerceIn(-1.0, 1.0)
                 return correctionPpm
             }
         }
