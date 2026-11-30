@@ -57,6 +57,55 @@ class RouteAAsrc {
         var asrcEnabled: Boolean = false
 
         /**
+         * Motivo del bypass vigente (Bug #4, release 513): el bypass ya no
+         * es mudo. Default: la decisión 0033 de Esse. `tryReviveIfClockValid`
+         * lo actualiza en cada intento (éxito o no). Solo diagnóstico: la
+         * UI lo muestra vía `statusDetail()`.
+         */
+        @Volatile
+        var bypassReason: String = "0033: bypass por defecto (decisión de Esse 2026-11-16)"
+
+        /**
+         * Puerta de salida de BYPASS 0033 con reloj válido (Bug #4).
+         * Espejo en Kotlin de `dsp/asrc_revival.hpp::decideAsrcRevival`
+         * (misma guarda, mismos umbrales: deriva dentro del riel ±500 ppm
+         * — la demanda 459 de −635 ppm estaba FUERA del riel — y buffer
+         * con hueco, occupancy < capacity). Si las tres se cumplen, pone
+         * `asrcEnabled=true` y devuelve true; si no, deja el flag en
+         * false, registra el motivo en `bypassReason` y devuelve false.
+         *
+         * NO la llama nadie hoy (BridgePlayer no la llama): la
+         * reactivación exige decisión explícita de Esse + ABX, y el flag
+         * se lee al crear cada instancia — la reproducción en curso no
+         * cambia, la siguiente sí. Sin llamada, el comportamiento audible
+         * es idéntico al de 0033 (bypass).
+         */
+        @JvmStatic
+        fun tryReviveIfClockValid(
+            clockValid: Boolean, driftPpm: Double,
+            occupancyFrames: Long, capacityFrames: Long
+        ): Boolean {
+            val reason = when {
+                !clockValid || !driftPpm.isFinite() ->
+                    "clock-invalid: sin reloj válido"
+                driftPpm > 500.0 || driftPpm < -500.0 ->
+                    "drift-beyond-correction-rail: |$driftPpm| > 500 ppm"
+                capacityFrames <= 0L || occupancyFrames >= capacityFrames ->
+                    "buffer-overfull: occupancy $occupancyFrames >= capacity $capacityFrames"
+                else -> null
+            }
+            if (reason != null) {
+                bypassReason = reason
+                Log.i(TAG, "ASRC sigue en BYPASS (0033): $reason")
+                return false
+            }
+            asrcEnabled = true
+            bypassReason = "revival-ok: reloj válido, deriva en riel, buffer con hueco"
+            Log.i(TAG, "ASRC sale de BYPASS (0033): $bypassReason (próxima reproducción)")
+            return true
+        }
+
+        /**
          * Etiqueta honesta del estado del ASRC de Ruta A (470, crítica
          * externa verificada). "BYPASS (0033)" cuando asrcEnabled=false
          * (default): el nativo ni se crea y la corrección de reloj la
@@ -69,6 +118,15 @@ class RouteAAsrc {
         @JvmStatic
         fun statusLabel(asrcEnabled: Boolean): String =
             if (asrcEnabled) "ASRC: ACTIVO (Ruta A)" else "ASRC: BYPASS (0033)"
+
+        /**
+         * Etiqueta + motivo (Bug #4): el bypass ya no es mudo. Con el
+         * flag en false muestra por qué sigue en bypass (default 0033,
+         * o el motivo del último intento de reactivación).
+         */
+        @JvmStatic
+        fun statusDetail(): String =
+            "${statusLabel(asrcEnabled)} — $bypassReason"
         private const val FIFO_CAP_FRAMES = 16384       // ~341 ms a 48 kHz
         private const val FIFO_HIGH_WATER_FRAMES = 8192 // válvula: drenar extra
         private const val FIFO_DRAIN_EXTRA_FRAMES = 512
