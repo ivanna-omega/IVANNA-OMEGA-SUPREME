@@ -63,6 +63,24 @@ TEST(EffectSampleRate, AbsurdMeasuredRatesRejected) {
     EXPECT_EQ(chooseEffectSampleRate(48000, false, true, INFINITY), 48000u);
 }
 
+// HALLAZGO-03 (513): la medida del reloj de callback es CADENCIA, no tasa:
+// el mixer a 48 kHz con jitter mide ~47943.6 Hz en vivo (T05: −1174 ppm).
+// Sin snap, el núcleo nacía a 47944 Hz; con snap, a 48000. Dentro de ±2%
+// de una estándar se ancla a ella; fuera, la medida no es fiable y se cae
+// al fallback (lastConfiguredSr).
+TEST(EffectSampleRate, MeasuredClockSnapsToStandardRate) {
+    // T05 en vivo: cadencia 47943.6 Hz (−1174 ppm) -> núcleo a 48000.
+    EXPECT_EQ(chooseEffectSampleRate(48000, false, true, 47943.6), 48000u);
+    EXPECT_EQ(chooseEffectSampleRate(44100, false, true, 47943.6), 48000u);
+    // Jitter alrededor de 44.1k -> 44100, no 44000.
+    EXPECT_EQ(chooseEffectSampleRate(48000, false, true, 44000.0), 44100u);
+    EXPECT_EQ(chooseEffectSampleRate(48000, false, true, 96100.0), 96000u);
+    // 47000 está a 2.08% de 48000 (fuera de ±2%) y a 6.5% de 44100:
+    // medida no fiable -> fallback a lastConfiguredSr.
+    EXPECT_EQ(chooseEffectSampleRate(44100, false, true, 47000.0), 44100u);
+    EXPECT_EQ(chooseEffectSampleRate(48000, false, true, 47000.0), 48000u);
+}
+
 TEST(EffectSampleRate, CreateImmediatelyWithSetConfigOrClock) {
     EXPECT_TRUE(shouldCreateFusionCore(true, false, 1000, 0));
     EXPECT_TRUE(shouldCreateFusionCore(false, true, 1000, 1000));
