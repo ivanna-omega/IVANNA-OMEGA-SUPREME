@@ -27,6 +27,16 @@ import com.ivanna.omega.audio.ActiveRoute
 import com.ivanna.omega.audio.LevelsSource
 import com.ivanna.omega.audio.MetricFreshness
 import com.ivanna.omega.audio.OmegaMetrics
+import com.ivanna.omega.ui.theme.AmberSignal
+import com.ivanna.omega.ui.theme.AuroraCyan
+import com.ivanna.omega.ui.theme.GlassHighlight
+import com.ivanna.omega.ui.theme.NeonMagenta
+import com.ivanna.omega.ui.theme.ObsidianEdge
+import com.ivanna.omega.ui.theme.ObsidianGlass
+import com.ivanna.omega.ui.theme.ObsidianSoft
+import com.ivanna.omega.ui.theme.PhosphorGreen
+import com.ivanna.omega.ui.theme.TextPrimary
+import com.ivanna.omega.ui.theme.TextSecondary
 
 /**
  * F4a (v2.5.512) — etiqueta de ruta activa para el panel ENGINE.
@@ -89,19 +99,6 @@ private fun daemonLine(metrics: OmegaMetrics): String {
     return "Daemon: gen ${metrics.daemonSnapshotGeneration} · frames ${metrics.daemonProcessedFrames} · " +
         "${metrics.daemonStatus} · sesión $session · $evidence"
 }
-
-@Composable
-fun EngineStatusCard(
-import com.ivanna.omega.ui.theme.AmberSignal
-import com.ivanna.omega.ui.theme.AuroraCyan
-import com.ivanna.omega.ui.theme.GlassHighlight
-import com.ivanna.omega.ui.theme.NeonMagenta
-import com.ivanna.omega.ui.theme.ObsidianEdge
-import com.ivanna.omega.ui.theme.ObsidianGlass
-import com.ivanna.omega.ui.theme.ObsidianSoft
-import com.ivanna.omega.ui.theme.PhosphorGreen
-import com.ivanna.omega.ui.theme.TextPrimary
-import com.ivanna.omega.ui.theme.TextSecondary
 
 @Composable
 fun EngineStatusCard(

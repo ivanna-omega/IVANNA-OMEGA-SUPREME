@@ -255,7 +255,7 @@ fun ControlTabScreen(
                     OmegaMetrics.refreshRouteBEvidence(fetch = {
                         com.ivanna.omega.magisk.OmegaEngineBridge
                             .requestControlPlaneEvidence()?.let { ev ->
-                                com.ivanna.omega.audio.RouteBEvidence(
+                                com.ivanna.omega.audio.RouteBSessionEvidence(
                                     snapshotGeneration = ev.snapshotGeneration,
                                     processedFrames = ev.processedFrames,
                                     effectState = ev.effectState,

@@ -312,7 +312,7 @@ data class OmegaMetrics(
          *
          * El `fetch` lo inyecta el llamador (ControlTabScreen, con
          * `OmegaEngineBridge.requestControlPlaneEvidence()` mapeado a
-         * [RouteBEvidence]) para que este módulo no dependa del puente
+         * [RouteBSessionEvidence]) para que este módulo no dependa del puente
          * Magisk. Pensado para un bucle propio en Dispatchers.IO cada ~2 s:
          * NUNCA dentro de [refreshFromNative] (socket con timeout de 3 s).
          * Throttle interno: como mucho 1 intento cada
@@ -321,7 +321,7 @@ data class OmegaMetrics(
          * null, la evidencia anterior se conserva y su edad crece hasta
          * STALE (nunca se borra el último dato conocido ni se finge uno).
          */
-        fun refreshRouteBEvidence(fetch: () -> RouteBEvidence?) {
+        fun refreshRouteBEvidence(fetch: () -> RouteBSessionEvidence?) {
             val nowMs = android.os.SystemClock.elapsedRealtime()
             if (lastEvidenceAttemptMs != Long.MIN_VALUE &&
                 nowMs - lastEvidenceAttemptMs < RouteMetricsResolver.EVIDENCE_MIN_INTERVAL_MS

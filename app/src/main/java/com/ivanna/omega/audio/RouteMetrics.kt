@@ -138,8 +138,13 @@ data class RouteMetricsState(
  * Evidencia del daemon para el panel (estado de sesión, SIN niveles).
  * La construye quien llama al socket y la entrega ya parseada, para que
  * este módulo no dependa del puente Magisk (sin ciclo audio→magisk).
+ *
+ * Nombre propio (RouteBSessionEvidence, NO RouteBEvidence): la clase
+ * `RouteBEvidence` ya existe en `RouteBDoctor.kt` (evidencia del doctor,
+ * con beacon/sesión/log) y redefinirla aquí rompía la compilación
+ * (Redeclaration + todos los usos ambiguos). Cada evidencia, su clase.
  */
-data class RouteBEvidence(
+data class RouteBSessionEvidence(
     val snapshotGeneration: Long,
     val processedFrames: Long,
     val effectState: Int,
