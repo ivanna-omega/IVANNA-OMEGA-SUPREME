@@ -1,0 +1,407 @@
+package com.ivanna.omega.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ivanna.omega.ui.theme.AmberSignal
+import com.ivanna.omega.ui.theme.AuroraCyan
+import com.ivanna.omega.ui.theme.ObsidianEdge
+import com.ivanna.omega.ui.theme.ObsidianSoft
+import com.ivanna.omega.ui.theme.PhosphorGreen
+import com.ivanna.omega.ui.theme.TextMuted
+import com.ivanna.omega.ui.theme.TextPrimary
+import com.ivanna.omega.ui.theme.TextSecondary
+
+/**
+ * RouteSections — reorganización UI Fase 2 (auditoría total, 2026-11-30).
+ *
+ * Dos secciones señalizadas + lo compartido, según la clasificación del mapa
+ * (AUDITORIA-UI.md §A): AUDÍFONOS (HRTF/FotoHolo/head-tracking binaural),
+ * SISTEMAS 2.0 EN ADELANTE (XTC, SALA VIVA, sub/crossover, sweet spot,
+ * corrección de sala) y COMPARTIDO (cadena fusionada, P8, telemetría).
+ * Cada control lleva su sección y su etiqueta en palabras llanas: PARA QUÉ,
+ * CUÁNDO y QUÉ NIVEL es recomendable. Nivel SIN DEFINIR = el código no fija
+ * un nivel recomendable: se muestra "Nivel: por definir", nunca se inventa.
+ *
+ * Fuente de cada etiqueta: la tabla maestra del mapa (§A.1) + la ficha
+ * [SpecInfo] ya existente (what/purpose/whenUse). El nivel viene del mapa.
+ */
+
+// ── Las tres secciones ──────────────────────────────────────────────────────
+
+enum class RouteSection(
+    val title: String,
+    val tag: String,
+    val description: String,
+    val icon: ImageVector,
+) {
+    AUDIFONOS(
+        title = "Audífonos",
+        tag = "AUDÍFONOS",
+        description = "Solo con audífonos: HRTF, FotoHolo, seguimiento de cabeza y " +
+            "externalización binaural. Con bocinas estos controles no hacen nada útil.",
+        icon = Icons.Filled.Headphones,
+    ),
+    SISTEMAS_2_0(
+        title = "Sistemas 2.0 en adelante",
+        tag = "SISTEMAS 2.0+",
+        description = "Para bocinas 2.0 en adelante (Genezi, estéreo, 2.1, 5.1): " +
+            "cancelación de diafonía (XTC), SALA VIVA, corrección de sala y " +
+            "corrector del altavoz. Es la escucha principal de IVANNA.",
+        icon = Icons.Filled.Speaker,
+    ),
+    COMPARTIDO(
+        title = "Compartido",
+        tag = "COMPARTIDO",
+        description = "Cadena fusionada (los 7 operadores), EQ, dinámica y cerebro: " +
+            "suena igual con audífonos que con bocinas.",
+        icon = Icons.Filled.Hub,
+    ),
+}
+
+/** Cabecera de sección: icono + título + qué es, siempre visible. */
+@Composable
+fun RouteSectionHeader(section: RouteSection, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(ObsidianSoft)
+            .border(1.dp, AuroraCyan.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                section.icon, contentDescription = null,
+                tint = AuroraCyan, modifier = Modifier.size(22.dp)
+            )
+            Text(
+                section.tag, color = TextPrimary,
+                fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, letterSpacing = 1.2.sp
+            )
+        }
+        Text(section.description, color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp)
+    }
+}
+
+/** Etiqueta de sección de un control (chip pequeño junto a la etiqueta). */
+@Composable
+fun SectionChip(section: RouteSection, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(AuroraCyan.copy(alpha = 0.12f))
+            .border(1.dp, AuroraCyan.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            section.tag, color = AuroraCyan, fontSize = 8.sp,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+// ── Etiqueta en palabras llanas ─────────────────────────────────────────────
+
+/**
+ * Etiqueta llana de un control: su sección + el nivel recomendable tomado
+ * del mapa. `level == null` significa SIN DEFINIR (el mapa lo marca así):
+ * se muestra "Nivel: por definir". El PARA QUÉ y el CUÁNDO salen de la
+ * ficha [SpecInfo] (purpose / whenUse), que ya es la fuente del botón "i".
+ */
+data class PlainLabel(val section: RouteSection, val level: String?)
+
+private val AUD = RouteSection.AUDIFONOS
+private val DOS = RouteSection.SISTEMAS_2_0
+private val COM = RouteSection.COMPARTIDO
+
+/**
+ * Mapa control → etiqueta. Cubre los 46 controles de FUSIÓN (tabla maestra
+ * §A.1) + los 4 controles nuevos del §C.1 (omniAmount, diffuse, roomCorrDb,
+ * upmixImmersivity dinámica). Niveles literales del mapa; donde el mapa dice
+ * SIN DEFINIR, level es null y NO se inventa nada.
+ */
+fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
+    when (spec) {
+        orbeAmount -> PlainLabel(COM, "1.0 (referencia)")
+        orbeAzimuth -> PlainLabel(AUD, "0° (centrado)")
+        orbeDistance -> PlainLabel(COM, "0.35 m (referencia); el código trae 1.0 m por defecto")
+        orbeWidth -> PlainLabel(COM, "1.0 (neutro)")
+        outputMode -> PlainLabel(COM, "Bocinas·Genezi con el Genezi; Audífonos con audífonos")
+        orbeWfs -> PlainLabel(DOS, "0 (apagado), salvo arreglo WFS")
+        orbeHrtfWet -> PlainLabel(AUD, "1.0; con bocinas no hace nada útil")
+        orbeHeadTracking -> PlainLabel(AUD, "OFF por defecto; ON solo con la cabeza medida")
+        orbeXtc -> PlainLabel(DOS, "ON en bocinas, OFF en audífonos")
+        orbeUpmix -> PlainLabel(COM, "OFF por defecto")
+        orbeUpmixImmersivity -> PlainLabel(COM, null) // SIN DEFINIR (§A.1 #11)
+        orbeParallax -> PlainLabel(AUD, "1.0")
+        orbeMeasureHead -> PlainLabel(AUD, "Una sola medida; sin medir, KEMAR 0.0875 m")
+        holosAmount -> PlainLabel(COM, "0.5 (referencia); el código trae 1.0 por defecto (ATREVIDA 502)")
+        phiAmount -> PlainLabel(COM, "0.5")
+        phiPreset -> PlainLabel(COM, "Sala con el Genezi, Teléfono con audífonos")
+        holosPumping -> PlainLabel(COM, "0.0 (fijo por diseño)")
+        holosCoherence -> PlainLabel(COM, "0.8")
+        holosHarmonics -> PlainLabel(COM, "0.0012 (referencia); el código trae 0.002, el máximo validado")
+        holosGamma -> PlainLabel(COM, "1.0 (neutro)")
+        holosWarmth -> PlainLabel(COM, "0.5 (referencia del perfil); el código trae 0.0")
+        holosDynamics -> PlainLabel(COM, "1.0")
+        holosRt60 -> PlainLabel(DOS, "0.34 s")
+        holosOmni -> PlainLabel(COM, "1.0 (valor por defecto)")
+        holosDiffuse -> PlainLabel(COM, "0.85 (valor por defecto, ATREVIDA 502)")
+        salaRoom -> PlainLabel(DOS, "0.34 s / 5.0 m / 0.22")
+        salaHearing -> PlainLabel(DOS, "Plano sin medición; Harman como referencia")
+        salaRoomCorr -> PlainLabel(DOS, "0.0 dB (sin corrección); lo fija la medición")
+        volterraCorrection -> PlainLabel(DOS, "1.0")
+        volterraTemporal -> PlainLabel(DOS, "0.0 (la escena no debe moverse sola)")
+        volterraEmf -> PlainLabel(DOS, "ON; OFF solo para diagnóstico")
+        tonalCurve -> PlainLabel(COM, "Harman 2018; Plana es para medir, no para escuchar")
+        tonalTrim -> PlainLabel(COM, "0.0; nunca para sonar más fuerte")
+        tonalEq -> PlainLabel(COM, "0.0 dB (neutro); más allá del neutro, nivel por definir")
+        tonalLoudness -> PlainLabel(COM, "ON")
+        dynPunch -> PlainLabel(COM, "0.0 en Steve Miller; subir solo si la música lo pide")
+        dynWidth -> PlainLabel(COM, "1.05 (referencia); 1.0 neutro")
+        dynSafety -> PlainLabel(COM, "1.0 (nunca apagar)")
+        dynComp -> PlainLabel(COM, "−16 dB / 2.0:1 (referencia); el código trae −12 dB por defecto")
+        dynExciter -> PlainLabel(COM, "0.48 (referencia); el código trae 0.0")
+        dynVoice -> PlainLabel(COM, "0.0 en música")
+        dynUpmixImmersivity -> PlainLabel(COM, null) // SIN DEFINIR (§C.1)
+        brainMode -> PlainLabel(COM, "AUTO")
+        brainAdaptation -> PlainLabel(COM, "0.5 (referencia); el código trae 1.0; en MANUAL se fuerza a 0")
+        else -> null
+    }
+}
+
+/**
+ * Bloque de etiqueta llana bajo un control: chip de sección + PARA QUÉ +
+ * CUÁNDO + NIVEL. Sin spec mapeada no muestra nada (no inventa).
+ */
+@Composable
+fun PlainLabelBlock(spec: SpecInfo?, modifier: Modifier = Modifier) {
+    val plain = spec?.let { plainLabelFor(it) } ?: return
+    val s = spec
+    Column(
+        modifier = modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        SectionChip(plain.section)
+        Text("Para qué: ${s.purpose}", color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp)
+        Text("Cuándo: ${s.whenUse}", color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp)
+        Text(
+            if (plain.level != null) "Nivel recomendado: ${plain.level}"
+            else "Nivel: por definir",
+            color = if (plain.level != null) PhosphorGreen else AmberSignal,
+            fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp
+        )
+    }
+}
+
+// ── Legacy: un solo control por efecto ──────────────────────────────────────
+
+/** Aviso visible sobre una vía duplicada: dice cuál es la canónica. */
+@Composable
+fun LegacyBanner(canonical: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(AmberSignal.copy(alpha = 0.10f))
+            .border(1.dp, AmberSignal.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            "LEGACY — VÍA DUPLICADA", color = AmberSignal,
+            fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp
+        )
+        Text(
+            "La vía canónica es: $canonical. Estos controles se mantienen por " +
+                "compatibilidad y no se borran, pero lo que muevas aquí tiene su " +
+                "control canónico en otro sitio.",
+            color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp
+        )
+    }
+}
+
+/** Qué significa cada veredicto de duplicado. */
+enum class DuplicateVerdict { LEGACY, VIA_ALTERNATIVA, CONVIVENCIA, SIN_CONFIRMAR }
+
+/**
+ * Un grupo duplicado del mapa (§B.2): qué efecto, cuál es la vía canónica y
+ * cuáles quedan legacy. LEGACY = duplicado exacto (no usar); VÍA ALTERNATIVA
+ * = otro motor que hace lo mismo por otro camino (se usa, no es el canónico);
+ * CONVIVENCIA = parámetro distinto que actúa sobre el mismo efecto;
+ * SIN_CONFIRMAR = el mapa no confirma que sea el mismo parámetro.
+ */
+data class DuplicateGroup(
+    val effect: String,
+    val canonical: String,
+    val legacy: List<String>,
+    val verdict: DuplicateVerdict,
+)
+
+object LegacyControls {
+    val groups: List<DuplicateGroup> = listOf(
+        DuplicateGroup(
+            "EQ Graves / Medios / Agudos (±18 dB)",
+            "FUSIÓN · ARMONÍA (FusedOperatorsScreen)",
+            listOf("CONTROL · DSP CORE (IvannaControlPanel)", "Motor adaptativo (AdaptiveEngineScreen)"),
+            DuplicateVerdict.LEGACY,
+        ),
+        DuplicateGroup(
+            "Exciter",
+            "FUSIÓN · PULSO · Exciter (FusedOperatorsScreen)",
+            listOf(
+                "CONTROL · EXCITER (IvannaControlPanel)",
+                "Motor adaptativo · Exciter (AdaptiveEngineScreen)",
+                "HarmonicExciterPanel (Paneles clásicos)",
+            ),
+            DuplicateVerdict.LEGACY,
+        ),
+        DuplicateGroup(
+            "Compresor (umbral / ratio)",
+            "FUSIÓN · PULSO · Umbral / Ratio (FusedOperatorsScreen)",
+            listOf("CONTROL · THRESHOLD / RATIO (IvannaControlPanel)", "Motor adaptativo (AdaptiveEngineScreen)"),
+            DuplicateVerdict.LEGACY,
+        ),
+        DuplicateGroup(
+            "Ancho estéreo",
+            "FUSIÓN · ORBE Ancho + PULSO Ancho M/S (FusedOperatorsScreen)",
+            listOf(
+                "CONTROL · STEREO WIDTH (IvannaControlPanel)",
+                "Motor adaptativo · Ancho (AdaptiveEngineScreen)",
+                "OEM · Anchura espacial (OemSpatialScreen)",
+                "FotoHolo · Intensidad, modula el ancho (Paneles clásicos)",
+            ),
+            DuplicateVerdict.LEGACY,
+        ),
+        DuplicateGroup(
+            "ORBE / HOLOS / Φ / Volterra (amount)",
+            "FUSIÓN · 7 operadores (FusedOperatorsScreen)",
+            listOf("Escucha Magistral · 4 Maestros (MagistralScreens, resumen duplicado exacto)"),
+            DuplicateVerdict.LEGACY,
+        ),
+        DuplicateGroup(
+            "RT60 / Wet RIR / tamaño de sala",
+            "FUSIÓN · SALA VIVA (FusedOperatorsScreen)",
+            listOf(
+                "OEM · Nivel de sala / Tamaño (OemAcousticScreen)",
+                "SOFA · Tamaño de sala / Mezcla Dry-Wet (SofaAfRirSafPanelScreen, motor SOFA)",
+                "SpatialAudioPanel / SpatialControlPanel (Paneles clásicos)",
+            ),
+            DuplicateVerdict.VIA_ALTERNATIVA,
+        ),
+        DuplicateGroup(
+            "Mezcla binaural / Wet HRTF",
+            "FUSIÓN · ORBE · Wet HRTF (FusedOperatorsScreen)",
+            listOf(
+                "SOFA · Intensidad de mezcla HRTF (SofaAfRirSafPanelScreen, motor SOFA)",
+                "SpatialAudioPanel / SpatialControlPanel (Paneles clásicos)",
+            ),
+            DuplicateVerdict.VIA_ALTERNATIVA,
+        ),
+        DuplicateGroup(
+            "SAF (intensidad q)",
+            "SOFA · Motor SAF Activo / q (SofaAfRirSafPanelScreen, única vía viva al SAF)",
+            listOf("SpatialAudioPanel / SpatialControlPanel (Paneles clásicos)"),
+            DuplicateVerdict.VIA_ALTERNATIVA,
+        ),
+        DuplicateGroup(
+            "4D (lead / profundidad / arco)",
+            "Music Intelligence · FourDPredictionPanel",
+            listOf("WFS · Profundidad 4D / Antelación / Profundidad del arco (WfsCalibrationPanel)"),
+            DuplicateVerdict.LEGACY,
+        ),
+        DuplicateGroup(
+            "Loudness ISO 226",
+            "FUSIÓN · ARMONÍA · Compensación de loudness (FusedOperatorsScreen)",
+            listOf("Mi Sala · Iso226CalibratorPanel NAEL (herramienta de calibración por phon, otro motor nativo)"),
+            DuplicateVerdict.VIA_ALTERNATIVA,
+        ),
+        DuplicateGroup(
+            "XTC / diafonía",
+            "FUSIÓN · ORBE · Cancelación de diafonía (FusedOperatorsScreen)",
+            listOf(
+                "Física Nueva · Pre-Compensación Diafonía Ec.7 (parámetro distinto, convive)",
+                "4D · Crosstalk (solo ruta 4D, convive)",
+                "OmegaControlCard · ILD precomp (Paneles clásicos)",
+            ),
+            DuplicateVerdict.CONVIVENCIA,
+        ),
+        DuplicateGroup(
+            "Volterra (corrección)",
+            "FUSIÓN · VOLTERRA · Corrección (FusedOperatorsScreen)",
+            listOf(
+                "Física Nueva · Genezi Volterra Laguerre H2 (mezcla H2 específica Genezi, convive)",
+                "Escucha Magistral · VOLTERRA·Ω (resumen, ver grupo ORBE/HOLOS/Φ/Volterra)",
+            ),
+            DuplicateVerdict.CONVIVENCIA,
+        ),
+        DuplicateGroup(
+            "Corrección de sala",
+            "CONTROL · MEDIR SALA (medición) + FUSIÓN · SALA VIVA · 10 bandas (FusedOperatorsScreen)",
+            listOf("Mi Sala · Iso226CalibratorPanel (otra corrección, por phon)"),
+            DuplicateVerdict.CONVIVENCIA,
+        ),
+        DuplicateGroup(
+            "Radio de cabeza",
+            "FUSIÓN · MEDIR CABEZA → HeadMeasureScreen",
+            listOf("Física Nueva · Radio Cabeza Personal (segunda vía de escritura del mismo dato)"),
+            DuplicateVerdict.LEGACY,
+        ),
+        DuplicateGroup(
+            "Ganancia master",
+            "Sin canónica: CONTROL · MASTER dB y Motor adaptativo · Ganancia master " +
+                "son rutas distintas y el mapa no confirma que sea el mismo parámetro",
+            emptyList(),
+            DuplicateVerdict.SIN_CONFIRMAR,
+        ),
+    )
+}
+
+// ── Paneles huérfanos (§B.1): estado tras la Fase 2 ─────────────────────────
+
+/** Dónde quedó cada panel que en main 98b2213 tenía 0 llamadores. */
+data class OrphanPanelStatus(val panel: String, val controls: Int, val status: String)
+
+object OrphanPanels {
+    // Corrección al mapa: GenezyMhcpz1Profile NO era huérfano (no existe una
+    // función con ese nombre; la variante Card vive en MiEquipo y en
+    // SpatialAudioPanel). Los 8 reales son estos.
+    val panels: List<OrphanPanelStatus> = listOf(
+        OrphanPanelStatus("SpatialControlPanel", 17, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos)"),
+        OrphanPanelStatus("SpatialAudioPanel", 11, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos)"),
+        OrphanPanelStatus("OmegaControlCard", 4, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos)"),
+        OrphanPanelStatus("NeuroLoopPanel", 3, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos)"),
+        OrphanPanelStatus("HarmonicExciterPanel", 3, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos)"),
+        OrphanPanelStatus("TinyMlClassifierPanel", 2, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos)"),
+        OrphanPanelStatus("FftOscilloscopePanel", 1, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos); su slider fundHz es solo visualización"),
+        OrphanPanelStatus("AdaptiveEngineCard (AdaptiveControlsCard + AdaptiveEngineStatusCard)", 3, "LEGACY sin montar: necesitan estado externo y duplican AdaptiveEngineScreen, que sí está montada"),
+    )
+}
