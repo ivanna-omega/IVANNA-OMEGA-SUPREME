@@ -209,9 +209,8 @@ class OemViewModel(app: Application) : AndroidViewModel(app) {
         // baseline se resetea para no comparar contra una sesión vieja.
         val adaptiveRunning = if (activeRoute == 2f) {
             val ev = runCatching { OmegaEngineBridge.requestAdaptiveEvidence() }.getOrNull()
-            val running = ev != null && ev.adaptiveEnabled &&
-                prevAdaptiveBlocks >= 0L && ev.adaptiveApplyBlocks > prevAdaptiveBlocks
-            if (ev != null) prevAdaptiveBlocks = ev.adaptiveApplyBlocks
+            val (running, baseline) = adaptiveRunningFromEvidence(ev, prevAdaptiveBlocks)
+            prevAdaptiveBlocks = baseline
             running
         } else {
             prevAdaptiveBlocks = -1L
@@ -392,6 +391,28 @@ class OemViewModel(app: Application) : AndroidViewModel(app) {
         // Cableado: sliders ANCHO ESPACIAL / ANCHURA ESPACIAL llaman aquí.
         runCatching {
             IvannaNativeLib.guardedNative(Unit) { IvannaNativeLib.nativeSetSpatialWidthDirect(w) }
+        }
+    }
+
+    companion object {
+        /**
+         * BUG 513 #1 (Ruta B): regla pura de "motor adaptativo corre" a partir
+         * de la evidencia del efecto. Solo el AVANCE del contador entre
+         * observaciones cuenta: la primera observación (prevBlocks < 0) solo
+         * fija la baseline y no confirma; congelado, disabled o evidencia
+         * nula = no corre. Devuelve (corre, nuevaBaseline); un fallo de
+         * lectura (ev == null) conserva la baseline anterior.
+         * Extraída de poll() para poder probarla en host (mismo patrón que
+         * parseControlPlaneEvidence / parseAdaptiveEvidence).
+         */
+        internal fun adaptiveRunningFromEvidence(
+            ev: OmegaEngineBridge.AdaptiveEvidence?,
+            prevBlocks: Long
+        ): Pair<Boolean, Long> {
+            if (ev == null) return false to prevBlocks
+            val running = ev.adaptiveEnabled && prevBlocks >= 0L &&
+                ev.adaptiveApplyBlocks > prevBlocks
+            return running to ev.adaptiveApplyBlocks
         }
     }
 }
