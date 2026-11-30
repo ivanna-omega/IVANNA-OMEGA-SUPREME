@@ -252,6 +252,20 @@ class IVANNAApplication : Application() {
             globalEffectManager.startSessionScanner()
         }.onFailure { Log.w("IVANNAApp", "Session scanner no arrancó: ${it.message}") }
 
+        // F5a (v2.5.512, Lote 7) — Respaldo degradado del re-attach: si el
+        // interruptor maestro del Organismo está apagado no hay FGS que
+        // ancle el proceso en segundo plano; el trabajo periódico de
+        // WorkManager (15 min, sin garantía en segundo plano — ver
+        // RouteBReattachWorker) despierta el proceso para que el watchdog
+        // corra al menos un pase por ventana. KEEP idempotente: programarlo
+        // en cada arranque no reinicia el reloj ni duplica el trabajo; con
+        // el Organismo ON el worker es no-op (el FGS es el ancla).
+        runCatching {
+            if (!com.ivanna.omega.organism.OrganismController.isEnabled(this)) {
+                com.ivanna.omega.audio.RouteBReattachScheduler.schedule(this)
+            }
+        }.onFailure { Log.w(TAG, "RouteBReattachScheduler no se programó: ${it.message}") }
+
         // FIX: OmegaEngine se inicializa con el Context ANTES del scope IO
         OmegaEngine.init(this)
 

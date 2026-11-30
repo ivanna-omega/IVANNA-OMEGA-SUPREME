@@ -293,6 +293,28 @@ class MainActivity : ComponentActivity() {
         }.onFailure {
             android.util.Log.w("IVANNA.Organism", "No se pudo re-asegurar el organismo en onResume", it)
         }
+        // F5a (v2.5.512, Lote 7) — re-armar el ciclo de re-attach de Ruta B
+        // en cada vuelta a primer plano, junto al re-aseguro del Organismo
+        // (mismo gancho que la 511): el ancla del ciclo es el FGS del
+        // Organismo (mismo proceso); si el proceso volvió con el executor
+        // del watchdog muerto o sin arrancar, rearmWatchdog() lo recrea y
+        // encola un pase inmediato (sin esperar al próximo tick de 3 s).
+        // Respaldo degradado: si el interruptor maestro del Organismo está
+        // apagado no hay FGS que ancle el proceso y el re-enganche queda en
+        // manos del trabajo periódico de WorkManager (15 min, sin garantía
+        // en segundo plano; ver RouteBReattachWorker). El worker es no-op
+        // cuando el Organismo está ON, así que programarlo aquí no duplica
+        // el ciclo. La puerta del selector (Ruta A) la consulta cada camino
+        // del ciclo: el re-arme nunca re-acopla con Ruta A seleccionada.
+        runCatching {
+            val app = application as com.ivanna.omega.core.IVANNAApplication
+            app.globalEffectManager.rearmWatchdog()
+            if (!com.ivanna.omega.organism.OrganismController.isEnabled(applicationContext)) {
+                com.ivanna.omega.audio.RouteBReattachScheduler.schedule(applicationContext)
+            }
+        }.onFailure {
+            android.util.Log.w("IVANNA.RouteB", "No se pudo re-armar el watchdog de Ruta B en onResume", it)
+        }
     }
 
     override fun onDestroy() {

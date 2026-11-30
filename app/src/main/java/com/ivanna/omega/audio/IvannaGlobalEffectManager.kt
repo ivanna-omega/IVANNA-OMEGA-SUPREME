@@ -696,6 +696,13 @@ class IvannaGlobalEffectManager(
     // exacta que corta el procesado y decide reparaciones runtime con
     // whitelist. Lo llama el watchdog cada 3 s (runRouteBDoctorCycle).
     private val routeBDoctor = RouteBDoctor()
+    // F5 (v2.5.512, Lote 7) — Guarda anti-loop del re-attach (condición 4
+    // del consejo, Rol 3): 1 attach por sesión por ciclo, tope global 2
+    // attaches por ciclo de 3 s, corte duro por 3 fallos consecutivos por
+    // sesión con circuito abierto 60 s (ver RouteBReattachGuard.kt).
+    // Un solo coordinador (este manager) la posee; cada intento real de
+    // creación de efecto pasa por ella ANTES de tocar el binder.
+    private val reattachGuard = RouteBAttachGuard()
     // v2.5.380 — throttle 1/30 s para los logs de diagnóstico de acople
     // (tryAttachDiscoveredSession corre cada 3 s desde el watchdog; sin
     // throttle el logcat se llenaría de la misma línea).
@@ -926,48 +933,113 @@ class IvannaGlobalEffectManager(
     // si el efecto murio, lo libera y lo recrea con el mismo origen. Funciona con y sin root
     // (Ruta B si el modulo esta, efectos stock si no).
     private val watchdogStarted = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val watchdog: java.util.concurrent.ScheduledExecutorService by lazy {
+    // F5a (v2.5.512, Lote 7) — El executor del watchdog ya NO es un lazy
+    // val: rearmWatchdog() (MainActivity.onResume) debe poder RECREARLO
+    // si murió o quedó terminado (p. ej. tras un freeze de CEM que mató
+    // el hilo sin matar el proceso), y ensureWatchdog() debe detectar
+    // ese estado en vez de creer que "ya arrancó" para siempre. Un solo
+    // executor a la vez: ensureWatchdog() es @Synchronized y nunca
+    // programa un segundo ciclo sin haber descartado el anterior.
+    @Volatile private var watchdogExecutor: java.util.concurrent.ScheduledExecutorService? = null
+    private fun newWatchdogExecutor(): java.util.concurrent.ScheduledExecutorService =
         java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "ivanna-fx-watchdog").apply { isDaemon = true }
         }
+
+    @Synchronized
+    private fun ensureWatchdog() {
+        val current = watchdogExecutor
+        if (current != null && !current.isShutdown && !current.isTerminated && watchdogStarted.get()) return
+        // Executor muerto o nunca creado: descartarlo y programar uno
+        // nuevo (un solo ciclo; el anterior ya no corre).
+        runCatching { current?.shutdownNow() }
+        val fresh = newWatchdogExecutor()
+        watchdogExecutor = fresh
+        watchdogStarted.set(true)
+        fresh.scheduleWithFixedDelay(
+            { runCatching { runWatchdogCycle() }.onFailure { Log.w(TAG, "watchdog: ${it.message}") } },
+            3, 3, java.util.concurrent.TimeUnit.SECONDS
+        )
     }
 
-    private fun ensureWatchdog() {
-        if (watchdogStarted.compareAndSet(false, true)) {
-            watchdog.scheduleWithFixedDelay(
-                {
-                    runCatching { recoverDeadSessions() }.onFailure { Log.w(TAG, "watchdog: ${it.message}") }
-                    // Reintento de attach Omega para sesiones vivas sin efecto (Ruta B):
-                    // una sesión abierta antes de que el módulo/HAL estuviera listo no
-                    // debe quedarse en efectos stock para siempre (bug sesión 409).
-                    runCatching { retryOmegaAttachForSessions() }.onFailure { Log.w(TAG, "watchdog omega-retry: ${it.message}") }
-                    // v2.5.379 — Sesión REAL descubierta por el daemon root:
-                    // tiene prioridad sobre el sondeo por reflexión (el
-                    // fallback de sesión 0 se eliminó en v2.5.380: no
-                    // procesaba en este G85 y callaba a YTM).
-                    runCatching { tryAttachDiscoveredSession() }.onFailure { Log.w(TAG, "watchdog discovered-session: ${it.message}") }
-                    // v2.5.374 — Sondeo de sesiones activas: abre las sesiones
-                    // que el broadcast no avisó (ver scanActivePlaybackSessions).
-                    runCatching { scanActivePlaybackSessions() }.onFailure { Log.w(TAG, "watchdog scan: ${it.message}") }
-                    // v2.5.386 — Bucle de retroalimentación por beacon: si el
-                    // efecto acoplado a la sesión real lleva ~9 s sin procesar
-                    // frames mientras la música suena (huérfano), se destruye
-                    // y el próximo ciclo lo re-acopla en la misma sesión.
-                    runCatching { checkAttachedEffectOrphan() }.onFailure { Log.w(TAG, "watchdog orphan: ${it.message}") }
-                    // v2.5.443 — Doctor de Ruta B: diagnostica la puerta exacta
-                    // que corta el procesado (log IvannaOmegaEffect + beacon +
-                    // fusión + GET_STATUS) y aplica reparaciones runtime con
-                    // whitelist (ver RouteBDoctor). Fail-closed: si no puede
-                    // diagnosticar o reparar con seguridad, solo reporta.
-                    runCatching { runRouteBDoctorCycle() }.onFailure { Log.w(TAG, "watchdog doctor: ${it.message}") }
-                    // v2.5.375 — Vida del omega global (sesión 0): si audioserver
-                    // murió, el objeto queda muerto y hay que liberarlo para que
-                    // el sondeo reintente (por sesión o global).
-                    runCatching { checkGlobalOmegaLiveness() }.onFailure { Log.w(TAG, "watchdog global-liveness: ${it.message}") }
-                },
-                3, 3, java.util.concurrent.TimeUnit.SECONDS
-            )
+    /**
+     * F5a — Un pase del ciclo de re-attach (el coordinador ÚNICO de
+     * recuperación; antes vivía inline en la lambda de ensureWatchdog).
+     * Orden fijo: recuperación de sesiones muertas, reintento de attach,
+     * sesión descubierta por daemon, escáner, huérfano por beacon, doctor
+     * y vida del global. La guarda anti-loop se abre al empezar el pase
+     * (beginCycle) y cada intento de attach la consulta; sin reserva no
+     * hay attach. @Synchronized: el pase inmediato de rearmWatchdog()
+     * nunca se solapa con el tick periódico (mismo executor de un hilo,
+     * pero el re-arme también puede llegar desde otro hilo).
+     */
+    @Synchronized
+    internal fun runWatchdogCycle() {
+        runCatching { reattachGuard.beginCycle(System.currentTimeMillis()) }
+        runCatching { recoverDeadSessions() }.onFailure { Log.w(TAG, "watchdog: ${it.message}") }
+        // Reintento de attach Omega para sesiones vivas sin efecto (Ruta B):
+        // una sesión abierta antes de que el módulo/HAL estuviera listo no
+        // debe quedarse en efectos stock para siempre (bug sesión 409).
+        runCatching { retryOmegaAttachForSessions() }.onFailure { Log.w(TAG, "watchdog omega-retry: ${it.message}") }
+        // v2.5.379 — Sesión REAL descubierta por el daemon root:
+        // tiene prioridad sobre el sondeo por reflexión (el
+        // fallback de sesión 0 se eliminó en v2.5.380: no
+        // procesaba en este G85 y callaba a YTM).
+        runCatching { tryAttachDiscoveredSession() }.onFailure { Log.w(TAG, "watchdog discovered-session: ${it.message}") }
+        // v2.5.374 — Sondeo de sesiones activas: abre las sesiones
+        // que el broadcast no avisó (ver scanActivePlaybackSessions).
+        runCatching { scanActivePlaybackSessions() }.onFailure { Log.w(TAG, "watchdog scan: ${it.message}") }
+        // v2.5.386 — Bucle de retroalimentación por beacon: si el
+        // efecto acoplado a la sesión real lleva ~9 s sin procesar
+        // frames mientras la música suena (huérfano), se destruye
+        // y el próximo ciclo lo re-acopla en la misma sesión.
+        runCatching { checkAttachedEffectOrphan() }.onFailure { Log.w(TAG, "watchdog orphan: ${it.message}") }
+        // v2.5.443 — Doctor de Ruta B: diagnostica la puerta exacta
+        // que corta el procesado (log IvannaOmegaEffect + beacon +
+        // fusión + GET_STATUS) y aplica reparaciones runtime con
+        // whitelist (ver RouteBDoctor). Fail-closed: si no puede
+        // diagnosticar o reparar con seguridad, solo reporta.
+        runCatching { runRouteBDoctorCycle() }.onFailure { Log.w(TAG, "watchdog doctor: ${it.message}") }
+        // v2.5.375 — Vida del omega global (sesión 0): si audioserver
+        // murió, el objeto queda muerto y hay que liberarlo para que
+        // el sondeo reintente (por sesión o global).
+        runCatching { checkGlobalOmegaLiveness() }.onFailure { Log.w(TAG, "watchdog global-liveness: ${it.message}") }
+    }
+
+    /** true si el ciclo del watchdog está programado en un executor vivo. */
+    fun isWatchdogAlive(): Boolean =
+        watchdogStarted.get() &&
+            watchdogExecutor?.let { !it.isShutdown && !it.isTerminated } == true
+
+    /**
+     * F5a — Re-arma el ciclo de re-attach (gancho de MainActivity
+     * .onResume(), junto al re-aseguro del FGS del Organismo de la 511).
+     *
+     * El ancla del ciclo es el FGS del Organismo (mismo proceso): con
+     * el Organismo encendido, Android no congela el proceso y el ciclo
+     * de 3 s sigue vivo en segundo plano. El re-arme en onResume cubre
+     * el caso en que el proceso volvió a primer plano con el executor
+     * muerto o sin arrancar (p. ej. el proceso nació en segundo plano
+     * por BOOT_COMPLETED y onCreate no pudo arrancar el FGS): asegura
+     * el executor y encola UN pase inmediato, sin esperar al próximo
+     * tick de 3 s. El pase corre en el hilo del watchdog, nunca en el
+     * hilo principal (GET_STATUS + binder no van en la UI).
+     *
+     * NO crea un segundo watchdog ni un segundo polling: si el ciclo
+     * ya corre, solo encola el pase inmediato (la guarda anti-loop del
+     * pase lo acota: 1 attach por sesión, tope global 2).
+     */
+    fun rearmWatchdog() {
+        ensureWatchdog()
+        val exec = watchdogExecutor
+        if (exec == null || exec.isShutdown || exec.isTerminated) {
+            Log.w(TAG, "rearmWatchdog: executor no disponible tras ensureWatchdog — el ciclo no se re-armó")
+            return
         }
+        exec.execute {
+            runCatching { runWatchdogCycle() }.onFailure { Log.w(TAG, "rearmWatchdog: pase inmediato falló: ${it.message}") }
+        }
+        Log.i(TAG, "Watchdog de Ruta B re-armado (pase inmediato encolado + ciclo 3 s)")
     }
 
     /**
@@ -1156,10 +1228,23 @@ class IvannaGlobalEffectManager(
         }
         val discoveredId = evidence.discoveredSessionId
         val discoveredGen = evidence.discoveredSessionGen
+        // F5b/F5c — Frescura ANTES de actualizar la línea base: una
+        // sesión es "recién descubierta" si su ID cambió o si el ID es
+        // el mismo pero la generación del daemon cambió (Qobuz reutiliza
+        // el ID al reabrir el player: el epoch delata la rotación por
+        // pista). La sesión fresca entra con reintento inmediato (sin
+        // heredar el backoff del ID anterior); el tope de 30 s queda
+        // solo para fallos repetidos de la MISMA sesión.
+        val prevDiscoveredId = lastDiscoveredSessionId
+        val prevDiscoveredGen = lastDiscoveredGen
+        val isFreshSession = isFreshDiscoveredSession(
+            discoveredId, discoveredGen, prevDiscoveredId, prevDiscoveredGen
+        )
         // v2.5.386 — se guarda SIEMPRE (también cuando el attach se ignora):
         // el bucle de huérfano compara la sesión descubierta actual con la
         // acoplada, y sin este campo no sabría si la descubierta cambió.
         lastDiscoveredSessionId = discoveredId
+        if (discoveredId > 0) lastDiscoveredGen = discoveredGen
         // FASE A — cambio de app en foreground: si el usuario cambió a OTRA
         // app de música, la guarda de huérfano (0038-addendum) expira: era
         // de la app vieja y no debe bloquear el acople a la sesión nueva.
@@ -1182,6 +1267,19 @@ class IvannaGlobalEffectManager(
         if (isStaleDiscoveredSession(foregroundPackage, discoveredPackage)) {
             logAttachThrottled("stale") {
                 Log.i(TAG, "Sesión descubierta rancia: daemon publica $discoveredId ($discoveredPackage) pero en foreground está $foregroundPackage — esperando a que el daemon publique su sesión")
+            }
+            return false
+        }
+        // F5b — Validación de sesión VIVA (paquete/sessionId/epoch
+        // vigentes): ID utilizable, no rancia y generación monótona.
+        // Un gen que retrocede es dato stale (daemon reiniciado): se
+        // rechaza ESTE ciclo; el siguiente ya trae la generación nueva
+        // como línea base y pasa (retraso máximo 3 s, nunca bloqueo).
+        // La música en pausa NO invalida la sesión (acoplarse en pausa
+        // es válido; el bucle de huérfano distingue pausa de orfandad).
+        if (!isLiveDiscoveredSession(discoveredId, discoveredGen, prevDiscoveredGen, discoveredPackage, foregroundPackage)) {
+            logAttachThrottled("not-live") {
+                Log.w(TAG, "Sesión descubierta $discoveredId no válida como sesión viva (gen=$discoveredGen, prevGen=$prevDiscoveredGen, paquete=$discoveredPackage) — sin attach este ciclo")
             }
             return false
         }
@@ -1227,18 +1325,36 @@ class IvannaGlobalEffectManager(
             }
             return false
         }
+        // F5c — Sesión recién descubierta (rotación por pista): entra con
+        // reintento INMEDIATO en este ciclo, sin esperar el backoff
+        // heredado del session ID anterior. Se limpia el estado de
+        // reintento Y de la guarda anti-loop de la sesión nueva: no
+        // hereda ni backoff ni fallos ni circuito de la anterior. El
+        // tope de 30 s se mantiene solo para sesiones que fallan
+        // repetidamente (ver el backoff de abajo, que solo corre cuando
+        // la sesión NO es fresca).
+        if (isFreshSession) {
+            omegaRetryAttempts.remove(discoveredId)
+            omegaLastAttemptMs.remove(discoveredId)
+            reattachGuard.clearSession(discoveredId)
+            Log.i(TAG, "Sesión recién descubierta $discoveredId (gen=$discoveredGen) — reintento inmediato, sin backoff heredado")
+        }
         // Backoff (auditoría 379): si un intento anterior falló, no reintentar
         // hasta que pase el delay. Evita churn en AudioFlinger cada 3 s.
-        val lastAttempt = omegaLastAttemptMs[discoveredId] ?: 0L
-        if (lastAttempt > 0L) {
-            val attempts = omegaRetryAttempts[discoveredId] ?: 0
-            if (System.currentTimeMillis() - lastAttempt < OmegaAttachBackoff.delayMs(attempts)) {
-                // v2.5.380 — log visible (throttle 1/30 s): el backoff
-                // también era un retorno silencioso.
-                logAttachThrottled("backoff") {
-                    Log.d(TAG, "tryAttachDiscoveredSession: backoff activo para $discoveredId (intento $attempts) — se reintentará después")
+        // Solo para la MISMA sesión que ya falló (no fresca): una sesión
+        // nueva nunca llega aquí con backoff (ver F5c arriba).
+        if (!isFreshSession) {
+            val lastAttempt = omegaLastAttemptMs[discoveredId] ?: 0L
+            if (lastAttempt > 0L) {
+                val attempts = omegaRetryAttempts[discoveredId] ?: 0
+                if (System.currentTimeMillis() - lastAttempt < OmegaAttachBackoff.delayMs(attempts)) {
+                    // v2.5.380 — log visible (throttle 1/30 s): el backoff
+                    // también era un retorno silencioso.
+                    logAttachThrottled("backoff") {
+                        Log.d(TAG, "tryAttachDiscoveredSession: backoff activo para $discoveredId (intento $attempts) — se reintentará después")
+                    }
+                    return false
                 }
-                return false
             }
         }
         Log.i(TAG, "Sesión real descubierta por el daemon: $discoveredId (gen=$discoveredGen) — acoplando omega a la sesión real")
@@ -1262,9 +1378,20 @@ class IvannaGlobalEffectManager(
             Log.i(TAG, "Liberando omega global (sesión 0) ANTES de acoplar a la sesión real $discoveredId (ocupa el hilo, -38)")
             releaseGlobalOmega()
         }
+        // F5 — Guarda anti-loop (Rol 3): sin reserva no hay attach. La
+        // reserva es UNA por sesión por ciclo y el tope global es 2 por
+        // ciclo: ni el camino descubierto ni el reintento ni el doctor
+        // pueden convertir el watchdog en un bucle de attach/detach.
+        val nowMs = System.currentTimeMillis()
+        if (!reattachGuard.tryReserveAttach(discoveredId, nowMs)) {
+            logAttachThrottled("guard") {
+                Log.i(TAG, "tryAttachDiscoveredSession: guarda anti-loop deniega el attach a $discoveredId este ciclo (tope por sesión/ciclo global/circuito) — se reintentará en el próximo ciclo")
+            }
+            return false
+        }
         val wasOpen = activeSessions.containsKey(discoveredId)
         val attached = if (wasOpen) {
-            tryAttachOmega(discoveredId)
+            tryAttachOmega(discoveredId, alreadyReserved = true)
         } else {
             openSession(discoveredId, null, bypassGlobalGuard = true)
             activeSessions[discoveredId]?.omega != null
@@ -1272,6 +1399,7 @@ class IvannaGlobalEffectManager(
         if (attached) {
             discoveredAttachedSessionId = discoveredId
             lastDiscoveredGen = discoveredGen
+            reattachGuard.noteAttachSuccess(discoveredId)
             Log.i(TAG, "Ruta B acoplada a sesión real descubierta: $discoveredId (gen=$discoveredGen)")
         } else {
             // Registrar el intento fallido (solo vía openSession; tryAttachOmega
@@ -1280,6 +1408,9 @@ class IvannaGlobalEffectManager(
                 val attempts = (omegaRetryAttempts[discoveredId] ?: 0) + 1
                 omegaRetryAttempts[discoveredId] = attempts
                 omegaLastAttemptMs[discoveredId] = System.currentTimeMillis()
+                if (reattachGuard.noteAttachFailure(discoveredId, nowMs)) {
+                    Log.w(TAG, "tryAttachDiscoveredSession: circuito ABIERTO para $discoveredId tras ${ROUTE_B_MAX_CONSECUTIVE_ATTACH_FAILURES} fallos consecutivos — sin reintentos 60 s (corte duro anti-loop)")
+                }
             }
             Log.w(TAG, "No se pudo acoplar omega a la sesión descubierta $discoveredId (se reintentará con backoff; sin sesión descubierta no se crea efecto)")
         }
@@ -1357,6 +1488,25 @@ class IvannaGlobalEffectManager(
         // (RETRY_ATTACH / RECREATE_ORPHAN) y están desactivadas.
         if (!routeBAttachEnabled) return
         val evidence = buildRouteBEvidence()
+        // F5b — ROTACIÓN POR PISTA (el doctor la dispara, no solo el
+        // huérfano congelado): el daemon ya publica la sesión nueva
+        // pero el efecto sigue acoplado a la vieja. tryAttach ya lo
+        // gestiona cuando puede; si llegó hasta aquí es porque el
+        // attach falló (backoff/circuito/creación) y la vieja quedó
+        // reteniendo la cadena sin procesar. Soltarla AHORA: el
+        // próximo ciclo re-acopla la viva con reintento inmediato
+        // (F5c, sesión fresca sin backoff heredado). La guarda de
+        // huérfano no aplica a la sesión nueva (otro ID). Si no hay
+        // rotación, el ciclo del doctor sigue como antes.
+        if (isSessionRotated(evidence.attachedSessionId, evidence.discoveredSessionId)) {
+            val oldSession = evidence.attachedSessionId
+            Log.w(TAG, "Doctor Ruta B: la sesión rotó por pista ($oldSession → ${evidence.discoveredSessionId}) con el efecto aún acoplado a la vieja — soltando la vieja para que el próximo ciclo re-acople la viva")
+            closeSessionNow(oldSession)
+            discoveredAttachedSessionId = 0
+            orphanBeaconState = OrphanBeaconState(-1, 0)
+            routeBDoctor.resetOrphanCounters()
+            return
+        }
         // Sin sesión descubierta ni acoplada no hay nada que diagnosticar
         // (el doctor no crea efectos sin sesión: fail-closed).
         if (evidence.attachedSessionId <= 0 && evidence.discoveredSessionId <= 0) return
@@ -1618,19 +1768,31 @@ class IvannaGlobalEffectManager(
      *         se pudo crear.
      */
     @Synchronized
-    fun tryAttachOmega(sessionId: Int): Boolean {
+    fun tryAttachOmega(sessionId: Int, alreadyReserved: Boolean = false): Boolean {
         // F4b — Puerta cerrada (selector en Ruta A): no se crea omega.
         if (!routeBAttachEnabled) return false
+        // F5 — Guarda anti-loop (Rol 3): sin reserva no hay attach (el
+        // camino descubierto ya reservó y pasa alreadyReserved=true para
+        // no consumir dos reservas en el mismo ciclo; el reintento del
+        // watchdog reserva aquí). El circuito abierto corta el intento
+        // sin tocar el binder.
+        val nowMs = System.currentTimeMillis()
+        if (!alreadyReserved && !reattachGuard.tryReserveAttach(sessionId, nowMs)) return false
+        if (reattachGuard.isCircuitOpen(sessionId, nowMs)) return false
         val fx = activeSessions[sessionId] ?: return false
         if (fx.omega != null) {
             omegaRetryAttempts.remove(sessionId)
             omegaLastAttemptMs.remove(sessionId)
+            reattachGuard.noteAttachSuccess(sessionId)
             return true
         }
         val omega = createOmegaEffect(sessionId) ?: run {
             val attempts = (omegaRetryAttempts[sessionId] ?: 0) + 1
             omegaRetryAttempts[sessionId] = attempts
             omegaLastAttemptMs[sessionId] = System.currentTimeMillis()
+            if (reattachGuard.noteAttachFailure(sessionId, nowMs)) {
+                Log.w(TAG, "tryAttachOmega: circuito ABIERTO para sesión $sessionId tras ${ROUTE_B_MAX_CONSECUTIVE_ATTACH_FAILURES} fallos consecutivos — sin reintentos 60 s (corte duro anti-loop)")
+            }
             Log.d(TAG, "Omega no disponible en sesión $sessionId (intento $attempts, " +
                 "próximo reintento en ${OmegaAttachBackoff.delayMs(attempts)} ms)")
             return false
@@ -1644,6 +1806,7 @@ class IvannaGlobalEffectManager(
         )
         omegaRetryAttempts.remove(sessionId)
         omegaLastAttemptMs.remove(sessionId)
+        reattachGuard.noteAttachSuccess(sessionId)
         applyProfileToSession(sessionId, activeProfile)
         republishOmegaEq()
         Log.i(TAG, "Sesión $sessionId acoplada a libomega_effect nativo por reintento " +
@@ -1742,6 +1905,10 @@ class IvannaGlobalEffectManager(
         detachedOrphanSessionId = 0
         detachedOrphanSessionAtMs = 0
         orphanBeaconState = OrphanBeaconState(-1, 0)
+        // F5 — teardown limpio también de la guarda anti-loop: el
+        // próximo arranque de Ruta B no hereda fallos, circuitos ni
+        // reservas del ciclo anterior.
+        reattachGuard.reset()
         lastDiscoveredGen = 0
         ContentProfileEngine.noteSource(null, false)
         val remaining = omegaAttachedCount
@@ -1766,7 +1933,20 @@ class IvannaGlobalEffectManager(
         if (!activeSessions.containsKey(audioSession)) return
         if (pendingClose.containsKey(audioSession)) return
         Log.i(TAG, "Sesión $audioSession cerrando (gracia ${CLOSE_GRACE_MS} ms: si reabre, no se libera)")
-        val future = watchdog.schedule({
+        // F5a — la gracia se programa en el executor del watchdog (que
+        // ensureWatchdog() re-crea si murió). Sin executor, cierre
+        // inmediato: no dejar la sesión colgada por no poder programar.
+        ensureWatchdog()
+        val exec = watchdogExecutor
+        if (exec == null || exec.isShutdown || exec.isTerminated) {
+            Log.w(TAG, "Sesión $audioSession: sin executor del watchdog — cierre inmediato (sin gracia)")
+            activeSessions.remove(audioSession)?.let { releaseEffects(it) }
+            omegaRetryAttempts.remove(audioSession)
+            omegaLastAttemptMs.remove(audioSession)
+            if (!isVideoStreamingActive) ContentProfileEngine.noteSource(null, false)
+            return
+        }
+        val future = exec.schedule({
             pendingClose.remove(audioSession)
             activeSessions.remove(audioSession)?.let { releaseEffects(it) }
             omegaRetryAttempts.remove(audioSession)
