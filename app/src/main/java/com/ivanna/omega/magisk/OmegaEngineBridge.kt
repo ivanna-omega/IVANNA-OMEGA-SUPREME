@@ -503,6 +503,27 @@ object OmegaEngineBridge {
     }
     fun disableRoom(): Boolean = setRoom(0f,0f)
 
+    /**
+     * F-1 (matriz root/sin-root, 2026-11-30): corrección de sala medida
+     * (10 bandas, cut-only −12..0 dB) hacia Ruta B. El responder ya lo
+     * soporta (daemon_command_responder.h: SET_ROOM_CORRECTION, claves
+     * "roomCorrDb" o "db", 10 valores); ningún `.kt` construía esa acción,
+     * así que MEDIR SALA no sonaba en Ruta B. Fail-closed: tamaño distinto
+     * de 10 o valor no finito/invalidable = no se envía nada.
+     * La llama FusedControlsBridge.pushFusedToDaemon con la corrección
+     * efectiva (espejo o medida guardada, effectiveRoomCorrDb).
+     */
+    fun setRoomCorrection(roomCorrDb: List<Float>): Boolean {
+        if (roomCorrDb.size != 10) return false
+        val gains = roomCorrDb.map {
+            SafmusUniversalKernel.sanitizeControlValue(it, -12f, 0f) ?: return false
+        }
+        return sendCommand(JSONObject().apply {
+            put("action", "SET_ROOM_CORRECTION")
+            put("roomCorrDb", gains)
+        })
+    }
+
     /** Sala RIR que el motor asigna para un RT60 objetivo (lectura del dataset cargado, no el comando). */
     data class RoomAssignment(
         val idx: Int, val name: String, val nominalRt60S: Float,

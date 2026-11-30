@@ -1264,6 +1264,39 @@ object FusedControlsBridge {
     }
 
     /**
+     * F-1–F-5 (matriz root/sin-root, 2026-11-30): campos fusionados que NO
+     * viajan en SET_PERCEPTUAL_STATE y tienen su propia acción del daemon
+     * (el responder ya las soporta). Se envían solo cuando el valor cambió
+     * respecto al último push: el push fusionado corre con debounce 120 ms
+     * y el daemon no deduplica estas acciones, así que sin este filtro
+     * cada tick re-enviaría los comandos. Fail-closed: si un envío falla
+     * se loguea y no se rompe nada (la Ruta A ya recibió los valores por
+     * JNI). Cada fix F-1–F-5 añade aquí su campo y su envío.
+     */
+    private data class RouteBExtraFields(
+        // F-1: corrección de sala medida (efectiva: espejo o medida guardada).
+        val roomCorrDb: List<Float>,
+    )
+
+    private var lastRouteBExtras: RouteBExtraFields? = null
+
+    private fun pushRouteBExtraFields(controls: FusedControls) {
+        val c = controls.clamp()
+        val extras = RouteBExtraFields(roomCorrDb = effectiveRoomCorrDb(c))
+        val prev = synchronized(rampLock) {
+            val p = lastRouteBExtras
+            lastRouteBExtras = extras
+            p
+        }
+        // F-1: SET_ROOM_CORRECTION (corrección de sala medida → Ruta B).
+        if (prev == null || prev.roomCorrDb != extras.roomCorrDb) {
+            if (!OmegaEngineBridge.setRoomCorrection(extras.roomCorrDb)) {
+                Log.w(TAG, "pushFusedToDaemon: SET_ROOM_CORRECTION no llegó al daemon")
+            }
+        }
+    }
+
+    /**
      * Empuja los controles fusionados al daemon por SET_PERCEPTUAL_STATE
      * (mismo canal que los controles legacy). El daemon hace merge y
      * publica un snapshot nuevo; el efecto lo aplica vía
@@ -1285,6 +1318,9 @@ object FusedControlsBridge {
             )
             val ok = OmegaEngineBridge.sendCommand(json)
             if (!ok) Log.w(TAG, "pushFusedToDaemon: SET_PERCEPTUAL_STATE no llegó al daemon")
+            // F-1–F-5: campos fuera de SET_PERCEPTUAL_STATE, cada uno con
+            // su acción del daemon (solo si cambió desde el último push).
+            pushRouteBExtraFields(controls)
         } catch (t: Throwable) {
             Log.e(TAG, "pushFusedToDaemon falló", t)
         }
