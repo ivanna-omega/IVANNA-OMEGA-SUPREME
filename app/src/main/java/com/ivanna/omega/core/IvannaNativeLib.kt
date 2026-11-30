@@ -231,6 +231,17 @@ object IvannaNativeLib {
     // compAmount,excReduction,spatialWidth,adaptiveActive]
     external fun nativeGetUnifiedPipelineStatus(): FloatArray?
 
+    // BUG #2 (513): Applied CON motivo — reemplaza el falso "Applied: N%"
+    // (nativeGetAdaptiveTelemetry()[9] es un contador, no un porcentaje, y
+    // en Ruta B es 0 por construcción). FloatArray[10]:
+    // [0] appliedCount, [1] reasonCode (0 aplicando, 1 ADE sin arrancar,
+    // 2 sin estados publicados, 3 Ruta A sin consumir, 4 Ruta B sin
+    // consumidor, 5 sin ruta), [2] rms, [3] peak, [4] rmsSource (0 ?, 1 A,
+    // 2 B, 3 captura), [5] rmsAgeMs (-1 sin dato), [6] fusedActiveOps 0..7,
+    // [7] fusedTotalBlocks, [8] routeALastProcessAgeMs (-1 nunca),
+    // [9] publishedEver.
+    external fun nativeGetAppliedStatus(): FloatArray?
+
     // FloatArray[4]: [orbe, holos, phi, volterra] — amounts 0..1
     // (volterra 1.0/0.0: no tiene amount, solo on/off). Telemetría en vivo
     // 1 Hz (v2.5.407, IVANNA.Telemetry): una sola llamada JNI por segundo.
