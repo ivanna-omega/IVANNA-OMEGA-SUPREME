@@ -202,6 +202,20 @@ TEST(IvannaHalStage, PublishesMuscleBlockAndPassesThroughOnBypass) {
     EXPECT_GT(cur.frames_passthrough, 0u);
     EXPECT_GE(cur.dsp_us_avg, 0.0f);
     EXPECT_EQ(cur.asrc_bypass, 1u);  // el cerebro lo publicó en bypass
+    // 513-BUG5: par write-timing completo — el timestamp de escritura se
+    // estampa con los frames (antes clock_write_ns quedaba en 0 y el
+    // daemon no podía construir ninguna muestra de reloj). El par mmap
+    // sigue en 0: aquí no hay HWSYNC del kernel y no se inventa uno.
+    EXPECT_GT(cur.clock_write_ns, 0);
+    EXPECT_EQ(cur.clock_mmap_ns, 0);
+    EXPECT_EQ(cur.clock_mmap_frames, 0u);
+    const int64_t firstWriteNs = cur.clock_write_ns;
+    const uint32_t firstWritten = cur.frames_written;
+    stage.processBlock(l.data(), r.data(), 128, 48000);
+    ASSERT_TRUE(ivanna_fusion_read(shm.mem, &cur));
+    EXPECT_EQ(cur.frames_written, firstWritten + 128u);  // posición avanza
+    EXPECT_GE(cur.clock_write_ns, firstWriteNs);          // reloj monotónico, nunca atrás
+    EXPECT_GT(cur.clock_write_ns, 0);
 }
 
 TEST(IvannaHalStage, EngageGateNeedsFreshBrainLoadedAndAsrcEnabled) {

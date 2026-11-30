@@ -214,7 +214,7 @@ public:
         dspUsAvg_ = (dspUsAvg_ <= 0.0f) ? blockUs
                                         : dspUsAvg_ * 0.9f + blockUs * 0.1f;
         framesWritten_ += static_cast<uint64_t>(frames);
-        publishMuscle(frames, sampleRateHz, nowMs);
+        publishMuscle(frames, sampleRateHz, nowMs, t0);
     }
 
 private:
@@ -225,7 +225,19 @@ private:
         return (nowNs - st.daemon_heartbeat_ns) <= kHalHeartbeatMaxAgeNs;
     }
 
-    void publishMuscle(int frames, uint32_t sampleRateHz, uint64_t nowMs) noexcept {
+    // FIX 513-BUG5: estampa el par write-timing (clock_write_ns, frames_written)
+    // con el CLOCK_MONOTONIC de entrada del bloque (t0). Esta etapa corre en el
+    // hilo de escritura del HAL (equivalente a pal_stream_write): es el dueño
+    // del PCM, así que su propio instante de escritura + su contador de frames
+    // SON el par correlacionado que buildHardwareClockSample necesita en su
+    // rama fallback (hardware_clock_from_muscle.hpp:63-66). Antes frames_written
+    // avanzaba con clock_write_ns siempre en 0 y el helper devolvía false:
+    // el daemon no publicaba ningún snapshot, el tracker del efecto nunca
+    // validaba y el beacon hardware quedaba en 0 ("nadie abrió el PCM").
+    // clock_mmap_ns/clock_mmap_frames se dejan en 0 a propósito: aquí no hay
+    // timestamp HWSYNC del kernel y no se inventa uno. Solo medición: no toca
+    // los buffers, el audio sigue bit-exacto en passthrough.
+    void publishMuscle(int frames, uint32_t sampleRateHz, uint64_t nowMs, uint64_t nowNs) noexcept {
         if (!shm_) return;
         IvannaFusionState st{};
         bool ok = false;
@@ -242,6 +254,8 @@ private:
         // — limitación conocida del contrato, ver F5_HAL_PROTOCOL.md).
         IvannaFusionState w = st;
         w.frames_written = static_cast<uint32_t>(framesWritten_ & 0xFFFFFFFFu);
+        // 513-BUG5: par write-timing completo (timestamp de escritura, posición).
+        w.clock_write_ns = static_cast<int64_t>(nowNs);
         w.stream_rate_hz = sampleRateHz;
         w.stream_channels = 2;
         w.muscle_health = 1;
