@@ -577,6 +577,23 @@ target_link_libraries(test_effect_local_files PRIVATE Threads::Threads)
 add_test(NAME test_effect_local_files COMMAND test_effect_local_files)
 set_tests_properties(test_effect_local_files PROPERTIES LABELS daemon)
 
+# ── test_omega_effect_creation_block: F1 (v2.5.512) ─────────────────────────
+# El bloque que crea el FusionEngine (lazy, primer bloque) seguía a DSP y
+# llegaba tarde a AudioFlinger (xrun -> tronido al enganchar). El fix es
+# passthrough PURO de ese bloque; el procesado empieza en el siguiente.
+# omega_effect.cpp está BLOQUEADO para host (REPORT 0021), así que el test
+# fija la decisión pura en include/omega_effect_creation_block.hpp y
+# verifica el cableado con un test estructural sobre el .cpp real
+# (precedente: MasterBypass.GuardPlacement). Decisión R1 documentada en el
+# gate: OPCIÓN B, PCM post-ASRC.
+add_executable(test_omega_effect_creation_block test_omega_effect_creation_block.cpp)
+target_include_directories(test_omega_effect_creation_block PRIVATE .. ../include)
+target_compile_options(test_omega_effect_creation_block PRIVATE -Wall -Wextra)
+target_link_libraries(test_omega_effect_creation_block PRIVATE GTest::gtest_main)
+target_compile_definitions(test_omega_effect_creation_block PRIVATE
+  IVANNA_OMEGA_EFFECT_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../omega_effect.cpp")
+gtest_discover_tests(test_omega_effect_creation_block PROPERTIES LABELS daemon)
+
 # ── test_audio_effect_library_tag: AUDIO_EFFECT_LIBRARY_TAG == valor real AOSP ──
 # Regresión del hallazgo v2.5.139: el shim audio_effect_compat.h tenía los
 # shifts de bits de AUDIO_EFFECT_LIBRARY_TAG en orden inverso al real de AOSP

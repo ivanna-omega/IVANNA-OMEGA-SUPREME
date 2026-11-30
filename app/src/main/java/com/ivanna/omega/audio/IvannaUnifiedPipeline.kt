@@ -13,8 +13,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** Ruta de audio activa detectada por nativeGetUnifiedPipelineStatus. */
-enum class ActiveRoute { NONE, ROUTE_A, ROUTE_B }
+/**
+ * Ruta de audio activa detectada por nativeGetUnifiedPipelineStatus.
+ *
+ * F4a (v2.5.512): dos valores nuevos, sin cambiar los existentes ni el
+ * default de PipelineState (NONE):
+ * - UNKNOWN: aún no se evaluó ninguna señal (valor inicial del panel
+ *   ENGINE antes del primer refresco).
+ * - BOTH: ambas rutas a la vez (transitorio: la captura sigue corriendo
+ *   sobre Ruta B). El pipeline nativo NUNCA emite BOTH (su [0] es un
+ *   único último escritor); solo lo resuelve el panel ENGINE
+ *   (RouteMetricsResolver) combinando beacon + captura + motor.
+ */
+enum class ActiveRoute { UNKNOWN, NONE, ROUTE_A, ROUTE_B, BOTH }
 
 data class PipelineState(
     val activeRoute: ActiveRoute = ActiveRoute.NONE,

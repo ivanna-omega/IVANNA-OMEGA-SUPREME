@@ -38,6 +38,7 @@ import com.ivanna.omega.audio.engine.OutputCushionPolicy
 import com.ivanna.omega.audio.engine.ProfessionalAntiPopEngine
 import com.ivanna.omega.audio.engine.AudioThreadBudgetGuard
 import com.ivanna.omega.audio.engine.CaptureBlockRing
+import com.ivanna.omega.audio.engine.ShedMixController
 import com.ivanna.omega.audio.engine.PredictiveLoadGovernor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -285,7 +286,17 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
         // FIX PR-2: desregistrarse del listener
         runCatching { perceptualCortex.removeStateListener(this) }
         runCatching { audioCallbackManager.abandonAudioFocus() }
+        // F4b (v2.5.512, Lote 6) — Teardown en ORDEN INVERSO al arranque.
+        // Arranque: getMediaProjection → startForeground → startEngine
+        // (AudioRecord/AudioTrack). Teardown: stopEngine (motor + sus
+        // hilos + AudioRecord/Track + unregisterCallback) → stopProjection
+        // (MediaProjection.stop()) → wake lock → resto. ANTES la
+        // proyección NUNCA se detenía (projRef solo se leía para el
+        // reinicio): parar el servicio dejaba la MediaProjection viva
+        // en el sistema, con el token de captura colgando y la sesión
+        // de audio sin cerrar (condición del consejo, Rol 1).
         stopEngine()
+        stopProjection()
         releaseWakeLock()
         telemetryJob?.cancel()
         telemetryJob = null
@@ -372,6 +383,20 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
     }
 
     private fun stopEngine() = lock.withLock { stopEngineLocked() }
+
+    // F4b — Cierra la MediaProjection y suelta la referencia. Solo se
+    // llama desde onDestroy(), DESPUÉS de stopEngine(): el motor ya
+    // unregisteró su callback (cleanup) y soltó AudioRecord/Track, así
+    // que projection.stop() no dispara onProjLost ni reinicio. NO se
+    // llama en scheduleRestart(): el reinicio REUSA la misma proyección
+    // guardada (savedProj). projRef es atómico: no necesita el lock.
+    private fun stopProjection() {
+        projRef.getAndSet(null)?.let { projection ->
+            runCatching { projection.stop() }
+                .onFailure { Log.w(TAG, "MediaProjection.stop: ${it.message}") }
+            Log.i(TAG, "MediaProjection detenida (teardown inverso: motor -> proyección)")
+        }
+    }
 
     private fun stopEngineLocked() {
         telemetryJob?.cancel()
@@ -628,6 +653,11 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
         private val masterTiming       = MasterTimingController(SAMPLE_RATE)
         private val antiPopEngine      = ProfessionalAntiPopEngine(SAMPLE_RATE)
         private val budgetGuard        = AudioThreadBudgetGuard()
+        // F7a (v2.5.512, Lote 9) — rampa del shed (ShedMixController, logica
+        // pura testeable en JVM): sustituye el interruptor duro
+        // `if (!loopOverloaded)`. Ver ShedMixController.kt (tau 40 ms,
+        // umbrales 0.01/0.99, corte por saturacion extrema).
+        private val shedMix = ShedMixController()
         @Volatile private var trackMuted = false
         // FIX (micro-cortes/crujido): RouteArbiter.systemWideEffectProcessing() lee el
         // beacon del efecto (JNI + open/mmap del archivo beacon). Se ejecutaba en el hilo
@@ -757,6 +787,9 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
             // Rampa limpia en cada (re)arranque del motor: el procesado entra
             // desde 0 hasta el nivel de fusión Haas en ~0.5 s.
             resetMixRamp()
+            // F7a: el shed tambien arranca desde 0 (fade-in ~120 ms al 95 %);
+            // el DSP no entra a plena potencia en el primer bloque.
+            shedMix.reset()
             // v2.5.0: motor de reinyeccion diferencial (nativo). prepare() reserva memoria: aqui,
             // fuera del hilo de audio. Si falla/no carga, el bucle cae al delta simple.
             runCatching {
@@ -1146,6 +1179,14 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
                 val deltaBuf = FloatArray(BLOCK_SAMPLES + 8)
                 val mono   = FloatArray(BLOCK_FRAMES + 4)
                 var blockCounter = 0
+                // F7a — contadores "visto" para los deltas de saturacion extrema
+                // (drops del anillo / underruns del track desde el bloque
+                // anterior). Locales del bucle: NO reutilizar `lastSeenUnderruns`
+                // (ese alimenta la reposicion del colchon y consumir su delta
+                // aqui la dejaria en 0).
+                var lastExtremeDroppedBlocks = 0L
+                var lastExtremeUnderruns = 0
+                var wasExtremeSaturation = false
                 while (active && !Thread.currentThread().isInterrupted) {
                     // DESACOPLE (v2.5.375): este hilo ya NO lee de AudioRecord.
                     // Consume del anillo que alimenta CaptureReader: un DSP
@@ -1219,7 +1260,37 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
                     // la red de seguridad de la vuelta COMPLETA (cubre tambien la
                     // escritura bloqueante a AudioTrack y la telemetria, que el nativo
                     // no ve). Sin hilos ni buffers nuevos: reutiliza `loopOverloaded`.
-                    if (!loopOverloaded) {
+                    // F7a (v2.5.512, Lote 9) — EL SHED AHORA TIENE RAMPA: el
+                    // interruptor duro `if (!loopOverloaded)` se sustituye por
+                    // `shedMix` (ShedMixController, tau 40 ms). `loopOverloaded`
+                    // sigue siendo la senal de sobrecarga (vuelta anterior >
+                    // 100 %, se libera a <= 95 %), pero el DSP ya no se apaga /
+                    // enciende en un solo bloque: `dspMix` baja 1 -> 0 en
+                    // ~120 ms (95 %) y sube 0 -> 1 igual; con dspMix < 0.01 se
+                    // omite la llamada (mismo ahorro de CPU que el shed duro)
+                    // y en medio se mezcla hacia el seco (ver `needsBlend`
+                    // abajo). EL SHED MANDA: con saturacion extrema
+                    // (sobrecarga sostenida, backlog del anillo, drops o
+                    // underruns con sobrecarga) `update()` fuerza dspMix = 0
+                    // en este mismo bloque y `shouldRunDsp` es false.
+                    val blockDtMs = frames * 1000f / SAMPLE_RATE
+                    val newRingDrops = blockRing.droppedBlocks - lastExtremeDroppedBlocks
+                    lastExtremeDroppedBlocks = blockRing.droppedBlocks
+                    val newTrackUnderruns = adaptiveLatency.underrunCount - lastExtremeUnderruns
+                    lastExtremeUnderruns = adaptiveLatency.underrunCount
+                    shedMix.update(
+                        overloaded = loopOverloaded,
+                        ringPending = blockRing.pending(),
+                        newDrops = newRingDrops,
+                        newUnderruns = newTrackUnderruns,
+                        dtMs = blockDtMs
+                    )
+                    if (shedMix.extremeActive && !wasExtremeSaturation) {
+                        Log.w(TAG, "SHED EXTREMO (F7a): dspMix forzado a 0 — motivo=${shedMix.extremeReason} (carga vuelta=%.0f %%, anillo pendientes=%d/16, drops=%d)"
+                            .format(loopLoad.load * 100f, blockRing.pending(), blockRing.droppedBlocks))
+                    }
+                    wasExtremeSaturation = shedMix.extremeActive
+                    if (shedMix.shouldRunDsp) {
                         budgetGuard.measureStage(AudioThreadBudgetGuard.BudgetStage.DSP_BRIDGE) {
                             DSPBridge.process(buffer, frames)
                         }
@@ -1230,7 +1301,13 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
                     // CinematicEngineHost, IvannaSpatialEngine (Kotlin), IvannaNpeEngine y
                     // vibratoryProcessor sobre la salida limitada causaba triple saturación,
                     // doble HRTF/peine y clipping post-limitador.
-                    if (!nativeMasterActive) {
+                    // F7a — la MISMA puerta del shed cubre la cadena fallback:
+                    // antes corria incluso con sobrecarga (el shed duro solo
+                    // cerraba DSPBridge.process); ahora, con dspMix < 0.01, la
+                    // cadena entera se omite en bloque (nunca a medias, mismo
+                    // argumento de seguridad que el comentario de arriba) y el
+                    // ahorro de CPU del shed vale en ambas rutas.
+                    if (!nativeMasterActive && shedMix.shouldRunDsp) {
                         // ETAPA 2: CINEMATIC ENGINE (fallback solo cuando el motor C++ no está cargado)
                         budgetGuard.measureStage(AudioThreadBudgetGuard.BudgetStage.CINEMATIC_ENGINE) {
                             runCatching { CinematicEngineHost.processBlock(buffer, read) }
@@ -1275,6 +1352,24 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
                             }
                             vibratoryProcessor.process(buffer)
                         }
+                    }
+
+                    // F7a — MEZCLA DEL SHED (una sola rampa en este camino).
+                    // dryRef y `buffer` son EL MISMO BLOQUE (dryRef se copio
+                    // del buffer antes de cualquier DSP, mismos indices): la
+                    // mezcla `dryRef + dspMix*(procesado-dryRef)` esta
+                    // sample-aligned por construccion y NO es el crossfade
+                    // dry/processed entre ramas con latencia distinta
+                    // BLOQUEADO por R8 (ese no se implementa). Con dspMix en
+                    // [0.01, 0.99] el delta reinyectado (procesado - seco)
+                    // queda escalado por dspMix: el procesado se apaga /
+                    // enciende gradualmente sin escalon. Con dspMix >= 0.99
+                    // no se toca nada; con dspMix < 0.01 el DSP no corrio y
+                    // `buffer` ya es el seco. Va ANTES de la etapa OUTPUT
+                    // (anti-pop + soft-ceiling), que asi limita la senal
+                    // mezclada real que sale hacia el track.
+                    if (shedMix.needsBlend) {
+                        shedMix.blendInPlace(buffer, dryRef, read)
                     }
 
                     // 0046 — Suavizado exponencial del mix (diseño de Esse, tau 0.60 s,
@@ -1622,11 +1717,29 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
                         }
                     }
 
-                    runCatching { SpatialAudioEngineV2.feedCapturedBlock(buffer, effectiveFrames) }
+                    // F7b (v2.5.512, Lote 9) — TELEMETRIA FUERA DEL CAMINO CALIENTE:
+                    // los analisis por bloque que NO son audio corren solo en 1
+                    // de cada 4 bloques (misma cadencia que la publicacion de
+                    // OmegaMetrics). `blockCounter` se incrementa AQUI (antes se
+                    // hacia dentro del calculo de niveles, mas abajo): los
+                    // consumidores por modulo (runAnalysis, tick cada 8) solo
+                    // cambian de FASE un bloque, no de cadencia. NO se decima
+                    // DSP/audio: el DSP, el limitador y la escritura siguen en
+                    // cada bloque. `voiceProtection.feed` NO se decima (es
+                    // proteccion, no telemetria) y el downmix a mono se
+                    // conserva en cada bloque (lo usan tambien los
+                    // visualizadores bajo su propio `runAnalysis`).
+                    blockCounter++
+                    val telemetryBlock = (blockCounter % 4 == 0)
+                    if (telemetryBlock) {
+                        runCatching { SpatialAudioEngineV2.feedCapturedBlock(buffer, effectiveFrames) }
+                    }
                     runCatching { voiceProtection?.feed(buffer, effectiveFrames, SAMPLE_RATE) }
                     val monoFrames = minOf(effectiveFrames, mono.size)
                     for (i in 0 until monoFrames) mono[i] = (buffer[i * 2] + buffer[i * 2 + 1]) * 0.5f
-                    runCatching { feedVoiceController(mono, monoFrames) }
+                    if (telemetryBlock) {
+                        runCatching { feedVoiceController(mono, monoFrames) }
+                    }
                     // Solo los análisis PURAMENTE VISUALES se deciman, y solo si la vuelta completa del bucle se acerca
                     // al periodo del bloque (ver LoopLoadGovernor). Con carga normal corren en cada bloque, como antes.
                     if (loopLoad.runAnalysis(blockCounter)) {
@@ -1636,21 +1749,23 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
                     }
                     
                     // FIX 3: Publish real capture levels for Route A
-                    runCatching {
-                        var sumSq = 0f
-                        var peak = 0f
-                        var clips = 0
-                        for (i in 0 until samplesToWrite) {
-                            val s = buffer[i]
-                            sumSq += s * s
-                            val absS = kotlin.math.abs(s)
-                            if (absS > peak) peak = absS
-                            if (absS >= 0.999f) clips++
-                        }
-                        val rms = kotlin.math.sqrt(sumSq / samplesToWrite.coerceAtLeast(1).toFloat())
-                        
-                        blockCounter++
-                        if (blockCounter % 4 == 0) {
+                    // F7b: el bucle por muestra (RMS/pico/clips) solo corre en
+                    // bloque de telemetria: antes se pagaba en CADA bloque
+                    // aunque la publicacion a OmegaMetrics ya era cada 4º.
+                    if (telemetryBlock) {
+                        runCatching {
+                            var sumSq = 0f
+                            var peak = 0f
+                            var clips = 0
+                            for (i in 0 until samplesToWrite) {
+                                val s = buffer[i]
+                                sumSq += s * s
+                                val absS = kotlin.math.abs(s)
+                                if (absS > peak) peak = absS
+                                if (absS >= 0.999f) clips++
+                            }
+                            val rms = kotlin.math.sqrt(sumSq / samplesToWrite.coerceAtLeast(1).toFloat())
+
                             com.ivanna.omega.audio.OmegaMetrics.updateSharedLevels(
                                 rms = rms,
                                 peak = peak,
@@ -1665,7 +1780,11 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
                     // ceros para siempre. El buffer aquí es estéreo intercalado
                     // (exacto formato de nativeLabFeed), capturado por
                     // MediaProjection — fuente de datos real, no sintética.
-                    runCatching { IvannaLabMonitor.feed(buffer, effectiveFrames) }
+                    // F7b: decimado a cada 4º bloque (era cada bloque); el Lab
+                    // acumula 4x mas lento, sus medidas se actualizan igual.
+                    if (telemetryBlock) {
+                        runCatching { IvannaLabMonitor.feed(buffer, effectiveFrames) }
+                    }
 
                     // Carga REAL de la vuelta completa (lectura -> ... -> medidores), no solo del DSP.
                     loopLoad.update(System.nanoTime() - iterStartNs, BLOCK_FRAMES * 1_000_000_000L / SAMPLE_RATE)
@@ -1775,7 +1894,7 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
                 val st = AudioThreadBudgetGuard.BudgetStage.values()
                 val per = BLOCK_FRAMES * 1_000_000f / SAMPLE_RATE                     // periodo del bloque en us
                 Log.i(TAG, "Etapas (us, media): " + st.joinToString(" ") { "%s=%d".format(it.name.lowercase(), g.getStageAvgNs(it) / 1000L) } +
-                    " | DSP %.0f %% de %.0f us | vuelta completa %.0f %%".format(g.dspLoadPercent, per, loopLoad.load * 100f))
+                    " | DSP %.0f %% de %.0f us | vuelta completa %.0f %% | shedMix=%.2f".format(g.dspLoadPercent, per, loopLoad.load * 100f, shedMix.dspMix))
             }
             if ((telemetryTick and 255) == 0 && DSPBridge.reinjectTelemetry(reinjectTel)) {
                 val t = reinjectTel
@@ -1789,6 +1908,15 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
                     jitterMs = adaptiveLatency.jitterMs,
                     underrunCount = adaptiveLatency.underrunCount,
                     dspLoadPercent = budgetGuard.dspLoadPercent,
+                    // F7c: pico de carga DSP (antes nunca se publicaba),
+                    // drops del anillo, coste medio por etapa y mezcla del
+                    // shed. `stageAvgNs` se materializa como lista cada 16
+                    // bloques (~107 ms): asignacion acotada fuera del camino
+                    // caliente por bloque; el orden es BudgetStage.values().
+                    peakLoadPercent = budgetGuard.peakLoadPercent,
+                    ringDroppedBlocks = blockRing.droppedBlocks,
+                    stageAvgNs = AudioThreadBudgetGuard.BudgetStage.values().map { budgetGuard.getStageAvgNs(it) },
+                    shedDspMix = shedMix.dspMix,
                     bufferHealthPercent = adaptiveLatency.bufferHealthPercent,
                     activeCodec = adaptiveLatency.activeCodec,
                     audioRoute = adaptiveLatency.currentRoute.name,

@@ -174,7 +174,10 @@ public:
     // fronteras de hop mientras la rampa está activa; en régimen el coste
     // es cero y el comportamiento es bit-idéntico al anterior).
     //   · hops <= 0 → comportamiento anterior exacto (setControls
-    //     inmediato, sin fundido). Es el camino de sliders / re-push.
+    //     inmediato, sin fundido). F3c (v2.5.512): los sliders y los
+    //     perfiles ya NO usan este camino — van por setControlsRamped
+    //     con 15–30 hops (40–80 ms, FusedRampPolicy); hops <= 0 queda
+    //     como fallback (sin cambio que interpolar) y re-push.
     //   · hops > 0 → ese número de hops (acotado a kParamRampMaxHops).
     //   · La rampa es MONÓTONA por campo (lerp lineal entre extremos
     //     clampados) y ACOTADA: como mucho kParamRampMaxHops hops; al

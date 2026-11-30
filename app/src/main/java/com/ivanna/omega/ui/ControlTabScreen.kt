@@ -43,6 +43,12 @@ fun ControlTabScreen(
     onOpenAdaptiveTab : () -> Unit = {},
     captureActive   : Boolean = false,
     onToggleCapture : () -> Unit = {},
+    // F4b (v2.5.512, Lote 6) — Selector de ruta (hoisteado en MainActivity
+    // desde RouteSelector.state; aquí solo se pasa al panel).
+    routeSelection : com.ivanna.omega.audio.RouteSelection = com.ivanna.omega.audio.RouteSelection.AUTO,
+    routeLifecycle : com.ivanna.omega.audio.RouteLifecycle = com.ivanna.omega.audio.RouteLifecycle.OFF,
+    routeDetail : String = "",
+    onSelectRoute : (com.ivanna.omega.audio.RouteSelection) -> Unit = {},
     onPausePlayback : () -> Unit = {},
     modifier : Modifier = Modifier
 ) {
@@ -234,6 +240,36 @@ fun ControlTabScreen(
         }
     }
 
+    // F4a (v2.5.512) — evidencia del daemon para el panel (GET_STATUS:
+    // estado de sesión, generación, frames; SIN niveles). Bucle propio en
+    // IO cada ~2 s, con throttle interno en OmegaMetrics: el socket tiene
+    // timeout de hasta 3 s y NO puede ir en el refresco de 500 ms. Solo
+    // consulta cuando el beacon confirma Ruta B. El refresco del panel NO
+    // depende de que la captura esté encendida (F4c): ambos bucles corren
+    // mientras la app muestra CONTROL, con independencia de la ruta y de
+    // la captura.
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            while (true) {
+                runCatching {
+                    OmegaMetrics.refreshRouteBEvidence(fetch = {
+                        com.ivanna.omega.magisk.OmegaEngineBridge
+                            .requestControlPlaneEvidence()?.let { ev ->
+                                com.ivanna.omega.audio.RouteBSessionEvidence(
+                                    snapshotGeneration = ev.snapshotGeneration,
+                                    processedFrames = ev.processedFrames,
+                                    effectState = ev.effectState,
+                                    status = ev.status,
+                                    sessionPackage = ev.discoveredSessionPackage
+                                )
+                            }
+                    })
+                }
+                kotlinx.coroutines.delay(2000)
+            }
+        }
+    }
+
     val adaptiveTelemetryRaw by adaptiveBack.telemetry.collectAsState()
     val adaptiveTelemetry = adaptiveTelemetryRaw.toSnapshot()
 
@@ -299,6 +335,11 @@ fun ControlTabScreen(
         initialFusedVolterra = fusedControls.transducer.correction > 0f,
         initialSpatialModeSpeakers = fusedControls.spatial.mode == com.ivanna.omega.audio.FusedSpatialMode.SPEAKERS,
         initialCaptureActive = captureActive,
+        // F4b — selector de ruta junto al panel de métricas.
+        routeSelection = routeSelection,
+        routeLifecycle = routeLifecycle,
+        routeDetail = routeDetail,
+        onSelectRoute = onSelectRoute,
         fusedProfileName = currentProfileName,
         metrics              = metrics,
         adaptiveTelemetry    = adaptiveTelemetry,

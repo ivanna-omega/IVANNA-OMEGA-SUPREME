@@ -449,6 +449,13 @@ fun IvannaControlPanel(
     voiceProtectionEnabled: Boolean = true,
     onVoiceProtectionChange: (Boolean) -> Unit = {},
     routeState: PipelineState = PipelineState(),
+    // F4b (v2.5.512, Lote 6) — Selector de ruta AUTO / Ruta A / Ruta B.
+    // Lo hoistea ControlTabScreen desde RouteSelector.state; el panel
+    // solo lo dibuja junto al EngineStatusCard (métricas).
+    routeSelection: com.ivanna.omega.audio.RouteSelection = com.ivanna.omega.audio.RouteSelection.AUTO,
+    routeLifecycle: com.ivanna.omega.audio.RouteLifecycle = com.ivanna.omega.audio.RouteLifecycle.OFF,
+    routeDetail: String = "",
+    onSelectRoute: (com.ivanna.omega.audio.RouteSelection) -> Unit = {},
     // Phase Oracle — intensidad global de coherencia de fase (0=off, 1=max)
     initialPhaseOracleIntensity: Float = 0.72f,
     onPhaseOracleChange: (Float) -> Unit = {},
@@ -1018,6 +1025,16 @@ fun IvannaControlPanel(
             holosActive = holosAmount > 0f,
             hyperActive = hyperAmount > 0f,
             volterraActive = volterraEnabled
+        )
+
+        // ── F4b (v2.5.512, Lote 6) · SELECTOR DE RUTA ─────────────────────
+        // Justo encima del panel ENGINE: una activa = la otra desactivada
+        // por completo; el panel de métricas sigue funcionando siempre.
+        RouteSelectorCard(
+            selection = routeSelection,
+            lifecycle = routeLifecycle,
+            detail = routeDetail,
+            onSelectRoute = onSelectRoute
         )
 
         EngineStatusCard(metrics = metrics)

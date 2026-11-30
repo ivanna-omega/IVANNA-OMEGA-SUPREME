@@ -4,12 +4,14 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ivanna.omega.ai.AudioFeaturesInput
+import com.ivanna.omega.ai.BrainAppliedState
+import com.ivanna.omega.ai.BrainWriteGate
 import com.ivanna.omega.ai.DSPDecision
 import com.ivanna.omega.ai.PerceptualBrainEngine
 import com.ivanna.omega.ai.PerceptualDecisionEngine
 import com.ivanna.omega.ai.UserProfile
 import com.ivanna.omega.ai.UserProfileManager
-import com.ivanna.omega.audio.EffectsOffTransition
+import com.ivanna.omega.audio.FusedBrainMode
 import com.ivanna.omega.audio.MasterStateController
 import com.ivanna.omega.audio.OmegaMetrics
 import com.ivanna.omega.core.IvannaNativeLib
@@ -54,6 +56,40 @@ class PerceptualViewModel(application: Application) : AndroidViewModel(applicati
     private val _dspDecision = MutableStateFlow(DSPDecision())
     val dspDecision: StateFlow<DSPDecision> = _dspDecision.asStateFlow()
 
+    // F3b (v2.5.512) — Modo AUTO/MANUAL del cerebro, UNA sola fuente:
+    // FusedControls.brain.mode, persistido en ParameterStore
+    // ("fused_brain_mode", default AUTO). Se carga en init (para que el
+    // primer dispatch tras reinicio ya respete el modo persistido) y se
+    // refresca en cada tick del poll (el panel guarda el modo en el mismo
+    // store; el cambio llega aquí en ≤500 ms sin reinicio ni callback).
+    // La UI puede observarlo; el único escritor del modo es el panel
+    // (FusedOperatorsScreen, selector Modo) — este ViewModel NUNCA lo escribe.
+    private val _brainMode = MutableStateFlow(
+        runCatching {
+            com.ivanna.omega.core.ParameterStore(application.applicationContext)
+                .loadFusedControls().brain.mode
+        }.getOrDefault(FusedBrainMode.AUTO)
+    )
+    val brainMode: StateFlow<FusedBrainMode> = _brainMode.asStateFlow()
+
+    // F3b — Últimos 7 campos del cerebro efectivamente aplicados
+    // (BrainAppliedState: solo se publica tras un SEND aceptado por el
+    // daemon). La UI los muestra en AUTO; null = aún sin dispatch.
+    val brainAppliedFields: StateFlow<Map<String, Float>?> = BrainAppliedState.fields
+
+    /**
+     * F3b — LA puerta de escritura del cerebro. Un solo `if` para los
+     * DOS caminos de dispatch (poll y setAggressiveness): el cerebro
+     * escribe solo en AUTO y con la cadena encendida. En MANUAL
+     * devuelve false y el llamador observa sin despachar.
+     * Guard de apagado unificado en MasterStateController (envuelve
+     * EffectsOffTransition.isNeutralOffActive() + flag de evaluación);
+     * el poll usaba EffectsOffTransition directo — mismo estado, una
+     * sola lectura a partir de ahora.
+     */
+    fun isBrainWriteAllowed(): Boolean =
+        BrainWriteGate.mayDispatch(_brainMode.value, MasterStateController.isNeutralOffActive())
+
     companion object {
         private const val HISTORY_MAX = 60          // 60 muestras × 500 ms = 1 min
         private const val POLL_MS     = 500L
@@ -79,14 +115,25 @@ class PerceptualViewModel(application: Application) : AndroidViewModel(applicati
                 // sobre el DSP. Default AUTO = comportamiento previo.
                 // Unificación 2.5.509 (paso 6): se pasa lo fusionado que ya
                 // se cargó (evita una segunda lectura de prefs por tick).
+                // F3a (v2.5.512): el `fused` cargado aquí YA NO se pasa al
+                // engine — dispatchDecision envía SOLO los 7 campos del
+                // cerebro y no lee el panel. La carga se conserva SOLO para
+                // la puerta AUTO de abajo (brain.mode == AUTO).
+                // F3b (v2.5.512): la carga refresca ADEMÁS el modo cacheado
+                // (_brainMode), que es lo que leen isBrainWriteAllowed() y
+                // setAggressiveness — una sola fuente, un solo guard.
+                // El modo se lee fresco por tick: un cambio en el panel
+                // llega aquí en ≤500 ms y detiene el writer previo ANTES de
+                // que el panel tome posesión (el panel empuja el cambio de
+                // modo SIN debounce; ver FusedOperatorsScreen.update).
                 val fused = runCatching {
                     com.ivanna.omega.core.ParameterStore(application.applicationContext)
                         .loadFusedControls()
                 }.getOrNull()
-                val brainAuto = fused?.brain?.mode == com.ivanna.omega.audio.FusedBrainMode.AUTO
-                    || fused == null
-                if (brainAuto && !EffectsOffTransition.isNeutralOffActive()) {
-                    decisionEngine.dispatchDecision(measured, fused = fused)
+                val modeNow = fused?.brain?.mode ?: FusedBrainMode.AUTO
+                _brainMode.value = modeNow
+                if (BrainWriteGate.mayDispatch(modeNow, MasterStateController.isNeutralOffActive())) {
+                    decisionEngine.dispatchDecision(measured)
                 }
             }
         }
@@ -195,7 +242,11 @@ class PerceptualViewModel(application: Application) : AndroidViewModel(applicati
         // FASE 5 — Maestro: mismo guard que el poll de 500 ms (líneas
         // 76-78). setAggressiveness despachaba SIN guard: mover el slider
         // del Cortex con todo apagado re-encendía el DSP por esta vía.
-        if (!MasterStateController.isNeutralOffActive()) {
+        // F3b (v2.5.512): el guard es AHORA isBrainWriteAllowed() — la
+        // puerta ÚNICA del cerebro (BrainWriteGate): en MANUAL
+        // setAggressiveness actualiza perfil + decisión visible pero NO
+        // despacha. El cerebro observa, no actúa.
+        if (isBrainWriteAllowed()) {
             decisionEngine.dispatchDecision(_dspDecision.value)
         }
     }

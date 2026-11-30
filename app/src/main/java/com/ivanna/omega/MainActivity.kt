@@ -293,6 +293,28 @@ class MainActivity : ComponentActivity() {
         }.onFailure {
             android.util.Log.w("IVANNA.Organism", "No se pudo re-asegurar el organismo en onResume", it)
         }
+        // F5a (v2.5.512, Lote 7) — re-armar el ciclo de re-attach de Ruta B
+        // en cada vuelta a primer plano, junto al re-aseguro del Organismo
+        // (mismo gancho que la 511): el ancla del ciclo es el FGS del
+        // Organismo (mismo proceso); si el proceso volvió con el executor
+        // del watchdog muerto o sin arrancar, rearmWatchdog() lo recrea y
+        // encola un pase inmediato (sin esperar al próximo tick de 3 s).
+        // Respaldo degradado: si el interruptor maestro del Organismo está
+        // apagado no hay FGS que ancle el proceso y el re-enganche queda en
+        // manos del trabajo periódico de WorkManager (15 min, sin garantía
+        // en segundo plano; ver RouteBReattachWorker). El worker es no-op
+        // cuando el Organismo está ON, así que programarlo aquí no duplica
+        // el ciclo. La puerta del selector (Ruta A) la consulta cada camino
+        // del ciclo: el re-arme nunca re-acopla con Ruta A seleccionada.
+        runCatching {
+            val app = application as com.ivanna.omega.core.IVANNAApplication
+            app.globalEffectManager.rearmWatchdog()
+            if (!com.ivanna.omega.organism.OrganismController.isEnabled(applicationContext)) {
+                com.ivanna.omega.audio.RouteBReattachScheduler.schedule(applicationContext)
+            }
+        }.onFailure {
+            android.util.Log.w("IVANNA.RouteB", "No se pudo re-armar el watchdog de Ruta B en onResume", it)
+        }
     }
 
     override fun onDestroy() {
@@ -358,6 +380,15 @@ fun OmegaApp() {
     val dsp = remember { mutableStateOf(DSPStatePrefs.load(appContext)) }
     LaunchedEffect(Unit) {
         // Re-aplicar al DSP nativo/daemon lo que se acaba de restaurar.
+        // F6 (v2.5.512, Lote 8): pushToNative() deduplica por snapshot +
+        // epoch — en (re)creación de la Activity (rotación, cambio de
+        // configuración) este empuje se SUPRIME si el estado no cambió;
+        // en proceso nuevo el primer empuje siempre pasa (statics a cero).
+        // onResume NO re-empuja (solo Organismo + re-arme F5) y onStart no
+        // existe en MainActivity: este LaunchedEffect era el único
+        // re-empuje por recreación de la Activity; los otros dos
+        // LaunchedEffect(Unit) del Dashboard re-aplican el perfil y pasan
+        // por el mismo dedup dentro de pushToNative().
         runCatching { dsp.value.pushToNative() }
         runCatching {
             com.ivanna.omega.ui.SupremeAxesPrefs.applyToNative(
@@ -415,6 +446,11 @@ fun OmegaApp() {
         com.ivanna.omega.ui.AppUpdateHost()
         var captureRequested by remember { mutableStateOf(false) }
         val captureActive by PlaybackCaptureService.isCapturing.collectAsState()
+        // F4b (v2.5.512, Lote 6) — Selector de ruta AUTO / Ruta A / Ruta B.
+        // El estado se hoistea aquí (RouteSelector.state) y baja a CONTROL
+        // por MainScaffold; el arranque de captura se enlaza al selector
+        // para que Ruta A pueda pedir el consentimiento de MediaProjection.
+        val routeSelectorState by com.ivanna.omega.audio.RouteSelector.state.collectAsState()
         val projectionManager = context.getSystemService(MediaProjectionManager::class.java)
         val projectionLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.StartActivityForResult()
@@ -460,6 +496,19 @@ fun OmegaApp() {
                     micForCaptureLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                 }
             }
+        }
+        // F4b — el selector pide arrancar la captura al aplicar Ruta A
+        // (tras liberar Ruta B); sin este enlace, Ruta A expiraría en
+        // ERROR capture_not_started. Se desenlaza al salir la composición.
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            com.ivanna.omega.audio.RouteSelector.bindCaptureStart(startCapture)
+            onDispose { com.ivanna.omega.audio.RouteSelector.unbindCaptureStart() }
+        }
+        // F4b — el detalle del selector no se queda rancio si la captura
+        // cambia por el botón viejo (onToggleCapture): refresca solo las
+        // lecturas observadas, sin cambiar selección ni ciclo de vida.
+        androidx.compose.runtime.LaunchedEffect(captureActive) {
+            com.ivanna.omega.audio.RouteSelector.refreshObservation(context)
         }
 
         val adaptiveBackend = remember { AdaptiveBackend(context) }
@@ -588,9 +637,26 @@ fun OmegaApp() {
                     onToggleCapture = {
                         if (captureActive) {
                             context.stopService(android.content.Intent(context, com.ivanna.omega.audio.PlaybackCaptureService::class.java))
+                        } else if (!com.ivanna.omega.audio.RouteSelector.canStartCapture()) {
+                            // F4b — con Ruta B seleccionada la captura está
+                            // desactivada por el selector: el botón viejo no
+                            // puede romper la exclusividad. Cambiar a AUTO
+                            // o Ruta A para reactivarla.
+                            android.widget.Toast.makeText(
+                                context,
+                                "Ruta B activa: la captura está desactivada por el selector. Cambia a AUTO o Ruta A.",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
                         } else startCapture()
                     },
                     onPausePlayback = { bridgePlayer.pause() },
+                    // F4b — selector de ruta junto al panel de métricas.
+                    routeSelection = routeSelectorState.selection,
+                    routeLifecycle = routeSelectorState.lifecycle,
+                    routeDetail = routeSelectorState.detail,
+                    onSelectRoute = { selection ->
+                        com.ivanna.omega.audio.RouteSelector.select(context, selection)
+                    },
                     metrics      = com.ivanna.omega.audio.OmegaMetrics.shared.collectAsState().value,
                     adaptiveMode = com.ivanna.omega.audio.AdaptiveMode.valueOf(audioStateMs.adaptiveMode.name),
                     onAdaptiveModeChange = { uiMode ->

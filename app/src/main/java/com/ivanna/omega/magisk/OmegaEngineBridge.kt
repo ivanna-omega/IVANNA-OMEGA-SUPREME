@@ -6,6 +6,7 @@ import com.ivanna.omega.audio.AudioRouteManager
 import com.ivanna.omega.audio.RouteBDeviceGate
 import com.ivanna.omega.audio.RouteBOutput
 import com.ivanna.omega.core.IVANNAApplication
+import com.ivanna.omega.dsp.DSPState
 import org.json.JSONObject
 import org.json.JSONArray
 import com.ivanna.omega.safmus.SafmusUniversalKernel
@@ -61,6 +62,15 @@ object OmegaEngineBridge {
                         // idéntico (fail-closed: enviar de más).
                         perceptualDedup.reset()
                         perceptualThrottle.reset()
+                        // F6 (v2.5.512, Lote 8) — force-sync DSP tras
+                        // reinicio del daemon: el socket se reconectó pero
+                        // el daemon nuevo parte sin los pfParams; re-emitir
+                        // el último snapshot DSP aunque sea idéntico. Si
+                        // en este proceso aún no se empujó nada, no-op.
+                        // (Antes de F6 este re-empuje no existía: el daemon
+                        // reiniciado se quedaba con defaults hasta el
+                        // próximo cambio de slider/perfil.)
+                        runCatching { DSPState.republishLastPushed("daemon-reconnect") }
                         lastSupremeAxesPayload?.let { payload ->
                             runCatching { sendCommand(payload) }
                         }

@@ -75,6 +75,12 @@ fun MainScaffold(
     captureActive : Boolean = false,
     onToggleCapture : () -> Unit = {},
     onPausePlayback : () -> Unit = {},
+    // F4b (v2.5.512, Lote 6) — Selector de ruta (MainActivity lo hoistea
+    // desde RouteSelector.state; aquí solo se pasa a CONTROL).
+    routeSelection : com.ivanna.omega.audio.RouteSelection = com.ivanna.omega.audio.RouteSelection.AUTO,
+    routeLifecycle : com.ivanna.omega.audio.RouteLifecycle = com.ivanna.omega.audio.RouteLifecycle.OFF,
+    routeDetail : String = "",
+    onSelectRoute : (com.ivanna.omega.audio.RouteSelection) -> Unit = {},
 ) {
     val tabNav  = rememberNavController()
     val entry   by tabNav.currentBackStackEntryAsState()
@@ -152,6 +158,10 @@ fun MainScaffold(
                     captureActive   = captureActive,
                     onToggleCapture = onToggleCapture,
                     onPausePlayback = onPausePlayback,
+                    routeSelection = routeSelection,
+                    routeLifecycle = routeLifecycle,
+                    routeDetail = routeDetail,
+                    onSelectRoute = onSelectRoute,
                 )
             }
 

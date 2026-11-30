@@ -56,6 +56,24 @@ object DSPBridge {
     // de SR fijo (filtros desafinados) ya reparado en IVANNAApplication y
     // BootRestoreReceiver. Sin default: el compilador obliga a pasar SR real.
     fun init(sampleRate: Int) {
+        // F6 (v2.5.512, Lote 8) — epoch del motor nativo: (re)inicializar
+        // parte del store nativo limpio, así que el próximo pushToNative()
+        // debe re-emitir aunque el snapshot sea idéntico al último
+        // empujado (mismo patrón que el reenvío de pendingBypass de abajo).
+        // Va ANTES de la guarda de IntegrityGate: si el gate está
+        // bloqueado, init() retorna sin inicializar el DSP, pero el intento
+        // de (re)inicio ya ocurrió y el dedup no debe suprimir el primer
+        // empuje posterior (p. ej. si la lib carga después o el gate se
+        // verifica más tarde). Invalidar solo puede provocar UN re-empuje
+        // redundante (dirección fail-closed), nunca suprimir uno necesario.
+        // FIX (CI 512, run 213): con la invalidación después del return,
+        // bajo Robolectric —donde IVANNAApplication.onCreate() ejecuta
+        // IntegrityGate.verify() sin .so y deja isLocked=true— init()
+        // retornaba sin invalidar y el segundo push se deduplicaba
+        // (DSPStatePushDedupTest `re-init del motor nativo invalida el
+        // dedup`). init() solo se llama en (re)inicios reales (boot,
+        // arranque de ruta, SelfHealingAgent), nunca por tick.
+        DSPState.invalidatePushCache("dsp-init")
         // Seguridad anti-piratería (v2.5.369): si la integridad falló
         // (IntegrityGate.isLocked), no inicializar el DSP. Fail-closed:
         // el audio pasa en limpio y el teléfono sigue funcionando.

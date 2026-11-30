@@ -126,9 +126,16 @@ class FusedControlsBridgeTest {
         assertEquals(-1.0f, fields["holosEqMid"]!!, 0.0f)
         assertEquals(1.0f, fields["holosEqHigh"]!!, 0.0f)
         // PULSO
-        assertEquals(1.2f, fields["spatialWidth"]!!, 0.0f)
-        assertEquals(-12.0f, fields["compressor"]!!, 0.0f)
-        assertEquals(0.4f, fields["harmonicGain"]!!, 0.0f)
+        // F3b (v2.5.512): distinctiveControls() lleva brain.mode = AUTO,
+        // así que las 3 keys que solapan con el cerebro (spatialWidth,
+        // compressor, harmonicGain) YA NO viajan en el mapa del panel —
+        // el cerebro es el único escritor y el daemon conserva sus
+        // valores por merge. Los valores del panel se fijan en MANUAL
+        // (FusedBrainOwnershipTest: `en MANUAL el mapa incluye las 3
+        // keys del cerebro con los valores del panel`).
+        assertNull(fields["spatialWidth"])
+        assertNull(fields["compressor"])
+        assertNull(fields["harmonicGain"])
         // CONSERVACIÓN PERCEPTUAL (árbitro de campo, ABI v17)
         assertEquals(0.6f, fields["consvAmount"]!!, 0.0f)
         assertEquals(0.4f, fields["consvEnergyCap"]!!, 0.0f)
