@@ -1317,6 +1317,22 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
 inline void handleCommandConnection(int cfd, CommandPlaneState& st,
                                     bool enforcePeerAuth) noexcept {
     if (enforcePeerAuth && !ivanna::security::isAuthorizedControlPeer(cfd)) {
+        // HALLAZGO-02 (513): el rechazo era MUDO (close sin responder y
+        // sin loguear): indistinguible del bug accept()+close() de la
+        // v2.5.401-439. Eso es lo que midió T02: el probe corría con UID
+        // Termux 10385 (no autorizado) y el RESET se leyó como "el daemon
+        // no responde", cuando el responder funciona para peers
+        // autorizados (root/app). Se loguea limitado (1ª vez + cada 1000,
+        // como el servidor viejo) con el UID; se sigue sin responder.
+        if (ivanna::security::shouldLogRejectedPeer()) {
+            struct RejectedPeerCreds { pid_t pid; uid_t uid; gid_t gid; } peer{};
+            socklen_t peerLen = sizeof(peer);
+            uid_t uid = static_cast<uid_t>(-1);
+            if (::getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &peer, &peerLen) == 0 &&
+                peerLen == sizeof(peer)) uid = peer.uid;
+            OMEGA_CTRL_LOGW("rechazo peer no autorizado en @omega_daemon_socket (uid=%u)",
+                            static_cast<unsigned>(uid));
+        }
         ::close(cfd);
         return;
     }
