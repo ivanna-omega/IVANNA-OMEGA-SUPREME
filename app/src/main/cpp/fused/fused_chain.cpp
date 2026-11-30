@@ -933,6 +933,17 @@ bool FusedChain::applyCompiledExperience(
     }
     if (!compiled.ok) return false;
     FusedControls nc = userControls_;
+    // ── BLOQUEO DE TRIM P8 EN FUSIÓN (GENEZI) — FUSION-BOTON.md §3.4/§3.5 ──
+    // La tabla nominal kNominalGainDb se derivó en HEADPHONES (phone-loop)
+    // y ya está rota ahí (+6.303 dB, build 514). Aplicar su trim en GENEZI
+    // vendería una "ganancia neta 0.0 dB" falsa. Hasta que exista la tabla
+    // nominal GENEZI medida (re-derivación LOO en GENEZI, trabajo P8
+    // pendiente), los amounts compilados SÍ se aplican pero el trim NO:
+    // trim interino 0.0 dB (§3.4) y la cadena neta queda ≈ −14 dB @1 kHz
+    // hasta medir — caída de nivel honesta, sin clip ni falso 0.0 dB.
+    // NO re-derivar la tabla aquí: es trabajo del coordinador P8.
+    const bool fusionMode =
+        userControls_.spatial.mode == ivanna::OmegaOutputMode::GENEZI;
     nc.spatial.amount =
         static_cast<float>(compiled.amounts[0]);  // ORBE
     nc.field.amount = static_cast<float>(compiled.amounts[1]);  // HOLOS
@@ -954,7 +965,8 @@ bool FusedChain::applyCompiledExperience(
         appliedGain += experience_compiler::nominalGainDbPerUnit(o) *
                        compiled.amounts[o];
     }
-    nc.tonal.trimDb = static_cast<float>(-appliedGain);
+    // En FUSIÓN el trim nominal NO se aplica (bloqueo §3.5.2): trim 0.
+    nc.tonal.trimDb = fusionMode ? 0.0f : static_cast<float>(-appliedGain);
     setControls(nc);  // clamp + fundido de modo + reparto existentes.
     return true;
 }

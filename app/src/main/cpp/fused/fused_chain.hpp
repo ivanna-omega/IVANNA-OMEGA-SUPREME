@@ -359,6 +359,10 @@ public:
     // mapeo nominal —, NEURO→brain.adaptation) y el trim maestro
     // RECOMPUTADO sobre los 7 aplicados en tonal.trimDb, así la
     // ganancia neta nominal de lo aplicado es 0.0 dB (Regla de Oro).
+    // BLOQUEO FUSIÓN (GENEZI, FUSION-BOTON.md §3.5.2): en modo GENEZI el
+    // trim NO se aplica — la tabla nominal se derivó en HEADPHONES y
+    // está rota ahí (+6.303 dB); sin tabla nominal GENEZI medida, el
+    // trim queda en 0.0 dB (interino §3.4) y los amounts sí se aplican.
     // Mientras P8 esté habilitado, tonal.trimDb es el trim del
     // compilador (toma posesión del trim del usuario). En modo MANUAL
     // del cerebro, el clamp existente fuerza adaptation a 0 y el amount
