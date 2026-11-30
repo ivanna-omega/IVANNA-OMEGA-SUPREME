@@ -3394,6 +3394,21 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_fused_chain PROPERTIES LABELS fused)
 
+# ── Botón FUSIÓN (FUSION-BOTON.md §3.6, Fase 4): modo GENEZI expuesto ──
+# Mismas fuentes que test_fused_chain (la cadena real completa).
+add_executable(test_fusion_button
+  test_fusion_button.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_fusion_button PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_options(test_fusion_button PRIVATE -Wall -Wextra)
+target_link_libraries(test_fusion_button PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_fusion_button PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_fusion_button PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_fusion_button PROPERTIES LABELS fused)
+
 # ── P1 (2026-11-22): matriz adversarial bypass vs IVANNA vs cada operador ─
 # El núcleo de medición es el del banco adversarial (tests/adversarial, C++17,
 # sin dependencias); se compila su .cpp aquí y se añade su include. El banco
