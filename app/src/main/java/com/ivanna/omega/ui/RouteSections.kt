@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material3.Icon
@@ -78,6 +79,13 @@ enum class RouteSection(
             "suena igual con audífonos que con bocinas.",
         icon = Icons.Filled.Hub,
     ),
+    SIN_CLASIFICAR(
+        title = "Sin clasificar",
+        tag = "SIN CLASIFICAR",
+        description = "Eje experimental o control sin clasificar en el mapa: " +
+            "el código no dice si es de audífonos, de bocinas o compartido.",
+        icon = Icons.Filled.HelpOutline,
+    ),
 }
 
 /** Cabecera de sección: icono + título + qué es, siempre visible. */
@@ -141,6 +149,7 @@ data class PlainLabel(val section: RouteSection, val level: String?)
 private val AUD = RouteSection.AUDIFONOS
 private val DOS = RouteSection.SISTEMAS_2_0
 private val COM = RouteSection.COMPARTIDO
+private val SIN = RouteSection.SIN_CLASIFICAR
 
 /**
  * Mapa control → etiqueta. Cubre los 46 controles de FUSIÓN (tabla maestra
@@ -219,6 +228,29 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         adaptExciter -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
         adaptWidth -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
         adaptMaster -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
+
+        // ── Re-señalización A.5 (5 EJES) ──
+        // Todas SIN DEFINIR (§A.5): ejes experimentales sin nivel recomendable.
+        axis1Lattice -> PlainLabel(SIN, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis1BlDrive -> PlainLabel(DOS, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis1Lambda -> PlainLabel(SIN, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis1Chirp -> PlainLabel(SIN, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis2Cvnn -> PlainLabel(SIN, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis2Gain -> PlainLabel(SIN, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis2Imd -> PlainLabel(DOS, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis2Tape -> PlainLabel(SIN, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis3Snn -> PlainLabel(COM, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis3Immersivity -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis3Threshold -> PlainLabel(SIN, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis3Sched -> PlainLabel(SIN, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis4Pinna -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis4Wet -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis4Concha -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis4Helix -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis4Width -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis5Farrow -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis5Mso -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+        axis5Ebpf -> PlainLabel(SIN, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
         else -> null
     }
 }

@@ -523,4 +523,149 @@ object FusedControlSpecs {
         whenAvoid = "No la confundas con el MASTER dB de CONTROL: son rutas distintas."
     )
 
+    // ── Re-señalización A.5 (5 EJES, 2026-11-30) ────────────────────
+    // Ejes experimentales: el código no fija nivel recomendable ni estado
+    // ON/OFF recomendado para ninguno (mapa §A.5). Todas las entradas
+    // plainLabelFor llevan null + motivo (no se inventa).
+    val axis1Lattice = SpecInfo(
+        title = "Eje 1 · Celosía deformada",
+        what = "La celosía deformada: invierte lo que el altavoz deforma (su excursión Bl(x)).",
+        purpose = "Quitarle al altavoz su distorsión propia antes de que suene.",
+        whenUse = "Solo si sabes que tu altavoz lo necesita; es un eje experimental.",
+        whenAvoid = "No lo enciendas para 'más limpieza' sin comparar: cambia la física del altavoz."
+    )
+    val axis1BlDrive = SpecInfo(
+        title = "Eje 1 · Compensación Bl(x)",
+        what = "Cuánto compensa la no-linealidad del motor del altavoz (Bl(x)), de 0 a 100%.",
+        purpose = "Enderezar la excursión del cono.",
+        whenUse = "Con el eje 1 encendido; súbelo poco a poco.",
+        whenAvoid = "No lo pongas al 100% sin escuchar: una compensación pasada deforma al revés."
+    )
+    val axis1Lambda = SpecInfo(
+        title = "Eje 1 · Factor Bark λ",
+        what = "Factor de deformación del filtro alopaso en escala Bark (λ, 0.50–0.85).",
+        purpose = "Ajustar cuánto se deforma la celosía por frecuencia.",
+        whenUse = "Con el eje 1 encendido.",
+        whenAvoid = "No lo muevas sin la telemetría BARK λ(SR) delante: es un ajuste fino."
+    )
+    val axis1Chirp = SpecInfo(
+        title = "Eje 1 · Micro-Chirp",
+        what = "Un micro-chirp de −78 dBFS que se inyecta en los silencios (17.5–19 kHz).",
+        purpose = "Mantener el sistema despierto en los silencios para medirlo.",
+        whenUse = "Solo con el eje 1 encendido y si sabes para qué es el chirp.",
+        whenAvoid = "No lo enciendas por curiosidad: es una señal de medición, no un efecto."
+    )
+    val axis2Cvnn = SpecInfo(
+        title = "Eje 2 · Transarmónico CVNN+DDSP",
+        what = "Síntesis transarmónica con red neuronal compleja (CVNN) + DDSP.",
+        purpose = "Recrear armónicos coherentes en fase (k=2,3) por encima de 16 kHz.",
+        whenUse = "Solo si escuchas contenido con armónicos altos; es un eje experimental.",
+        whenAvoid = "No lo enciendas para 'más aire' sin comparar: añade síntesis, no grabación."
+    )
+    val axis2Gain = SpecInfo(
+        title = "Eje 2 · Ganancia transarmónica",
+        what = "Ganancia de los armónicos transarmónicos coherentes en fase (k=2,3).",
+        purpose = "Cuánto de esa síntesis se mezcla.",
+        whenUse = "Con el eje 2 encendido.",
+        whenAvoid = "No la subas al 100% sin escuchar: los armónicos sintetizados se notan."
+    )
+    val axis2Imd = SpecInfo(
+        title = "Eje 2 · Cancelación IMD",
+        what = "Cancelación destructiva de la distorsión de intermodulación (Volterra 2º orden).",
+        purpose = "Quitar la IMD que genera el propio sistema.",
+        whenUse = "Con el eje 2 encendido.",
+        whenAvoid = "No la subas esperando limpiar una grabación sucia: cancela la IMD del sistema, no la de la mezcla."
+    )
+    val axis2Tape = SpecInfo(
+        title = "Eje 2 · Histéresis de cinta",
+        what = "Histéresis magnética de cinta de 2 pulgadas (modelo Jiles-Atherton RK2).",
+        purpose = "Darle a la señal el carácter de la cinta magnética.",
+        whenUse = "Con el eje 2 encendido; si buscas color analógico.",
+        whenAvoid = "No lo subas para 'calidez' sin comparar: es un modelo físico, no un preset."
+    )
+    val axis3Snn = SpecInfo(
+        title = "Eje 3 · SNN-HOA Upmixer",
+        what = "Upmixer SNN-HOA: separa la mezcla con una red de neuronas de pulsos y la reparte en 16 canales esféricos (HOA 4º orden).",
+        purpose = "Crear campo espacial desde el estéreo con eventos, no con muestras.",
+        whenUse = "Solo si quieres upmix por eventos; es un eje experimental.",
+        whenAvoid = "No lo enciendas con el upmixer HOA de FUSIÓN a la vez sin comparar: son dos upmixers."
+    )
+    val axis3Immersivity = SpecInfo(
+        title = "Eje 3 · Inmersividad HOA",
+        what = "Cuánta inmersividad binaural esférica (HOA 4º orden) se mezcla.",
+        purpose = "Abrir la escena esférica del upmixer SNN.",
+        whenUse = "Con el eje 3 encendido.",
+        whenAvoid = "No la subas al 100% sin escuchar: la escena se puede volver difusa."
+    )
+    val axis3Threshold = SpecInfo(
+        title = "Eje 3 · Umbral LIF (V_th)",
+        what = "Umbral de potencial de membrana de las neuronas LIF (V_th, 0.15–1.50 V).",
+        purpose = "Decir cuándo dispara cada neurona de pulsos.",
+        whenUse = "Con el eje 3 encendido.",
+        whenAvoid = "No lo toques sin mirar los PULSOS LIF: es el ajuste fino de la red."
+    )
+    val axis3Sched = SpecInfo(
+        title = "Eje 3 · Hilo RT SCHED_FIFO",
+        what = "Sube el hilo SNN a SCHED_FIFO con prioridad 85 (tiempo real).",
+        purpose = "Que la red de pulsos nunca se quede sin CPU.",
+        whenUse = "Solo con el eje 3 encendido y si el sistema lo permite.",
+        whenAvoid = "No lo actives en un teléfono cargado: un hilo de tiempo real con prioridad 85 no perdona."
+    )
+    val axis4Pinna = SpecInfo(
+        title = "Eje 4 · Pinna Manifold (INR)",
+        what = "Modelo de tu oreja (Pinna Manifold INR): una red que aprende tu pabellón y sintetiza un FIR de 32 taps.",
+        purpose = "Hacer la HRTF a tu medida, no KEMAR.",
+        whenUse = "Con audífonos y tras calibrar las tres latentes (z₀, z₁, z₂).",
+        whenAvoid = "No lo enciendas sin calibrar: sin tus medidas, el modelo no es tuyo."
+    )
+    val axis4Wet = SpecInfo(
+        title = "Eje 4 · Mezcla wet/dry FIR",
+        what = "Mezcla seco/procesado del filtro FIR personalizado de tu oreja.",
+        purpose = "Cuánto de tu FIR se oye frente al sonido sin filtrar.",
+        whenUse = "Con el eje 4 encendido y calibrado.",
+        whenAvoid = "No lo pongas al 100% sin comparar: el FIR cambia el timbre."
+    )
+    val axis4Concha = SpecInfo(
+        title = "Eje 4 · Concha cavum (z₀)",
+        what = "Profundidad de tu concha (cavum) como coordenada latente z₀ (−1..1).",
+        purpose = "Decirle al modelo lo honda que es tu oreja.",
+        whenUse = "Al calibrar el eje 4; mide tu oreja, no inventes el número.",
+        whenAvoid = "No la muevas a ciegas: es una medida antropométrica, no un gusto."
+    )
+    val axis4Helix = SpecInfo(
+        title = "Eje 4 · Hélix/anti-hélix (z₁)",
+        what = "Curvatura de tu hélix/anti-hélix como coordenada latente z₁ (−1..1).",
+        purpose = "Decirle al modelo la forma de tu oreja.",
+        whenUse = "Al calibrar el eje 4.",
+        whenAvoid = "No la muevas a ciegas: es una medida, no un gusto."
+    )
+    val axis4Width = SpecInfo(
+        title = "Eje 4 · Ancho interaural (z₂)",
+        what = "Ancho interaural de tu cabeza como coordenada latente z₂ (−1..1).",
+        purpose = "Decirle al modelo lo ancha que es tu cabeza.",
+        whenUse = "Al calibrar el eje 4.",
+        whenAvoid = "No la muevas a ciegas: es una medida, no un gusto."
+    )
+    val axis5Farrow = SpecInfo(
+        title = "Eje 5 · Farrow MSO",
+        what = "Alineación de fase interaural MSO con filtro Farrow de 5º orden + arbitraje de memoria compartida (SHM).",
+        purpose = "Alinear la fase entre oídos con retardo sub-nanosegundo.",
+        whenUse = "Solo si sabes qué es el MSO; es un eje experimental.",
+        whenAvoid = "No lo enciendas por curiosidad: toca la fase interaural, lo más delicado del estéreo."
+    )
+    val axis5Mso = SpecInfo(
+        title = "Eje 5 · Alineación MSO",
+        what = "Retardo interaural MSO en nanosegundos (−50000..+50000 ns).",
+        purpose = "Mover la fase entre oídos con precisión fina.",
+        whenUse = "Con el eje 5 encendido.",
+        whenAvoid = "No lo muevas a lo loco: nanosegundos mal puestos descentran la imagen."
+    )
+    val axis5Ebpf = SpecInfo(
+        title = "Eje 5 · Bypass eBPF/XDP",
+        what = "Bypass del kernel eBPF/XDP: el audio va directo al HAL sin pasar por AudioFlinger.",
+        purpose = "Saltarse el mezclador de Android para ir directo al hardware.",
+        whenUse = "Solo si sabes lo que es eBPF y tu kernel lo soporta.",
+        whenAvoid = "No lo actives sin saberlo: sin AudioFlinger no hay mezcla del sistema."
+    )
+
 }
