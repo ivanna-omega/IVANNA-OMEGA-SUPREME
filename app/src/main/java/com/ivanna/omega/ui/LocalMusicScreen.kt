@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -57,16 +56,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.ivanna.omega.audio.IvannaBridgePlayer
 import com.ivanna.omega.ui.theme.AuroraCyan
 import com.ivanna.omega.ui.theme.ObsidianVoid
-import com.ivanna.omega.ui.theme.TextMuted
+import com.ivanna.omega.ui.theme.IvannaComponents
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaMotion
+import com.ivanna.omega.ui.theme.IvannaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -185,6 +186,8 @@ fun LocalMusicScreen(
     onBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val colors = IvannaDesignSystem.colors
+    val haptics = LocalHapticFeedback.current
     val audioPermission = if (Build.VERSION.SDK_INT >= 33)
         Manifest.permission.READ_MEDIA_AUDIO
     else Manifest.permission.READ_EXTERNAL_STORAGE
@@ -269,10 +272,10 @@ fun LocalMusicScreen(
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Atrás", tint = AuroraCyan)
             }
             Column(Modifier.weight(1f)) {
-                Text("MÚSICA LOCAL", color = AuroraCyan, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("MÚSICA LOCAL", color = AuroraCyan, fontWeight = FontWeight.Bold, style = IvannaType.SectionTitle)
                 Text(
                     "Download y Música del celular — el audio pasa por la cadena IVANNA al 100%",
-                    color = TextMuted, fontSize = 12.sp
+                    color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel
                 )
             }
             Icon(Icons.Filled.MusicNote, contentDescription = null, tint = AuroraCyan)
@@ -282,25 +285,25 @@ fun LocalMusicScreen(
         if (!hasPermission) {
             // ── Sin permiso: pedirlo ───────────────────────────────────
             Box(
-                Modifier.fillMaxWidth().background(Color(0xFF0B1220), RoundedCornerShape(12.dp))
+                Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(12.dp))
                     .padding(16.dp)
             ) {
                 Column {
                     Text(
                         "IVANNA necesita permiso para leer tu música.",
-                        color = Color.White, fontWeight = FontWeight.Bold
+                        color = colors.textPrimary, fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "Solo lee los archivos de audio (Download y Música) para listarlos y reproducirlos por la cadena IVANNA. Nada se sube ni se comparte.",
-                        color = TextMuted, fontSize = 13.sp
+                        color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.BodySmall
                     )
                     Spacer(Modifier.height(12.dp))
                     Button(
-                        onClick = { permissionLauncher.launch(audioPermission) },
-                        colors = ButtonDefaults.buttonColors(containerColor = AuroraCyan)
+                        onClick = { with(IvannaMotion) { haptics.ivannaTick() }; permissionLauncher.launch(audioPermission) },
+                        colors = IvannaComponents.primaryButtonColors()
                     ) {
-                        Text("Permitir leer música", color = Color.Black, fontWeight = FontWeight.Bold)
+                        Text("Permitir leer música", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -312,8 +315,8 @@ fun LocalMusicScreen(
             value = query,
             onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Buscar por título o artista…", color = TextMuted) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = TextMuted) },
+            placeholder = { Text("Buscar por título o artista…", color = IvannaDesignSystem.colors.textSecondary) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = IvannaDesignSystem.colors.textSecondary) },
             singleLine = true
         )
         Spacer(Modifier.height(8.dp))
@@ -323,8 +326,8 @@ fun LocalMusicScreen(
                 onClick = { filter = LocalFilter.ALL },
                 label = { Text("Todo (${tracks.size})") },
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = AuroraCyan,
-                    selectedLabelColor = Color.Black
+                    selectedContainerColor = colors.accentGold,
+                    selectedLabelColor = colors.onAccent
                 )
             )
             FilterChip(
@@ -332,8 +335,8 @@ fun LocalMusicScreen(
                 onClick = { filter = LocalFilter.DOWNLOAD },
                 label = { Text("Download (${tracks.count { it.folder == "Download" }})") },
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = AuroraCyan,
-                    selectedLabelColor = Color.Black
+                    selectedContainerColor = colors.accentGold,
+                    selectedLabelColor = colors.onAccent
                 )
             )
             FilterChip(
@@ -341,8 +344,8 @@ fun LocalMusicScreen(
                 onClick = { filter = LocalFilter.MUSIC },
                 label = { Text("Música (${tracks.count { it.folder == "Música" }})") },
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = AuroraCyan,
-                    selectedLabelColor = Color.Black
+                    selectedContainerColor = colors.accentGold,
+                    selectedLabelColor = colors.onAccent
                 )
             )
         }
@@ -355,14 +358,14 @@ fun LocalMusicScreen(
         } else if (visible.isEmpty()) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("No hay música aquí todavía.", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("No hay música aquí todavía.", color = colors.textPrimary, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         if (query.isNotBlank() || filter != LocalFilter.ALL)
                             "Prueba otra búsqueda o filtro."
                         else
                             "Guarda archivos de audio (MP3, FLAC, WAV, M4A, OGG) en Download o Música y vuelve.",
-                        color = TextMuted, fontSize = 13.sp
+                        color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.BodySmall
                     )
                 }
             }
@@ -373,10 +376,20 @@ fun LocalMusicScreen(
             ) {
                 itemsIndexed(visible, key = { _, t -> t.uri.toString() }) { idx, track ->
                     val isCurrent = tracks.indexOf(track) == currentIndex
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = true,
+                        enter = androidx.compose.animation.fadeIn(
+                            animationSpec = androidx.compose.animation.core.tween(
+                                durationMillis = IvannaMotion.SMALL_MS,
+                                delayMillis = IvannaMotion.staggerDelayMs(idx),
+                                easing = IvannaMotion.PremiumEasing
+                            )
+                        )
+                    ) {
                     Row(
                         modifier = Modifier.fillMaxWidth()
                             .background(
-                                if (isCurrent) Color(0xFF12303A) else Color(0xFF0B1220),
+                                if (isCurrent) colors.surfaceRaised else colors.surface,
                                 RoundedCornerShape(10.dp)
                             )
                             .clickable { playAt(idx) }
@@ -386,24 +399,25 @@ fun LocalMusicScreen(
                         Icon(
                             Icons.Filled.MusicNote,
                             contentDescription = null,
-                            tint = if (isCurrent) AuroraCyan else TextMuted,
+                            tint = if (isCurrent) AuroraCyan else IvannaDesignSystem.colors.textSecondary,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 track.title,
-                                color = if (isCurrent) AuroraCyan else Color.White,
+                                color = if (isCurrent) AuroraCyan else colors.textPrimary,
                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 14.sp, maxLines = 1
+                                style = IvannaType.Body, maxLines = 1
                             )
                             Text(
                                 "${track.artist} · ${track.folder} · ${formatTrackSize(track.sizeBytes)}",
-                                color = TextMuted, fontSize = 12.sp, maxLines = 1
+                                color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel, maxLines = 1
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(formatTrackDuration(track.durationMs), color = TextMuted, fontSize = 12.sp)
+                        Text(formatTrackDuration(track.durationMs), color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel)
+                    }
                     }
                 }
             }
@@ -413,20 +427,20 @@ fun LocalMusicScreen(
         if (currentTrack != null) {
             Spacer(Modifier.height(8.dp))
             Column(
-                Modifier.fillMaxWidth().background(Color(0xFF0B1220), RoundedCornerShape(12.dp))
+                Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(currentTrack.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                        Text(currentTrack.title, color = colors.textPrimary, fontWeight = FontWeight.Bold, style = IvannaType.Body, maxLines = 1)
                         Text(
                             "${currentTrack.artist} · por la cadena IVANNA",
-                            color = AuroraCyan, fontSize = 12.sp, maxLines = 1
+                            color = AuroraCyan, style = IvannaType.ControlLabel, maxLines = 1
                         )
                     }
                     Text(
                         "${formatTrackDuration(positionMs)} / ${formatTrackDuration(durationMs)}",
-                        color = TextMuted, fontSize = 12.sp
+                        color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel
                     )
                 }
                 Slider(
@@ -447,9 +461,10 @@ fun LocalMusicScreen(
                             if (prev >= 0) currentIndex = prev
                         }
                     }) {
-                        Icon(Icons.Filled.SkipPrevious, contentDescription = "Anterior", tint = Color.White, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Filled.SkipPrevious, contentDescription = "Anterior", tint = colors.textPrimary, modifier = Modifier.size(30.dp))
                     }
                     IconButton(onClick = {
+                        with(IvannaMotion) { haptics.ivannaTick() }
                         if (isPlaying) player.pause() else player.resume()
                     }) {
                         Icon(
@@ -464,10 +479,10 @@ fun LocalMusicScreen(
                             if (next < tracks.size) currentIndex = next
                         }
                     }) {
-                        Icon(Icons.Filled.SkipNext, contentDescription = "Siguiente", tint = Color.White, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Filled.SkipNext, contentDescription = "Siguiente", tint = colors.textPrimary, modifier = Modifier.size(30.dp))
                     }
-                    IconButton(onClick = { player.stop(); currentIndex = -1 }) {
-                        Icon(Icons.Filled.Stop, contentDescription = "Parar", tint = TextMuted, modifier = Modifier.size(26.dp))
+                    IconButton(onClick = { with(IvannaMotion) { haptics.ivannaTick() }; player.stop(); currentIndex = -1 }) {
+                        Icon(Icons.Filled.Stop, contentDescription = "Parar", tint = IvannaDesignSystem.colors.textSecondary, modifier = Modifier.size(26.dp))
                     }
                 }
             }
