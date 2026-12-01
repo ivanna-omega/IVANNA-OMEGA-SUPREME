@@ -21,8 +21,8 @@ fun TelRow(label: String, value: String, color: Color) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = TextMuted, fontSize = 9.sp, modifier = Modifier.weight(1f))
-        Text(value, color = color, fontSize = 9.sp,
+        Text(label, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, modifier = Modifier.weight(1f))
+        Text(value, color = color, style = IvannaType.Telemetry,
             fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
     }
 }
@@ -35,7 +35,7 @@ fun TelRow(label: String, value: String, color: Color) {
 @Composable
 fun OemGlossaryNote(text: String) {
     Text(
-        text, color = TextMuted, fontSize = 8.sp, lineHeight = 12.sp,
+        text, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, lineHeight = 12.sp,
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
     )
 }
@@ -55,8 +55,8 @@ fun OemSliderRow(
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
-            Text(label, color = TextSecondary, fontSize = 9.sp)
-            Text(display, color = AuroraCyan, fontSize = 9.sp,
+            Text(label, color = TextSecondary, style = IvannaType.MicroLabel)
+            Text(display, color = AuroraCyan, style = IvannaType.Telemetry,
                 fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
         }
         Slider(
@@ -67,11 +67,7 @@ fun OemSliderRow(
             },
             valueRange = min..max,
             modifier = Modifier.fillMaxWidth().height(28.dp),
-            colors = SliderDefaults.colors(
-                thumbColor = AuroraCyan,
-                activeTrackColor = AuroraCyan,
-                inactiveTrackColor = ObsidianEdge
-            )
+            colors = IvannaComponents.safmusSliderColors()
         )
         // Señalización magistral: etiqueta llana bajo el control.
         PlainLabelBlock(spec = spec)
