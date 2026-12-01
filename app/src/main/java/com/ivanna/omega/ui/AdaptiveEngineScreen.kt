@@ -20,7 +20,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.assistant.IvannaPreferenceLearner
 import com.ivanna.omega.audio.AdaptiveBackend
 import com.ivanna.omega.audio.AdaptiveMode
@@ -132,7 +131,7 @@ internal fun AdaptiveEngineScreen(
             )
             StatusPill(
                 text = if (telemetry.motorRunning) "ACTIVO" else "INACTIVO",
-                accent = if (telemetry.motorRunning) PhosphorGreen else TextMuted
+                accent = if (telemetry.motorRunning) PhosphorGreen else IvannaDesignSystem.colors.textSecondary
             )
         }
 
@@ -194,7 +193,7 @@ internal fun AdaptiveEngineScreen(
                 StatBlock(
                     label = "Voz",
                     value = "%.0f%%".format(telemetry.voiceProtect * 100f),
-                    accent = if (telemetry.voiceProtect > 0.5f) NeonMagenta else TextMuted,
+                    accent = if (telemetry.voiceProtect > 0.5f) NeonMagenta else IvannaDesignSystem.colors.textSecondary,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -218,8 +217,7 @@ internal fun AdaptiveEngineScreen(
             Text(
                 "Reducción de ganancia activa",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextMuted,
-                fontSize = 10.sp
+                color = IvannaDesignSystem.colors.textSecondary,
             )
         }
 
@@ -245,7 +243,7 @@ internal fun AdaptiveEngineScreen(
             PlainLabelBlock(spec = FusedControlSpecs.adaptiveVoiceProtection)
             StatusPill(
                 text = if (voiceActive) "PROTEGIDO" else "SIN PROTECCIÓN",
-                accent = if (voiceActive) NeonMagenta else TextMuted
+                accent = if (voiceActive) NeonMagenta else IvannaDesignSystem.colors.textSecondary
             )
             PlainLabelBlock(spec = FusedControlSpecs.adaptVoice)
             if (voiceActive && voiceScoreLive > 0f) {
