@@ -122,13 +122,16 @@ fun MainScaffold(
                                     modifier = Modifier.size(if (selected) 23.dp else 21.dp)
                                 )
                             },
-                            label = { Text(tab.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                            label = { Text(tab.label, style = IvannaType.MicroLabel, maxLines = 1) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = AuroraIce,
                                 selectedTextColor = AuroraCyan,
                                 indicatorColor = AuroraCyan.copy(alpha = 0.16f),
-                                unselectedIconColor = TextMuted,
-                                unselectedTextColor = TextMuted
+                                // T2: no seleccionado = onSurfaceVariant del
+                                // sistema (= textSecondary; el gris apagado
+                                // legacy falla AA, 4.07:1 sobre ObsidianVoid).
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         )
                     }
@@ -228,36 +231,43 @@ fun SystemHubScreen(
             .padding(horizontal = 16.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        HubHeader("SISTEMA", "IVANNA · Perfiles · Magisk · Hi-Res · Versión", AmberSignal)
+        // T2 — REGLA DE ACENTO POR SECCIÓN (un acento por grupo, no por tarjeta):
+        //   SYSTEM (hub principal) = AuroraCyan (sistema/vivo, legado; en el
+        //   sistema nuevo el rol es system/cobalto, sin equivalente legacy).
+        //   MAGISTRAL (escucha) = MagistralGold (marca, dorado).
+        //   MODO DESARROLLADOR (diagnóstico) = PhosphorGreen (activo/OK).
+        // El ámbar queda solo para advertencia; el magenta no tiene rol en
+        // el sistema nuevo y sale de las tarjetas del hub.
+        HubHeader("SISTEMA", "IVANNA · Perfiles · Magisk · Hi-Res · Versión", AuroraCyan)
         // Organización UI MAGISTRAL (2026-11-30): el setup y el laboratorio
         // son entradas visibles y nombradas, no secretos. El setup es solo
         // calibración inicial; el laboratorio es diagnóstico interno.
-        HubCard("CONFIGURAR MI SONIDO", "Calibración en 2 etapas · Salida · Medidas", PhosphorGreen, onOpenSetup)
-        HubCard("LABORATORIO · DIAGNÓSTICO INTERNO", "Motores · OEM++ · 5 Ejes · Validación · Entrada nombrada", PhosphorGreen, onOpenLaboratorio)
-        HubCard("PERFILES DE USUARIO", "Bandas auditivas · EQ precalibrado · Perfil activo", AmberSignal, onOpenProfiles)
-        HubCard("MAGISK MODULE STATUS", "Daemon RT · Ruta B · Sesión", AmberSignal, onOpenMagisk)
-        HubCard("AUDIO HI-RES", "Selector de frecuencia 16..384 kHz y profundidad de bits", AuroraCyan, onOpenHiRes)
+        HubCard("CONFIGURAR MI SONIDO", "Calibración en 2 etapas · Salida · Medidas", AuroraCyan, onOpenSetup, enterIndex = 0)
+        HubCard("LABORATORIO · DIAGNÓSTICO INTERNO", "Motores · OEM++ · 5 Ejes · Validación · Entrada nombrada", AuroraCyan, onOpenLaboratorio, enterIndex = 1)
+        HubCard("PERFILES DE USUARIO", "Bandas auditivas · EQ precalibrado · Perfil activo", AuroraCyan, onOpenProfiles, enterIndex = 2)
+        HubCard("MAGISK MODULE STATUS", "Daemon RT · Ruta B · Sesión", AuroraCyan, onOpenMagisk, enterIndex = 3)
+        HubCard("AUDIO HI-RES", "Selector de frecuencia 16..384 kHz y profundidad de bits", AuroraCyan, onOpenHiRes, enterIndex = 4)
         // FIX 2.5.474 — VISTA DE DIOS · FLOTA visible sin Modo desarrollador:
         // la flota es del propietario (ciclos reales del consejo) y estaba
         // escondida detrás de 7 toques en la versión; además los veredictos
         // ya se entregan al teléfono (filesDir/fleet_cycles), así que la
         // pantalla muestra ciclos reales, no "Sin ciclos todavía".
-        HubCard("VISTA DE DIOS · FLOTA", "Ciclos del consejo · Rondas · Veredictos", AuroraCyan) { onOpenDevRoute(IvannaRoute.FLEET_VIEW) }
+        HubCard("VISTA DE DIOS · FLOTA", "Ciclos del consejo · Rondas · Veredictos", AuroraCyan, enterIndex = 5) { onOpenDevRoute(IvannaRoute.FLEET_VIEW) }
         // ── Magistral (Fase 2): las 6 pantallas nuevas, a la vista ────────
         // Son escucha diaria, no diagnóstico interno: no piden Modo desarrollador.
-        HubHeader("MAGISTRAL", "Escucha · Física Nueva · Mi sala · Mi equipo · Salud · Aprende", PhosphorGreen)
-        HubCard("ESCUCHA MAGISTRAL", "Orbe vivo · Archivo IVANNA · Resumen de cadena", AuroraCyan) { onOpenDevRoute(IvannaRoute.ESCUCHA_MAGISTRAL) }
-        HubCard("FÍSICA NUEVA", "Ω · Σ · LGN · GENEZI por secciones", PhosphorGreen) { onOpenDevRoute(IvannaRoute.FISICA_NUEVA) }
-        HubCard("MI SALA", "Medición · Corrección · Barrido Genezi · RIR", AuroraCyan) { onOpenDevRoute(IvannaRoute.MI_SALA) }
-        HubCard("MI EQUIPO", "Salida · Bocinas · Perfil Genezi · Hi-Res", AuroraCyan) { onOpenDevRoute(IvannaRoute.MI_EQUIPO) }
-        HubCard("SALUD DEL SISTEMA", "Magisk · Ruta B · Térmica · Latencia", AmberSignal) { onOpenDevRoute(IvannaRoute.SALUD_SISTEMA) }
-        HubCard("APRENDE", "La guía en español · Glosario · Qué es cada control", PhosphorGreen) { onOpenDevRoute(IvannaRoute.APRENDE) }
+        HubHeader("MAGISTRAL", "Escucha · Física Nueva · Mi sala · Mi equipo · Salud · Aprende", MagistralGold)
+        HubCard("ESCUCHA MAGISTRAL", "Orbe vivo · Archivo IVANNA · Resumen de cadena", MagistralGold, enterIndex = 8) { onOpenDevRoute(IvannaRoute.ESCUCHA_MAGISTRAL) }
+        HubCard("FÍSICA NUEVA", "Ω · Σ · LGN · GENEZI por secciones", MagistralGold, enterIndex = 9) { onOpenDevRoute(IvannaRoute.FISICA_NUEVA) }
+        HubCard("MI SALA", "Medición · Corrección · Barrido Genezi · RIR", MagistralGold, enterIndex = 10) { onOpenDevRoute(IvannaRoute.MI_SALA) }
+        HubCard("MI EQUIPO", "Salida · Bocinas · Perfil Genezi · Hi-Res", MagistralGold, enterIndex = 11) { onOpenDevRoute(IvannaRoute.MI_EQUIPO) }
+        HubCard("SALUD DEL SISTEMA", "Magisk · Ruta B · Térmica · Latencia", MagistralGold, enterIndex = 12) { onOpenDevRoute(IvannaRoute.SALUD_SISTEMA) }
+        HubCard("APRENDE", "La guía en español · Glosario · Qué es cada control", MagistralGold, enterIndex = 13) { onOpenDevRoute(IvannaRoute.APRENDE) }
         // Acerca de / versión: 7 toques activan o desactivan el Modo desarrollador.
         HubCard(
             "ACERCA DE · IVANNA v$versionName ($versionCode)",
             if (devEnabled) "Modo desarrollador: ACTIVADO · toca 7 veces para apagarlo"
             else "Toca 7 veces para activar el Modo desarrollador",
-            AuroraCyan
+            AuroraCyan, enterIndex = 6
         ) {
             versionTaps++
             if (versionTaps >= DevMode.TAPS_TO_TOGGLE) {
@@ -272,7 +282,7 @@ fun SystemHubScreen(
         HubCard(
             if (showSettings) "▼ AJUSTES" else "▶ AJUSTES",
             "Sensor acústico · VoiceProtection · Restablecer valores",
-            TextMuted
+            AuroraCyan, enterIndex = 7
         ) { showSettings = !showSettings }
         if (showSettings) {
             Text(
@@ -293,7 +303,10 @@ fun SystemHubScreen(
                 )
                 androidx.compose.material3.Switch(
                     checked = voiceProtectionEnabled,
-                    onCheckedChange = { onVoiceProtectionChange(it) }
+                    onCheckedChange = { onVoiceProtectionChange(it) },
+                    // T2: colores del token del sistema (dorado); antes
+                    // sin colors (morado por defecto del tema legacy).
+                    colors = IvannaComponents.switchColors()
                 )
                 PlainLabelBlock(spec = FusedControlSpecs.navVoiceProtection)
             }
@@ -314,24 +327,23 @@ fun SystemHubScreen(
         if (devEnabled) {
             HubHeader("MODO DESARROLLADOR", "Diagnóstico interno · no es escucha diaria", PhosphorGreen)
             HubCard("LABORATORIO DSP", "Sweep · LUFS · THD+N · SNR", PhosphorGreen) { onOpenDevRoute("lab") }
-            HubCard("ESTADO DE MOTORES", "RouteDspCalibrator · USB Pro · HRTF · Backend · Daemon", AuroraCyan) { onOpenDevRoute("engines_status") }
-            HubCard("CENTRO DE CONTROL OEM++", "Dashboard · HRTF · SAF/RIR · IA · Térmico · Telemetría", AuroraCyan) { onOpenDevRoute("oem_dashboard") }
+            HubCard("ESTADO DE MOTORES", "RouteDspCalibrator · USB Pro · HRTF · Backend · Daemon", PhosphorGreen) { onOpenDevRoute("engines_status") }
+            HubCard("CENTRO DE CONTROL OEM++", "Dashboard · HRTF · SAF/RIR · IA · Térmico · Telemetría", PhosphorGreen) { onOpenDevRoute("oem_dashboard") }
             HubCard("✦ 5 EJES DE SUPREMACÍA", "Celosía · CVNN · SNN-HOA · Pinna INR · Farrow", PhosphorGreen) { onOpenDevRoute(IvannaRoute.SUPREME_AXES_HUB) }
             // FIX 2.5.474 — La flota vive ahora en el SYSTEM principal (visible
             // sin Modo desarrollador); esta entrada se retira para no duplicarla.
-            HubCard("IVANNA ASSISTANT", "Inteligencia acústica conversacional", AuroraCyan) { onOpenDevRoute(IvannaRoute.IVANNA_ASSISTANT) }
-            HubCard("ESTADO DE RED / TELEMETRÍA", "Latencia · Socket IPC · Puertos", AuroraCyan) { onOpenDevRoute(IvannaRoute.NETWORK) }
-            HubCard("PRUEBA ABX", "Validación perceptual", NeonMagenta) { onOpenDevRoute(IvannaRoute.ABX_TEST) }
-            HubCard("BENCHMARK & EVIDENCE", "Telemetría y validación acústica", NeonMagenta) { onOpenDevRoute("benchmark") }
-            HubCard("FASE 7: HEGEMONÍA", "Computer Vision & AutoEQ", NeonMagenta) { onOpenDevRoute("phase7") }
-            HubCard("WFS · CALIBRACIÓN DE SALA", "Posición X/Y/Z · Preset 7ch", NeonMagenta) { onOpenDevRoute("wfs_calibration") }
-            HubCard("SOFA · AF · RIR · SAF", "Panel de motores avanzados", AuroraCyan) { onOpenDevRoute(IvannaRoute.AUDIO_CONTROL_HUB) }
-            HubCard("PANELES CLÁSICOS (LEGACY)", "Paneles huérfanos integrados · HRTF/RIR/SAF · FotoHolo · Coclear", AuroraCyan) { onOpenDevRoute(IvannaRoute.PANELES_CLASICOS) }
-            HubCard("VISUALIZADOR DE ESPECTRO", "FFT 64-Band · Bark Perceptual", AuroraCyan) { onOpenDevRoute("visualizer") }
+            HubCard("IVANNA ASSISTANT", "Inteligencia acústica conversacional", PhosphorGreen) { onOpenDevRoute(IvannaRoute.IVANNA_ASSISTANT) }
+            HubCard("ESTADO DE RED / TELEMETRÍA", "Latencia · Socket IPC · Puertos", PhosphorGreen) { onOpenDevRoute(IvannaRoute.NETWORK) }
+            HubCard("PRUEBA ABX", "Validación perceptual", PhosphorGreen) { onOpenDevRoute(IvannaRoute.ABX_TEST) }
+            HubCard("BENCHMARK & EVIDENCE", "Telemetría y validación acústica", PhosphorGreen) { onOpenDevRoute("benchmark") }
+            HubCard("FASE 7: HEGEMONÍA", "Computer Vision & AutoEQ", PhosphorGreen) { onOpenDevRoute("phase7") }
+            HubCard("WFS · CALIBRACIÓN DE SALA", "Posición X/Y/Z · Preset 7ch", PhosphorGreen) { onOpenDevRoute("wfs_calibration") }
+            HubCard("SOFA · AF · RIR · SAF", "Panel de motores avanzados", PhosphorGreen) { onOpenDevRoute(IvannaRoute.AUDIO_CONTROL_HUB) }
+            HubCard("VISUALIZADOR DE ESPECTRO", "FFT 64-Band · Bark Perceptual", PhosphorGreen) { onOpenDevRoute("visualizer") }
             HubCard("MUSIC INTELLIGENCE", "Análisis musical en tiempo real", PhosphorGreen) { onOpenDevRoute("music_intelligence") }
-            HubCard("CONCIERTOS LEGENDARIOS", "Los 30 mejores conciertos de rock", AmberSignal) { onOpenDevRoute(IvannaRoute.ROCK_CONCERTS) }
-            HubCard("ADAPTATIVO (MOTOR)", "AdaptiveEngineScreen · motor adaptativo", AuroraCyan) { onOpenDevRoute("adaptive") }
-            HubCard("COGNITIVO (ACTIVITY)", "Dashboard cognitivo en Activity separada", AuroraCyan) { onOpenDevRoute("cognitive_dash") }
+            HubCard("CONCIERTOS LEGENDARIOS", "Los 30 mejores conciertos de rock", PhosphorGreen) { onOpenDevRoute(IvannaRoute.ROCK_CONCERTS) }
+            HubCard("ADAPTATIVO (MOTOR)", "AdaptiveEngineScreen · motor adaptativo", PhosphorGreen) { onOpenDevRoute("adaptive") }
+            HubCard("COGNITIVO (ACTIVITY)", "Dashboard cognitivo en Activity separada", PhosphorGreen) { onOpenDevRoute("cognitive_dash") }
         }
     }
 }
@@ -346,16 +358,14 @@ private fun HubHeader(title: String, subtitle: String, accent: Color) {
             Box(Modifier.size(7.dp).background(accent, androidx.compose.foundation.shape.CircleShape))
             Text(
                 "IVANNA  /  OMEGA SYSTEMS",
-                color = TextMuted,
-                style = MaterialTheme.typography.labelSmall,
-                letterSpacing = 1.25.sp
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = IvannaType.MicroLabel.copy(letterSpacing = 1.25.sp)
             )
         }
         Text(
             title,
             color = TextPrimary,
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Bold
+            style = IvannaType.SectionTitle.copy(fontWeight = FontWeight.Bold)
         )
         Text(
             subtitle,
@@ -411,14 +421,36 @@ private fun hubIconFor(title: String): androidx.compose.ui.graphics.vector.Image
 }
 
 @Composable
-private fun HubCard(title: String, subtitle: String, accent: Color, onClick: () -> Unit) {
+private fun HubCard(
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit,
+    // T2: índice de entrada escalonada (IvannaMotion, tope 400 ms); -1 =
+    // sin stagger (tarjetas de diagnóstico, ocultas tras dev).
+    enterIndex: Int = -1
+) {
+    if (enterIndex >= 0) {
+        IvannaStaggeredItem(index = enterIndex) {
+            HubCardBody(title, subtitle, accent, onClick)
+        }
+    } else {
+        HubCardBody(title, subtitle, accent, onClick)
+    }
+}
+
+@Composable
+private fun HubCardBody(title: String, subtitle: String, accent: Color, onClick: () -> Unit) {
+    // T2 (IvannaMotion): press 0.97 + tick háptico en cada tarjeta.
+    val press = rememberIvannaPressState()
     Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        onClick = { press.tick(); onClick() },
+        modifier = Modifier.fillMaxWidth().ivannaPress(press.scale),
         color = ObsidianRaised,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, GlassOutline.copy(alpha = 0.58f)),
-        shadowElevation = 2.dp
+        shadowElevation = 2.dp,
+        interactionSource = press.interactionSource
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 15.dp, vertical = 14.dp),
@@ -443,14 +475,13 @@ private fun HubCard(title: String, subtitle: String, accent: Color, onClick: () 
                 Text(
                     title,
                     color = TextPrimary,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    style = IvannaType.CardTitle,
                     maxLines = 2
                 )
                 Text(
                     subtitle,
                     color = TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = IvannaType.BodySmall,
                     maxLines = 2
                 )
             }
