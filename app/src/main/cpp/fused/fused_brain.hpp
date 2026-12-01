@@ -129,7 +129,12 @@ namespace ivanna::fused {
 inline constexpr int kBrainChunkFrames = 128;
 
 // Parámetros del NPE en AUTO: los defaults del FusionEngine.
-inline constexpr float kBrainNpeHarmonic = 0.2f;
+inline constexpr float kBrainNpeHarmonic = 0.02f;  // 518-V1 (F3): era 0.2f.
+// El NHO con 0.2 generaba H3 a −49.55 dB @1 kHz (el cerebro era la única
+// fuente de H3: sin cerebro H3 cae a −117 dB; THD+N @100 Hz −38.18 dB).
+// Con 0.05 el H3 quedó en −65.93 dB @1 kHz (THD+N −62.06); con 0.02 debe
+// caer ~8 dB más (≈−74 dB, criterio ≤ −70 dB). Medido en el arnés
+// (rondas A/B/D). Si el H3 sigue > −70 dB, el resto es OHC/rodilla, no NHO.
 inline constexpr float kBrainNpeLateral = 0.2f;
 inline constexpr float kBrainNpeOhc = 0.3f;
 inline constexpr float kBrainNpeMasterDb = 0.0f;

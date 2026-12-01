@@ -55,6 +55,11 @@ void FusedField::pushParamsToEngines() noexcept {
     // lo manda FieldControls.diffuse (default 0.85, mismo valor vivo).
     hp.amount = isSpeakers() ? 0.0f : controls_.amount;
     hp.diffuse = isSpeakers() ? 0.0f : controls_.diffuse;
+    // 518-V1 (F4): en bocinas (SPEAKERS/GENEZI) el núcleo Green va a
+    // identidad (ver HolosParams::greenBypass): re-renderizar dirección
+    // binaural sobre bocinas colapsa el ILD (6→3.34 dB medido). En
+    // audífonos Green sigue vivo.
+    hp.greenBypass = ivanna::omega_output_is_speakers_like(controls_.mode);
     hp.gamma = controls_.gamma;
     hp.roomRt60 = controls_.roomRt60;
     // Guarda validada (v2.5.411): el K nunca recibe más de 0.002.

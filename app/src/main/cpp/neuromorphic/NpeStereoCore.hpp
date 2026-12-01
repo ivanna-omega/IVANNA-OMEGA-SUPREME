@@ -66,6 +66,19 @@ public:
     bool   isActive() const noexcept { return enabled_ || fade_ > Scalar(0); }
     Scalar fade()     const noexcept { return fade_; }
     Scalar agcGain()  const noexcept { return agcGain_; }
+    /// 518-V1 (F1): compensación del AGC (makeup). El AGC normaliza la
+    /// salida a kAgcTargetDb (−18 dB RMS): un tono a −3 dBFS pierde
+    /// −12.03 dB medido (ley AGC confirmada a 0.06 dB) y un tono a −40 dBFS
+    /// se BOOSTEA +11.37 dB (tope ×4). Esa normalización obliga al trim P8
+    /// de +14.652 dB, que recorta el 29.7% de las muestras (medido). El AGC
+    /// es control interno (punto de operación coclear), no nivel de salida:
+    /// con el makeup, la salida conserva el nivel y solo quedan OHC/NHO/
+    /// lateral/M-S (la coloración). El AGC sigue corriendo (su estado y su
+    /// telemetría no cambian); el makeup es su inverso exacto por muestra
+    /// (1/agcGain_, aplicado DESPUÉS de la rodilla para que la rodilla vea
+    /// la señal atenuada, como antes). Default OFF (legado/tests intactos);
+    /// la cadena fusionada lo enciende (FusedBrain::prepare).
+    void setAgcMakeup(bool on) noexcept { agcMakeup_ = on; }
     /// Espigas LIF del último bloque (telemetría / pruebas): prueba de que la red neuronal realmente corre.
     int   lastSpikes() const noexcept { return lastSpikes_; }
 
@@ -128,6 +141,13 @@ public:
             yL = knee(yL); yR = knee(yR);
             if (!std::isfinite(yL)) yL = xL;
             if (!std::isfinite(yR)) yR = xR;
+            // 518-V1 (F1): makeup del AGC (ver setAgcMakeup): cancela
+            // exactamente la normalización a −18 dB RMS sin tocar la
+            // rodilla (que ya vio la señal atenuada) ni OHC/NHO.
+            if (agcMakeup_) {
+                const Scalar makeup = Scalar(1) / std::max(agcGain_, Scalar(1.0e-6));
+                yL *= makeup; yR *= makeup;
+            }
             L[i] = xL + fade_ * (yL - xL);
             R[i] = xR + fade_ * (yR - xR);
         }
@@ -142,6 +162,7 @@ private:
     ivanna::BiquadEnvelopeBank envBank_;
     Scalar sr_ = Scalar(48000), aAtt_ = Scalar(0), aRel_ = Scalar(0), fadeStep_ = Scalar(0);
     bool   enabled_ = false;
+    bool   agcMakeup_ = false;  // 518-V1 (F1): compensar el AGC (solo cadena fusionada)
     Scalar harmonic_ = Scalar(0.2), lateral_ = Scalar(0.2), ohc_ = Scalar(0.3), masterLin_ = Scalar(1);
     Scalar agcGain_ = Scalar(1), rms_ = Scalar(0), fade_ = Scalar(0), desired_ = Scalar(1);
     uint32_t agcTick_ = 0;

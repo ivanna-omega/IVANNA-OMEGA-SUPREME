@@ -1,6 +1,7 @@
 // experience_compiler.cpp — P8.1 + P8.2 + P8.3 (ver header).
 #include "experience_compiler.hpp"
 
+#include <algorithm>  // 518-V1 (F5): std::clamp para el cap del trim
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -122,27 +123,56 @@ inline constexpr double kNominalGainDb[kNumOperators] = {
     -0.044,   // SALA VIVA (leave-one-out)
     +0.000,   // VOLTERRA (idéntico a la base: ganancia 0.000 dB)
     +0.858,   // ARMONÍA  (leave-one-out)
-    -5.308,   // PULSO    (−0.008 ganancia − 5.300 absorción del trim;
-              //           ver comentario de arriba)
-    -8.764,   // NEURO    (−11.162 leave-one-out + 2.398 de interacción
-              //           = −8.764 medido; la suma queda en exactamente
-              //           −19.482 dB; headTracking ON, 2026-11-30)
+    -0.008,   // PULSO    (518-V1: era −5.308 = −0.008 ganancia − 5.300
+              //           absorción del trim, medida en la cadena vieja
+              //           con el trim grande (+19.482 dB). Con los trims
+              //           nuevos (+6.689 dB) la absorción es ~0 — la
+              //           absorción escala con el trim; sin re-medición
+              //           de HEADPHONES se usa el marginal standalone.
+              //           Dirección conservadora: si quedara absorción,
+              //           el trim infra-compensa (queda queda, seguro);
+              //           sobre-compensar recortaría. PENDIENTE:
+              //           re-medir la tabla HEADPHONES completa.)
+    -1.271,   // NEURO    (518-V1: era −8.764 = LOO −11.162 + interacción
+              //           +2.398. El marginal NEURO es EL MISMO en los
+              //           dos modos (nota 2026-12-01) y el makeup del AGC
+              //           lo cambió en +7.493 dB (medido en GENEZI:
+              //           −11.162 → −3.669): −8.764 + 7.493 = −1.271.
+              //           La interacción HEADPHONES (+2.398, cadena
+              //           vieja) se conserva por falta de re-medición;
+              //           la suma queda en −6.689 dB, trim +6.689 dB.
+              //           PENDIENTE: re-medir la tabla HEADPHONES.)
 };
 
 // Tabla GENEZI (ver el comentario largo de arriba): coeficientes
-// EFECTIVOS medidos en GENEZI, punto all-1.0. Suma −14.652 dB.
+// EFECTIVOS medidos en GENEZI, punto all-1.0. Suma −0.782 dB.
+// RE-DERIVACIÓN 518-V1 (2026-12-01, fixes F1/F2/F3/F4: makeup del AGC del
+// cerebro, puerta Genezi de OmniField, armónicos NHO 0.2→0.02, bypass
+// Green en bocinas; arnés test_518_fisica_nueva_20d, ronda D1, mismo
+// método que #1432 — tono 1 kHz −3 dBFS, trim 0, convención all7−sin-op):
+// ALL7 −0.782 dB (antes −11.754); marginales ORBE +0.000, HOLOS −0.668,
+// SALA +1.480, VOLTERRA +0.000, ARMONÍA +0.718, PULSO +0.000,
+// NEURO −3.669; suma −2.139, interacción +1.357; NEURO efectivo −2.312
+// (LOO + interacción, precedente de las re-derivaciones). El trim que
+// cierra neto 0.0 dB es +0.782 dB (bisección: +0.773 dB, ronda D2).
+// El trim viejo (+14.652 dB) recortaba el 29.7% de las muestras con la
+// cadena vieja y el 53.6% con la cadena corregida (el cerebro ya no
+// pierde 12 dB): queda PROHIBIDO por el cap de applyCompiledExperience.
 inline constexpr double kNominalGainDbGenezi[kNumOperators] = {
-    +0.020,   // ORBE     (contribución +0.020: con HRTF wet efectivo 0,
-              //           ORBE apenas cuesta en GENEZI)
-    +0.045,   // HOLOS    (leave-one-out en GENEZI)
-    -0.043,   // SALA VIVA (leave-one-out en GENEZI)
+    +0.000,   // ORBE     (marginal +0.000: con HRTF wet efectivo 0 y
+              //           Green a identidad en bocinas, ORBE no cuesta)
+    -0.668,   // HOLOS    (marginal −0.668 en GENEZI, sin OmniField)
+    +1.480,   // SALA VIVA (marginal +1.480: la RIR wet 0.22 SUMA)
     +0.000,   // VOLTERRA (idéntico a la base: ganancia 0.000 dB)
-    +0.859,   // ARMONÍA  (leave-one-out en GENEZI; igual que HEADPHONES)
-    -2.906,   // PULSO    (−0.008 ganancia − 2.898 absorción total del
-              //           trim en el punto de operación GENEZI)
-    -12.627,  // NEURO    (−11.162 leave-one-out − 1.465 de interacción
-              //           = −12.627 medido; la suma queda en exactamente
-              //           −14.652 dB; GENEZI, 2026-12-01)
+    +0.718,   // ARMONÍA  (marginal +0.718 en GENEZI)
+    +0.000,   // PULSO    (marginal +0.000 a 1 kHz −3 dBFS, tono: sin
+              //           compresión a este nivel; la absorción del trim
+              //           medida en la cadena vieja (−2.898 dB) era con
+              //           el trim grande (+14.652); con el trim nuevo
+              //           (+0.782) es ~0 — verificado por bisección)
+    -2.312,   // NEURO    (−3.669 leave-one-out + 1.357 de interacción
+              //           = −2.312; el makeup del AGC quitó ~7.5 dB de
+              //           la pérdida: quedan OHC/NHO/lateral)
 };
 
 double clamp01(double x) noexcept {
@@ -298,8 +328,15 @@ CompileResult compileForTable(const ExperienceVector& target,
     for (std::size_t o = 0; o < kNumOperators; ++o) {
         gain += nominalGainDbPerUnit(o, table) * result.amounts[o];
     }
-    result.trimDb = -gain;
-    result.netGainDb = gain + result.trimDb;  // 0.0 por construcción
+    // 518-V1 (F5): CAP DE SEGURIDAD del trim (mismo que en
+    // FusedChain::applyCompiledExperience, para que el trim reportado y
+    // el aplicado coincidan): el trim nunca pasa de +12 dB. Un trim mayor
+    // significa tabla obsoleta (el trim viejo era +14.652/+19.482 dB y
+    // recortaba); con el cap, el resultado es infra-compensar (seguro),
+    // nunca recortar. netGainDb refleja el cap (ya no es 0.0 exacto si
+    // el cap muerde: eso es lo que debe verse en telemetría).
+    result.trimDb = std::clamp(-gain, -24.0, 12.0);
+    result.netGainDb = gain + result.trimDb;
     // HALLAZGO-04 (513): ok=false solo si la entrada es TOTALMENTE no
     // finita (NaN total, el caso del header). Antes ok era siempre true y
     // la guarda `!compiled.ok` de FusedChain::applyCompiledExperience()

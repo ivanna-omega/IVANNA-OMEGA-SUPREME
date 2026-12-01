@@ -25,6 +25,11 @@ void FusedBrain::prepare(double sampleRate) noexcept {
     loop_.prepare(srf, kBrainChunkFrames);
     bandEq_.prepare(srf);
     npe_.prepare(srf);
+    // 518-V1 (F1): el NPE de la cadena fusionada compensa su AGC (la
+    // normalización a −18 dB RMS obligaba al trim P8 de +14.652 dB que
+    // recorta; ver NpeStereoCore::setAgcMakeup). El NPE legacy (JNI) no
+    // cambia: el flag vive solo en esta instancia.
+    npe_.setAgcMakeup(true);
     npe_.setParams(false, kBrainNpeHarmonic, kBrainNpeLateral, kBrainNpeOhc,
                    kBrainNpeMasterDb);
 
