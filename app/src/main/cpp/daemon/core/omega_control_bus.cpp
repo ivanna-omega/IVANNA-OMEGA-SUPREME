@@ -5,6 +5,15 @@
  * Reader (audioserver):     mapea SHM en read-only, lee sin bloqueo.
  *
  * Validado en host (g++/clang++ sin NDK). Integración ARM64: ver CI gate.
+ *
+ * ABI v19 (Fase 0 de la 518, 2026-12-01: reconciliación de la ABI v18
+ * colisionada — fused_* de la 517 + HMAC-SHA256 de la auditoría 39 H6):
+ * el snapshot lleva HMAC-SHA256 (campo hmac[32] tras crc32) con clave por
+ * instalación en snapshot_hmac.key (0640 root:audioserver). publish()
+ * estampa el HMAC; readLatest() lo verifica antes de aceptar (con recarga
+ * por mtime si la clave rotó) y exige timestamp_ms monótono (anti-replay).
+ * Sin clave, el bus opera en modo CRC-only con un warning único
+ * (degradación documentada).
  */
 
 #include "../../include/omega_control_bus.h"
@@ -17,6 +26,9 @@
 #include <unistd.h>
 #include <errno.h>
 #include <string.h>
+#if defined(__ANDROID__)
+#include <grp.h>
+#endif
 
 namespace ivanna {
 
@@ -28,32 +40,211 @@ static uint64_t nowMs() noexcept {
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1'000'000ULL);
 }
 
+// GID de audioserver (AID_AUDIOSERVER = 1041, fijo en Android): el grupo
+// que puede leer el snapshot (0640) y la clave HMAC. En Android se resuelve
+// por nombre (como effect_local_files.h con getpwnam); en host es el
+// literal 1041 (el fchown fallará sin root y se aplica el fallback 0644).
+static gid_t audioserverGid() noexcept {
+#if defined(__ANDROID__)
+    if (const struct group* gr = ::getgrnam("audioserver")) {
+        return gr->gr_gid;
+    }
+#endif
+    return static_cast<gid_t>(1041);
+}
+
+// Lee un fichero de clave de exactamente 32 bytes. Devuelve false si no
+// existe, no se puede leer o no tiene 32 bytes exactos (clave inválida:
+// nunca se acepta parcial).
+static bool readKeyFile(const char* path, uint8_t key[32], uint64_t& mtimeOut) noexcept {
+    const int fd = ::open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return false;
+    struct stat st{};
+    const bool okStat = (::fstat(fd, &st) == 0);
+    bool ok = false;
+    if (okStat && S_ISREG(st.st_mode) && st.st_size == 32) {
+        uint8_t buf[32];
+        ssize_t got = 0;
+        while (got < 32) {
+            const ssize_t n = ::read(fd, buf + got, 32 - static_cast<size_t>(got));
+            if (n <= 0) break;
+            got += n;
+        }
+        if (got == 32) {
+            std::memcpy(key, buf, 32);
+            mtimeOut = static_cast<uint64_t>(st.st_mtime);
+            ok = true;
+        }
+    }
+    ::close(fd);
+    return ok;
+}
+
+// ── Clave HMAC del snapshot ───────────────────────────────────────────────────
+
+bool OmegaControlBus::loadHmacKey(const char* keyPath) const noexcept {
+    uint8_t key[32];
+    uint64_t mtime = 0;
+    if (!readKeyFile(keyPath, key, mtime)) return false;
+    std::memcpy(m_hmacKey, key, 32);
+    m_hasHmacKey = true;
+    m_hmacKeyMtime = mtime;
+    return true;
+}
+
+bool OmegaControlBus::generateHmacKey(const char* keyPath) noexcept {
+    // Si ya existe una clave válida, reutilizarla (clave por instalación).
+    if (loadHmacKey(keyPath)) return true;
+    // Generar 32 bytes de /dev/urandom.
+    uint8_t key[32];
+    const int ur = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (ur < 0) {
+        OMEGA_CTRL_LOGW("generateHmacKey: /dev/urandom no disponible: %s", strerror(errno));
+        return false;
+    }
+    ssize_t got = 0;
+    while (got < 32) {
+        const ssize_t n = ::read(ur, key + got, 32 - static_cast<size_t>(got));
+        if (n <= 0) break;
+        got += n;
+    }
+    ::close(ur);
+    if (got != 32) {
+        OMEGA_CTRL_LOGW("generateHmacKey: /dev/urandom dio %d/32 bytes", (int)got);
+        return false;
+    }
+    // Crear con O_EXCL (si otro proceso la creó entre medias, cargar esa).
+    const int fd = ::open(keyPath, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0640);
+    if (fd < 0) {
+        if (errno == EEXIST) return loadHmacKey(keyPath);
+        OMEGA_CTRL_LOGW("generateHmacKey: open(%s) failed: %s (el efecto no puede crearla: solo root)",
+                        keyPath, strerror(errno));
+        return false;
+    }
+    // fchmod explícito (umask no debe debilitar el 0640 pedido en open()).
+    if (::fchmod(fd, 0640) != 0) {
+        OMEGA_CTRL_LOGW("generateHmacKey: fchmod 0640 falló: %s", strerror(errno));
+        ::close(fd);
+        return false;
+    }
+    // Grupo audioserver: el efecto (uid 1041) debe poder LEER la clave.
+    // Si el fchown falla (grupo inexistente en host sin root), el fichero
+    // queda 0640 root:root y el efecto no podrá leerlo: se degrada a 0644
+    // con warning (el HMAC sigue protegiendo la autenticidad; solo la
+    // confidencialidad de la clave baja al estado previo al fix).
+    if (::fchown(fd, 0, audioserverGid()) != 0) {
+        OMEGA_CTRL_LOGW("generateHmacKey: fchown a audioserver falló (%s) — clave en 0644 (degradado)",
+                        strerror(errno));
+        (void)::fchmod(fd, 0644);
+    }
+    ssize_t written = 0;
+    while (written < 32) {
+        const ssize_t n = ::write(fd, key + written, 32 - static_cast<size_t>(written));
+        if (n <= 0) break;
+        written += n;
+    }
+    ::close(fd);
+    if (written != 32) {
+        OMEGA_CTRL_LOGW("generateHmacKey: escritura incompleta (%d/32 bytes)", (int)written);
+        return false;
+    }
+    return loadHmacKey(keyPath);
+}
+
+void OmegaControlBus::ensureHmacKey() const noexcept {
+    if (m_hasHmacKey || m_hmacKeyDenied) return;
+    const uint64_t now = nowMs();
+    if (now - m_lastKeyRetryMs < 1000ULL) return;  // <= 1 intento/s
+    m_lastKeyRetryMs = now;
+    // Distinguir "aún no existe" (el daemon no la creó: reintentar luego)
+    // de "sin permiso" (este proceso nunca podrá leerla: la app).
+    struct stat st{};
+    if (::stat(SNAPSHOT_HMAC_KEY_PATH, &st) != 0) {
+        if (errno == EACCES) m_hmacKeyDenied = true;
+        return;
+    }
+    (void)loadHmacKey();
+}
+
+// Copia consistente del snapshot bajo seqlock (sin checks de generación
+// ni de HMAC): para el log de attach, que no debe leer m_region->snapshot
+// directo (auditoría 39, snapshot H6).
+bool OmegaControlBus::snapshotCopyLocked(OmegaDspSnapshot& out) const noexcept {
+    if (!m_region) return false;
+    for (int retries = 0; retries < 32; ++retries) {
+        const uint32_t g1 = m_region->guard.load(std::memory_order_acquire);
+        if (g1 & 1u) continue;
+        std::memcpy(&out, &m_region->snapshot, sizeof(out));
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const uint32_t g2 = m_region->guard.load(std::memory_order_acquire);
+        if (g1 == g2) return true;
+    }
+    return false;
+}
+
 // ── Writer side ───────────────────────────────────────────────────────────────
 
 bool OmegaControlBus::openWriter(const char* path) noexcept {
-    if (m_region) return true; // ya abierto
+    // H7/M8: el singleton ya está ligado a una ruta. La misma ruta es el
+    // comportamiento de siempre (true); OTRA ruta es un error (false +
+    // log) — antes se devolvía true en silencio y el caller creía haber
+    // religado el bus. El hook de test hace close() antes de religar.
+    if (m_region) {
+        if (std::strncmp(m_path, path, sizeof(m_path)) == 0) return true;
+        OMEGA_CTRL_LOGW("openWriter: bus ya ligado a %s, no a %s (hacer close() antes de religar)",
+                        m_path, path);
+        return false;
+    }
 
-    // Crear el archivo SHM. 0644 (no 0660): audioserver (proceso que ejecuta
-    // omega_effect.cpp) NO es root y no comparte grupo con el daemon — con
-    // 0660 el open() en openReader() fallaría con EACCES a nivel DAC, ANTES
-    // de que SELinux siquiera entre en juego. 0644 es world-readable pero
-    // NUNCA world-writable (solo el propietario/root puede escribir).
-    int fd = ::open(path, O_RDWR | O_CREAT, 0644);
+    // H6/H2: el snapshot es 0640 root:audioserver (el efecto lee por grupo;
+    // ninguna app lo lee ni lo escribe por DAC). El 0644 previo lo dejaba
+    // legible por cualquier app (frontera H6). O_NOFOLLOW: el fichero no
+    // debe ser un enlace simbólico (H4-attach).
+    int fd = ::open(path, O_RDWR | O_CREAT | O_NOFOLLOW, 0640);
     if (fd < 0) {
         OMEGA_CTRL_LOGW("openWriter: open(%s) failed: %s", path, strerror(errno));
         return false;
     }
-    // fchmod explícito: O_CREAT respeta umask del proceso que arranca el
-    // daemon (Magisk/su), que puede no ser 022 — sin esto, un umask distinto
-    // dejaría el archivo sin el bit 'other read' pese a pedir 0644 en open().
-    if (::fchmod(fd, 0644) != 0) {
-        OMEGA_CTRL_LOGW("openWriter: fchmod advertencia: %s (verificar permisos manualmente)",
+    // fchmod FATAL (antes solo warning): si el modo no es el exigido, el
+    // bus no abre — un snapshot con DAC equivocado no debe publicarse.
+    if (::fchmod(fd, 0640) != 0) {
+        OMEGA_CTRL_LOGW("openWriter: FATAL fchmod 0640 failed: %s", strerror(errno));
+        ::close(fd);
+        return false;
+    }
+    // Grupo audioserver: sin él, el efecto (uid 1041) recibe EACCES en
+    // openReader() a nivel DAC, antes de que SELinux entre en juego (el
+    // 0644 previo existía por esto). Si el fchown falla, fallback a 0644
+    // + warning (el HMAC sigue protegiendo la autenticidad).
+    if (::fchown(fd, 0, audioserverGid()) != 0) {
+        OMEGA_CTRL_LOGW("openWriter: fchown a audioserver falló (%s) — snapshot en 0644 (degradado)",
                         strerror(errno));
+        if (::fchmod(fd, 0644) != 0) {
+            OMEGA_CTRL_LOGW("openWriter: FATAL fchmod 0644 failed: %s", strerror(errno));
+            ::close(fd);
+            return false;
+        }
+    }
+
+    // H4-attach: el fichero debe ser regular y del dueño que escribe (root
+    // en producción; el mismo uid del proceso en tests host). Un fichero
+    // pre-creado por otro uid (o un enlace, ya descartado por O_NOFOLLOW)
+    // se rechaza: no se adopta contenido de origen desconocido.
+    struct stat st{};
+    const int fstatRc = ::fstat(fd, &st);
+    const bool fstatOk = (fstatRc == 0);
+    const bool isReg = fstatOk && S_ISREG(st.st_mode);
+    const bool ownUid = fstatOk && (st.st_uid == ::geteuid());
+    if (!fstatOk || !isReg || !ownUid) {
+        OMEGA_CTRL_LOGW("openWriter: fstat rechazó %s (fstat=%d regular=%d uid=%d esperado=%d)",
+                        path, fstatRc, (int)isReg,
+                        (int)(fstatOk ? st.st_uid : -1), (int)::geteuid());
+        ::close(fd);
+        return false;
     }
 
     // Asegurar tamaño mínimo de REGION_SIZE bytes
-    struct stat st{};
-    if (::fstat(fd, &st) == 0 && (size_t)st.st_size < REGION_SIZE) {
+    if ((size_t)st.st_size < REGION_SIZE) {
         if (::ftruncate(fd, (off_t)REGION_SIZE) < 0) {
             OMEGA_CTRL_LOGW("openWriter: ftruncate failed: %s", strerror(errno));
             ::close(fd);
@@ -71,21 +262,41 @@ bool OmegaControlBus::openWriter(const char* path) noexcept {
 
     m_fd       = fd;
     m_region   = reinterpret_cast<SharedControlRegion*>(addr);
+    std::strncpy(m_path, path, sizeof(m_path) - 1);
+    m_path[sizeof(m_path) - 1] = '\0';
 
     if (m_region == nullptr) {
         OMEGA_CTRL_LOGW("openWriter: invalid shm region nullptr");
         ::munmap(addr, REGION_SIZE);
         ::close(fd);
+        m_fd = -1;
+        m_region = nullptr;
+        m_path[0] = '\0';
         return false;
     }
 
     m_isWriter = true;
 
-    // Si el SHM es nuevo (magic inválido) o proviene de una versión ABI anterior,
-    // escribir snapshot default firmado con OMEGA_CTRL_VERSION actual y CRC32 válido.
-    if (m_region->snapshot.magic != OMEGA_CTRL_MAGIC ||
-        m_region->snapshot.version != OMEGA_CTRL_VERSION ||
-        !m_region->snapshot.isValid()) {
+    // Clave HMAC del snapshot (best-effort): si no se puede generar, el
+    // bus publica en CRC-only y readLatest() lo advertirá una vez.
+    if (!generateHmacKey()) {
+        OMEGA_CTRL_LOGW("openWriter: sin clave HMAC — publicando en CRC-only (degradado)");
+    }
+
+    // H4-attach: normalizar el guard a par SIEMPRE antes de decidir.
+    // Guard impar = escritura interrumpida (el daemon murió a mitad de
+    // publish): NO se adopta el contenido; se re-inicializa con
+    // makeNeutral(). Contenido con magic/versión/CRC inválido (archivo
+    // nuevo o ABI anterior) también se re-inicializa. El attach válido se
+    // decide por COPIA bajo seqlock (H6-lecturas), nunca por lectura
+    // directa de m_region->snapshot.
+    const uint32_t guardAtOpen = m_region->guard.load(std::memory_order_acquire);
+    OmegaDspSnapshot existing{};
+    const bool haveExisting =
+        ((guardAtOpen & 1u) == 0) && snapshotCopyLocked(existing) &&
+        existing.magic == OMEGA_CTRL_MAGIC &&
+        existing.version == OMEGA_CTRL_VERSION && existing.isValid();
+    if (!haveExisting) {
         // 0044 (Fallo 4): SHM nueva nace NEUTRA (makeNeutral), no
         // makeDefault() (coloreada: HRTF on, widener, intensity 0.92).
         // El efecto podría leerla antes del primer publish del daemon.
@@ -96,20 +307,27 @@ bool OmegaControlBus::openWriter(const char* path) noexcept {
         std::memcpy(&m_region->snapshot, &def, sizeof(def));
         std::atomic_thread_fence(std::memory_order_seq_cst);
         m_region->guard.store(0u, std::memory_order_release);
-        OMEGA_CTRL_LOGD("openWriter: initialized SHM v%u at %s",
-                        (unsigned)OMEGA_CTRL_VERSION, path);
+        OMEGA_CTRL_LOGD("openWriter: initialized SHM v%u at %s%s",
+                        (unsigned)OMEGA_CTRL_VERSION, path,
+                        (guardAtOpen & 1u) ? " (guard impar: escritura interrumpida, re-inicializado)" : "");
+        m_lastGeneration = def.generation;
     } else {
         OMEGA_CTRL_LOGD("openWriter: attached existing SHM at %s (gen=%llu)",
                         path,
-                        (unsigned long long)m_region->snapshot.generation);
+                        (unsigned long long)existing.generation);
+        m_lastGeneration = existing.generation;
     }
-
-    m_lastGeneration = m_region->snapshot.generation;
     return true;
 }
 
 bool OmegaControlBus::publish(const OmegaDspSnapshot& snap) noexcept {
     if (!m_region || !m_isWriter) return false;
+
+    // Reintento espaciado de la clave (el efecto puede haber abierto su bus
+    // local antes de que el daemon creara la clave): sin él, la telemetría
+    // del bus local quedaría en ceros de HMAC para siempre y el daemon la
+    // rechazaría (fail-closed) aunque la clave ya existiera.
+    ensureHmacKey();
 
     // Copiar localmente para poder mutar generation, timestamp y crc32
     OmegaDspSnapshot local = snap;
@@ -118,6 +336,15 @@ bool OmegaControlBus::publish(const OmegaDspSnapshot& snap) noexcept {
     local.generation = m_lastGeneration + 1;
     local.timestamp_ms = nowMs();
     local.stampCrc();
+    // H6: estampar el HMAC DESPUÉS del CRC (el HMAC cubre el crc32).
+    // Sin clave, hmac queda en ceros ("sin estampar"): un lector con clave
+    // rechazará el snapshot; un lector sin clave lo acepta por CRC con
+    // warning (degradación documentada).
+    if (m_hasHmacKey) {
+        local.stampHmac(m_hmacKey);
+    } else {
+        std::memset(local.hmac, 0, sizeof(local.hmac));
+    }
 
     // Seqlock write: guard odd durante escritura, even en reposo.
     // FIX (2026-09-17): faltaba fence entre el memcpy del snapshot y el
@@ -143,10 +370,17 @@ bool OmegaControlBus::publish(const OmegaDspSnapshot& snap) noexcept {
 // ── Reader side ───────────────────────────────────────────────────────────────
 
 bool OmegaControlBus::openReader(const char* path) noexcept {
-    if (m_region) return true; // ya abierto
+    // H7/M8: igual que openWriter (ver arriba).
+    if (m_region) {
+        if (std::strncmp(m_path, path, sizeof(m_path)) == 0) return true;
+        OMEGA_CTRL_LOGW("openReader: bus ya ligado a %s, no a %s (hacer close() antes de religar)",
+                        m_path, path);
+        return false;
+    }
 
-    // Solo lectura: audioserver no tiene permiso de escritura al archivo del daemon
-    int fd = ::open(path, O_RDONLY);
+    // Solo lectura: audioserver no tiene permiso de escritura al archivo del daemon.
+    // O_NOFOLLOW (H4-attach): no seguir enlaces simbólicos.
+    int fd = ::open(path, O_RDONLY | O_NOFOLLOW);
     if (fd < 0) {
         OMEGA_CTRL_LOGD("openReader: %s not available yet (daemon not running?): %s",
                          path, strerror(errno));
@@ -154,8 +388,9 @@ bool OmegaControlBus::openReader(const char* path) noexcept {
     }
 
     struct stat st{};
-    if (::fstat(fd, &st) < 0 || st.st_size < REGION_SIZE) {
-        OMEGA_CTRL_LOGW("openReader: invalid shm size=%lld", (long long)st.st_size);
+    if (::fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < REGION_SIZE) {
+        OMEGA_CTRL_LOGW("openReader: invalid shm size=%lld",
+                        (long long)(::fstat(fd, &st) == 0 ? st.st_size : -1));
         ::close(fd);
         return false;
     }
@@ -170,19 +405,36 @@ bool OmegaControlBus::openReader(const char* path) noexcept {
 
     m_fd       = fd;
     m_region   = reinterpret_cast<SharedControlRegion*>(addr);
+    std::strncpy(m_path, path, sizeof(m_path) - 1);
+    m_path[sizeof(m_path) - 1] = '\0';
 
     if (m_region == nullptr) {
         OMEGA_CTRL_LOGW("openReader: invalid shm region nullptr");
         ::munmap(addr, REGION_SIZE);
         ::close(fd);
+        m_fd = -1;
+        m_region = nullptr;
+        m_path[0] = '\0';
         return false;
     }
 
     m_isWriter = false;
+    // H3-replay: identidad del fichero + reset de la base de timestamps
+    // (el fichero nuevo parte de 0: cualquier timestamp publicado es mayor).
+    m_fileIno = static_cast<uint64_t>(st.st_ino);
+    m_fileMtime = static_cast<int64_t>(st.st_mtime);
+    m_lastAcceptedTimestampMs = 0;
+    // Clave HMAC (best-effort): el efecto la lee (grupo audioserver); la
+    // app no puede (EACCES: ensureHmacKey lo recordará y no reintentará).
+    // Si aún no existe, ensureHmacKey() la reintentará <= 1/s.
+    (void)loadHmacKey();
 
+    // H6-lecturas: el log de attach usa copia bajo seqlock, no lectura
+    // directa de m_region->snapshot.
+    OmegaDspSnapshot probe{};
+    const uint64_t gen = snapshotCopyLocked(probe) ? probe.generation : 0;
     OMEGA_CTRL_LOGD("openReader: mapped SHM from %s (gen=%llu)",
-                    path,
-                    (unsigned long long)m_region->snapshot.generation);
+                    path, (unsigned long long)gen);
     return true;
 }
 
@@ -204,6 +456,11 @@ bool OmegaControlBus::readLatest(OmegaDspSnapshot& out,
 
         std::memcpy(&snap, &m_region->snapshot, sizeof(snap));
 
+        // H8-fence: acquire fence entre el memcpy y la carga de g2. Sin él,
+        // en ARM64 (modelo débil) la carga de g2 podría reordenarse ANTES
+        // del memcpy y el lector aceptaría una copia a medio escribir con
+        // guard par. El escritor sí tenía sus fences seq_cst; el lector no.
+        std::atomic_thread_fence(std::memory_order_acquire);
         g2 = m_region->guard.load(std::memory_order_acquire);
         if (g1 == g2) goto consistent;     // lectura consistente
     }
@@ -224,6 +481,50 @@ consistent:
         return false;
     }
 
+    // H6: autenticidad. Con clave, el HMAC debe ser válido. Si falla, la
+    // clave pudo rotar: stat + recarga por mtime y re-verificación una vez.
+    // Sin clave, solo CRC + warning único (degradación documentada).
+    ensureHmacKey();
+    if (m_hasHmacKey) {
+        if (!snap.isHmacValid(m_hmacKey)) {
+            struct stat kst{};
+            bool reVerified = false;
+            if (::stat(SNAPSHOT_HMAC_KEY_PATH, &kst) == 0 &&
+                static_cast<uint64_t>(kst.st_mtime) != m_hmacKeyMtime &&
+                loadHmacKey()) {
+                reVerified = snap.isHmacValid(m_hmacKey);
+            }
+            if (!reVerified) {
+                OMEGA_CTRL_LOGW("readLatest: HMAC inválido (gen=%llu) — snapshot rechazado",
+                                (unsigned long long)snap.generation);
+                return false;
+            }
+        }
+    } else if (!m_hmacNoKeyWarned) {
+        m_hmacNoKeyWarned = true;
+        OMEGA_CTRL_LOGW("readLatest: sin clave HMAC — verificando solo CRC (degradado; el lector de confianza debe tener clave)");
+    }
+
+    // H3-replay: el timestamp debe ser monótono. Un snapshot viejo
+    // reinyectado (mismo HMAC válido, timestamp menor) se rechaza. Si el
+    // fichero cambió de identidad Y el timestamp es más viejo, es
+    // indistinguible de un replay: fail-closed (se rechaza; se actualiza
+    // la identidad registrada para el log). El daemon nuevo nunca publica
+    // timestamps viejos (CLOCK_MONOTONIC solo crece), así que el caso
+    // legítimo no dispara esta rama.
+    if (snap.timestamp_ms < m_lastAcceptedTimestampMs) {
+        struct stat st{};
+        if (::fstat(m_fd, &st) == 0 &&
+            (static_cast<uint64_t>(st.st_ino) != m_fileIno ||
+             static_cast<int64_t>(st.st_mtime) != m_fileMtime)) {
+            m_fileIno = static_cast<uint64_t>(st.st_ino);
+            m_fileMtime = static_cast<int64_t>(st.st_mtime);
+            OMEGA_CTRL_LOGW("readLatest: fichero snapshot reemplazado con timestamp viejo — replay rechazado");
+        }
+        return false;
+    }
+    m_lastAcceptedTimestampMs = snap.timestamp_ms;
+
     out         = snap;
     lastSeenGen = snap.generation;
     return true;
@@ -240,6 +541,12 @@ void OmegaControlBus::close() noexcept {
     }
     m_isWriter = false;
     m_lastGeneration = 0;
+    m_path[0] = '\0';
+    // Nueva ligadura = nuevas baselines (H3-replay). La clave HMAC se
+    // conserva: es por instalación, no por fichero.
+    m_fileIno = 0;
+    m_fileMtime = 0;
+    m_lastAcceptedTimestampMs = 0;
 }
 
 } // namespace ivanna

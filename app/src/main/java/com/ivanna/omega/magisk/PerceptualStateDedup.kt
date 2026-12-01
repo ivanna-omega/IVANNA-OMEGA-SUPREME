@@ -60,9 +60,20 @@ class PerceptualStateDedup {
      * de comparación, devuelve true (enviar). No actualiza el caché en ese
      * caso (un fallo persistente de comparación → se envía siempre, que es
      * el comportamiento de antes del fix).
+     *
+     * H5 (auditoría 512): [force] = true salta el dedup y devuelve true
+     * (el heartbeat de re-publicación re-envía el estado COMPLETO aunque
+     * sea idéntico). El force SÍ actualiza el caché: tras un envío forzado
+     * el siguiente envío sin force vuelve a suprimirse (el dedup no se
+     * pierde para el tráfico normal) y el force no cruza acciones (el
+     * caché sigue siendo por acción).
      */
     @Synchronized
-    fun shouldSend(action: String, fields: Map<String, Any?>): Boolean {
+    fun shouldSend(action: String, fields: Map<String, Any?>, force: Boolean = false): Boolean {
+        if (force) {
+            lastByAction[action] = fields.toMap()
+            return true
+        }
         return try {
             val previous = lastByAction[action]
             if (previous == null) {

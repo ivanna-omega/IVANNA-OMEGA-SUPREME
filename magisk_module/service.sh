@@ -422,6 +422,21 @@ if kill -0 "$PID" 2>/dev/null && [ "$SOCKET_READY" -eq 1 ]; then
                 fi
             fi
         done
+        # H6 (auditoría 39): el snapshot lleva su propio tipo
+        # (ivanna_snapshot_file, solo lectura para app/audioserver). El
+        # daemon también lo re-etiqueta tras su primer openWriter()
+        # (relabelFile): este bloque es cinturón + tirantes en boot,
+        # cuando el fichero ya existe. Si aún no existe (el daemon lo crea
+        # en su primera iteración del bucle), el re-etiquetado del daemon
+        # lo cubre. No fatal si falla: el doctor lo repara en vivo vía root.
+        if [ -e "$STATE/omega_control_snapshot" ]; then
+            chcon "u:object_r:ivanna_snapshot_file:s0" "$STATE/omega_control_snapshot" 2>/dev/null
+            if ls -Z "$STATE/omega_control_snapshot" 2>/dev/null | grep -q ivanna_snapshot_file; then
+                echo "$(date) SELINUX-BOOT: relabel snapshot OK ($STATE/omega_control_snapshot)" >> "$LOG"
+            else
+                echo "$(date) SELINUX-BOOT: FALLO relabel snapshot ($STATE/omega_control_snapshot sigue sin ivanna_snapshot_file)" >> "$LOG"
+            fi
+        fi
     fi
     # 0043: los archivos legacy de /data/local/tmp ya no los lee nadie (el
     # kernel los veía como unlabeled pese a chcon); se eliminan solo si los

@@ -18,26 +18,57 @@
 type ivanna_data_file { file_type data_file_type }
 typeattribute ivanna_data_file mlstrustedobject
 
-# App (base + variantes por targetSdk 25..35): leer/escribir el SHM y el
-# snapshot. Es el mismo permiso que v3.1 daba sobre adb_data_file, pero
-# acotado a los archivos que service.sh etiqueta como ivanna_data_file.
-allow untrusted_app ivanna_data_file file { read write open getattr map }
+# ── H6 (auditoría 39, 2026-12-01): tipo DEDICADO ivanna_snapshot_file ─────
+# El snapshot de control (/data/adb/ivanna_omega/omega_control_snapshot) se
+# separa de ivanna_data_file: solo el daemon (su/magisk) lo ESCRIBE; la app
+# y audioserver solo lo LEEN (el efecto lo mapea PROT_READ). Antes compartía
+# ivanna_data_file con write para untrusted_app y audioserver (frontera H6 /
+# snapshot H2: cualquier app podía forjar el snapshot que el efecto aplica).
+# El fichero lo etiqueta service.sh en boot (chcon ivanna_snapshot_file) y
+# el daemon tras su primer openWriter() (relabelFile); sin el chcon, hereda
+# ivanna_data_file del directorio y la separación no se aplica.
+# mlstrustedobject por la misma razón que ivanna_data_file (categorías MLS
+# distintas entre dominios).
+type ivanna_snapshot_file { file_type data_file_type }
+typeattribute ivanna_snapshot_file mlstrustedobject
+allow su ivanna_snapshot_file file { read write open getattr map }
+allow magisk ivanna_snapshot_file file { read write open getattr map }
+allow audioserver ivanna_snapshot_file file { read open getattr map }
+allow shell ivanna_snapshot_file file { read open getattr }
+allow untrusted_app ivanna_snapshot_file file { read open getattr map }
+allow untrusted_app_25 ivanna_snapshot_file file { read open getattr map }
+allow untrusted_app_27 ivanna_snapshot_file file { read open getattr map }
+allow untrusted_app_29 ivanna_snapshot_file file { read open getattr map }
+allow untrusted_app_30 ivanna_snapshot_file file { read open getattr map }
+allow untrusted_app_32 ivanna_snapshot_file file { read open getattr map }
+allow untrusted_app_33 ivanna_snapshot_file file { read open getattr map }
+allow untrusted_app_34 ivanna_snapshot_file file { read open getattr map }
+allow untrusted_app_35 ivanna_snapshot_file file { read open getattr map }
+
+# App (base + variantes por targetSdk 25..35): LEER el SHM y el snapshot.
+# H6 (auditoría 39, 2026-12-01): se quita `write` (antes: read write open
+# getattr map). Verificado: la app NO escribe por ruta ningún fichero de
+# este tipo — ShmManager.kt toma omega_shm por SCM_RIGHTS del daemon (o usa
+# SharedMemory local como fallback); ningún JNI abre omega_shm por ruta
+# (no existe omega_daemon_bridge_stub.cpp). El bus local de telemetría lo
+# escribe audioserver (ver regla de abajo), no la app.
+allow untrusted_app ivanna_data_file file { read open getattr map }
 allow untrusted_app ivanna_data_file dir { search getattr open read }
-allow untrusted_app_25 ivanna_data_file file { read write open getattr map }
+allow untrusted_app_25 ivanna_data_file file { read open getattr map }
 allow untrusted_app_25 ivanna_data_file dir { search getattr open read }
-allow untrusted_app_27 ivanna_data_file file { read write open getattr map }
+allow untrusted_app_27 ivanna_data_file file { read open getattr map }
 allow untrusted_app_27 ivanna_data_file dir { search getattr open read }
-allow untrusted_app_29 ivanna_data_file file { read write open getattr map }
+allow untrusted_app_29 ivanna_data_file file { read open getattr map }
 allow untrusted_app_29 ivanna_data_file dir { search getattr open read }
-allow untrusted_app_30 ivanna_data_file file { read write open getattr map }
+allow untrusted_app_30 ivanna_data_file file { read open getattr map }
 allow untrusted_app_30 ivanna_data_file dir { search getattr open read }
-allow untrusted_app_32 ivanna_data_file file { read write open getattr map }
+allow untrusted_app_32 ivanna_data_file file { read open getattr map }
 allow untrusted_app_32 ivanna_data_file dir { search getattr open read }
-allow untrusted_app_33 ivanna_data_file file { read write open getattr map }
+allow untrusted_app_33 ivanna_data_file file { read open getattr map }
 allow untrusted_app_33 ivanna_data_file dir { search getattr open read }
-allow untrusted_app_34 ivanna_data_file file { read write open getattr map }
+allow untrusted_app_34 ivanna_data_file file { read open getattr map }
 allow untrusted_app_34 ivanna_data_file dir { search getattr open read }
-allow untrusted_app_35 ivanna_data_file file { read write open getattr map }
+allow untrusted_app_35 ivanna_data_file file { read open getattr map }
 allow untrusted_app_35 ivanna_data_file dir { search getattr open read }
 
 # audioserver (HAL/efecto): lee el snapshot/SHM y ESCRIBE el canal de frames

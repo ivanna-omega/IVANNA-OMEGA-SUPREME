@@ -556,6 +556,11 @@ class IVANNAApplication : Application() {
                     Log.w(TAG, "No se pudo publicar preferencia adaptativa en daemon: ${it.message}")
                 }
                 runCatching { com.ivanna.omega.magisk.OmegaEngineBridge.startKeepalive() }
+                // H5 (auditoría 512) — heartbeat de re-publicación completa
+                // del estado perceptual cada 1500 ms, junto al keepalive:
+                // un solo SET atacante ya no deja el snapshot degradado
+                // hasta el próximo evento de la app.
+                runCatching { com.ivanna.omega.magisk.OmegaEngineBridge.startPerceptualHeartbeat() }
 
                 // The persisted restorer is the single startup owner. Do not send a second
                 // hard-coded preset that enables cochlear/WFS/room stages over saved choices.

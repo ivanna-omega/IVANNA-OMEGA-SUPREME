@@ -40,4 +40,12 @@ inline constexpr const char* kDaemonKillSwitchPath =
 inline constexpr const char* kDaemonOffPath =
     "/data/adb/ivanna_omega/ivanna_daemon.off";
 
+// H4b (auditoría 39, 2026-12-01): secreto de autenticación del plano de
+// control (32 bytes, 64 hex). El daemon lo genera en su primer arranque
+// (0600 root:root) y la app lo lee vía `su -c cat` para firmar el HELLO
+// con HMAC-SHA256. Sin este fichero el gate H4b está inactivo (fail-open
+// con log) — el daemon viejo no lo crea y la app vieja no lo firma.
+inline constexpr const char* kDaemonAuthSecretPath =
+    "/data/adb/ivanna_omega/daemon_auth.secret";
+
 }  // namespace ivanna::daemon

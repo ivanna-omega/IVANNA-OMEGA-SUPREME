@@ -135,21 +135,13 @@ val isDaemonRunning: Boolean
         // Primero el probe sin root (camino feliz)
         if (isOmegaSocketAvailable()) return "OK: socket conecta sin root"
 
-        // FIX (falso diagnóstico): antes se declaraba "nunca bindeó" mirando
-        // SOLO /proc/net/unix — pero el daemon también abre un fallback TCP en
-        // 127.0.0.1:12121 (--tcp-port en service.sh) precisamente para ROMs
-        // donde SELinux bloquea el abstracto. Si el TCP responde, el daemon
-        // está vivo: el problema es SELinux sobre el abstracto, no el binario.
-        val tcpOk = runCatching {
-            java.net.Socket().use { s ->
-                s.connect(java.net.InetSocketAddress("127.0.0.1", 12121), 1500)
-                true
-            }
-        }.getOrDefault(false)
-        if (tcpOk) {
-            everConnected = true
-            return "OK parcial: daemon vivo vía TCP 127.0.0.1:12121 — el abstracto está bloqueado por SELinux. Aplica sepolicy.rule y reinicia."
-        }
+        // L15 (auditoría 512) — ELIMINADO el probe de loopback fantasma:
+        // nada lo escucha por diseño (el daemon rechaza ese transporte;
+        // ver OmegaEngineBridge) y cualquier app con INTERNET podía
+        // bindear ese puerto y falsificar liveness. El comentario que lo
+        // justificaba (un supuesto fallback en service.sh) era rancio:
+        // service.sh no abre ese puerto. Queda solo el socket abstracto
+        // validado (H3) + el probe root de abajo.
 
         // Probe root: leer /proc/net/unix buscando el abstract socket.
         // Los abstract sockets aparecen como "@omega_daemon_socket" (el @ es
@@ -197,6 +189,38 @@ val isDaemonRunning: Boolean
         } else {
             command
         }
+        val first = sendOnce(effectiveCommand)
+        if (first != null) {
+            // H4b (auditoría 39): si el daemon exige auth (primer SET_*
+            // tras arrancar, o secreto rotado), autenticar el PID por
+            // HELLO+HMAC y reenviar una sola vez. Las lecturas nunca
+            // devuelven auth_required; el startsWith("SET_") lo deja
+            // explícito.
+            if (first.contains("auth_required") && effectiveCommand.startsWith("SET_")) {
+                if (DaemonHmacAuth.authenticateViaSocket()) {
+                    return sendOnce(effectiveCommand) ?: first
+                }
+            }
+            return first
+        }
+
+        // Daemon offline: retorna "" (sentinel) para que callers usen isEmpty().
+        // FIX v2.5.410 — el fallo se logueaba en CADA intento: sin módulo
+        // instalado, el poller de telemetría (~1 intento / 1.5 s) dejó 528
+        // líneas en 7 min en la captura 2026-11-11 19:09 (2 por fallo:
+        // Log.d + Log.w). La entrega no cambia (el connect se sigue
+        // intentando siempre); solo el LOG se limita a 1 vez / 30 s.
+        logDaemonOfflineThrottled("Daemon offline — command NOT delivered: $effectiveCommand")
+        return ""
+    }
+
+    /**
+     * Un envío por el socket abstracto. Devuelve la respuesta (o "ACK" si
+     * el daemon cerró sin responder, como un comando de texto desconocido),
+     * o null si el socket falló (daemon offline). Sin dependencia de `nc`
+     * ni de `su`.
+     */
+    private fun sendOnce(command: String): String? {
         // Abstract namespace — donde publica ivanna_daemon
         runCatching {
             LocalSocket().use { sock ->
@@ -205,8 +229,18 @@ val isDaemonRunning: Boolean
                     LocalSocketAddress(SOCKET_OMEGA, LocalSocketAddress.Namespace.ABSTRACT)
                 )
                 sock.soTimeout = SOCKET_READ_TIMEOUT_MS
+                // H3 (auditoría 512) — validar el peer ANTES de escribir:
+                // solo el daemon root es legítimo; cualquier otro UID
+                // bindeando el abstracto es suplantación. Sin validación
+                // no se envía nada (fail-closed, mismo validador que
+                // OmegaEngineBridge.exchange y que isOmegaSocketAvailable).
+                val peer = DaemonPeerValidator.validatePeer(sock.fileDescriptor)
+                if (peer is PeerValidation.Invalid) {
+                    logDaemonOfflineThrottled("H3: peer del socket rechazado (${peer.reason}) — comando NO enviado")
+                    return null
+                }
                 sock.outputStream.apply {
-                    write(effectiveCommand.toByteArray(Charsets.UTF_8))
+                    write(command.toByteArray(Charsets.UTF_8))
                     write("\n".toByteArray(Charsets.UTF_8))
                     flush()
                 }
@@ -245,15 +279,7 @@ val isDaemonRunning: Boolean
                 return if (sb.isNotEmpty()) sb.toString().trim() else "ACK"
             }
         }.onFailure { logDaemonOfflineThrottled("abstract socket send failed: ${it.message}") }
-
-        // Daemon offline: retorna "" (sentinel) para que callers usen isEmpty().
-        // FIX v2.5.410 — el fallo se logueaba en CADA intento: sin módulo
-        // instalado, el poller de telemetría (~1 intento / 1.5 s) dejó 528
-        // líneas en 7 min en la captura 2026-11-11 19:09 (2 por fallo:
-        // Log.d + Log.w). La entrega no cambia (el connect se sigue
-        // intentando siempre); solo el LOG se limita a 1 vez / 30 s.
-        logDaemonOfflineThrottled("Daemon offline — command NOT delivered: $effectiveCommand")
-        return ""
+        return null
     }
 
     // Throttle del log de daemon ausente: 1 vez / 30 s (primer fallo
@@ -316,6 +342,9 @@ val isDaemonRunning: Boolean
      * Probe real de conectividad al daemon vía abstract namespace @omega_daemon_socket.
      * NO necesita fallback a filesystem — el PF Engine legacy fue removido.
      * soTimeout garantiza que connect() no se bloquee si el backlog está al límite.
+     * L15 (auditoría 512): eliminado el segundo probe de loopback
+     * (nada lo escucha por diseño; falsificable por cualquier app con
+     * INTERNET). Queda solo el abstracto, con validación del peer (H3).
      */
     private fun isOmegaSocketAvailable(): Boolean {
         val abstractOk = runCatching {
@@ -325,22 +354,17 @@ val isDaemonRunning: Boolean
                     LocalSocketAddress(SOCKET_OMEGA, LocalSocketAddress.Namespace.ABSTRACT)
                 )
                 sock.soTimeout = SOCKET_READ_TIMEOUT_MS
-                true
+                // H3 — el probe solo vale si el peer es el daemon root.
+                val peer = DaemonPeerValidator.validatePeer(sock.fileDescriptor)
+                if (peer is PeerValidation.Invalid) {
+                    Log.w(TAG, "H3: peer del socket rechazado en probe (${peer.reason})")
+                    false
+                } else {
+                    true
+                }
             }
         }.getOrDefault(false)
         if (abstractOk) { everConnected = true; return true }
-        // FIX: el daemon publica también TCP loopback 127.0.0.1:12121
-        // (--tcp-port en service.sh). Sin este segundo probe, isDaemonRunning
-        // devolvía false en ROMs donde SELinux bloquea el abstracto aunque el
-        // daemon estuviera perfectamente vivo por TCP.
-        val tcpOk = runCatching {
-            java.net.Socket().use { s ->
-                s.soTimeout = SOCKET_READ_TIMEOUT_MS
-                s.connect(java.net.InetSocketAddress("127.0.0.1", 12121), SOCKET_READ_TIMEOUT_MS)
-                true
-            }
-        }.getOrDefault(false)
-        if (tcpOk) everConnected = true
-        return tcpOk
+        return false
     }
 }

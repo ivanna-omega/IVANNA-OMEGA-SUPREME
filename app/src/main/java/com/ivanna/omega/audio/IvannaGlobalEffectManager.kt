@@ -1571,6 +1571,12 @@ class IvannaGlobalEffectManager(
             com.ivanna.omega.magisk.OmegaEngineBridge.requestControlPlaneEvidence()
         }.getOrNull()
         val fusion = runCatching { com.ivanna.omega.dsp.DSPBridge.fusionState() }.getOrNull()
+        // M9 — lado ARCHIVO de la alerta: snapshot aplicado por el efecto
+        // (bus local vía JNI readLatest). null = sin binding / sin dato
+        // (el doctor no dispara la alerta, fail-closed).
+        val fileSnapshot = runCatching {
+            com.ivanna.omega.magisk.OmegaEngineBridge.readFileSnapshot()
+        }.getOrNull()
         // FIX 4 (v2.5.465): frames del beacon leídos UNA vez por ciclo (antes
         // se leían inline). El crecimiento entre ciclos (frames avanzando =
         // Ruta B procesando, aunque effectState nunca sea PROCESSING en este
@@ -1598,7 +1604,18 @@ class IvannaGlobalEffectManager(
             logGates = emptySet(),
             lastAttachFailure = lastOmegaFailureKind,
             beaconNeverSeenCycles = routeBDoctor.currentNeverSeenCycles,
-            frozenCycles = routeBDoctor.currentFrozenCycles
+            frozenCycles = routeBDoctor.currentFrozenCycles,
+            // M9 — los 4 campos STATUS que el doctor ya sabía leer pero el
+            // manager nunca le pasaba (por eso SNAPSHOT_NEUTRAL era
+            // inalcanzable en 512). Los file* vienen del accesorio JNI
+            // nativeReadControlBusSnapshot (lado archivo de la alerta).
+            snapshotGeneration = evidence?.publishedSnapshotGeneration,
+            perceptualGeneration = evidence?.perceptualGeneration,
+            snapshotOrbeAmount = evidence?.snapshotOrbeAmount,
+            snapshotHolosAmount = evidence?.snapshotHolosAmount,
+            fileSnapshotGeneration = fileSnapshot?.generation,
+            fileSnapshotOrbeAmount = fileSnapshot?.orbeAmount,
+            fileSnapshotHolosAmount = fileSnapshot?.holosAmount
         )
     }
 
