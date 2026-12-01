@@ -18,7 +18,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.core.IvannaNativeLib
 import com.ivanna.omega.ui.theme.*
 import kotlinx.coroutines.delay
@@ -109,14 +108,14 @@ internal fun CmaEsFitnessPanel(popSize: Int = 4, modifier: Modifier = Modifier) 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         GlassCard("512-BAND GENOME ENGINE  LM-CMA-ES EVOLUTIONARY FIR EQUALIZER", PhosphorGreen,
             subtitle = "256-Tap time-domain FIR · covariance adaptation · smooth phase penalization") {
-            val stateColor = when { isRunning -> PhosphorGreen; currentGen > 0 -> AmberSignal; else -> TextMuted }
+            val stateColor = when { isRunning -> PhosphorGreen; currentGen > 0 -> AmberSignal; else -> IvannaDesignSystem.colors.textSecondary }
             val stateLabel = when { isRunning -> "EVOLUTION RUNNING"; currentGen > 0 -> "SIN AVANCE · gen. $currentGen"; else -> "EN ESPERA" }
             Box(Modifier.fillMaxWidth().height(40.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(stateColor.copy(0.12f))
                 .border(1.dp, stateColor.copy(0.4f), RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center) {
-                Text(stateLabel, color = stateColor, fontSize = 12.sp,
+                Text(stateLabel, color = stateColor, style = IvannaType.ControlLabel,
                     fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
             }
         }
@@ -124,9 +123,9 @@ internal fun CmaEsFitnessPanel(popSize: Int = 4, modifier: Modifier = Modifier) 
         GlassCard("EVOLUTIONARY FITNESS HISTORY · NO ES UNA MEDICIÓN ACÚSTICA", PhosphorGreen,
             rightSlot = {
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("Fitness Score:", color = TextMuted, fontSize = 9.sp)
+                    Text("Fitness Score:", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
                     Text("${"%.5f".format(bestFitness)}", color = PhosphorGreen,
-                        fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
                 }
             }) {
             Canvas(Modifier.fillMaxWidth().height(110.dp)
@@ -155,7 +154,7 @@ internal fun CmaEsFitnessPanel(popSize: Int = 4, modifier: Modifier = Modifier) 
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 listOf("20 Hz","250 Hz","1,000 Hz","4,000 Hz","20,000 Hz").forEach {
-                    Text(it, color = TextMuted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+                    Text(it, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
                 }
             }
         }
@@ -176,16 +175,16 @@ internal fun CmaEsFitnessPanel(popSize: Int = 4, modifier: Modifier = Modifier) 
                     signalValid = safmusTelemetry.hasSignal,
                     fitness = bestFitness.toFloat()
                 )
-            Text("Ruta observada: $routeLabel", color = TextPrimary, fontSize = 11.sp,
+            Text("Ruta observada: $routeLabel", color = TextPrimary, style = IvannaType.Telemetry,
                 fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-            Text(safmusTelemetry.safmusDecision, color = TextSecondary, fontSize = 10.sp)
+            Text(safmusTelemetry.safmusDecision, color = TextSecondary, style = IvannaType.MicroLabel)
             Text(
                 if (candidateMayBeEvaluated)
                     "SAFMUS: hay señal para evaluar una propuesta; aún requiere validación de estabilidad, headroom y mejora medible antes de aplicarse."
                 else
                     "SAFMUS: abstención segura. El fitness es una puntuación interna, no prueba de calidad audible; no se activa un candidato sin señal/ruta compatible y validación.",
                 color = if (candidateMayBeEvaluated) AuroraCyan else AmberSignal,
-                fontSize = 10.sp
+                style = IvannaType.MicroLabel
             )
         }
 
@@ -194,11 +193,11 @@ internal fun CmaEsFitnessPanel(popSize: Int = 4, modifier: Modifier = Modifier) 
                 Column {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
-                            Text("CMA-ES Step Size (σ):", color = TextSecondary, fontSize = 11.sp)
-                            Text("Distancia de mutación por generación", color = TextMuted, fontSize = 9.sp)
+                            Text("CMA-ES Step Size (σ):", color = TextSecondary, style = IvannaType.MicroLabel)
+                            Text("Distancia de mutación por generación", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
                         }
                         Text("${"%.2f".format(stepSize)}", color = AuroraCyan,
-                            fontSize = 15.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            style = IvannaType.CardTitle, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
                     }
                     Slider(value = stepSize,
                         onValueChange = { v ->
@@ -208,29 +207,28 @@ internal fun CmaEsFitnessPanel(popSize: Int = 4, modifier: Modifier = Modifier) 
                                 runCatching { IvannaNativeLib.nativeSetMutationRate(v) }
                         },
                         valueRange = 0.01f..0.5f,
-                        colors = SliderDefaults.colors(thumbColor = AuroraCyan,
-                            activeTrackColor = AuroraCyan, inactiveTrackColor = ObsidianEdge))
+                        colors = IvannaComponents.safmusSliderColors())
             // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.cmaStepSize)
                     Text("Menor valor = calibración acústica de mayor precisión",
-                        color = TextMuted, fontSize = 9.sp)
+                        color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
                 }
                 HorizontalDivider(color = ObsidianEdge, thickness = 0.5.dp)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("FIR FILTER TAPS", color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                        Text("256 Time-Domain Taps", color = TextPrimary, fontSize = 11.sp,
+                        Text("FIR FILTER TAPS", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
+                        Text("256 Time-Domain Taps", color = TextPrimary, style = IvannaType.Telemetry,
                             fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                        Text("NEON 4-Tap Unroll (vmlaq_f32)", color = TextMuted, fontSize = 9.sp)
+                        Text("NEON 4-Tap Unroll (vmlaq_f32)", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
                     }
                     VerticalDivider(color = ObsidianEdge, modifier = Modifier.height(52.dp))
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("CMA-ES GENOME POPULATION", color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                        Text("λ = $popSize Candidates", color = PhosphorGreen, fontSize = 13.sp,
+                        Text("CMA-ES GENOME POPULATION", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
+                        Text("λ = $popSize Candidates", color = PhosphorGreen, style = IvannaType.ControlValue,
                             fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold)
-                        Text("Smooth Phase Penalization Active", color = PhosphorGreen, fontSize = 9.sp)
+                        Text("Smooth Phase Penalization Active", color = PhosphorGreen, style = IvannaType.MicroLabel)
                     }
                 }
             }
