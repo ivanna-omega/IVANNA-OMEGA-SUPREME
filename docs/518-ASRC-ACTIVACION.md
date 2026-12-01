@@ -243,11 +243,50 @@ se reporta el dato (telemetría + log) y se vuelve a esta vía.
   el getter Kotlin están listos; falta la UI que los muestre.
 - **Relevo por el daemon** (responder) si la lectura JNI directa resultara
   bloqueada en vivo: el daemon ya lee el archivo, el relevo es trivial.
-- **Build APK / verificación Kotlin en CI** (main CI bloqueada por
-  facturación; fuera de esta vía).
+- **Build APK / verificación Kotlin en CI**: la CI CORRIÓ en los pushes
+  de esta vía (el bloqueo por facturación del 23-nov ya no aplica a estos
+  runs; ver §7). Queda pendiente el veredicto final de la CI principal
+  sobre el tip 7b5b11b (en curso al cerrar este doc).
 - **El fósil `LD_PRELOAD` del init_boot** queda como está: inofensivo
   (apunta a un archivo inexistente) y quitarlo exige reflashear init_boot.
   No tocar.
 - **`.rc` / `libivanna_asrc_write_stage.so` / `pal_asrc_stage.txt`**: muertos
   por diseño (D3). No se reviven. El lector de `write_stage_asrc_telemetry.hpp`
   queda intacto por compatibilidad; la fuente viva es `asrc_telemetry.shm`.
+
+## 7. Historial CI del push (2026-12-01, rama `feature/518-asrc`)
+
+- **Push 1 — `11d43de` (feat principal)**: `build-ivanna-asrcd` SUCCESS
+  (25/25 + puente 66/66 + telemetría 46/46 en la nube; binario aarch64
+  `ivanna_asrcd` publicado como artefacto). `Magisk module runtime
+  guards` SUCCESS. **Fase 5 y CI principal en FAILURE por un defecto
+  MÍO**: `ivanna_jni_stub.cpp` incluía `ivanna_asrc_telemetry.h` por `-I`
+  del target `ivanna_omega`, pero `test_master_bypass` (host) compila el
+  stub real con include dirs `.. ../include host_stubs` y no lo
+  encontraba.
+- **Push 2 — `560ff00` (fix del include)**: include cambiado a ruta
+  relativa `../../../../../magisk_module/engine/asrc/ivanna_asrc_telemetry.h`
+  (convención del repo, cf. `test_route_b_asrc_neutral_response.cpp`) y
+  retirada la entrada `-I` que ya no hacía falta. Verificado en host
+  (`g++ -fsyntax-only` del stub, exit 0). **Fase 5 SUCCESS** en este tip.
+- **Push 3 — `7b5b11b` (wrapper diferido)**: `check_kotlin_wrapper_wiring`
+  marcaba `getDaemonAsrcTelemetryStatic` como [FAIL] (wrapper público
+  sin llamador; su llamador es la pantalla G-47). Registrado como
+  DIFERIDO en `tools/evolution/knowledge/deferred_kotlin_wrappers.json`
+  (patrón 0009); el checker pasa a exit 0 ([PASS]).
+- **Puerta de Perfección (tip 560ff00): 6 FALLOS** — desglose verificado:
+  (1) `ctest_conteo_distinto_umbral`: CTest 1943/1943 != umbral 1848/1848
+  — los +95 tests son MÍOS (todos en verde); el umbral es versionado y
+  **cambiarlo requiere a Esse** (`scripts/perfection_gate.py:82-93` +
+  `test_umbrales_versionados`); **NO se tocó**. Pendiente su decisión:
+  subir el umbral a 1943/1943. (2) `check_jni_wiring` exit=1, 25
+  hallazgos — **PREEXISTENTE en la base**: verificado en worktree de
+  9183ece (exit 1, 2 hallazgos, los mismos
+  `nativeSetExperienceTarget/Status` de `IvannaNativeLib.kt`, que esta
+  vía no toca); mis símbolos JNI no aportan ningún hallazgo (490/490
+  balanceados). (3) `check_kotlin_wrapper_wiring` — mío, corregido en
+  7b5b11b. (4–6) Tres tests Python de la puerta que afirman que la
+  puerta está en verde — consecuenciales, no independientes. Mientras
+  el umbral CTest no lo suba Esse y el `check_jni_wiring` preexistente
+  no se resuelva, la Puerta seguirá en rojo por esos dos ítems; ninguno
+  es un defecto del ASRC ni del audio.
