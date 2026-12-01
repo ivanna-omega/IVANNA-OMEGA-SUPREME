@@ -24,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.fotoholo.FotoHoloEngine
 import com.ivanna.omega.fotoholo.SpeakerLayout
 import com.ivanna.omega.fotoholo.SpeakerLayoutPolicy
@@ -88,14 +87,14 @@ fun SpeakerLayoutPanel(modifier: Modifier = Modifier) {
             "SOUND FIELD selecciona 2CH STEREO o 2CH SURR; SUBWOOFER es un botón físico. " +
             "Si usas el mismo DAC con audífonos, apaga la declaración de línea estéreo: Android no puede distinguir esa carga analógica de un amplificador. " +
             "YouTube/Spotify requieren verificar la ruta global Magisk; la captura Android depende de los permisos de cada aplicación.",
-            color = TextSecondary, fontSize = 12.sp)
-        Text(routeStatus, color = TextSecondary, fontSize = 11.sp)
-        Text("BOCINAS DECLARADAS", color = AuroraCyan, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+            color = TextSecondary, style = IvannaType.ControlLabel)
+        Text(routeStatus, color = TextSecondary, style = IvannaType.MicroLabel)
+        Text("BOCINAS DECLARADAS", color = AuroraCyan, style = IvannaType.BodySmall, fontWeight = FontWeight.ExtraBold)
         Text(
             (if (lineOut) "Auxiliar estéreo: no se publica una disposición WFS multicanal. El conteo solo matiza "
              else "Surround reutiliza las coordenadas WFS de referencia y las publica al motor. El conteo solo matiza ") +
             "el ancho perceptual (±15 % máx.); no crea canales físicos ni gestiona graves/LFE reales.",
-            color = TextSecondary, fontSize = 11.sp
+            color = TextSecondary, style = IvannaType.MicroLabel
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ModeButton("Estéreo (2.0)", mode == SpeakerMode.STEREO) { mode = SpeakerMode.STEREO; if (satellites < 2) satellites = 2 }
@@ -104,7 +103,7 @@ fun SpeakerLayoutPanel(modifier: Modifier = Modifier) {
             PlainLabelBlock(spec = FusedControlSpecs.spkMode)
         if (mode == SpeakerMode.SURROUND) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Bocinas sin subwoofer: $satellites", color = TextPrimary, fontSize = 12.sp)
+                Text("Bocinas sin subwoofer: $satellites", color = TextPrimary, style = IvannaType.ControlLabel)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(onClick = { satellites = (satellites - 1).coerceAtLeast(2) },
                         colors = ButtonDefaults.buttonColors(containerColor = ObsidianRaised)) { Text("−") }
@@ -115,7 +114,7 @@ fun SpeakerLayoutPanel(modifier: Modifier = Modifier) {
         }
             PlainLabelBlock(spec = FusedControlSpecs.spkSatellites)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Subwoofer activado en el equipo", color = TextPrimary, fontSize = 12.sp)
+            Text("Subwoofer activado en el equipo", color = TextPrimary, style = IvannaType.ControlLabel)
             Switch(checked = subwoofer, onCheckedChange = { subwoofer = it })
             PlainLabelBlock(spec = FusedControlSpecs.spkSubwoofer)
         }
@@ -126,7 +125,7 @@ fun SpeakerLayoutPanel(modifier: Modifier = Modifier) {
                 factor,
                 if (factor == 1.0f) " (sin cambio: estéreo sin subwoofer)" else ""
             ),
-            color = TextSecondary, fontSize = 11.sp
+            color = TextSecondary, style = IvannaType.MicroLabel
         )
     }
 }
@@ -138,5 +137,5 @@ private fun ModeButton(label: String, selected: Boolean, onClick: () -> Unit) {
         colors = ButtonDefaults.buttonColors(
             containerColor = if (selected) AuroraCyan.copy(alpha = 0.25f) else ObsidianRaised
         )
-    ) { Text(label, fontSize = 12.sp) }
+    ) { Text(label, style = IvannaType.ControlLabel) }
 }
