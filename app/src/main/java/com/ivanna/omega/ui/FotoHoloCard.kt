@@ -34,9 +34,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ivanna.omega.fotoholo.FotoHoloCaller
 import com.ivanna.omega.fotoholo.FotoHoloEngine
 import com.ivanna.omega.fotoholo.FotoHoloGemini
 import com.ivanna.omega.fotoholo.FotoHoloRouteB
+import com.ivanna.omega.fotoholo.FotoHoloSensingService
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import com.ivanna.omega.fotoholo.FotoHoloMath
@@ -72,6 +74,10 @@ private val fotoHoloSpec = SpecInfo(
 fun FotoHoloCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val tel by FotoHoloEngine.telemetry.collectAsState()
+    // Demonio FotoHolo (518, Vía 2): estado del sensado en segundo plano y
+    // último read-back GET_FOTOHOLO_STATUS del daemon.
+    val daemonFotoHolo by FotoHoloCaller.daemonStatus.collectAsState()
+    val sensingUpdate by FotoHoloSensingService.state.collectAsState()
     var enabled by remember { mutableStateOf(FotoHoloEngine.enabled) }
     var intensity by remember { mutableStateOf(FotoHoloEngine.intensity) }
     var bypass by remember { mutableStateOf(FotoHoloEngine.bypass) }
@@ -153,7 +159,10 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
                     geminiBusy = false
                 }
             }) { Text(if (geminiBusy) "ANALIZANDO…" else "SUGERIR ESCENA", color = AuroraCyan) }
-            TextButton(onClick = { FotoHoloRouteB.refreshEvidence() }) { Text("VERIFICAR RUTA B", color = AuroraCyan) }
+            TextButton(onClick = {
+                FotoHoloRouteB.refreshEvidence()
+                FotoHoloCaller.refreshDaemonStatus(context)
+            }) { Text("VERIFICAR RUTA B", color = AuroraCyan) }
         }
         if (geminiStatus.isNotEmpty()) Text(geminiStatus, color = TextSecondary, style = IvannaType.MicroLabel)
 
@@ -229,6 +238,21 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
         Text(status, color = if (tel.nativeWriteError != null) CoralWarn else AuroraCyan, style = IvannaType.MicroLabel)
         Text("Ruta activa: ${tel.activeRoute} · ${tel.safmusDecision}", color = TextSecondary, style = IvannaType.MicroLabel)
         Text("Ruta B (efecto global): ${tel.routeB}", color = if (tel.routeB.contains("aplicado por bloque DSP")) AuroraCyan else AmberSignal, style = IvannaType.MicroLabel)
+        Text(
+            when {
+                sensingUpdate?.sessionRunning == true ->
+                    "Demonio FotoHolo: sensado Wi-Fi en segundo plano · ${sensingUpdate?.observations?.size ?: 0} observaciones · confianza ≤55% (RSSI, sin CSI)."
+                FotoHoloSensingService.isRunning -> "Demonio FotoHolo: en marcha, esperando el primer escaneo."
+                else -> "Demonio FotoHolo: inactivo (el sensado Wi-Fi solo vive en primer plano)."
+            },
+            color = TextSecondary, style = IvannaType.MicroLabel
+        )
+        Text(
+            daemonFotoHolo?.let {
+                "Daemon FotoHolo: ${if (it.published) "publicado" else "sin publicar"} · ${if (it.enabled) "encendido" else "apagado"} · intensidad ${(it.intensity * 100).toInt()} % · gen ${it.generation}"
+            } ?: "Daemon FotoHolo: sin lectura (pulsa VERIFICAR RUTA B).",
+            color = TextSecondary, style = IvannaType.MicroLabel
+        )
         Text(
             "Ancho tuyo %.2f → comando %.2f (Δ %+.3f) · motor %s · graves %d %% · agudos %d %%".format(
                 tel.baseWidth, tel.appliedWidth, tel.offset,

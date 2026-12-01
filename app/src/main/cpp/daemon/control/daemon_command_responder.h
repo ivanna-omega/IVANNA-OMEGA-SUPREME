@@ -38,6 +38,7 @@
 //     SET_PF_<NOMBRE>:<v>, RELOAD_PARAMS). v2.5.486 (ABI v16): se portan
 //     los 16 restantes del handler muerto (GET_AUDIO_FEATURES_STATUS,
 //     GET_HEAD_POSE_STATUS, GET_HEALTH, GET_ROOM_STATUS, PUSH_YAMNET_SCORES,
+//     GET_FOTOHOLO_STATUS (518: read-back del último SET_FOTOHOLO_STATE),
 //     SET_COCHLEAR_INTENSITY, SET_COCHLEAR_INVERSE_ENABLED,
 //     SET_FOTOHOLO_STATE, SET_HIRES, SET_PINNA_METRICS, SET_PRESET,
 //     SET_REALITY_RECONSTRUCTION, SET_ROUTE_PROFILE, SET_SPSC_RING_FACTOR,
@@ -638,6 +639,41 @@ inline std::string buildTelemetryReply(const CommandPlaneState& st) noexcept {
     return std::string(buf);
 }
 
+// GET_FOTOHOLO_STATUS (518, llamador FotoHolo): read-back del último
+// estado FotoHolo aceptado por el daemon. Sin él, SET_FOTOHOLO_STATE era
+// solo-escritura: la app publicaba enabled/intensidad y jamás podía
+// verificar qué cree el daemon (ni siquiera tras reiniciarlo, cuando el
+// deseado acumulado se pierde con el proceso).
+// Fuente: desiredPerceptual acumulado (el mismo que lee GET_SUPREME_AXES
+// y GET_TELEMETRY) — sin estado nuevo, sin tocar el layout del snapshot
+// (ABI v18 colisionada: este comando es solo plano de control, no toca
+// perceptual_state.h ni omega_control_bus.h).
+//   published=false: la app nunca publicó SET_FOTOHOLO_STATE en la vida
+//     de este daemon (enabled=false, intensity=0.0, generation=perceptualGen).
+//   published=true: enabled/intensity son lo último aceptado; generation
+//     es la del stash. La confirmación de APLICACIÓN por el DSP sigue
+//     siendo GET_STATUS (dsp_applied_generation >= generation), igual que
+//     hace FotoHoloRouteB.refreshEvidence().
+inline std::string buildFotoHoloStatusReply(const CommandPlaneState& st) noexcept {
+    PendingPerceptual desired;
+    const bool haveDesired = copyDesiredPerceptual(st, desired);
+    const bool published = haveDesired &&
+        (!std::isnan(desired.fotoholoEnabled) || !std::isnan(desired.fotoholoIntensity));
+    const bool enabled = published && !std::isnan(desired.fotoholoEnabled) &&
+        desired.fotoholoEnabled >= 0.5f;
+    const float intensity = (published && !std::isnan(desired.fotoholoIntensity))
+        ? std::clamp(desired.fotoholoIntensity, 0.0f, 1.0f) : 0.0f;
+    char buf[256];
+    std::snprintf(buf, sizeof(buf),
+        "{\"ok\":true,\"command\":\"GET_FOTOHOLO_STATUS\",\"generation\":%llu,"
+        "\"published\":%s,\"enabled\":%s,\"intensity\":%.4f}",
+        (unsigned long long)st.perceptualGen.load(std::memory_order_relaxed),
+        published ? "true" : "false",
+        enabled ? "true" : "false",
+        static_cast<double>(intensity));
+    return std::string(buf);
+}
+
 // Nombres PF (texto SET_PF_<NOMBRE>:<v>) -> slot. Del servidor viejo
 // (pfIndexForName, command_server.cpp:297): DRIVE=0, WET=1, MIX=2, ALPHA=3,
 // BETA=4, GAMMA=5, FREQ=6, RESONANCE=7, LOW=8, MID=9, HIGH=10, PRESENCE=11,
@@ -748,6 +784,9 @@ inline std::string handleTextCommand(const std::string& req, const CommandPlaneS
     }
     if (upper == "GET_TELEMETRY" || upper == "TELEMETRY") {
         return buildTelemetryReply(st);
+    }
+    if (upper == "GET_FOTOHOLO_STATUS") {
+        return buildFotoHoloStatusReply(st);
     }
     if (t.rfind("SET_PF_", 0) == 0) {
         const std::size_t colon = t.find(':');
@@ -965,6 +1004,12 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
             (double)val(d.supremePinnaHeadWidth, 0.138745f),
             (double)val(d.supremeMsoItdNs, 0.f));
         return std::string(buf);
+    }
+    if (action == "GET_FOTOHOLO_STATUS") {
+        // 518 (llamador FotoHolo): read-back del último SET_FOTOHOLO_STATE
+        // aceptado. Sin este comando la app no podía distinguir "el daemon
+        // tiene mi estado" de "el daemon reinició y lo perdió".
+        return buildFotoHoloStatusReply(st);
     }
     if (action == "GET_HEALTH") {
         // v2.5.486 (ABI v16): relevo del servidor viejo (command_server.cpp:1136).

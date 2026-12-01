@@ -345,6 +345,22 @@ target_link_libraries(test_daemon_command_responder PRIVATE Threads::Threads)
 add_test(NAME test_daemon_command_responder COMMAND test_daemon_command_responder)
 set_tests_properties(test_daemon_command_responder PROPERTIES LABELS daemon)
 
+# ── test_fotoholo_session_policy: contrato numérico FotoHolo (518) ─────────
+# Header-only (include/fotoholo_session_policy.hpp): techo de confianza RSSI
+# 0.55, cadencia de escaneo 45 s, frescura del escaneo cacheado y umbrales
+# de re-medición 0.25. Espejo de FotoHoloCallerPolicy.kt; los mismos
+# vectores se fijan en FotoHoloCallerPolicyTest.kt (JUnit, CI).
+add_executable(test_fotoholo_session_policy
+  test_fotoholo_session_policy.cpp
+)
+target_include_directories(test_fotoholo_session_policy PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/..
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+)
+target_compile_options(test_fotoholo_session_policy PRIVATE -Wall -Wextra)
+add_test(NAME test_fotoholo_session_policy COMMAND test_fotoholo_session_policy)
+set_tests_properties(test_fotoholo_session_policy PROPERTIES LABELS acoustic)
+
 # ── test_rutab_npe_link: regresión BUG 513 #1 (Ruta B: NPE "sin daemon") ───
 # El emisor JNI conectaba a @omega_command_socket, que nadie bindea en
 # producción; el daemon vivo solo bindea @omega_daemon_socket. Este test fija

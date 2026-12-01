@@ -35,6 +35,11 @@
          en segundo plano; Android 14+ exige este permiso + el tipo
          microphone del servicio para un foreground service de micrófono. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <!-- v2.5.518 (FotoHolo llamador + demonio, Vía 2): el demonio de sensado
+         Wi-Fi corre en segundo plano; Android 14+ exige este permiso + el
+         tipo location del servicio (el escaneo Wi-Fi es sensible a
+         ubicación y exige permiso preciso + Ubicación activa). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
@@ -160,6 +165,18 @@
             android:name=".organism.OrganismForegroundService"
             android:exported="false"
             android:foregroundServiceType="microphone"/>
+
+        <!-- FotoHolo (v2.5.518, Vía 2, llamador + demonio): mantiene el
+             proceso en primer plano mientras el sensado Wi-Fi está activo,
+             para que Android no congele el proceso ni detenga la sesión al
+             salir de la app (mismo defecto que el Organismo antes de la
+             510). No escanea por sí mismo; lo hace WifiScanSession, que
+             este servicio posee. Solo sala/bocinas 2.0+ (lo decide
+             FotoHoloCaller); sin consentimiento Wi-Fi no arranca. -->
+        <service
+            android:name=".fotoholo.FotoHoloSensingService"
+            android:exported="false"
+            android:foregroundServiceType="location"/>
 
         <!-- T8/510 — WorkManager del Organismo: el Initializer
              (OrganismWorkSchedulerInitializer) programa en cada arranque

@@ -206,6 +206,17 @@ STANDALONE_HEADERS = {
     # excluida del grafo por diseño). NO se borra. Se QUITA de esta
     # lista cuando un caller de producción lo instancie.
     "fused/human_twin/human_twin.hpp",
+    # --- FotoHolo 518 (2026-12-01, release 2.5.518): 1 huérfano
+    # clasificado. ---
+    # Contrato numérico de la sesión FotoHolo (tope de confianza RSSI
+    # 0.55, cadencia 45 s, umbrales 0.25/0.25, supresión 5 min): espejo
+    # en C++ de FotoHoloCallerPolicy.kt. Su único consumidor hoy es el
+    # test host test_fotoholo_session_policy.cpp (22/22, TU de tests/,
+    # excluida del grafo por diseño). NO va en la ruta PCM del APK: los
+    # números viven en la política Kotlin de la app; el header existe
+    # para fijar el contrato entre ambas. Se QUITA de esta lista cuando
+    # un caller de producción en C++ lo incluya.
+    "include/fotoholo_session_policy.hpp",
 }
 
 INCLUDE_DIRS = [
