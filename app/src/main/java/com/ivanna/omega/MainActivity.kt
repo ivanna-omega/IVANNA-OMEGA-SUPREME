@@ -15,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -31,6 +32,7 @@ import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
@@ -110,6 +112,13 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import com.ivanna.omega.ui.theme.IvannaMagistralTheme
 import com.ivanna.omega.ui.theme.IvannaMotion
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaConfirm
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaPressScale
+import com.ivanna.omega.ui.theme.IvannaComponents
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaType
+import com.ivanna.omega.ui.RoomMeasureLauncher
+import com.ivanna.omega.ui.rememberRoomMeasureLauncher
 import com.ivanna.omega.ui.theme.MagistralGold
 import com.ivanna.omega.ui.theme.MagistralGoldHi
 import com.ivanna.omega.ui.theme.MagistralLine
@@ -795,11 +804,27 @@ fun OmegaApp() {
                 com.ivanna.omega.ui.FisicaNuevaScreen(onBack = { nav.popBackStack() })
             }
             composable(IvannaRoute.MI_SALA) {
-                com.ivanna.omega.ui.MiSalaScreen(
-                    onBack = { nav.popBackStack() },
-                    onOpenRirSaf = { nav.navigate(IvannaRoute.AUDIO_CONTROL_HUB) },
-                    onOpenControl = { nav.navigate("dashboard") }
-                )
+                // T6 (UI MAGISTRAL): el launcher de medición de sala vive
+                // aquí, en MI SALA (antes solo en CONTROL clásico). Mismo
+                // onPausePlayback que CONTROL: pausa el reproductor antes
+                // de medir (la medición exige silencio, protocolo Farina §2.2).
+                // La acción queda fija al pie (MiSalaMeasureSection); Mi Sala
+                // en sí (MagistralScreens.kt) no se toca en este frente.
+                val roomLauncher = rememberRoomMeasureLauncher(onPausePlayback = { bridgePlayer.pause() })
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(com.ivanna.omega.ui.theme.ObsidianVoid)
+                ) {
+                    Box(modifier = Modifier.weight(1f, fill = true)) {
+                        com.ivanna.omega.ui.MiSalaScreen(
+                            onBack = { nav.popBackStack() },
+                            onOpenRirSaf = { nav.navigate(IvannaRoute.AUDIO_CONTROL_HUB) },
+                            onOpenControl = { nav.navigate("dashboard") }
+                        )
+                    }
+                    MiSalaMeasureSection(roomLauncher)
+                }
             }
             composable(IvannaRoute.MI_EQUIPO) {
                 com.ivanna.omega.ui.MiEquipoScreen(
@@ -1254,6 +1279,82 @@ fun StatusDot(active: Boolean, label: String) {
         Box(Modifier.size(8.dp).clip(CircleShape)
             .background(if (active) CyanGlow else Color(0xFF333333)))
         Text(label, color = if (active) CyanGlow else Color(0xFF444444), fontSize = 7.sp)
+    }
+}
+
+/**
+ * T6 (UI MAGISTRAL, 2026-11-30) — acción "Medir sala" de MI SALA.
+ *
+ * El launcher de medición vive aquí, en la pantalla MI SALA, no solo en
+ * CONTROL clásico: mide la sala con el micrófono (~35 s, tonos por las
+ * bocinas) y aplica la corrección. CONTROL conserva su propia instancia
+ * para su sección de corrección (RoomMeasureLauncher está diseñado para
+ * varias instancias: una medición en curso bloquea a las demás por la
+ * guarda measurementInFlight; la franja Wi-Fi hace lo mismo).
+ * Botón primario dorado, press 0.97 + háptico de confirmación (IvannaMotion).
+ */
+@Composable
+private fun MiSalaMeasureSection(roomLauncher: RoomMeasureLauncher) {
+    val ivannaColors = IvannaDesignSystem.colors
+    val haptic = LocalHapticFeedback.current
+    val pressSource = remember { MutableInteractionSource() }
+    val pressed = IvannaMotion.rememberIvannaPressed(pressSource)
+    val pressScale = IvannaMotion.rememberPressScale(pressed)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(ivannaColors.surface)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            "MEDIR SALA",
+            color = ivannaColors.accentGoldMuted,
+            style = IvannaType.ControlLabel,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            "Mide la sala con el micrófono: suenan tonos por las bocinas durante ~35 s. " +
+                "Pon el teléfono donde te sientas y guarda silencio; al terminar, la corrección se aplica sola.",
+            color = ivannaColors.textSecondary,
+            style = IvannaType.BodySmall
+        )
+        Button(
+            onClick = {
+                haptic.ivannaConfirm()
+                roomLauncher.launch()
+            },
+            enabled = !roomLauncher.busy,
+            interactionSource = pressSource,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .ivannaPressScale(pressScale),
+            colors = IvannaComponents.primaryButtonColors(),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Text(
+                if (roomLauncher.busy) "MIDIENDO… ${(roomLauncher.progress * 100).toInt()}%" else "MEDIR SALA",
+                style = IvannaType.ControlLabel,
+                fontWeight = FontWeight.Bold,
+                color = ivannaColors.onAccent
+            )
+        }
+        if (roomLauncher.busy) {
+            LinearProgressIndicator(
+                progress = { roomLauncher.progress },
+                modifier = Modifier.fillMaxWidth(),
+                color = ivannaColors.accentGold,
+                trackColor = ivannaColors.trackInactive
+            )
+        }
+        if (roomLauncher.status.isNotBlank()) {
+            Text(
+                roomLauncher.status,
+                color = ivannaColors.textSecondary,
+                style = IvannaType.BodySmall
+            )
+        }
     }
 }
 

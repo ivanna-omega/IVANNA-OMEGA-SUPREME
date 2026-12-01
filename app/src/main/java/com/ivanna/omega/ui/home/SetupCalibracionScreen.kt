@@ -57,10 +57,9 @@ object SetupCalibracionPrefs {
  * diario). Wizard SOLO para setup.
  *
  * Paso 1 · TU SALIDA Y TUS MEDIDAS: qué salida, medir cabeza (pantalla
- * real HEAD_MEASURE), medir sala (flujo real en CONTROL clásico — ver
- * CHOQUE en ORGANIZACION.md: el launcher de medición vive hoy dentro de
- * ControlTabScreen y aún no tiene pantalla propia; el wizard orquesta, no
- * reimplementa).
+ * real HEAD_MEASURE), medir sala (flujo real en MI SALA — T6 UI MAGISTRAL
+ * 2026-11-30: el launcher de medición vive en Mi Sala; antes vivía en
+ * CONTROL clásico). El wizard orquesta, no reimplementa.
  * Paso 2 · ESCUCHAR: elegir preset y abrir Home. Al terminar marca el
  * setup hecho; Home deja de mostrar el aviso.
  *
@@ -91,11 +90,11 @@ fun SetupCalibracionScreen(outerNav: NavHostController, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             ) { Text("1 · MEDIR CABEZA (FOTO + TARJETA)") }
             OutlinedButton(
-                onClick = { outerNav.navigate(IvannaRoute.CONTROL_CLASICO) },
+                onClick = { outerNav.navigate(IvannaRoute.MI_SALA) },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("2 · MEDIR SALA (EN CONTROL CLÁSICO)") }
+            ) { Text("2 · MEDIR SALA (EN MI SALA)") }
             Text(
-                "La medición de sala vive hoy en CONTROL clásico (MEDIR SALA, ~35 s). Cuando Mi Sala aloje el launcher nativamente, este botón irá directo allí.",
+                "La medición de sala vive en MI SALA (MEDIR SALA, ~35 s, tonos por las bocinas).",
                 color = TextSecondary, style = MaterialTheme.typography.bodySmall
             )
             Button(onClick = { paso = 2 }, modifier = Modifier.fillMaxWidth()) { Text("CONTINUAR · YA MEDÍ O LO HARÉ LUEGO") }
