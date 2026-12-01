@@ -11,7 +11,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import com.ivanna.omega.core.FourDRouteB
 import com.ivanna.omega.core.Ivanna4DNative
@@ -66,10 +65,10 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
     var outLatencyMs by remember { mutableStateOf(store.get4dOutputLatencyMs()) }
     var dosCal by remember { mutableStateOf(store.get4dDosimeterCal()) }   // dBFS -> SPL; 94 = defecto nativo del dosímetro
 
-    val cyan = AuroraCyan
+    val cyan = IvannaDesignSystem.colors.live
     val magenta = NeonMagenta
-    val emerald = PhosphorGreen
-    val gold = AmberSignal
+    val emerald = IvannaDesignSystem.colors.success
+    val gold = IvannaDesignSystem.colors.accentGold
     val bgCard = ObsidianRaised
     val bgSub = ObsidianInset
 
@@ -119,11 +118,11 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         "PREDICCIÓN 4D · EXCITACIÓN ANTICIPADA",
-                        color = magenta, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp
+                        color = magenta, fontWeight = FontWeight.ExtraBold, style = IvannaType.BodySmall
                     )
                     Text(
                         "El campo se abre 5–10 ms ANTES del golpe · háptica multibanda · dosímetro",
-                        color = TextSecondary, fontSize = 10.sp
+                        color = TextSecondary, style = IvannaType.MicroLabel
                     )
                 }
                 Switch(
@@ -147,8 +146,8 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
             ) {
                 Text(
                     if (st.armed) "ARMADO" else "ESCUCHANDO",
-                    color = if (st.armed) emerald else TextMuted,
-                    fontWeight = FontWeight.Bold, fontSize = 14.sp
+                    color = if (st.armed) emerald else IvannaDesignSystem.colors.textSecondary,
+                    fontWeight = FontWeight.Bold, style = IvannaType.Body
                 )
                 Text(
                     String.format(
@@ -156,7 +155,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                         "Anticip %.0f%% · Conf %.0f%% · Periodo %.0f ms · Lead %.1f ms",
                         st.anticipation * 100f, st.confidence * 100f, st.periodMs, st.leadMs
                     ),
-                    color = TextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace
+                    color = TextPrimary, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace
                 )
             }
 
@@ -168,7 +167,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     "Háptica %.3f (amp %d/255) · Dosis %.3f%% · LAeq %.1f dB(A) · Atenuación reco. %.1f dB",
                     st.hapticTotal, st.hapticAmp, st.dose * 100f, st.laeq, st.attenDb
                 ),
-                color = gold, fontSize = 11.sp, fontFamily = FontFamily.Monospace
+                color = gold, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace
             )
             Text(
                 String.format(
@@ -176,7 +175,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     "Guiñada %.1f° · ITD %.1f µs · Escenas publicadas %d",
                     st.yaw, st.itdUs, st.scenes
                 ),
-                color = cyan, fontSize = 11.sp, fontFamily = FontFamily.Monospace
+                color = cyan, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace
             )
 
             Spacer(Modifier.height(10.dp))
@@ -184,7 +183,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
             Spacer(Modifier.height(10.dp))
 
             // Anticipación (5–10 ms)
-            Text("Antelación de apertura del campo (lead)", color = TextPrimary, fontSize = 11.sp)
+            Text("Antelación de apertura del campo (lead)", color = TextPrimary, style = IvannaType.MicroLabel)
             Slider(
                 value = leadMs, valueRange = 5f..10f,
                 onValueChange = {
@@ -198,7 +197,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
             PlainLabelBlock(spec = FusedControlSpecs.wfs4dLead)
 
             // Profundidad
-            Text("Profundidad de modulación", color = TextPrimary, fontSize = 11.sp)
+            Text("Profundidad de modulación", color = TextPrimary, style = IvannaType.MicroLabel)
             Slider(
                 value = depth, valueRange = 0f..1f,
                 onValueChange = {
@@ -226,7 +225,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                 })
                 Spacer(Modifier.width(8.dp))
                 Column {
-                    Text("Arco narrativo (subida · hueco · impacto)", color = TextPrimary, fontSize = 12.sp)
+                    Text("Arco narrativo (subida · hueco · impacto)", color = TextPrimary, style = IvannaType.ControlLabel)
                     Text(
                         String.format(
                             Locale.US,
@@ -234,13 +233,13 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                             when (st.arcPhase) { 1 -> "SUBIDA"; 2 -> "CIMA"; 3 -> "RELAJACIÓN"; else -> "CALMA" },
                             st.arcArousal * 100f, st.arcTension * 100f, st.arcImpact * 100f
                         ),
-                        color = cyan, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                        color = cyan, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace
                     )
                 }
             }
             // Señalización magistral: etiqueta llana del interruptor.
             PlainLabelBlock(spec = FusedControlSpecs.wfs4dArc)
-            Text("Profundidad del arco", color = TextPrimary, fontSize = 11.sp)
+            Text("Profundidad del arco", color = TextPrimary, style = IvannaType.MicroLabel)
             Slider(
                 value = arcDepth, valueRange = 0f..1f,
                 onValueChange = {
@@ -260,11 +259,11 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetHaptics(it)
                 })
                 Spacer(Modifier.width(8.dp))
-                Text("Háptica multibanda predictiva", color = TextPrimary, fontSize = 12.sp)
+                Text("Háptica multibanda predictiva", color = TextPrimary, style = IvannaType.ControlLabel)
             }
             // Señalización magistral: etiqueta llana del interruptor.
             PlainLabelBlock(spec = FusedControlSpecs.fdHaptics)
-            Text("Escala háptica", color = TextPrimary, fontSize = 11.sp)
+            Text("Escala háptica", color = TextPrimary, style = IvannaType.MicroLabel)
             Slider(
                 value = hapticScale, valueRange = 0f..0.85f,
                 onValueChange = {
@@ -284,14 +283,14 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetCrosstalk(it && FourDRouteB.isExternalStereoRoute(appContext))
                 })
                 Spacer(Modifier.width(8.dp))
-                Text("Cancelación transaural (solo bocinas externas declaradas)", color = TextPrimary, fontSize = 12.sp)
+                Text("Cancelación transaural (solo bocinas externas declaradas)", color = TextPrimary, style = IvannaType.ControlLabel)
             }
             // Señalización magistral: etiqueta llana del interruptor.
             PlainLabelBlock(spec = FusedControlSpecs.fdCrosstalk)
 
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Criterio dosímetro", color = TextPrimary, fontSize = 11.sp)
+                Text("Criterio dosímetro", color = TextPrimary, style = IvannaType.MicroLabel)
                 Spacer(Modifier.width(10.dp))
                 listOf("WHO", "NIOSH", "OSHA").forEachIndexed { idx, label ->
                     TextButton(onClick = {
@@ -301,9 +300,9 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     }) {
                         Text(
                             label,
-                            color = if (dosMode == idx) gold else TextMuted,
+                            color = if (dosMode == idx) gold else IvannaDesignSystem.colors.textSecondary,
                             fontWeight = if (dosMode == idx) FontWeight.Bold else FontWeight.Normal,
-                            fontSize = 11.sp
+                            style = IvannaType.MicroLabel
                         )
                     }
                 }
@@ -314,7 +313,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
             // del campo llega tarde en cualquier telefono con latencia > 10 ms.
             Text(
                 "Latencia de salida del dispositivo: %.1f ms".format(outLatencyMs),
-                color = TextPrimary, fontSize = 11.sp
+                color = TextPrimary, style = IvannaType.MicroLabel
             )
             Slider(
                 value = outLatencyMs, valueRange = 0f..40f,
@@ -326,7 +325,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
             )
             // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.fdLatency)
-            Text("Calibración dosímetro: %.0f dB SPL a fondo de escala".format(dosCal), color = TextPrimary, fontSize = 11.sp)
+            Text("Calibración dosímetro: %.0f dB SPL a fondo de escala".format(dosCal), color = TextPrimary, style = IvannaType.MicroLabel)
             Slider(
                 value = dosCal, valueRange = 70f..145f,
                 onValueChange = {
