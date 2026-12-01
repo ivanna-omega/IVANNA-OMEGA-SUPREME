@@ -141,6 +141,27 @@ class FusedControlsBridgeTest {
         assertEquals(0.4f, fields["consvEnergyCap"]!!, 0.0f)
         assertEquals(0.75f, fields["consvPhaseCoherence"]!!, 0.0f)
         assertEquals(0.9f, fields["consvInertia"]!!, 0.0f)
+        // CAMPOS FUSIONADOS (ABI v18, F-6, 2026-11-30): los 12 controles
+        // que no tenían campo en el snapshot ahora viajan en este mapa y
+        // el daemon los parsea en SET_PERCEPTUAL_STATE como fused_*
+        // (daemon_command_responder.h). Por eso YA NO están en la lista
+        // de `campos sin equivalente en SET_PERCEPTUAL_STATE no se envian`.
+        // OJO: las keys fused usan nombres propios (fieldPumping,
+        // fieldCoherence, dynSafety, dynVoice) distintos de los campos
+        // sin equivalente (pumping, coherence, safety, voice), que siguen
+        // sin enviarse por aquí.
+        assertEquals(45.0f, fields["azimuthDeg"]!!, 0.0f)
+        assertEquals(0.0f, fields["fieldPumping"]!!, 0.0f)
+        assertEquals(0.8f, fields["fieldCoherence"]!!, 0.0f)
+        assertEquals(5.0f, fields["roomSizeM"]!!, 0.0f)
+        assertEquals(0.0f, fields["hearingProfile"]!!, 0.0f)
+        assertEquals(1.0f, fields["tonalCurve"]!!, 0.0f)
+        assertEquals(0.0f, fields["trimDb"]!!, 0.0f)
+        assertEquals(1.0f, fields["loudnessComp"]!!, 0.0f)
+        assertEquals(1.0f, fields["dynSafety"]!!, 0.0f)
+        assertEquals(0.0f, fields["dynVoice"]!!, 0.0f)
+        assertEquals(1.0f, fields["transducerCorrection"]!!, 0.0f)
+        assertEquals(0.8f, fields["hrtfWet"]!!, 0.0f)
     }
 
     @Test
@@ -199,10 +220,15 @@ class FusedControlsBridgeTest {
         // SET_TEMPORAL_FIELD, SET_PUNCH, SET_ADAPTIVE_STATE, SET_INTENSITY,
         // SET_NPE, SET_XTC, SET_ROOM_RT60, SET_AUDIO_FEATURES) o no tienen
         // campo en el snapshot; no deben colarse en el SET_PERCEPTUAL_STATE.
-        assertFalse(fields.containsKey("azimuthDeg"))
+        // OJO (F-6, ABI v18, 2026-11-30): azimuthDeg, hrtfWet, roomSizeM,
+        // hearingProfile y trimDb YA NO están en esta lista: ahora SÍ tienen
+        // campo en el snapshot (fused_*) y viajan en este mapa — el daemon
+        // los parsea en SET_PERCEPTUAL_STATE (daemon_command_responder.h:
+        // fusedAzimuthDeg/fusedHrtfWet/fusedRoomSizeM/fusedHearingProfile/
+        // fusedTrimDb). Se afirman en positivo en `mapeo fusionado a
+        // SET_PERCEPTUAL_STATE es exacto` (sección F-6).
         assertFalse(fields.containsKey("wfsSpread"))
         assertFalse(fields.containsKey("wfsEnabled"))
-        assertFalse(fields.containsKey("hrtfWet"))
         assertFalse(fields.containsKey("hrtfEnabled"))
         assertFalse(fields.containsKey("temporalAmount"))
         assertFalse(fields.containsKey("temporalEnabled"))
@@ -214,9 +240,6 @@ class FusedControlsBridgeTest {
         assertFalse(fields.containsKey("xtcEnabled"))
         assertFalse(fields.containsKey("roomRt60S"))
         assertFalse(fields.containsKey("roomWet"))
-        assertFalse(fields.containsKey("roomSizeM"))
-        assertFalse(fields.containsKey("hearingProfile"))
-        assertFalse(fields.containsKey("trimDb"))
         assertFalse(fields.containsKey("safety"))
         assertFalse(fields.containsKey("voice"))
         assertFalse(fields.containsKey("pumping"))
