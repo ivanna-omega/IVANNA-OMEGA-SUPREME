@@ -348,6 +348,7 @@ fun SofaAfRirSafPanelScreen(
             // Intensidad de mezcla HRTF
             IvannaSlider(
                 label      = "Intensidad de mezcla HRTF",
+                spec      = FusedControlSpecs.sofaIntensity,
                 value      = sofaIntensity,
                 min        = 0f, max = 1f,
                 color      = PhosphorGreen,
@@ -398,7 +399,7 @@ fun SofaAfRirSafPanelScreen(
             statusOk   = rirEnabled && rirDatasetLoaded
         ) {
             // Toggle principal
-            IvannaToggleRow("Convolución de sala", rirEnabled, AmberSignal) {
+            IvannaToggleRow("Convolución de sala", rirEnabled, AmberSignal, spec = FusedControlSpecs.rirEnabled) {
                 rirEnabled = it; applyRir(); persist()
             }
             PlainLabelBlock(spec = FusedControlSpecs.rirToggle)
@@ -411,6 +412,7 @@ fun SofaAfRirSafPanelScreen(
             // Sliders de sala
             IvannaSlider(
                 label     = "Tamaño de sala",
+                spec      = FusedControlSpecs.rirRoomSize,
                 value     = roomSize,
                 min       = 0f, max = 1f,
                 color     = AmberSignal,
@@ -420,6 +422,7 @@ fun SofaAfRirSafPanelScreen(
 
             IvannaSlider(
                 label     = "Mezcla Dry/Wet",
+                spec      = FusedControlSpecs.rirWet,
                 value     = rirWet,
                 min       = 0f, max = 1f,
                 color     = AmberSignal,
@@ -528,7 +531,7 @@ fun SofaAfRirSafPanelScreen(
             statusOk = safConverged
         ) {
             // Activar SAF
-            IvannaToggleRow("Motor SAF Activo", safEnabled, NeonMagenta) {
+            IvannaToggleRow("Motor SAF Activo", safEnabled, NeonMagenta, spec = FusedControlSpecs.safEnabled) {
                 safEnabled = it; if (it) applySaf() else persist()
             }
             PlainLabelBlock(spec = FusedControlSpecs.safToggle)
@@ -536,6 +539,7 @@ fun SofaAfRirSafPanelScreen(
             // Intensidad del parámetro latente q
             IvannaSlider(
                 label     = "Intensidad de modificación (q)",
+                spec      = FusedControlSpecs.safIntensity,
                 value     = safIntensity,
                 min       = 0f, max = 1f,
                 color     = NeonMagenta,
@@ -645,12 +649,13 @@ fun SofaAfRirSafPanelScreen(
             statusText = if (hybridEnabled) "ACTIVO" else "BYPASS",
             statusOk   = hybridEnabled
         ) {
-            IvannaToggleRow("Renderizador Híbrido Magistral", hybridEnabled, AuroraCyan) {
+            IvannaToggleRow("Renderizador Híbrido Magistral", hybridEnabled, AuroraCyan, spec = FusedControlSpecs.hybridEnabled) {
                 hybridEnabled = it; applyHybridMagistral()
             }
             PlainLabelBlock(spec = FusedControlSpecs.hybridToggle)
             IvannaSlider(
                 label     = "Mezcla Binaural HRTF",
+                spec      = FusedControlSpecs.hybridBinauralWet,
                 value     = hybridBinauralWet,
                 min       = 0f, max = 1f,
                 color     = AuroraCyan,
@@ -660,6 +665,7 @@ fun SofaAfRirSafPanelScreen(
             PlainLabelBlock(spec = FusedControlSpecs.hybridBinaural)
             IvannaSlider(
                 label     = "Azimut Virtual 3D",
+                spec      = FusedControlSpecs.hybridAzimuth,
                 value     = hybridAzimuthDeg,
                 min       = 5f, max = 90f,
                 color     = AuroraCyan,
@@ -669,6 +675,7 @@ fun SofaAfRirSafPanelScreen(
             PlainLabelBlock(spec = FusedControlSpecs.hybridAzimuth)
             IvannaSlider(
                 label     = "Elevación Virtual 3D",
+                spec      = FusedControlSpecs.hybridElevation,
                 value     = hybridElevationDeg,
                 min       = -45f, max = 45f,
                 color     = AuroraCyan,
@@ -678,6 +685,7 @@ fun SofaAfRirSafPanelScreen(
             PlainLabelBlock(spec = FusedControlSpecs.hybridElevation)
             IvannaSlider(
                 label     = "Tamaño Sala Schroeder/Moorer",
+                spec      = FusedControlSpecs.hybridRoomSize,
                 value     = hybridRoomSize,
                 min       = 0.1f, max = 1f,
                 color     = AuroraCyan,
@@ -687,6 +695,7 @@ fun SofaAfRirSafPanelScreen(
             PlainLabelBlock(spec = FusedControlSpecs.hybridRoomSize)
             IvannaSlider(
                 label     = "Mezcla Sala Híbrida (Wet)",
+                spec      = FusedControlSpecs.hybridRoomWet,
                 value     = hybridRoomWet,
                 min       = 0f, max = 0.60f,
                 color     = AuroraCyan,
