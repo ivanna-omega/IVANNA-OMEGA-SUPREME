@@ -242,18 +242,10 @@ private fun MagistralSwitch(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IvannaControlPanel(
-    initialExciter: Float,
-    initialEq: Float,
-    initialWidth: Float,
     // v2.5.473 (§1.3 C1–C8): CONTROL renderiza el estado fusionado (misma
     // instancia que FUSIÓN, §2.5) pero no lo posee: estos valores llegan ya
     // hoisteados desde ControlTabScreen.
     initialMasterDb: Float = 0f,
-    initialTonalLowDb: Float = 0f,
-    initialTonalMidDb: Float = 0f,
-    initialTonalHighDb: Float = 0f,
-    initialTonalPresenceDb: Float = 0f,
-    initialTonalTrimDb: Float = 0f,
     initialFusedOrbe: Float = 1f,
     initialFusedHolos: Float = 0.5f,
     initialFusedPhi: Float = 0.5f,
@@ -262,8 +254,6 @@ fun IvannaControlPanel(
     initialCaptureActive: Boolean = false,
     fusedProfileName: String = "",
     onMasterChange: (Float) -> Unit = {},
-    onTonalEqChange: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
-    onTonalTrimChange: (Float) -> Unit = {},
     onSpatialModeChange: (Boolean) -> Unit = {},
     onToggleCapture: () -> Unit = {},
     onOpenFusion: () -> Unit = {},
@@ -271,15 +261,6 @@ fun IvannaControlPanel(
     initialPreset: String = "IVANNA OMEGA",
     initialAutoMode: Boolean = true,
     initialOmegaMode: Int = 2,
-    initialCompThreshold: Float = 0.35f,
-    initialCompRatio: Float = 0.08f,
-    // Umbral/ratio del compresor EN dB (canónico, CanonicalRanges). Por
-    // defecto derivan del alpha/beta normalizado legacy con el mapeo
-    // histórico del motor (umbral = −24 + 24·alpha; ratio = 1 + 19·beta),
-    // así el valor guardado no cambia: solo cambia el rango del control.
-    // El llamador (ControlTabScreen) pasa el dB fusionado guardado.
-    initialCompThresholdDb: Float = -24f + initialCompThreshold * 24f,
-    initialCompRatioValue: Float = 1f + initialCompRatio * 19f,
     initialNhoHarmonic: Float = 0.28f,
     initialSpatialAngle: Float = 0.5f,
     initialSpatialWidth: Float = 0.68f,
@@ -381,15 +362,10 @@ fun IvannaControlPanel(
     initialHyperXtc: Boolean = true,
     initialHyperTargetKind: Int = 0,
     initialHyperBassTrimDb: Float = 0f,
-    onExciterChange: (Float) -> Unit,
-    onEqChange: (Float) -> Unit = {}, // v2.5.473: sin uso en CONTROL (la EQ es por banda, onTonalEqChange); se conserva la firma.
-    onWidthChange: (Float) -> Unit,
     onAntiDolbyChange: (Boolean) -> Unit = {},
     onPresetSelected: (String) -> Unit = {},
     onAutoModeChange: (Boolean) -> Unit = {},
     onOmegaModeChange: (Int) -> Unit = {},
-    onCompThresholdChange: (Float) -> Unit = {},
-    onCompRatioChange: (Float) -> Unit = {},
     onNhoHarmonicChange: (Float) -> Unit = {},
     onSpatialAngleChange: (Float) -> Unit = {},
     onSpatialWidthChange: (Float) -> Unit = {},
@@ -455,7 +431,7 @@ fun IvannaControlPanel(
     onPhaseOracleChange: (Float) -> Unit = {},
     // FIX (scroll 413): el panel es contenido raíz de ControlTabScreen (ahí
     // necesita su propio scroll interno, default true) y también hijo del
-    // Dashboard, donde va seguido de BridgePlayerCard. Con fillMaxSize() +
+    // Dashboard, donde iba seguido de BridgePlayerCard (eliminada 518/D10). Con fillMaxSize() +
     // scroll interno, en el Dashboard el panel se comía TODA la altura y la
     // tarjeta quedaba con 0 px — inalcanzable. Con scrollable=false el panel
     // se mide a su contenido y el scroll lo pone el padre (un solo scroller,
@@ -713,23 +689,14 @@ fun IvannaControlPanel(
         val cur = AdaptiveControlsPrefs.load(context)
         AdaptiveControlsPrefs.save(context, cur.copy(phaseOracleIntensity = phaseOracleIntensity))
     }
-    var tonalLow by remember { mutableFloatStateOf(initialTonalLowDb) }
-    var tonalMid by remember { mutableFloatStateOf(initialTonalMidDb) }
-    var tonalHigh by remember { mutableFloatStateOf(initialTonalHighDb) }
-    var tonalPresence by remember { mutableFloatStateOf(initialTonalPresenceDb) }
-    var tonalTrim by remember { mutableFloatStateOf(initialTonalTrimDb) }
     var masterDb by remember { mutableFloatStateOf(initialMasterDb) }
     var spatialModeSpeakers by remember { mutableStateOf(initialSpatialModeSpeakers) }
     var captureActiveState by remember { mutableStateOf(initialCaptureActive) }
-    var exciter by remember { mutableFloatStateOf(initialExciter) }
-    var width by remember { mutableFloatStateOf(initialWidth) }
 
     var antiDolbyEnabled by remember { mutableStateOf(initialAntiDolby) }
     var selectedPreset by remember { mutableStateOf(initialPreset) }
     var autoMode by remember { mutableStateOf(initialAutoMode) }
     var omegaMode by remember { mutableIntStateOf(savedState.omegaMode) }
-    var compThresholdDb by remember { mutableFloatStateOf(initialCompThresholdDb) }
-    var compRatioValue by remember { mutableFloatStateOf(initialCompRatioValue) }
     var nhoHarmonic by remember { mutableFloatStateOf(savedState.nhoHarmonic) }
     var spatialAngle by remember { mutableFloatStateOf(savedState.spatialAngle) }
     var spatialWidth by remember { mutableFloatStateOf(savedState.spatialWidth) }
@@ -1123,7 +1090,6 @@ fun IvannaControlPanel(
             // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.outputMode)
             Spacer(modifier = Modifier.height(8.dp))
-            PlainLabelBlock(spec = FusedControlSpecs.outputMode)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1137,8 +1103,29 @@ fun IvannaControlPanel(
             }
             // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.systemCapture)
+
+            // MEZCLA CAPTURA (v2.5.412): cuánto del procesado se reinyecta
+            // frente al original de Tidal, que suena al 100% (no hay API
+            // pública para silenciarlo). En captura los efectos SÍ corren;
+            // lo que faltaba era presencia. Default 0.60 = el valor vivo
+            // actual. El engine aplica el cambio con rampa per-sample
+            // (cero zipper noise) en ≤250 ms; ver `mix=` en la telemetría.
+            AuroraSlider(
+                "MEZCLA CAPTURA", captureMix, 0.20f..1.00f, unit = "×", spec = FusedControlSpecs.captureMix,
+                displayValue = { "%.0f%%".format(it * 100f) }
+            ) {
+                captureMix = it
+                com.ivanna.omega.audio.PlaybackCaptureService.setCaptureMixGain(context, it)
+            }
+            PlainLabelBlock(spec = FusedControlSpecs.captureMix)
+            if (captureMix > 0.50f) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "Por encima de 0.50 el eco / comb filtering vuelve: el original suena al 100% y la copia procesada ya no se funde como cuerpo.",
+                    style = MaterialTheme.typography.labelSmall, color = CoralWarn
+                )
+            }
         }
-            PlainLabelBlock(spec = FusedControlSpecs.systemCapture)
 
         // C3 · Volumen maestro (dB, un solo sitio).
         GlassCard(title = "VOLUMEN MAESTRO", accent = AmberSignal, subtitle = "Un solo sitio para el volumen", rightSlot = { SpecInfoButton(spec = FusedControlSpecs.masterVolume) }) {
@@ -1171,68 +1158,6 @@ fun IvannaControlPanel(
             evoFitness = evoFitness,
             evoGeneration = evoGeneration
         )
-
-        // ── NAEL / ISO 226:2023 — Equal Loudness Compensation ─────────
-        SectionLabel("CADENA DSP", MagistralGold)
-
-        GlassCard(title = "DSP CORE", accent = AuroraCyan, subtitle = "EQ · Exciter · Widener · Gain") {
-            // LEGACY (Fase 2 UI, mapa §B.2): EQ, Exciter, Trim y Stereo
-            // Width duplican FUSIÓN (canónica). Se mantienen por
-            // compatibilidad; no se borran.
-            LegacyBanner("FUSIÓN · ARMONÍA / PULSO (FusedOperatorsScreen)")
-            AuroraSlider("EXCITER", exciter, 0f..1f, unit = "×", spec = FusedControlSpecs.dynExciter, showSpecInline = true) { exciter = it; onExciterChange(it) }
-            PlainLabelBlock(spec = FusedControlSpecs.dynExciter)
-            AuroraSlider("GRAVES", tonalLow, CanonicalRanges.eqBandDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalLow = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
-            PlainLabelBlock(spec = FusedControlSpecs.tonalEq)
-            AuroraSlider("MEDIOS", tonalMid, CanonicalRanges.eqBandDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalMid = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
-            PlainLabelBlock(spec = FusedControlSpecs.tonalEq)
-            AuroraSlider("AGUDOS", tonalHigh, CanonicalRanges.eqBandDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalHigh = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
-            PlainLabelBlock(spec = FusedControlSpecs.tonalEq)
-            AuroraSlider("PRESENCIA", tonalPresence, CanonicalRanges.eqPresenceDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalPresence = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
-            PlainLabelBlock(spec = FusedControlSpecs.tonalEq)
-            AuroraSlider("TRIM · CIERRE LUFS", tonalTrim, -6f..6f, unit = "dB", spec = FusedControlSpecs.tonalTrim, showSpecInline = true) { tonalTrim = it; onTonalTrimChange(it) }
-            PlainLabelBlock(spec = FusedControlSpecs.tonalTrim)
-            AuroraSlider("STEREO WIDTH", width, 0f..1.5f, unit = "γ", spec = FusedControlSpecs.dynWidth) { width = it; onWidthChange(it) }
-            PlainLabelBlock(spec = FusedControlSpecs.dynWidth)
-            // MEZCLA CAPTURA (v2.5.412): cuánto del procesado se reinyecta
-            // frente al original de Tidal, que suena al 100% (no hay API
-            // pública para silenciarlo). En captura los efectos SÍ corren;
-            // lo que faltaba era presencia. Default 0.60 = el valor vivo
-            // actual. El engine aplica el cambio con rampa per-sample
-            // (cero zipper noise) en ≤250 ms; ver `mix=` en la telemetría.
-            AuroraSlider(
-                "MEZCLA CAPTURA", captureMix, 0.20f..1.00f, unit = "×", spec = FusedControlSpecs.captureMix,
-                displayValue = { "%.0f%%".format(it * 100f) }
-            ) {
-                captureMix = it
-                com.ivanna.omega.audio.PlaybackCaptureService.setCaptureMixGain(context, it)
-            }
-            PlainLabelBlock(spec = FusedControlSpecs.captureMix)
-            if (captureMix > 0.50f) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "Por encima de 0.50 el eco / comb filtering vuelve: el original suena al 100% y la copia procesada ya no se funde como cuerpo.",
-                    style = MaterialTheme.typography.labelSmall, color = CoralWarn
-                )
-            }
-        }
-
-        GlassCard(title = "COMPRESOR", accent = AmberSignal, subtitle = "g_comp · dinámica lock-free") {
-            LegacyBanner("FUSIÓN · PULSO · Umbral / Ratio (FusedOperatorsScreen)")
-            // Compresor en dB canónicos (−60…0 dB, ratio 1…20): el valor
-            // guardado (dB fusionado) no cambia, solo el rango del control.
-            // El alpha/beta normalizado legacy se deriva en el llamador.
-            AuroraSlider("THRESHOLD", compThresholdDb, CanonicalRanges.compressorThresholdDb, spec = FusedControlSpecs.dynComp, showSpecInline = true,
-                displayValue = { "%.1f dB".format(it) }) {
-                compThresholdDb = it; onCompThresholdChange(it)
-            }
-            PlainLabelBlock(spec = FusedControlSpecs.dynComp)
-            AuroraSlider("RATIO", compRatioValue, CanonicalRanges.compressorRatio, spec = FusedControlSpecs.dynComp, showSpecInline = true,
-                displayValue = { "%.1f:1".format(it) }) {
-                compRatioValue = it; onCompRatioChange(it)
-            }
-            PlainLabelBlock(spec = FusedControlSpecs.dynComp)
-        }
 
         SectionLabel("ESPACIAL Y NEUROMÓRFICO", MagistralGold)
         

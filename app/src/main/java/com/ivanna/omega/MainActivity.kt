@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -83,7 +82,6 @@ import android.net.Uri
 import com.ivanna.omega.audio.IvannaBridgePlayer
 import com.ivanna.omega.audio.VolterraSwitch
 import com.ivanna.omega.ui.IvannaRoute
-import com.ivanna.omega.ui.BridgePlayerCard
 import kotlin.math.log10
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1070,14 +1068,6 @@ fun OmegaApp() {
                                 )
                 }
             }
-            // ── PANELES CLÁSICOS (LEGACY) ───────────────────────────────────
-            // Reorganización UI Fase 2: los 7 paneles huérfanos de main
-            // 98b2213 con montaje propio, detrás del Modo desarrollador.
-            composable(IvannaRoute.PANELES_CLASICOS) {
-                DevGate(nav) {
-                    com.ivanna.omega.ui.LegacyPanelsScreen(onBack = { nav.popBackStack() })
-                }
-            }
             // ── ESTADO DE MOTORES ─────────────────────────────────────────
             // Motores que corrían en background sin ningún panel visible:
             // RouteDspCalibrator, AudioBackendSelector, UsbAudioProManager,
@@ -1287,15 +1277,6 @@ private val controlSpec = SpecInfo(
     whenUse = "Como punto de partida de cada sesión y tras cambiar de salida (bocina, audífonos, DAC): revisa primero el estado del motor y después toca módulos, de arriba hacia abajo.",
     whenAvoid = "No ajustes todo a la vez: si mueves graves, sala y espacio en la misma escucha no sabrás qué causó qué. Un módulo por escucha, A/B contra su interruptor."
 )
-
-@Composable
-fun StatusDot(active: Boolean, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(8.dp).clip(CircleShape)
-            .background(if (active) CyanGlow else Color(0xFF333333)))
-        Text(label, color = if (active) CyanGlow else Color(0xFF444444), style = IvannaType.MicroLabel)
-    }
-}
 
 /**
  * T6 (UI MAGISTRAL, 2026-11-30) — acción "Medir sala" de MI SALA.

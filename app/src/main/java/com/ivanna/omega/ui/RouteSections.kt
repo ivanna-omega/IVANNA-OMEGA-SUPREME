@@ -542,40 +542,35 @@ object LegacyControls {
         DuplicateGroup(
             "EQ Graves / Medios / Agudos (±18 dB)",
             "FUSIÓN · ARMONÍA (FusedOperatorsScreen)",
-            listOf("CONTROL · DSP CORE (IvannaControlPanel)", "Motor adaptativo (AdaptiveEngineScreen)"),
+            listOf("Motor adaptativo (AdaptiveEngineScreen)"),
             DuplicateVerdict.LEGACY,
         ),
         DuplicateGroup(
             "Exciter",
             "FUSIÓN · PULSO · Exciter (FusedOperatorsScreen)",
-            listOf(
-                "CONTROL · EXCITER (IvannaControlPanel)",
-                "Motor adaptativo · Exciter (AdaptiveEngineScreen)",
-                "HarmonicExciterPanel (Paneles clásicos)",
-            ),
+            listOf("Motor adaptativo · Exciter (AdaptiveEngineScreen)"),
             DuplicateVerdict.LEGACY,
         ),
         DuplicateGroup(
             "Compresor (umbral / ratio)",
             "FUSIÓN · PULSO · Umbral / Ratio (FusedOperatorsScreen)",
-            listOf("CONTROL · THRESHOLD / RATIO (IvannaControlPanel)", "Motor adaptativo (AdaptiveEngineScreen)"),
+            listOf("Motor adaptativo (AdaptiveEngineScreen)"),
             DuplicateVerdict.LEGACY,
         ),
         DuplicateGroup(
             "Ancho estéreo",
             "FUSIÓN · ORBE Ancho + PULSO Ancho M/S (FusedOperatorsScreen)",
             listOf(
-                "CONTROL · STEREO WIDTH (IvannaControlPanel)",
                 "Motor adaptativo · Ancho (AdaptiveEngineScreen)",
                 "OEM · Anchura espacial (OemSpatialScreen)",
-                "FotoHolo · Intensidad, modula el ancho (Paneles clásicos)",
+                "FotoHolo · Intensidad, modula el ancho (Laboratorio)",
             ),
             DuplicateVerdict.LEGACY,
         ),
         DuplicateGroup(
             "ORBE / HOLOS / Φ / Volterra (amount)",
             "FUSIÓN · 7 operadores (FusedOperatorsScreen)",
-            listOf("Escucha Magistral · 4 Maestros (MagistralScreens, resumen duplicado exacto)"),
+            emptyList(),
             DuplicateVerdict.LEGACY,
         ),
         DuplicateGroup(
@@ -584,7 +579,7 @@ object LegacyControls {
             listOf(
                 "OEM · Nivel de sala / Tamaño (OemAcousticScreen)",
                 "SOFA · Tamaño de sala / Mezcla Dry-Wet (SofaAfRirSafPanelScreen, motor SOFA)",
-                "SpatialAudioPanel / SpatialControlPanel (Paneles clásicos)",
+                "SpatialAudioPanel / SpatialControlPanel (Laboratorio)",
             ),
             DuplicateVerdict.VIA_ALTERNATIVA,
         ),
@@ -593,20 +588,20 @@ object LegacyControls {
             "FUSIÓN · ORBE · Wet HRTF (FusedOperatorsScreen)",
             listOf(
                 "SOFA · Intensidad de mezcla HRTF (SofaAfRirSafPanelScreen, motor SOFA)",
-                "SpatialAudioPanel / SpatialControlPanel (Paneles clásicos)",
+                "SpatialAudioPanel / SpatialControlPanel (Laboratorio)",
             ),
             DuplicateVerdict.VIA_ALTERNATIVA,
         ),
         DuplicateGroup(
             "SAF (intensidad q)",
             "SOFA · Motor SAF Activo / q (SofaAfRirSafPanelScreen, única vía viva al SAF)",
-            listOf("SpatialAudioPanel / SpatialControlPanel (Paneles clásicos)"),
+            listOf("SpatialAudioPanel / SpatialControlPanel (Laboratorio)"),
             DuplicateVerdict.VIA_ALTERNATIVA,
         ),
         DuplicateGroup(
             "4D (lead / profundidad / arco)",
             "Music Intelligence · FourDPredictionPanel",
-            listOf("WFS · Profundidad 4D / Antelación / Profundidad del arco (WfsCalibrationPanel)"),
+            emptyList(),
             DuplicateVerdict.LEGACY,
         ),
         DuplicateGroup(
@@ -621,7 +616,7 @@ object LegacyControls {
             listOf(
                 "Física Nueva · Pre-Compensación Diafonía Ec.7 (parámetro distinto, convive)",
                 "4D · Crosstalk (solo ruta 4D, convive)",
-                "OmegaControlCard · ILD precomp (Paneles clásicos)",
+                "OmegaControlCard · ILD precomp (Laboratorio)",
             ),
             DuplicateVerdict.CONVIVENCIA,
         ),
@@ -630,7 +625,6 @@ object LegacyControls {
             "FUSIÓN · VOLTERRA · Corrección (FusedOperatorsScreen)",
             listOf(
                 "Física Nueva · Genezi Volterra Laguerre H2 (mezcla H2 específica Genezi, convive)",
-                "Escucha Magistral · VOLTERRA·Ω (resumen, ver grupo ORBE/HOLOS/Φ/Volterra)",
             ),
             DuplicateVerdict.CONVIVENCIA,
         ),
@@ -666,13 +660,13 @@ object OrphanPanels {
     // función con ese nombre; la variante Card vive en MiEquipo y en
     // SpatialAudioPanel). Los 8 reales son estos.
     val panels: List<OrphanPanelStatus> = listOf(
-        OrphanPanelStatus("SpatialControlPanel", 17, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos)"),
-        OrphanPanelStatus("SpatialAudioPanel", 11, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos)"),
-        OrphanPanelStatus("OmegaControlCard", 4, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos)"),
-        OrphanPanelStatus("NeuroLoopPanel", 3, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos)"),
-        OrphanPanelStatus("HarmonicExciterPanel", 3, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos)"),
-        OrphanPanelStatus("TinyMlClassifierPanel", 2, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos)"),
-        OrphanPanelStatus("FftOscilloscopePanel", 1, "INTEGRADO en Paneles clásicos (ruta paneles_clasicos); su slider fundHz es solo visualización"),
-        OrphanPanelStatus("AdaptiveEngineCard (AdaptiveControlsCard + AdaptiveEngineStatusCard)", 3, "LEGACY sin montar: necesitan estado externo y duplican AdaptiveEngineScreen, que sí está montada"),
+        OrphanPanelStatus("SpatialControlPanel", 17, "En Laboratorio (PanelOrfano)"),
+        OrphanPanelStatus("SpatialAudioPanel", 11, "En Laboratorio (PanelOrfano)"),
+        OrphanPanelStatus("OmegaControlCard", 4, "En Laboratorio (PanelOrfano)"),
+        OrphanPanelStatus("NeuroLoopPanel", 3, "En Laboratorio (PanelOrfano)"),
+        OrphanPanelStatus("HarmonicExciterPanel", 3, "ELIMINADO 518 (D8)"),
+        OrphanPanelStatus("TinyMlClassifierPanel", 2, "En Laboratorio (PanelOrfano)"),
+        OrphanPanelStatus("FftOscilloscopePanel", 1, "En Laboratorio (PanelOrfano); su slider fundHz es solo visualización"),
+        OrphanPanelStatus("AdaptiveEngineCard (AdaptiveEngineStatusCard)", 3, "En Laboratorio (AdaptiveStatusHost); AdaptiveControlsCard ELIMINADA 518 (D11): duplicaba AdaptiveEngineScreen"),
     )
 }

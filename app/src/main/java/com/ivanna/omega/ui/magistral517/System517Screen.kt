@@ -109,7 +109,7 @@ fun System517Screen(
             subtitle = "Lo que se abre cada día. Sin Modo desarrollador.",
             accent = Accent517.green
         )
-        QuickLinkCard517("Escucha magistral", "Orbe vivo · Archivo IVANNA · 4 maestros", Icons.Filled.GraphicEq, Accent517.cyan) { onOpenOuter(IvannaRoute.ESCUCHA_MAGISTRAL) }
+        QuickLinkCard517("Escucha magistral", "Orbe vivo · Archivo IVANNA", Icons.Filled.GraphicEq, Accent517.cyan) { onOpenOuter(IvannaRoute.ESCUCHA_MAGISTRAL) }
         QuickLinkCard517("Física nueva", "Ω · Σ · LGN · GENEZI por secciones", Icons.Filled.Science, Accent517.green) { onOpenOuter(IvannaRoute.FISICA_NUEVA) }
         QuickLinkCard517("Mi sala", "Medición · Corrección · Barrido Genezi · RIR", Icons.Filled.Speaker, Accent517.cyan) { onOpenOuter(IvannaRoute.MI_SALA) }
         QuickLinkCard517("Mi equipo", "Salida · Bocinas · Perfil Genezi · Hi-Res", Icons.Filled.Headphones, Accent517.cyan) { onOpenOuter(IvannaRoute.MI_EQUIPO) }
@@ -223,7 +223,6 @@ fun System517Screen(
             QuickLinkCard517("Benchmark & Evidence", "Telemetría y validación acústica", Icons.Filled.Assessment, Accent517.magenta) { onOpenOuter("benchmark") }
             QuickLinkCard517("Fase 7: Hegemonía", "Computer Vision & AutoEQ", Icons.Filled.AutoAwesome, Accent517.magenta) { onOpenOuter("phase7") }
             QuickLinkCard517("WFS · Calibración de sala", "Posición X/Y/Z · Preset 7ch", Icons.Filled.Speaker, Accent517.magenta) { onOpenOuter("wfs_calibration") }
-            QuickLinkCard517("Paneles clásicos (legacy)", "Paneles huérfanos integrados · HRTF/RIR/SAF · FotoHolo · Coclear", Icons.Filled.Folder, Accent517.cyan) { onOpenOuter(IvannaRoute.PANELES_CLASICOS) }
             QuickLinkCard517("Visualizador de espectro", "FFT 64-Band · Bark Perceptual", Icons.Filled.BarChart, Accent517.cyan) { onOpenOuter("visualizer") }
             QuickLinkCard517("Music Intelligence", "Análisis musical en tiempo real", Icons.Filled.LibraryMusic, Accent517.green) { onOpenOuter("music_intelligence") }
             QuickLinkCard517("Conciertos legendarios", "Los 30 mejores conciertos de rock", Icons.Filled.MusicVideo, Accent517.amber) { onOpenOuter(IvannaRoute.ROCK_CONCERTS) }

@@ -315,7 +315,7 @@ private fun SpatialStage(azimuthDeg: Float, distanceM: Float, onOpenFusion: () -
 }
 
 /** Mini-transporte persistente. Monta el BridgePlayer que ya existía
- *  (BridgePlayerCard, 0 llamadores): play/pausa, anterior, siguiente,
+ *  (antes BridgePlayerCard, eliminada 518/D10): play/pausa, anterior, siguiente,
  *  posición. Sin pista cargada (IDLE/STOPPED) el play lleva a MÚSICA a
  *  elegirla; Home no inventa un picker. El estado del player es @Volatile
  *  (no StateFlow): se sondea cada 500 ms, igual que LocalMusicScreen. */

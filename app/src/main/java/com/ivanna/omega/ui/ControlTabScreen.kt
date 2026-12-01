@@ -294,15 +294,6 @@ fun ControlTabScreen(
     }
 
     IvannaControlPanel(
-        initialExciter       = dsp.value.wet,
-        initialEq            = dsp.value.mid,
-        initialWidth         = dsp.value.stereoWidth,
-        initialCompThreshold = dsp.value.alpha,
-        initialCompRatio     = dsp.value.beta,
-        // El panel muestra el compresor en dB canónicos: el valor que
-        // manda es el dB fusionado guardado (no el alpha legacy).
-        initialCompThresholdDb = fusedControls.dynamics.compThresholdDb,
-        initialCompRatioValue = fusedControls.dynamics.compRatio,
         initialAuxFieldEnabled = paramStore.isAuxFieldEnabled(),
         roomGains = roomGains,
         roomEnabled = roomEnabled,
@@ -324,11 +315,6 @@ fun ControlTabScreen(
         initialAuxCoherence = paramStore.getAuxCoherence(),
         // ── v2.5.473 §1.3 C1–C8: estado fusionado hoisteado ────────────────
         initialMasterDb = dsp.value.master,
-        initialTonalLowDb = fusedControls.tonal.lowDb,
-        initialTonalMidDb = fusedControls.tonal.midDb,
-        initialTonalHighDb = fusedControls.tonal.highDb,
-        initialTonalPresenceDb = fusedControls.tonal.presenceDb,
-        initialTonalTrimDb = fusedControls.tonal.trimDb,
         initialFusedOrbe = fusedControls.spatial.amount,
         initialFusedHolos = fusedControls.field.amount,
         initialFusedPhi = fusedControls.field.phiAmount,
@@ -345,36 +331,6 @@ fun ControlTabScreen(
         metrics              = metrics,
         adaptiveTelemetry    = adaptiveTelemetry,
         routeState           = routeState,
-        // C4/C5/C6: cada slider escribe DSPState (audio vivo ya) Y espeja al
-        // estado fusionado (mismo valor en FUSIÓN; un solo estado, §2.5).
-        onExciterChange = { v ->
-            dsp.value = dsp.value.copy(wet = v); dsp.value.pushToNative()
-            pushFused(fusedControls.copy(dynamics = fusedControls.dynamics.copy(exciter = v)))
-        },
-        onWidthChange = { v ->
-            dsp.value = dsp.value.copy(stereoWidth = v); dsp.value.pushToNative()
-            pushFused(fusedControls.copy(dynamics = fusedControls.dynamics.copy(width = v)))
-        },
-        // v: umbral en dB canónicos (−60…0). El alpha legacy del DSP
-        // nativo solo cubre −24…0 dB (Compressor.cpp: umbral = −24 + 24·alpha):
-        // por debajo de −24 dB el alpha se queda en su piso (0) y el dB
-        // completo lo lleva la cadena fusionada.
-        onCompThresholdChange = { v ->
-            dsp.value = dsp.value.copy(alpha = ((v + 24f) / 24f).coerceIn(0f, 1f)); dsp.value.pushToNative()
-            pushFused(fusedControls.copy(dynamics = fusedControls.dynamics.copy(compThresholdDb = v)))
-        },
-        onCompRatioChange = { v ->
-            dsp.value = dsp.value.copy(beta = ((v - 1f) / 19f).coerceIn(0f, 1f)); dsp.value.pushToNative()
-            pushFused(fusedControls.copy(dynamics = fusedControls.dynamics.copy(compRatio = v)))
-        },
-        onTonalEqChange = { low, mid, high, presence ->
-            dsp.value = dsp.value.copy(low = low, mid = mid, high = high, presence = presence)
-            dsp.value.pushToNative()
-            pushFused(fusedControls.copy(tonal = fusedControls.tonal.copy(lowDb = low, midDb = mid, highDb = high, presenceDb = presence)))
-        },
-        onTonalTrimChange = { trim ->
-            pushFused(fusedControls.copy(tonal = fusedControls.tonal.copy(trimDb = trim)))
-        },
         onMasterChange = { v ->
             dsp.value = dsp.value.copy(master = v); dsp.value.pushToNative()
             if (PiLstmBridge.isReady) PiLstmBridge.setMasterGain(v)

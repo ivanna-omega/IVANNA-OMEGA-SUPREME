@@ -74,8 +74,8 @@ object IvannaRoute {
     // Tres tabs (SONIDO / MÚSICA / SISTEMA); FUSIÓN es la cadena de Home, no
     // un tab. CONTROL clásico conserva su panel entero en CONTROL_CLASICO
     // (no se borra nada); sus controles diarios viven en Home Nivel 1.
-    // PANELES_CLASICOS NO se define aquí: es de feature/ui-rutas-senalizadas
-    // (coordinador de integración); definirla dos veces colisionaría.
+    // PANELES_CLASICOS se eliminó en la 518 (D9): los paneles que
+    // alojaba viven en Laboratorio (PanelOrfano) o se eliminaron (D8).
     const val HOME_SONIDO = "home_sonido"
     const val HOME_BUSCAR = "home_buscar"
     const val CONTROL_CLASICO = "control_clasico"
@@ -90,8 +90,4 @@ object IvannaRoute {
     const val SUPREME_AXIS_4_PINNA_INR  = "supreme_axis_4_pinna_inr"
     const val SUPREME_AXIS_5_SHM_FARROW = "supreme_axis_5_shm_farrow"
 
-    // ── Paneles clásicos (reorganización UI Fase 2, 2026-11-30) ───────────
-    // Los 7 paneles huérfanos de main 98b2213, integrados en una ruta
-    // propia detrás del Modo desarrollador (LegacyPanelsScreen).
-    const val PANELES_CLASICOS = "paneles_clasicos"
 }

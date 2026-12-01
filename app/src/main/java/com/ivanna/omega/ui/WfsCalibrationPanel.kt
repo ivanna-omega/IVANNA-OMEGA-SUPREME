@@ -21,7 +21,6 @@ import androidx.compose.material3.ButtonDefaults
 // directo de Material3 en este paquete. Se usa el wrapper compartido
 // `Slider` de SafmusComposeSlider.kt (mismo paquete, sin import), que
 // sanea los valores con SafmusUniversalKernel.sanitizeControlValue.
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,10 +34,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.ivanna.omega.core.FourDRouteB
 import com.ivanna.omega.core.Ivanna4DNative
 import com.ivanna.omega.core.IvannaNativeLib
-import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.spatial.WfsCalibrationManager
 import com.ivanna.omega.ui.theme.AuroraCyan
 import com.ivanna.omega.ui.theme.GlassOutline
@@ -73,12 +70,6 @@ import java.util.Locale
 @Composable
 fun WfsCalibrationPanel() {
     val ctx = LocalContext.current
-    val store = remember { ParameterStore(ctx.applicationContext) }
-    var fdOn by remember { mutableStateOf(store.is4dEnabled()) }
-    var fdDepth by remember { mutableStateOf(store.get4dDepth()) }
-    var fdLead by remember { mutableStateOf(store.get4dLeadMs()) }
-    var fdArc by remember { mutableStateOf(store.is4dArcOn()) }
-    var fdArcDepth by remember { mutableStateOf(store.get4dArcDepth()) }
     var lx by remember { mutableStateOf(WfsCalibrationManager.listenerX) }
     var ly by remember { mutableStateOf(WfsCalibrationManager.listenerY) }
     var lz by remember { mutableStateOf(WfsCalibrationManager.listenerZ) }
@@ -98,10 +89,6 @@ fun WfsCalibrationPanel() {
         ly = WfsCalibrationManager.listenerY
         lz = WfsCalibrationManager.listenerZ
         yaw = WfsCalibrationManager.listenerYawDegrees
-        if (nativeReady) {
-            // Reaplicar el 4D guardado al motor en proceso (sin root).
-            applyFourDInProcess(store, fdOn, fdDepth, fdLead, fdArc, fdArcDepth)
-        }
     }
 
     fun applyPosition() {
@@ -172,69 +159,6 @@ fun WfsCalibrationPanel() {
             WfsHelp("Preset 7ch: reenvía el diseño de siete altavoces virtuales. Centrar: restaura una posición de referencia y orientación frontal.")
         }
 
-        WfsCard("4D · Campo anticipado", null) {
-            // LEGACY (Fase 2 UI, mapa §B.2): lead / profundidad / arco
-            // duplican FourDPredictionPanel (canónico).
-            LegacyBanner("Music Intelligence · FourDPredictionPanel")
-            // Mismo cableado que FourDPredictionPanel, pero SIN ROOT como vía
-            // primaria: primero el motor nativo en proceso (Ivanna4DNative),
-            // que es lo que suena; el envío al daemon (FourDRouteB, Ruta B)
-            // es solo un refuerzo best-effort cuando hay daemon.
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Switch(
-                    checked = fdOn,
-                    onCheckedChange = {
-                        fdOn = it
-                        store.set4dEnabled(it)
-                        applyFourDInProcess(store, fdOn, fdDepth, fdLead, fdArc, fdArcDepth)
-                        FourDRouteB.push(ctx, store)
-                    },
-                    colors = IvannaComponents.switchColors()
-                )
-                Text(if (fdOn) "4D activo" else "4D apagado: no altera el audio", color = IvannaDesignSystem.colors.textPrimary, fontWeight = FontWeight.Bold)
-            }
-            PlainLabelBlock(spec = FusedControlSpecs.wfs4dOn)
-            Text("Profundidad 4D: ${fmt(fdDepth)}", color = IvannaDesignSystem.colors.textPrimary, style = IvannaType.Body)
-            WfsSlider(fdDepth, 0f..1f, {
-                fdDepth = it
-                store.set4dDepth(it)
-                applyFourDInProcess(store, fdOn, fdDepth, fdLead, fdArc, fdArcDepth)
-                FourDRouteB.push(ctx, store)
-            }, null, spec = FusedControlSpecs.wfs4dDepth)
-            Text("Antelación (lead): ${String.format(Locale.getDefault(), "%.1f", fdLead)} ms", color = IvannaDesignSystem.colors.textPrimary, style = IvannaType.Body)
-            WfsSlider(fdLead, 5f..10f, {
-                fdLead = it
-                store.set4dLeadMs(it)
-                applyFourDInProcess(store, fdOn, fdDepth, fdLead, fdArc, fdArcDepth)
-                FourDRouteB.push(ctx, store)
-            }, null)
-            PlainLabelBlock(spec = FusedControlSpecs.wfs4dLead)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Switch(
-                    checked = fdArc,
-                    onCheckedChange = {
-                        fdArc = it
-                        store.set4dArcOn(it)
-                        store.set4dArcDepth(fdArcDepth)
-                        applyFourDInProcess(store, fdOn, fdDepth, fdLead, fdArc, fdArcDepth)
-                        FourDRouteB.push(ctx, store)
-                    },
-                    colors = IvannaComponents.switchColors()
-                )
-                Text("Arco narrativo", color = IvannaDesignSystem.colors.textPrimary, fontWeight = FontWeight.Bold)
-            }
-            PlainLabelBlock(spec = FusedControlSpecs.wfs4dArc)
-            Text("Profundidad del arco: ${fmt(fdArcDepth)}", color = IvannaDesignSystem.colors.textPrimary, style = IvannaType.Body)
-            WfsSlider(fdArcDepth, 0f..1f, {
-                fdArcDepth = it
-                store.set4dArcDepth(it)
-                applyFourDInProcess(store, fdOn, fdDepth, fdLead, fdArc, fdArcDepth)
-                FourDRouteB.push(ctx, store)
-            }, null)
-            PlainLabelBlock(spec = FusedControlSpecs.wfs4dArcDepth)
-            WfsHelp("Los controles se aplican en el motor de la app (sin root). El envío al daemon es solo un refuerzo cuando hay Ruta B. Aplicar no equivale a una mejora audible verificada.")
-        }
-
         WfsCard("Estado de aplicación", null) {
             Text(status, color = IvannaDesignSystem.colors.textPrimary, style = IvannaType.Body)
         }
@@ -244,29 +168,6 @@ fun WfsCalibrationPanel() {
             color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel
         )
         Spacer(Modifier.height(16.dp))
-    }
-}
-
-/**
- * Aplica el 4D al motor NATIVO EN PROCESO (sin root) — la vía primaria.
- * El daemon (FourDRouteB) es solo refuerzo y se llama aparte, nunca como
- * requisito. Sin esto, sin root el 4D no sonaba: solo se enviaba al daemon.
- */
-private fun applyFourDInProcess(
-    store: ParameterStore,
-    enabled: Boolean,
-    depth: Float,
-    leadMs: Float,
-    arcOn: Boolean,
-    arcDepth: Float
-) {
-    if (!Ivanna4DNative.isAvailable) return
-    runCatching {
-        Ivanna4DNative.nativeFourDSetEnabled(enabled)
-        Ivanna4DNative.nativeFourDSetDepth(depth)
-        Ivanna4DNative.nativeFourDSetLeadMs(leadMs)
-        Ivanna4DNative.nativeFourDSetArcDepth(arcDepth)
-        Ivanna4DNative.nativeFourDSetArc(arcOn)
     }
 }
 
