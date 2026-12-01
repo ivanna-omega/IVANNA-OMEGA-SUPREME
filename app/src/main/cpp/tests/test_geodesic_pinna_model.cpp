@@ -1,6 +1,6 @@
 // test_geodesic_pinna_model.cpp — Operador de Interferencia Geodésica.
 //
-// Verifica la Ley Geodésica del Notch contra la HRTF medida MIT KEMAR:
+// Verifica el Modelo Geodésico del Notch (LGN, intra-sujeto) contra la HRTF medida MIT KEMAR:
 // la frecuencia del notch de cada familia, en cada elevación, debe caer
 // dentro de la tolerancia LOO medida (baja ±400 Hz, alta ±1000 Hz) —
 // predicción, no ajuste: las constantes se fijaron una vez con todas las
@@ -109,7 +109,7 @@ TEST(GeodesicPinnaModel, UnifiedOperatorReproducesFrontal8kHzNotch) {
 }
 
 // La corrección de azimut es de primer orden y aproximada: a az=0 es la
-// ley exacta; a az=150° el notch bajo predicho cae dentro de ±600 Hz del
+// modelo; a az=150° el notch bajo predicho cae dentro de ±600 Hz del
 // medido (~10.0 kHz, elev 0). No se exige más: el azimut es trabajo abierto.
 TEST(GeodesicPinnaModel, AzimuthCorrectionIsFirstOrderApproximate) {
     const double f0 = pinnaNotchFrequencyHz(kPinnaLowFamily, 0.0);

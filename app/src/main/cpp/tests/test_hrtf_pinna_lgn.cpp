@@ -1,5 +1,5 @@
 // test_hrtf_pinna_lgn.cpp — LGN cableada en HrtfManager::synthesizeHrtf.
-// Verifica que el pabellón (Ley Geodésica del Notch, física nueva 2026-11-18)
+// Verifica que el pabellón (Modelo Geodésico del Notch, física nueva 2026-11-18)
 // realmente se aplica al HRIR sintetizado, que el notch medido coincide con
 // la predicción de la LGN, y que setPinnaEnabled(false) deja la esfera sola
 // (fallback). Método: respuesta al impulso del HRTF (canal L) y cociente

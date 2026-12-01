@@ -10,11 +10,13 @@
 
 namespace Ivanna {
 namespace {
-// ── LGN — LEY GEODÉSICA DEL NOTCH (física nueva, cableada 2026-11-18) ────
+// ── LGN — MODELO GEODÉSICO DEL NOTCH (física nueva, cableada 2026-11-18) ───
+// MODELO intra-sujeto (M4/DE: RMS 172.2 Hz ajuste / 235.9 Hz LOO en KEMAR
+// independiente; NO ley universal, H4 muerto entre sujetos en CIPIC).
 // El factor de pabellón F_pinna(f) = [1 + ρ1·e^{iωτ1} + ρ2·e^{iωτ2}] /
 // (1+ρ1+ρ2) es, en el dominio del tiempo, un FIR de 3 taps: el camino
 // directo (peso 1) + los 2 caminos desviados por hélix/antihélix (pesos
-// ρ1, ρ2) con retardos τ1, τ2 = ΔL/c. Ver geodesic_pinna_model.hpp: la ley
+// ρ1, ρ2) con retardos τ1, τ2 = ΔL/c. Ver geodesic_pinna_model.hpp: el modelo
 // da ΔL_j(φ, θ) = M_j − B_j·sin(φ − φ0_j) (+ corrección de azimut).
 // Los retardos son fraccionarios (interpolación lineal); la salida se
 // alarga kPinnaExtraTaps muestras (el llamador reserva len + eso).
@@ -236,9 +238,9 @@ void HrtfManagerT<Scalar>::synthesizeHrtf(float yaw, float pitch, float roll, in
         baseR[n] = baseL[n];  // base PCA monoaural: el par válido es (L, L)
     }
 
-    // ── LGN — LEY GEODÉSICA DEL NOTCH (física nueva, cableada 2026-11-18) ──
+    // ── LGN — MODELO GEODÉSICO DEL NOTCH (física nueva, cableada 2026-11-18) ──
     // El pabellón se aplica como FIR de 3 taps al HRIR base, ANTES de
-    // ILD/ITD; el mismo factor para ambos oídos (la ley es simétrica L/R
+    // ILD/ITD; el mismo factor para ambos oídos (el modelo es simétrico L/R
     // en esta versión). La salida se alarga kPinnaExtraTaps muestras; el
     // bucle de almacenamiento trunca en HRTF_TAPS como ya hacía con
     // ITD/crossfeed. La energía (y con ella la normalización ILD) se mide

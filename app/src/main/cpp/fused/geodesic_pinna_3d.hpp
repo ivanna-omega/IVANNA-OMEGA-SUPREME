@@ -1,9 +1,11 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // geodesic_pinna_3d.hpp — Física 1: LGN 3D exacta (ΔL_j = L_base,j − d_j·û)
 // + mitigación de bright-spot contralateral + eco de torso/hombro.
-// Paquete FISICA_NUEVA_CONSOLIDADA (Esse, 2026-11-18). Extiende la LGN
-// verificada en KEMAR (RMS 104 Hz) a 3D exacto + factor de escala por radio
-// de cabeza personal. Header-only, RT-safe (sin malloc/locks/IO).
+// Paquete FISICA_NUEVA_CONSOLIDADA (Esse, 2026-11-18). Extiende el MODELO
+// LGN (intra-sujeto; KEMAR independiente RMS 172.2 Hz ajuste / 235.9 Hz
+// LOO — NO es una ley universal, H4 muerto entre sujetos en CIPIC) a 3D
+// exacto + factor de escala por radio de cabeza personal. Header-only,
+// RT-safe (sin malloc/locks/IO).
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 #include <algorithm>
