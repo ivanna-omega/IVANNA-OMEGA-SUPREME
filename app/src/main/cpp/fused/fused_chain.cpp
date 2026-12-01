@@ -920,10 +920,30 @@ FusedChain::totalConservationCertificate(
 }
 
 // P8: compilar es puro (no depende del flag); aplicar exige flag ON.
+// La tabla nominal depende del MODO vigente de la cadena (2026-12-01,
+// tabla GENEZI): compilar y aplicar usan la tabla del modo actual, así
+// el trim de CompileResult y el trim aplicado coinciden. La compilación
+// es independiente del modo en el sentido de que los amounts no
+// cambian; el trim SÍ: cada modo tiene su descomposición LOO medida y
+// su trim. Sin tabla medida para un modo, el default HEADPHONES sería
+// un 0.0 dB falso — por eso la selección es explícita y solo GENEZI
+// tiene tabla propia (SPEAKERS sigue con la default, sin medición
+// propia: estado previo, no se toca).
+namespace {
+experience_compiler::NominalTable nominalTableForMode(
+    ivanna::OmegaOutputMode mode) noexcept {
+    return mode == ivanna::OmegaOutputMode::GENEZI
+               ? experience_compiler::NominalTable::kGenezi
+               : experience_compiler::NominalTable::kDefault;
+}
+}  // namespace
+
 experience_compiler::CompileResult FusedChain::compileExperience(
     const experience_compiler::ExperienceVector& target,
     const experience_compiler::ReachableRegion& region) const noexcept {
-    return experience_compiler::compile(target, region);
+    return experience_compiler::compileForTable(
+        target, region,
+        nominalTableForMode(userControls_.spatial.mode));
 }
 
 bool FusedChain::applyCompiledExperience(
@@ -949,9 +969,19 @@ bool FusedChain::applyCompiledExperience(
     nc.dynamics.punch = static_cast<float>(compiled.amounts[5]);  // PULSO
     nc.brain.adaptation =
         static_cast<float>(compiled.amounts[6]);  // NEURO
+    // El trim maestro se recomputa sobre los 7 aplicados con la tabla
+    // nominal del MODO vigente (GENEZI o default HEADPHONES, 2026-12-01):
+    // el trim que cierra 0.0 dB depende del modo. Es el punto donde el
+    // trim GENEZI queda DESBLOQUEADO: antes, la tabla única HEADPHONES
+    // (+19.482 dB) se aplicaba también en GENEZI y vendía un 0.0 dB
+    // falso (medido +2.060 dB de neto). El prototipo Fusión lo bloqueó
+    // con trim 0 interino; con la tabla GENEZI medida (+14.652 dB) el
+    // trim vuelve a aplicarse, ahora con el valor correcto.
+    const experience_compiler::NominalTable table =
+        nominalTableForMode(userControls_.spatial.mode);
     double appliedGain = 0.0;
     for (std::size_t o = 0; o < experience_compiler::kNumOperators; ++o) {
-        appliedGain += experience_compiler::nominalGainDbPerUnit(o) *
+        appliedGain += experience_compiler::nominalGainDbPerUnit(o, table) *
                        compiled.amounts[o];
     }
     nc.tonal.trimDb = static_cast<float>(-appliedGain);
