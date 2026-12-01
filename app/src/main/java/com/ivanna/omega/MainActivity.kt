@@ -148,7 +148,9 @@ private val NeonMagenta  = Color(0xFFFF3E86)
 private val MagentaDim = Color(0x55FF3E86)  // NeonMagentaGlow
 private val TextPri = Color(0xFFF1F8FF)     // TextPrimary
 private val TextSec = Color(0xFF93A8C6)     // TextSecondary
-private val TextMid = Color(0xFF57708F)     // TextMuted
+// T6: TextMid (el rol apagado viejo, 0xFF57708F) no se usaba en este
+// archivo y su contraste NO pasa AA (2.63:1); se retira. Donde haga falta
+// texto apagado, el sistema nuevo usa textSecondary (IvannaColors, 7.62:1 PASS).
 
 /**
  * PerceptualDspRecommendations - Computed DSP output parameters from Perceptual Brain evaluation.
@@ -370,11 +372,11 @@ private fun DevGate(nav: androidx.navigation.NavHostController, content: @Compos
             androidx.compose.material3.Text(
                 "PANTALLA INTERNA",
                 color = com.ivanna.omega.ui.theme.TextSecondary,
-                fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                style = IvannaType.ControlLabel, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
             )
             androidx.compose.material3.Text(
                 "Esta pantalla es diagnóstico interno y está detrás del Modo desarrollador (SISTEMA → toca 7 veces la versión).",
-                color = com.ivanna.omega.ui.theme.TextPrimary, fontSize = 14.sp
+                color = com.ivanna.omega.ui.theme.TextPrimary, style = IvannaType.Body
             )
             androidx.compose.material3.Button(onClick = { nav.popBackStack() }) {
                 androidx.compose.material3.Text("VOLVER")
@@ -903,23 +905,21 @@ fun OmegaApp() {
                                                 "ESPECTRO BARK · 64 BANDAS",
                                                 color = CyanGlow,
                                                 fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
-                                                fontSize = 13.sp,
-                                                letterSpacing = 1.5.sp,
-                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                                style = IvannaType.ControlValue,
+                                                letterSpacing = 1.5.sp
                                             )
                                             androidx.compose.material3.Text(
                                                 if (captureActive) "CAPTURA ACTIVA · FFT perceptual · Escala Bark"
                                                 else "Aguardando permiso MediaProjection…",
                                                 color = if (captureActive) CyanGlow.copy(alpha = 0.7f) else TextSec,
-                                                fontSize = 10.sp,
-                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                                style = IvannaType.Telemetry
                                             )
                                         }
                                         if (!captureActive) {
                                             androidx.compose.material3.OutlinedButton(
                                                 onClick = { startCapture() },
                                                 border = androidx.compose.foundation.BorderStroke(1.dp, CyanGlow)
-                                            ) { androidx.compose.material3.Text("ACTIVAR", color = CyanGlow, fontSize = 11.sp) }
+                                            ) { androidx.compose.material3.Text("ACTIVAR", color = CyanGlow, style = IvannaType.MicroLabel) }
                                         }
                                     }
 
@@ -968,16 +968,14 @@ fun OmegaApp() {
                                                 androidx.compose.material3.Text(
                                                     label,
                                                     color = androidx.compose.ui.graphics.Color(0xFF888888),
-                                                    fontSize = 9.sp,
-                                                    letterSpacing = 1.sp,
-                                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                                    style = IvannaType.Telemetry,
+                                                    letterSpacing = 1.sp
                                                 )
                                                 androidx.compose.material3.Text(
                                                     value,
                                                     color = color,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                                    style = IvannaType.ControlValue,
+                                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                                                 )
                                             }
                                         }
@@ -1278,7 +1276,7 @@ fun StatusDot(active: Boolean, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(8.dp).clip(CircleShape)
             .background(if (active) CyanGlow else Color(0xFF333333)))
-        Text(label, color = if (active) CyanGlow else Color(0xFF444444), fontSize = 7.sp)
+        Text(label, color = if (active) CyanGlow else Color(0xFF444444), style = IvannaType.MicroLabel)
     }
 }
 
