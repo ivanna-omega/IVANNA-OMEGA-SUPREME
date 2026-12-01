@@ -17,6 +17,7 @@
 //   · el token de pista combina sessionId + sessionGen del daemon.
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -57,6 +58,21 @@ double nominalNetDb(const FusedControls& c) {
     double gain = 0.0;
     for (std::size_t o = 0; o < 7; ++o) {
         gain += ec::nominalGainDbPerUnit(o) * amounts[o];
+    }
+    return gain + static_cast<double>(c.tonal.trimDb);
+}
+
+// Igual que nominalNetDb(), con la tabla nominal GENEZI (2026-12-01).
+double nominalNetDbGenezi(const FusedControls& c) {
+    const double amounts[7] = {c.spatial.amount, c.field.amount,
+                               c.listenerRoom.roomWet,
+                               c.transducer.correction, c.tonal.amount,
+                               c.dynamics.punch, c.brain.adaptation};
+    double gain = 0.0;
+    for (std::size_t o = 0; o < 7; ++o) {
+        gain += ec::nominalGainDbPerUnit(
+                    o, ec::NominalTable::kGenezi) *
+                amounts[o];
     }
     return gain + static_cast<double>(c.tonal.trimDb);
 }
@@ -111,6 +127,36 @@ TEST(P8Caller, FirstTargetAppliesImmediately) {
     const ec::AdapterState st = chain.experienceAdapterState();
     EXPECT_TRUE(st.hasApplied);
     EXPECT_TRUE(st.reappliedInCurrentTrack);
+    EXPECT_NEAR(chain.experienceLastApplied().trimDb,
+                chain.controls().tonal.trimDb, 1e-6);
+}
+
+// GENEZI (2026-12-01, tabla nominal por modo): el llamador P8.4 en modo
+// GENEZI compila y aplica con la tabla GENEZI, no con la de HEADPHONES.
+// La cadena se pone en GENEZI con los DEFAULTS (el fundido de modo se
+// vacía procesando 4800 ceros en silencio; no se pasa por neutro, ver
+// test_fusion_button::all7ControlsCompiledInMode).
+TEST(P8Caller, FirstTargetAppliesInGeneziWithGeneziTrim) {
+    FusedChain chain;
+    chain.prepare(48000.0);
+    FusedControls c = chain.controls();
+    c.spatial.mode = ivanna::OmegaOutputMode::GENEZI;
+    chain.setControls(c);
+    std::vector<double> z(4800, 0.0), z2(4800, 0.0);
+    chain.process(z.data(), z2.data(), 4800);
+    ASSERT_EQ(chain.controls().spatial.mode,
+              ivanna::OmegaOutputMode::GENEZI);
+    EXPECT_TRUE(chain.setExperienceTarget(kSala));
+    const double want[7] = {0.5, 0.9, 0.8, 0.5, 0.5, 0.8, 0.5};
+    expectAmounts(chain.controls(), want);
+    // Neta NOMINAL con la tabla GENEZI: 0.0 dB. Con la tabla HEADPHONES
+    // la misma aplicación daría −3.131 dB: las tablas NO son
+    // intercambiables y el llamador debe usar la del modo vigente.
+    EXPECT_NEAR(nominalNetDbGenezi(chain.controls()), 0.0, 1e-6);
+    EXPECT_GT(std::fabs(nominalNetDb(chain.controls())), 1.0);
+    // El trim aplicado en GENEZI para kSala es +8.193 dB (no +11.324,
+    // el de HEADPHONES) y coincide con el registrado (telemetría JNI).
+    EXPECT_NEAR(chain.controls().tonal.trimDb, 8.193, 1e-3);
     EXPECT_NEAR(chain.experienceLastApplied().trimDb,
                 chain.controls().tonal.trimDb, 1e-6);
 }
