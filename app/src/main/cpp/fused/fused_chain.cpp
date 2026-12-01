@@ -106,6 +106,13 @@ void FusedChain::setControls(const FusedControls& c) noexcept {
 
 // Reparte userControls_ a los 7 operadores (sin detección de modo).
 void FusedChain::distributeControls() noexcept {
+    // FUSIÓN HOMOGÉNEA 518 (Vía 3, U2): la parte estática de la
+    // resolución se aplica aquí — cubre setControls, avance de rampa y
+    // fundido de modo, que todos desembocan en este reparto. El RT60 de
+    // sala sigue al valor del campo (dueño único); userControls_ ya
+    // guarda el valor canónico. Precedente: esta función ya muta
+    // userControls_.field.mode dos líneas abajo.
+    resolveStaticControls(userControls_);
     brain_.setControls(userControls_.brain);
     spatial_.setControls(userControls_.spatial);
     // Puerta Genezi (Fallo 3a, PARCHE v2.6): el modo de HOLOS·Ω vive en
@@ -1197,89 +1204,19 @@ void FusedChain::pushEffectiveControls() noexcept {
     const float gS = brain_.antiDolbySpreadMul();
     const float gI = brain_.antiDolbyIntensity();
 
-    // Widener/spread se interpolan por intensidad: con intensidad 0
-    // (MANUAL) no hay modulación (factor 1.0, el ancho queda en 1.0 y el
-    // operador sigue neutro); con intensidad 1, modulación completa.
-    // (Sin esta ponderación, el guardián sacaba al operador del neutro
-    // aunque el usuario no pidiera nada: width != 1.0f rompe isNeutral().)
-    const float spreadFactor = 1.0f + (gS - 1.0f) * gI;
-    const float widenFactor = 1.0f + (gW - 1.0f) * gI;
-    FusedControls eff = userControls_;
-    // ORBE·Ω: ancho efectivo = ancho del usuario × spread del guardián.
-    eff.spatial.width = clampf(eff.spatial.width * spreadFactor, 0.0f, 2.0f);
-    // ARMONÍA: agudos efectivos = agudos del usuario + boost del guardián.
-    eff.tonal.highDb = clampf(eff.tonal.highDb + gE * gI, -12.0f, 12.0f);
-    // Enrutado del upmix: la inmersión la gobierna PULSO pero el upmixer
-    // HOA vive en ORBE·Ω. Efectivo = el mayor de los dos paneles. El
-    // upmixer se enciende si el usuario lo activó en el panel espacial O si
-    // la inmersión de PULSO es > 0 (enrutado). NO se deriva de la
-    // inmersividad espacial cruda: su default es 1.25 y setNeutral() la
-    // pone a 0, pero un valor residual no debe encender el upmixer solo.
-    eff.spatial.upmixImmersivity =
-        std::max(eff.spatial.upmixImmersivity, eff.dynamics.upmixImmersivity);
-    eff.spatial.upmixEnabled =
-        eff.spatial.upmixEnabled || eff.dynamics.upmixImmersivity > 0.0f;
-
-    // ── Fallo 3b: el guardián NO inyecta StereoWidener (M/S) sobre un
-    // render binaural 3D ni en SPEAKERS ──────────────────────────────────
-    // El widener M/S remezcla mid/side y destruye el ITD/ILD que ORBE·Ω,
-    // HOLOS·Ω (GreenKernel), el HRTF o el upmix HOA acaban de codificar;
-    // en SPEAKERS tampoco hay escena binaural que ensanchar (la ruta de
-    // altavoz es XTC + AuxField). Solo se suprime el FACTOR del guardián:
-    // el ancho que el usuario puso a mano en PULSO se respeta (elección
-    // explícita, no inyección automática). Sin render binaural activo y
-    // en audífonos, el guardián modula como siempre (MUSIC widener 1.35).
-    const bool speakers =
-        eff.spatial.mode == OmegaOutputMode::SPEAKERS;
-    const bool binaural3d =
-        !speakers &&
-        (eff.spatial.amount > 0.0f || eff.spatial.hrtfWet > 0.0f ||
-         eff.spatial.upmixEnabled || eff.spatial.wfsSpread > 0.0f ||
-         eff.field.amount > 0.0f);
-    const float widenFactorEff =
-        (speakers || binaural3d) ? 1.0f : widenFactor;
-    // PULSO: ancho efectivo = ancho del usuario × widener del guardián
-    // (×1.0 cuando el arbitraje lo suprime: el ancho queda en el del
-    // usuario y PULSO sigue neutro si era 1.0).
-    eff.dynamics.width = clampf(eff.dynamics.width * widenFactorEff, 0.0f, 2.0f);
-
-    // ── Fallo 3c: presupuesto tonal único ────────────────────────────────
-    // Tres fuentes empujaban hacia Harman a la vez: ARMONÍA (EvoEQ Harman
-    // 2018 ×0.5, o élite-lean), Φ dentro de HOLOS·Ω (target Harman AE/OE
-    // 2018 por defecto en HyperStateOperator, corrección cut-only hacia
-    // esa curva) y SALA VIVA (hearingProfile==1, aproximación Harman:
-    // +2.9 dB graves / +1.0 dB agudos). Dueño único por prioridad:
-    //   1. ARMONÍA (curve != 0) posee la curva: SALA VIVA pierde su
-    //      Harman (solo su aproximación; su RIR y su corrección de sala
-    //      cut-only no se tocan) y Φ —cuya corrección Harman NO se puede
-    //      separar de su campo por controles— se atenúa a la mitad de su
-    //      wet (sigue vivo: Volterra, EMF, Γ; solo tira la mitad hacia
-    //      la curva).
-    //   2. Sin ARMONÍA, Φ posee la curva: SALA VIVA pierde su Harman.
-    //   3. Sin ARMONÍA ni Φ, SALA VIVA puede ser la única fuente Harman.
-    // hearingProfile==2 (CUSTOM, audiograma personal) NO es Harman y no
-    // se suprime nunca. Solo se tocan los controles EFECTIVOS; los del
-    // usuario quedan intactos en userControls_.
-    float phiScale = 1.0f;
-    bool hearingSuppressed = false;
-    if (eff.tonal.curve != 0) {
-        if (eff.listenerRoom.hearingProfile == 1) {
-            eff.listenerRoom.hearingProfile = 0;
-            hearingSuppressed = true;
-        }
-        phiScale = 0.5f;
-    } else if (eff.field.phiAmount > 0.0f) {
-        if (eff.listenerRoom.hearingProfile == 1) {
-            eff.listenerRoom.hearingProfile = 0;
-            hearingSuppressed = true;
-        }
-    }
-    eff.field.phiAmount = clampf(eff.field.phiAmount * phiScale, 0.0f, 1.0f);
-    eff.clamp();
-
-    // Puerta Genezi (Fallo 3a, PARCHE v2.6): el modo efectivo de HOLOS·Ω
-    // sigue a spatial.mode en cada bloque (por si cambió sin setControls).
-    eff.field.mode = eff.spatial.mode;
+    // ── FUSIÓN HOMOGÉNEA 518 (Vía 3) ─────────────────────────────────────
+    // La resolución de los controles duplicados vive en UN solo sitio:
+    // resolveUnifiedEffectiveControls() (fused/unified_controls.hpp).
+    // Reglas VERBATIM de los bloques que había aquí (upmix-max, Fallo 3b,
+    // Fallo 3c, puerta Genezi) + U2 (RT60, ya aplicado en
+    // distributeControls) + U4 (TΩ posee el XTC en 2.0+: el serial se
+    // apaga solo cuando TΩ va a correr en este bloque — tOmegaActive()
+    // es la misma puerta que process()).
+    UnifiedResolution unified;
+    FusedControls eff = resolveUnifiedEffectiveControls(
+        userControls_, gW, gE, gS, gI, tOmegaActive(), &unified);
+    const float phiScale = unified.phiScale;
+    const bool hearingSuppressed = unified.hearingSuppressed;
     // 518-V1 (F2): OmniField es un renderizador binaural por stems (separa
     // el mid y lo re-renderiza con FIRs binaurales en azimuts canónicos) —
     // física de audífonos. En bocinas (SPEAKERS/GENEZI) colapsa el ILD
@@ -1390,6 +1327,7 @@ void FusedChain::pushEffectiveControls() noexcept {
     telemetry_.guardianIntensity = gI;
     telemetry_.tonalBudgetPhiScale = phiScale;
     telemetry_.hearingHarmanSuppressed = hearingSuppressed;
+    telemetry_.harmanOwner = unified.harmanOwner;  // FUSIÓN 518 (U3)
     telemetry_.dominantGenre = brain_.dominantGenre();
     telemetry_.genreConfidence = brain_.confidence();
     telemetry_.brainAuto = (userControls_.brain.mode == 0);
