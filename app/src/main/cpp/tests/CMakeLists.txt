@@ -3592,6 +3592,25 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_518_fisica_nueva_20f PROPERTIES LABELS fused)
 
+# ── Bloque 3, 518 (FIELD: HOLOS·Ω + OmniField + Phi + Gamma) ─────────────
+# HolosOperator directo por parámetro + FusedField directo + knobs de
+# campo en cadena + transitorio s1 en punto compilado.
+add_executable(test_518_fisica_nueva_20g
+  test_518_fisica_nueva_20g.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_518_fisica_nueva_20g PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_518_fisica_nueva_20g PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_518_fisica_nueva_20g PRIVATE -Wall -Wextra)
+target_link_libraries(test_518_fisica_nueva_20g PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_518_fisica_nueva_20g PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_518_fisica_nueva_20g PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_518_fisica_nueva_20g PROPERTIES LABELS fused)
+
 # ── Botón FUSIÓN (FUSION-BOTON.md §3.6, Fase 4; tabla GENEZI P8) ─────────
 # Modo GENEZI expuesto como botón "Fusión · Genezi": cadena real en host,
 # 8 checks + 2a (trim compilado por modo). Mismas fuentes que
