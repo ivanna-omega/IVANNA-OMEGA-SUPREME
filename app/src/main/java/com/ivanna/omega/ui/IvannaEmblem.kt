@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.ui.theme.IvannaDesignSystem
 import com.ivanna.omega.ui.theme.IvannaType
 import com.ivanna.omega.ui.theme.ivannaGoldBrush
@@ -21,8 +20,10 @@ import com.ivanna.omega.ui.theme.ivannaGoldBrush
  *
  * El Ω va en [ivannaGoldBrush] (GoldDeep → GoldBrand → GoldHi → GoldBrand
  * → GoldDeep) dentro de un anillo hairline GoldMuted. Es la marca, no un
- * texto de jerarquía: por eso el tamaño del glifo deriva del parámetro
- * [size] en vez de usar un estilo de la escala tipográfica.
+ * texto de jerarquía: el glifo usa el estilo Display de la escala (40sp).
+ * T5 (2026-11-30): el sizing paramétrico por [size] (`size * 0.62f`) queda
+ * retirado — la escala no tiene paso intermedio y la auditoría exige cero
+ * tamaños inline; el único call-site es 76.dp en FUSIÓN (47sp → 40sp).
  *
  * PLACEHOLDER — falta el asset de la puerquita dorada con coronita: NO
  * hay asset de la puerquita en el repo, así que el emblema es solo el Ω y
@@ -51,11 +52,7 @@ fun IvannaEmblem(
         ) {
             Text(
                 text = "Ω",
-                style = IvannaType.Display.copy(
-                    brush = ivannaGoldBrush(),
-                    fontSize = (size.value * 0.62f).sp,
-                    lineHeight = (size.value * 0.72f).sp,
-                ),
+                style = IvannaType.Display.copy(brush = ivannaGoldBrush()),
             )
         }
         if (showPiggySlot) {
