@@ -33,11 +33,25 @@ struct Telemetry {
     bool passthrough = true;
     uint32_t ratio_updates = 0;
     uint32_t fallback_events = 0;   // cuántas veces no hubo ratio válido
+    // 518 — prueba de que el actuador corre en el camino FLOAT (el vivo):
+    uint32_t float_blocks = 0;      // bloques procesados por processF32
+    uint32_t underflow_frames = 0;  // frames rellenados por falta de datos: 0
+    bool kill_switch = false;       // pal_asrc.off presente en el último bloque
 };
 
 // Procesa un bloque in-place. Devuelve los frames de salida producidos.
 // `frames` es el número de frames de entrada disponibles en `buf`.
 size_t process(int16_t* buf, size_t frames, int channels, int rate);
+
+// 518 — EL ACTUADOR EN EL CAMINO VIVO. El efecto recibe FLOAT
+// (AudioFlinger mezcla en float; kOmegaDefaultFormat = PCM_FLOAT), así que
+// process() (solo int16) jamás se invocaba y el ratio convergido del daemon
+// nunca tocaba el PCM: la deriva se medía pero no se corregía. processF32
+// es el espejo exacto de process() en float (mismo Core polifásico de
+// bloque fijo, mismo fail-closed, mismo conteo de frames): lo llama
+// omega_process() cuando el formato es PCM_FLOAT estéreo. In-place seguro:
+// el Core empuja la entrada al FIFO antes de emitir (ver Core::emitFixed).
+size_t processF32(float* buf, size_t frames, int channels, int rate);
 
 // FIX 2.5.475 — Telemetría de frames sin resamplear. El efecto recibe el
 // buffer en FLOAT (AudioFlinger mezcla en float; kOmegaDefaultFormat =

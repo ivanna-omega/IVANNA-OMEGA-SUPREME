@@ -18,6 +18,7 @@
 #include <atomic>
 #include "../include/omega_effect_beacon.h"
 #include "../include/asrc_state_bridge.hpp"
+#include "ivanna_asrc_telemetry.h"  // 518: telemetría viva del ASRC del daemon
 
 #define LOG_TAG "IVANNA-Stub"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  LOG_TAG, __VA_ARGS__)
@@ -254,6 +255,49 @@ Java_com_ivanna_omega_audio_AudioEngine_nativeGetAsrcStateJni(
     };
     jfloatArray result = env->NewFloatArray(5);
     if (result != nullptr) env->SetFloatArrayRegion(result, 0, 5, values);
+    return result;
+}
+
+/*
+ * Telemetría VIVA del ASRC del daemon (518, asrc_telemetry.shm).
+ * Layout: [valid, locked, driftPpm, ratio, bridgeAppliedRatio,
+ *          servoSamples, framesAgeMs, framesState, killDaemon, killBridge,
+ *          servoUpdates, bridgeUnderflow, bridgeFallbacks].
+ * framesState: 0=ok 1=ausente 2=inválido 3=viejo (sin música o efecto parado).
+ * locked=1: servo enganchado (12+ estimaciones, últimas 6 en banda 10 ppm).
+ * bridgeAppliedRatio es el ratio que el puente APLICA al PCM en el efecto
+ * (del bloque de frames): es la prueba de que el actuador corre; si es 1.0
+ * con locked=1, el resampler no está actuando.
+ * bridgeUnderflow debe ser 0 (frames rellenados por el FIR); bridgeFallbacks
+ * cuenta los bloques sin ratio válido.
+ * valid=0 significa canal ausente o inválido: mostrar "no disponible",
+ * nunca simular un valor. NO lee el snapshot (ABI v18 colisionada; v19 la
+ * reconcilia el coordinador en feature/518).
+ */
+JNIEXPORT jfloatArray JNICALL
+Java_com_ivanna_omega_audio_AudioEngine_nativeGetDaemonAsrcTelemetryJni(
+    JNIEnv* env, jclass /*clazz*/) {
+    ivanna::asrc::AsrcTelemetryReader reader;
+    reader.open(ivanna::asrc::kDefaultTelemetryShm);
+    ivanna::asrc::AsrcTelemetry sample{};
+    const bool ok = reader.read(&sample);
+    const jfloat values[13] = {
+        ok ? 1.0f : 0.0f,
+        ok && (sample.flags & ivanna::asrc::kTelFlagLocked) ? 1.0f : 0.0f,
+        ok ? static_cast<jfloat>(sample.ppm) : 0.0f,
+        ok ? static_cast<jfloat>(sample.ratio) : 1.0f,
+        ok ? static_cast<jfloat>(sample.bridge_ratio) : 1.0f,
+        ok ? static_cast<jfloat>(sample.servo_samples) : 0.0f,
+        ok ? static_cast<jfloat>(sample.frames_age_ms) : -1.0f,
+        ok ? static_cast<jfloat>(sample.frames_state) : 3.0f,
+        ok && (sample.flags & ivanna::asrc::kTelFlagKillSwitch) ? 1.0f : 0.0f,
+        ok && (sample.flags & ivanna::asrc::kTelFlagBridgeKill) ? 1.0f : 0.0f,
+        ok ? static_cast<jfloat>(sample.servo_updates) : 0.0f,
+        ok ? static_cast<jfloat>(sample.bridge_underflow) : 0.0f,
+        ok ? static_cast<jfloat>(sample.bridge_fallbacks) : 0.0f
+    };
+    jfloatArray result = env->NewFloatArray(13);
+    if (result != nullptr) env->SetFloatArrayRegion(result, 0, 13, values);
     return result;
 }
 

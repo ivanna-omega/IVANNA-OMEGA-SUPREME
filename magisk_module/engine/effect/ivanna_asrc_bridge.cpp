@@ -31,6 +31,9 @@ Writer* g_frames_writer = nullptr;
 std::atomic<int64_t> g_frames{0};
 std::atomic<uint32_t> g_updates{0};
 std::atomic<uint32_t> g_fallbacks{0};
+std::atomic<uint32_t> g_float_blocks{0};
+std::atomic<uint32_t> g_underflow{0};
+std::atomic<bool> g_kill_seen{false};
 // FIX (2026-11-14, lo cazó test_route_b_asrc_bridge): era uint32_t y solo
 // guardaba la mitad baja del double (4 de 8 B); telemetry() recomponía un
 // double corrupto (1.0001 se leía como 1.000001). El canal de frames hacia
@@ -73,8 +76,15 @@ void tryInitOnce() {
 
 void publish(double ratio, uint32_t flags, int64_t frames) {
     if (!g_frames_writer) return;
+    // 518 — el campo `reserved` del bloque lleva los contadores de salud
+    // del puente (underflow abajo, fallbacks arriba): el daemon los releva
+    // en la telemetría viva y la prueba en vivo los exige en 0 / estables.
+    // No cambia el formato del bloque (reserved ya existía, siempre en 0).
+    const uint32_t reserved =
+        (g_underflow.load() & 0xFFFFu) |
+        ((g_fallbacks.load() & 0xFFFFu) << 16);
     g_frames_writer->write(ratio, (ratio - 1.0) * 1e6, flags, frames,
-                           ivanna::asrc::monotonicNs());
+                           ivanna::asrc::monotonicNs(), reserved);
     g_updates.fetch_add(1);
 }
 
@@ -128,11 +138,13 @@ size_t process(int16_t* buf, size_t frames, int channels, int rate) {
     // Kill switch: se consulta en cada bloque, es un stat() de una ruta.
     if (ivanna::asrc::killSwitchPresent(g_kill_path)) {
         g_reason = "kill_switch";
+        g_kill_seen.store(true);
         g_core->setBypass(true);
         const int64_t f = g_frames.fetch_add(static_cast<int64_t>(frames)) + frames;
         publish(1.0, ivanna::asrc::kFlagKillSwitch | ivanna::asrc::kFlagDaemonAlive, f);
         return frames;
     }
+    g_kill_seen.store(false);
     // Sin asrc.disable -> motor activo (v2.5.397). Ver polyphaseEnabled().
     g_core->setBypass(!polyphaseEnabled());
 
@@ -189,6 +201,71 @@ size_t process(int16_t* buf, size_t frames, int channels, int rate) {
     return done_out;
 }
 
+// 518 — espejo float de process(). Sin scratch estático: Core::processF32
+// es in-place (el FIR lee del FIFO, no del buffer de entrada) y de bloque
+// fijo (sale = entra). El conteo de frames es el mismo convenio que
+// process(): frames de SALIDA (== entrada por bloque fijo), una sola
+// publicación por bloque — reportFrames() NO debe llamarse además (ver
+// omega_process: el flag asrcHandled lo impide; doble conteo mediría 2x
+// la tasa real y el servo se iría al riel).
+size_t processF32(float* buf, size_t frames, int channels, int rate) {
+    (void)rate;
+    if (!buf || frames == 0) return frames;
+    if (channels < 1 || channels > 2) channels = 2;
+
+    tryInitOnce();
+    if (!g_core) { g_reason = "sin_core_passthrough"; return frames; }
+
+    g_float_blocks.fetch_add(1);
+
+    // Kill switch: se consulta en cada bloque, es un stat() de una ruta.
+    if (ivanna::asrc::killSwitchPresent(g_kill_path)) {
+        g_reason = "kill_switch";
+        g_kill_seen.store(true);
+        g_core->setBypass(true);
+        const int64_t f = g_frames.fetch_add(static_cast<int64_t>(frames)) + frames;
+        publish(1.0, ivanna::asrc::kFlagKillSwitch | ivanna::asrc::kFlagDaemonAlive, f);
+        return frames;
+    }
+    g_kill_seen.store(false);
+    // Sin asrc.disable -> motor activo (v2.5.397). Ver polyphaseEnabled().
+    g_core->setBypass(!polyphaseEnabled());
+
+    double ratio = 1.0;
+    bool fresh = false;
+    if (g_ratio_reader) {
+        const ivanna::asrc::ReadResult r = g_ratio_reader->read();
+        g_reason = r.reason;
+        if (r.fresh) { ratio = r.ratio; fresh = true; }
+    } else {
+        g_reason = "sin_reader";
+    }
+    if (!fresh) g_fallbacks.fetch_add(1);
+
+    const double applied = g_core->setRatio(ratio);
+    uint64_t bits = 0;
+    std::memcpy(&bits, &applied, sizeof(bits));
+    g_applied_ratio_bits.store(bits);
+
+    const ivanna::asrc::ProcessStats st =
+        g_core->processF32(buf, frames, buf, frames, channels);
+    if (st.underflow_frames > 0)
+        g_underflow.fetch_add(static_cast<uint32_t>(st.underflow_frames));
+    if (st.out_frames == 0) {
+        // No se produjo nada: se deja el audio tal cual. Jamás silencio
+        // por un fallo del resampler (el Core ya rellena, esto es la red).
+        // Se publica 1.0 (nada se resampleó), igual que process().
+        g_reason = "produccion_cero_passthrough";
+        const int64_t f0 = g_frames.fetch_add(static_cast<int64_t>(frames)) + frames;
+        publish(1.0, ivanna::asrc::kFlagDaemonAlive, f0);
+        return frames;
+    }
+    const int64_t f =
+        g_frames.fetch_add(static_cast<int64_t>(st.out_frames)) + st.out_frames;
+    publish(applied, ivanna::asrc::kFlagDaemonAlive, f);
+    return st.out_frames;
+}
+
 Telemetry telemetry() {
     Telemetry t;
     t.frames_written = g_frames.load();
@@ -198,6 +275,9 @@ Telemetry telemetry() {
     t.passthrough = (t.applied_ratio == 1.0);
     t.ratio_updates = g_updates.load();
     t.fallback_events = g_fallbacks.load();
+    t.float_blocks = g_float_blocks.load();
+    t.underflow_frames = g_underflow.load();
+    t.kill_switch = g_kill_seen.load();
     return t;
 }
 
