@@ -176,6 +176,7 @@ internal fun TinyMlClassifierPanel(modifier: Modifier = Modifier) {
                         valueRange = 0f..FATIGUE_MAX,
                         colors = SliderDefaults.colors(thumbColor = AmberSignal,
                             activeTrackColor = AmberSignal, inactiveTrackColor = ObsidianEdge))
+                    PlainLabelBlock(spec = FusedControlSpecs.mlFatigue)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {

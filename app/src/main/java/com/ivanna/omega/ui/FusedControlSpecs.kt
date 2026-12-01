@@ -1340,4 +1340,82 @@ object FusedControlSpecs {
         whenAvoid = "No lo actives con audífonos: el AUX es para altavoces."
     )
 
+    // ── Re-señalización A.13 (MISCELÁNEA, 2026-11-30) ───────────────
+    // 8 SIN DEFINIR (§A.13) + 2 con nivel definido (selector de ruta AUTO;
+    // perfil de la banda que se escucha). ABX es UNA fila con 2 sliders:
+    // una ficha, 2 bloques. El maestro organismo NO se duplica: ya se hizo
+    // en A.2 (OrganismCard). Los sliders de posición de los reproductores
+    // (seek) son transporte, no controles DSP: quedan fuera. Corrección al
+    // mapa: el slider CMA-ES SÍ llama nativeSetMutationRate en onValueChange.
+    val abxScores = SpecInfo(
+        title = "ABX · Puntuación (1-10)",
+        what = "Puntuar la prueba ABX: localización y externalización (1–10) y naturalidad y fatiga (1–10).",
+        purpose = "Decir cuánto te gustó lo que oíste, para el veredicto.",
+        whenUse = "Tras cada comparación A/B/X.",
+        whenAvoid = "No es un nivel DSP: la puntuación no cambia el sonido, solo va en el veredicto."
+    )
+    val cmaStepSize = SpecInfo(
+        title = "CMA-ES · Step Size (σ)",
+        what = "El paso del optimizador CMA-ES (σ, 0.01–0.5).",
+        purpose = "Decir lo grande que es cada mutación por generación.",
+        whenUse = "En el laboratorio, para calibrar.",
+        whenAvoid = "Menor valor = mayor precisión, pero más lento. El mapa decía 'sin efecto directo', pero el slider SÍ llama nativeSetMutationRate en onValueChange (verificado en esta base)."
+    )
+    val fftFundHz = SpecInfo(
+        title = "Osciloscopio · Frecuencia fundamental",
+        what = "La frecuencia fundamental del osciloscopio (110–2000 Hz).",
+        purpose = "Afinar la visualización del osciloscopio.",
+        whenUse = "Solo para ver el osciloscopio afinado.",
+        whenAvoid = "No es un control DSP: solo guarda el valor en prefs; ninguna función DSP lo consume (legacy, §B.1). Panel huérfano."
+    )
+    val mlFatigue = SpecInfo(
+        title = "TinyML · Fatigue Index",
+        what = "El Fatigue Index: baja el corte de agudos en sesiones largas (19500 − v·3500 Hz).",
+        purpose = "Que las sesiones largas no cansen.",
+        whenUse = "En sesiones largas.",
+        whenAvoid = "No lo subas esperando 'más agudos': baja el corte, no lo sube. Panel huérfano."
+    )
+    val cogAggressiveness = SpecInfo(
+        title = "Cerebro · Agresividad",
+        what = "La agresividad del cerebro perceptual (0–100%).",
+        purpose = "Decir lo agresivo que es el perfil de decisión.",
+        whenUse = "Si quieres que el cerebro decida con más o menos fuerza.",
+        whenAvoid = "No es DSP directo: es un perfil de decisión, sin escritura DSP directa verificada."
+    )
+    val asstOmniRoute = SpecInfo(
+        title = "Asistente · OmniRoute",
+        what = "Habilitar OmniRoute en el asistente: el cerebro gratis en tu propio servidor.",
+        purpose = "Que el asistente use tu gateway OmniRoute.",
+        whenUse = "Si tienes tu gateway OmniRoute con el combo ivanna-free.",
+        whenAvoid = "Sin gateway, el asistente sigue con Gemini: no lo enciendas por curiosidad."
+    )
+    val labAutoMeasure = SpecInfo(
+        title = "Laboratorio · Auto-medición cada 30s",
+        what = "La auto-medición de laboratorio cada 30 segundos.",
+        purpose = "Que el laboratorio se mida solo.",
+        whenUse = "En el laboratorio, si quieres mediciones continuas.",
+        whenAvoid = "El llamador DSP no se trazó en esta fase (hueco de trazado)."
+    )
+    val navVoiceProtection = SpecInfo(
+        title = "Sistema · Voice Protection",
+        what = "La protección de voz: protege la voz al cambiar de app.",
+        purpose = "Que tu voz no se filtre al cambiar de aplicación.",
+        whenUse = "Siempre que quieras proteger tu voz.",
+        whenAvoid = "No la apagues sin saberlo: es una protección, no un efecto."
+    )
+    val routeSelector = SpecInfo(
+        title = "Sistema · Selector de ruta",
+        what = "Elegir la ruta de audio: AUTO, Ruta A o Ruta B.",
+        purpose = "Decir por dónde suena IVANNA.",
+        whenUse = "En AUTO casi siempre: el árbitro decide por beacon.",
+        whenAvoid = "No fuerces Ruta B sin el módulo: sin daemon no suena."
+    )
+    val profileSelector = SpecInfo(
+        title = "Sistema · Selector de perfil",
+        what = "Aplicar un perfil de banda completo: tocar un perfil lo aplica entero.",
+        purpose = "Cambiar todo el sonido de una vez, con el perfil de la banda.",
+        whenUse = "Un perfil por vez: el de la banda que se escucha.",
+        whenAvoid = "No apliques perfiles a ciegas: cada uno cambia ganancia, exciter, EQ y ancho a la vez."
+    )
+
 }

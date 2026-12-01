@@ -75,6 +75,7 @@ fun IvannaLabScreen(modifier: Modifier = Modifier) {
                     if (on) IvannaLabMonitor.startAutoMeasure() else IvannaLabMonitor.stopAutoMeasure()
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.labAutoMeasure)
         }
 
         Spacer(Modifier.height(20.dp))

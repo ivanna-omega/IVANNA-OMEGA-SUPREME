@@ -302,6 +302,7 @@ fun SystemHubScreen(
                     checked = voiceProtectionEnabled,
                     onCheckedChange = { onVoiceProtectionChange(it) }
                 )
+                PlainLabelBlock(spec = FusedControlSpecs.navVoiceProtection)
             }
             androidx.compose.material3.OutlinedButton(onClick = {
                 runCatching {

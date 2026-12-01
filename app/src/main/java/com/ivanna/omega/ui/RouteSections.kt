@@ -358,6 +358,18 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         oemHrtf -> PlainLabel(AUD, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
         oemAdapt -> PlainLabel(COM, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
         oemAux -> PlainLabel(DOS, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
+
+        // ── Re-señalización A.13 (MISCELÁNEA) ──
+        abxScores -> PlainLabel(COM, null) // SIN DEFINIR (§A.13): sin nivel recomendable en el código
+        cmaStepSize -> PlainLabel(SIN, "0.10")
+        fftFundHz -> PlainLabel(SIN, null) // SIN DEFINIR (§A.13): sin nivel recomendable en el código
+        mlFatigue -> PlainLabel(COM, null) // SIN DEFINIR (§A.13): sin nivel recomendable en el código
+        cogAggressiveness -> PlainLabel(COM, null) // SIN DEFINIR (§A.13): sin nivel recomendable en el código
+        asstOmniRoute -> PlainLabel(COM, null) // SIN DEFINIR (§A.13): sin nivel recomendable en el código
+        labAutoMeasure -> PlainLabel(SIN, null) // SIN DEFINIR (§A.13): sin nivel recomendable en el código
+        navVoiceProtection -> PlainLabel(COM, null) // SIN DEFINIR (§A.13): sin nivel recomendable en el código
+        routeSelector -> PlainLabel(COM, "AUTO")
+        profileSelector -> PlainLabel(COM, "Perfil de la banda que se escucha")
         else -> null
     }
 }

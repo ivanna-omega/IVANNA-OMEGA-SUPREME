@@ -135,6 +135,7 @@ internal fun FftOscilloscopePanel(modifier: Modifier = Modifier) {
                     valueRange = 110f..2000f,
                     colors = SliderDefaults.colors(thumbColor = AmberSignal,
                         activeTrackColor = AmberSignal, inactiveTrackColor = ObsidianEdge))
+                PlainLabelBlock(spec = FusedControlSpecs.fftFundHz)
             }
         }
 
