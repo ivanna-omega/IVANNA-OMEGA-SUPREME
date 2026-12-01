@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -51,7 +52,9 @@ import com.ivanna.omega.ui.theme.AuroraCyanDim
 import com.ivanna.omega.ui.theme.GlassOutline
 import com.ivanna.omega.ui.theme.ObsidianRaised
 import com.ivanna.omega.ui.theme.ObsidianVoid
-import com.ivanna.omega.ui.theme.TextMuted
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaMotion
+import com.ivanna.omega.ui.theme.IvannaType
 import com.ivanna.omega.ui.theme.TextPrimary
 import com.ivanna.omega.ui.theme.TextSecondary
 
@@ -97,18 +100,18 @@ fun RockConcertsScreen(onBack: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(
                     "CONCIERTOS LEGENDARIOS",
-                    color = TextPrimary, fontSize = 18.sp,
+                    color = TextPrimary, style = IvannaType.SectionTitle,
                     fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp
                 )
                 Text(
                     "Los 30 mejores conciertos de rock · escúchalos con IVANNA",
-                    color = TextSecondary, fontSize = 11.sp
+                    color = TextSecondary, style = IvannaType.MicroLabel
                 )
             }
         }
         statusMsg?.let {
             Text(
-                it, color = AuroraCyan, fontSize = 11.sp, textAlign = TextAlign.Center,
+                it, color = AuroraCyan, style = IvannaType.MicroLabel, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
             )
         }
@@ -150,7 +153,17 @@ fun RockConcertsScreen(onBack: () -> Unit) {
                 }
             }
             // Lista completa (filtrada).
-            items(shown, key = { it.id }) { concert ->
+            itemsIndexed(shown, key = { _, it -> it.id }) { idx, concert ->
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = true,
+                    enter = androidx.compose.animation.fadeIn(
+                        animationSpec = androidx.compose.animation.core.tween(
+                            durationMillis = IvannaMotion.SMALL_MS,
+                            delayMillis = IvannaMotion.staggerDelayMs(idx),
+                            easing = IvannaMotion.PremiumEasing
+                        )
+                    )
+                ) {
                 ConcertCard(
                     concert = concert,
                     featured = false,
@@ -158,6 +171,7 @@ fun RockConcertsScreen(onBack: () -> Unit) {
                         statusMsg = openServiceSearch(context, service, title)
                     }
                 )
+                }
             }
             // Pie con el conteo.
             item {
@@ -166,7 +180,7 @@ fun RockConcertsScreen(onBack: () -> Unit) {
                         "${genres.size} géneros · " +
                         "${RockConcertsCollection.all.minOf { it.year }}–" +
                         RockConcertsCollection.all.maxOf { it.year },
-                    color = TextMuted, fontSize = 11.sp, textAlign = TextAlign.Center,
+                    color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
                 )
             }
@@ -180,6 +194,7 @@ private fun ConcertCard(
     featured: Boolean,
     onServiceClick: (service: String, searchTitle: String) -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
     val accent = if (featured) AmberSignal else AuroraCyan
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -204,7 +219,7 @@ private fun ConcertCard(
                         tint = AmberSignal, modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        "DESTACADO DEL DÍA", color = AmberSignal, fontSize = 11.sp,
+                        "DESTACADO DEL DÍA", color = AmberSignal, style = IvannaType.MicroLabel,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp
                     )
                 }
@@ -214,7 +229,7 @@ private fun ConcertCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    concert.artist, color = TextPrimary, fontSize = 17.sp,
+                    concert.artist, color = TextPrimary, style = IvannaType.SectionTitle,
                     fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f)
                 )
                 Surface(
@@ -223,26 +238,26 @@ private fun ConcertCard(
                     border = BorderStroke(1.dp, AuroraCyanDim.copy(alpha = 0.5f))
                 ) {
                     Text(
-                        concert.genre, color = AuroraCyan, fontSize = 10.sp,
+                        concert.genre, color = AuroraCyan, style = IvannaType.MicroLabel,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
             }
             Text(
-                concert.title, color = TextSecondary, fontSize = 14.sp,
+                concert.title, color = TextSecondary, style = IvannaType.Body,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
                 "${concert.venue} · ${concert.city} · ${concert.year}",
-                color = TextMuted, fontSize = 12.sp
+                color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel
             )
             Text(
-                concert.whyLegendary, color = TextSecondary, fontSize = 12.sp,
+                concert.whyLegendary, color = TextSecondary, style = IvannaType.ControlLabel,
                 lineHeight = 18.sp
             )
             Text(
-                "ESCUCHAR EN", color = TextMuted, fontSize = 10.sp,
+                "ESCUCHAR EN", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp
             )
             Row(
@@ -252,7 +267,7 @@ private fun ConcertCard(
             ) {
                 concert.listenOn.forEach { service ->
                     Surface(
-                        onClick = { onServiceClick(service, concert.searchTitle) },
+                        onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onServiceClick(service, concert.searchTitle) },
                         color = ObsidianVoid,
                         shape = RoundedCornerShape(20.dp),
                         border = BorderStroke(1.dp, AuroraCyan.copy(alpha = 0.45f))
@@ -267,7 +282,7 @@ private fun ConcertCard(
                                 tint = AuroraCyan, modifier = Modifier.size(13.dp)
                             )
                             Text(
-                                service, color = TextPrimary, fontSize = 12.sp,
+                                service, color = TextPrimary, style = IvannaType.ControlLabel,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -280,8 +295,9 @@ private fun ConcertCard(
 
 @Composable
 private fun GenreFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
     Surface(
-        onClick = onClick,
+        onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onClick() },
         color = if (selected) AuroraCyan.copy(alpha = 0.22f) else ObsidianRaised,
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(
@@ -292,7 +308,7 @@ private fun GenreFilterChip(label: String, selected: Boolean, onClick: () -> Uni
         Text(
             label,
             color = if (selected) AuroraCyan else TextSecondary,
-            fontSize = 12.sp,
+            style = IvannaType.ControlLabel,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
         )
