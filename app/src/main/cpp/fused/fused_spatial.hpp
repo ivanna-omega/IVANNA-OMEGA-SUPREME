@@ -168,7 +168,8 @@ public:
     // inactivo y conmuta con crossfade, así que la llamada concurrente
     // con process() es segura. No-op si el id ya es el vigente; false
     // (sin tocar nada) si el id es inválido o el .sofa no se puede
-    // cargar como medido. Fail-closed ante excepciones del loader.
+    // cargar como medido. Fail-closed por retorno bool del loader
+    // (sin excepciones: el build NDK es -fno-exceptions).
     bool setSignatureRoom(int id) noexcept;
     int signatureRoom() const noexcept { return hrtf_.signatureRoom(); }
     // Directorio que se prueba PRIMERO al buscar los .sofa del catálogo
