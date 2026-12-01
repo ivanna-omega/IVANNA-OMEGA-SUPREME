@@ -47,9 +47,9 @@ fun OemThermalScreen(state: OemState, onBack: () -> Unit) {
             }
             Column(Modifier.weight(1f)) {
                 Text("CONTROL TÉRMICO", color = thermalColor,
-                    fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, letterSpacing = 1.5.sp)
+                    fontWeight = FontWeight.ExtraBold, style = IvannaType.ControlLabel, letterSpacing = 1.5.sp)
                 Text("ThermalGovernor OEM · PowerManager API 29+",
-                    color = TextMuted, fontSize = 9.sp)
+                    color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
             }
             if (state.thermalLevel != OemState.ThermalLevel.NORMAL)
                 PulseDot(thermalColor)
@@ -83,10 +83,10 @@ fun OemThermalScreen(state: OemState, onBack: () -> Unit) {
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("${(state.thermalLoad * 100).toInt()}%",
-                                color = thermalColor, fontSize = 18.sp,
+                                color = thermalColor, style = IvannaType.SectionTitle,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace)
-                            Text("carga", color = TextMuted, fontSize = 8.sp)
+                            Text("carga", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
                         }
                     }
 
@@ -102,7 +102,7 @@ fun OemThermalScreen(state: OemState, onBack: () -> Unit) {
 
             // Reducción activa por subsistema
             OemCard(Modifier.fillMaxWidth()) {
-                Text("REDUCCIÓN DSP ACTIVA", color = TextMuted, fontSize = 8.sp,
+                Text("REDUCCIÓN DSP ACTIVA", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
 
@@ -133,7 +133,7 @@ fun OemThermalScreen(state: OemState, onBack: () -> Unit) {
 
             // Política térmica
             OemCard(Modifier.fillMaxWidth()) {
-                Text("POLÍTICA DE DEGRADACIÓN", color = TextMuted, fontSize = 8.sp,
+                Text("POLÍTICA DE DEGRADACIÓN", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
                 PolicyRow("< 30%",  "Normal — pipeline completo",           PhosphorGreen)
@@ -145,7 +145,7 @@ fun OemThermalScreen(state: OemState, onBack: () -> Unit) {
                     "Regla OEM: mejor reducir calidad que producir un XRun. " +
                     "El volumen (target_gain) NUNCA se toca — el nivel percibido " +
                     "permanece estable aunque cambien los efectos.",
-                    color = TextMuted, fontSize = 8.sp, lineHeight = 13.sp
+                    color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, lineHeight = 13.sp
                 )
             }
 
@@ -164,7 +164,7 @@ fun OemThermalScreen(state: OemState, onBack: () -> Unit) {
                             modifier = Modifier.size(20.dp))
                         Column {
                             Text("Protección térmica activa", color = thermalColor,
-                                fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                fontWeight = FontWeight.Bold, style = IvannaType.MicroLabel)
                             Text(
                                 when (state.thermalLevel) {
                                     OemState.ThermalLevel.LIGHT    ->
@@ -178,7 +178,7 @@ fun OemThermalScreen(state: OemState, onBack: () -> Unit) {
                                         "Enfriar el dispositivo para restaurar el pipeline completo."
                                     else -> ""
                                 },
-                                color = TextSecondary, fontSize = 9.sp, lineHeight = 14.sp
+                                color = TextSecondary, style = IvannaType.MicroLabel
                             )
                         }
                     }
@@ -212,7 +212,7 @@ private fun ThermalLevelBadge(level: OemState.ThermalLevel, color: Color) {
                     OemState.ThermalLevel.MODERATE -> "MODERADO"
                     OemState.ThermalLevel.SEVERE   -> "SEVERO"
                 },
-                color = color, fontSize = 9.sp, fontWeight = FontWeight.Bold
+                color = color, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold
             )
         }
     }
@@ -230,18 +230,18 @@ private fun ThermalSubsystem(name: String, detail: String, reduction: Float, pri
                         .background(color.copy(alpha = 0.2f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("$priority", color = color, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                    Text("$priority", color = color, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
                 }
-                Text(name, color = TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text(name, color = TextPrimary, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
             }
             Text(
                 if (reduction < 0.01f) "COMPLETO"
                 else "−${(reduction * 100).toInt()}%",
                 color = if (reduction < 0.01f) color else AmberSignal,
-                fontSize = 9.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold
+                style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold
             )
         }
-        Text(detail, color = TextMuted, fontSize = 8.sp)
+        Text(detail, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
         Spacer(Modifier.height(4.dp))
         Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
             .background(ObsidianEdge)) {
@@ -263,9 +263,9 @@ private fun PolicyRow(threshold: String, description: String, color: Color) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(threshold, color = color, fontSize = 9.sp,
+        Text(threshold, color = color, style = IvannaType.MicroLabel,
             fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold,
             modifier = Modifier.width(52.dp))
-        Text(description, color = TextSecondary, fontSize = 9.sp)
+        Text(description, color = TextSecondary, style = IvannaType.MicroLabel)
     }
 }
