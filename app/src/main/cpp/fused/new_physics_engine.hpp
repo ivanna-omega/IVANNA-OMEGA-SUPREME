@@ -175,8 +175,10 @@ public:
     }
 
     // Extensión Klippel completa: H2 (21 términos) + H3 diagonal (6 términos).
-    // El polo por defecto (0.72) es para kernels Klippel genéricos, NO para
-    // el Genezi (que pasa por loadGeneziVolterra con su polo calibrado).
+    // §18-6 (v2.5.517) — polo por defecto 0.9983 (τ≈12.2 ms @48k, el del
+    // Genezi calibrado): un kernel genérico cargado sin polo explícito ya no
+    // cae a τ≈63 µs (polo 0.72, 200× menor que el Genezi). Quien necesite
+    // otro banco lo pasa explícito; el default es el seguro (lento).
     //
     // v2.5.483 — setKlippelH3: carga SOLO los coeficientes H3 (diagonal
     // Laguerre c3[6] + término cúbico sin memoria alpha3) sin tocar H2, polo
@@ -230,7 +232,7 @@ public:
     }
     bool loadKlippelH2H3(const float* tri21L, const float* tri21R,
                          const float* h3DiagL, const float* h3DiagR,
-                         float alpha3L, float alpha3R, float pole = 0.72f) noexcept {
+                         float alpha3L, float alpha3R, float pole = 0.9983f) noexcept {
         if (!tri21L || !tri21R) return false;
         double sumL = 0.0, sumR = 0.0;
         for (int i = 0; i < kLagTri21; ++i) {
@@ -1096,7 +1098,7 @@ private:
     bool klippelLoaded_ = false;
     bool geneziKernel_ = false; // [V3] kernel Genezi: polo calibrado 0.9983
     float h3Mix_ = 1.0f;        // v2.5.483: mezcla H3 diagonal (1.0 = completo)
-    float lagPole_ = 0.72f, lagSqrt1mp2_ = 0.6939f;
+    float lagPole_ = 0.9983f, lagSqrt1mp2_ = 0.0583f;  // §18-6: default 0.9983 (τ≈12.2 ms @48k), no 0.72
     float dcPole_ = 0.998f, excAlpha_ = 0.057f;
     std::array<float, kLagOrder> uL_{}, uR_{}, uPrevL_{}, uPrevR_{};
     std::array<float, kLagTri21> c2L_{}, c2R_{};

@@ -625,6 +625,49 @@ TEST(NewPhysicsConsolidated, LevelLawCalibrationPoint517) {
               s100 / l100);
 }
 
+// 13c ── §18-6 (v2.5.517): polo por defecto 0.9983, no 0.72 ─────────────────
+// Cargar sin polo explícito debe comportarse EXACTO como polo 0.9983
+// (τ≈12.2 ms @48k) y DISTINTO del polo viejo 0.72 (τ≈63 µs, 200× menor).
+TEST(NewPhysicsConsolidated, PoleDefault517) {
+    const float* tri = kNp483Tri21Approx;
+    const float* c3 = kNp483C3Approx;
+    auto controlsE4 = []() {
+        NewPhysicsControls c;
+        c.amount = 1.0f;
+        c.eqClass = EquipmentClass::HOME_STEREO_E4;
+        c.volterraMix = 1.0f;
+        c.splEstimateDb = 85.0f;
+        return c;
+    };
+    NewPhysicsEngine engDef, eng9983, eng072;
+    engDef.prepare(48000.0f);
+    eng9983.prepare(48000.0f);
+    eng072.prepare(48000.0f);
+    engDef.setControls(controlsE4());
+    eng9983.setControls(controlsE4());
+    eng072.setControls(controlsE4());
+    ASSERT_TRUE(engDef.loadKlippelH2H3(tri, tri, c3, c3,
+                                        kNp483Alpha3Approx, kNp483Alpha3Approx));
+    ASSERT_TRUE(eng9983.loadKlippelH2H3(tri, tri, c3, c3,
+                                         kNp483Alpha3Approx, kNp483Alpha3Approx, 0.9983f));
+    ASSERT_TRUE(eng072.loadKlippelH2H3(tri, tri, c3, c3,
+                                        kNp483Alpha3Approx, kNp483Alpha3Approx, 0.72f));
+    auto tone = []() { return makeTone(96000, 68.5, 0.75); };
+    auto LD = tone(); auto RD = tone();
+    auto L9 = tone(); auto R9 = tone();
+    auto L7 = tone(); auto R7 = tone();
+    engDef.process(LD.data(), RD.data(), 96000);
+    eng9983.process(L9.data(), R9.data(), 96000);
+    eng072.process(L7.data(), R7.data(), 96000);
+    float peakDef9983 = 0.0f, peakDef072 = 0.0f;
+    for (int i = 0; i < 96000; ++i) {
+        peakDef9983 = std::max(peakDef9983, std::abs(LD[i] - L9[i]));
+        peakDef072 = std::max(peakDef072, std::abs(LD[i] - L7[i]));
+    }
+    EXPECT_FLOAT_EQ(peakDef9983, 0.0f) << "default == 0.9983 explicito";
+    EXPECT_GT(peakDef072, 1e-4f) << "default != 0.72 viejo";
+}
+
 // 14 ── §18-3 (v2.5.517): defaults del polo Laguerre ya no mienten ──────────
 // Antes: alpha_=0.92f (τ = 0.25 ms) aunque prepare() usa 0.9983 (τ = 12.5 ms).
 // Ahora el default ES prepare() a 48 kHz: mismo comportamiento con y sin
