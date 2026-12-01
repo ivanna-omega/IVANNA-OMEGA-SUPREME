@@ -143,7 +143,7 @@ public:
         return m_wetDry.load(std::memory_order_relaxed);
     }
 
-    // LGN — LEY GEODÉSICA DEL NOTCH (física nueva, cableada 2026-11-18):
+    // LGN — MODELO GEODÉSICO DEL NOTCH (física nueva, cableada 2026-11-18):
     // el pabellón se aplica como FIR de 3 taps al HRIR base en
     // synthesizeHrtf() (ver HrtfManager.cpp). Por defecto ACTIVO: la HRTF
     // analítica lleva los notches de pinna medidos en KEMAR. Desactivarlo

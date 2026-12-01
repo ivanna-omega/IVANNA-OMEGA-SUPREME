@@ -6,12 +6,19 @@
 // R³ × R × N; la forma mínima 5D usa el escalar η.
 //
 // Ecuaciones implementadas (PROPUESTA_5D.md §3.2–§3.3, §3.7):
-//   (3.2) dη/dt = (η*(u) − η) / τ_η,  τ_η ≈ 1–4 s (default 2.0 s)
+//   (3.2) dη/dt = (η*(u) − η) / τ_η,  τ_η = 4.0 s FIJO (§18-8, v2.5.517:
+//         el único valor que satisface a la vez τ_η≥4 s (estabilidad,
+//         kT<π/2; τ=2 s PROHIBIDO, margen de solo ~4°) y el rango 1–4 s
+//         de la propuesta. Cualquier τ pedido se lleva a 4.0 s.)
 //   (3.3a) Γ_b(t)    = Γ_b⁰·(1 + α_b·(η−η₀)), |α_b·(η−η₀)| ≤ 0.35 (±3 dB)
 //   (3.3b) r_ORBE(t) = r₀ + β·(η−η₀),        |β·(η−η₀)| ≤ 0.2 m
 //   (3.3c) K(t)      = K₀·(1 + γ·(η−η₀)),    |γ·(η−η₀)| ≤ 0.25
-//   Límites de velocidad: |dΓ_b/dt| ≤ 0.5 dB/s, |dr_ORBE/dt| ≤ 0.05 m/s,
-//                         |dK/dt| ≤ 0.5 rad/s².
+//   Límites de velocidad: |dΓ_b/dt| ≤ 1.0 dB/s (§18-8: >0.75 dB/s, 3 dB en
+//                         3 s < 4 s; antes 0.5 dB/s = 3 dB en 6 s > τ_η),
+//                         |dr_ORBE/dt| ≤ 0.05 m/s, |dK/dt| ≤ 0.5 rad/s².
+//   η SIEMPRE en [0,1]: η* se clampa al entrar, η se clampa tras cada
+//   integración (los dos caminos de update()) y η₀ se clampa al fijarse
+//   (ver test EtaClampedToUnitInterval).
 //   (3.7) e₅[n] = A4·r(t)·(1 + κ·(η−η₀))·sin(2ψ(t)), κ ≈ 0.5
 //
 // Fail-closed (§3.4): sin sensor, η = η₀ y (3.5) degenera en HOLOS 4D
@@ -43,7 +50,7 @@ namespace Ivanna {
 struct FiveDState {
     double eta = 0.5;          // η(t): coherencia neuro-acústica actual [0,1]
     double eta0 = 0.5;         // η₀: coherencia basal del oyente (calibración)
-    double tauEta = 2.0;       // τ_η [s], constante cortical (1–4 s)
+    double tauEta = 4.0;       // τ_η [s] FIJO (§18-8, v2.5.517)
     double etaStar = 0.5;      // η*(u): coherencia objetivo vigente
     bool sensorPresent = false;  // hay medida real de η (Fase 0: nunca)
     bool fading = false;         // desvaneciendo a defaults tras perder sensor
@@ -51,9 +58,10 @@ struct FiveDState {
 
 // ── Límites del lazo (§3.3) ─────────────────────────────────────────────────
 namespace FiveDLimits {
+inline constexpr double kTauEtaStableSec = 4.0;  // §18-8: único τ_η estable
 inline constexpr double kGammaModMaxDb = 3.0;    // ±3 dB en Γ_b
 inline constexpr double kGammaModMaxLin = 0.35;  // |α·(η−η₀)| ≤ 0.35
-inline constexpr double kGammaSlewDbPerSec = 0.5;
+inline constexpr double kGammaSlewDbPerSec = 1.0;  // §18-8: >0.75 dB/s (3 dB en 3 s < 4 s)
 inline constexpr double kOrbeModMaxM = 0.2;      // |β·(η−η₀)| ≤ 0.2 m
 inline constexpr double kOrbeSlewMPerSec = 0.05;
 inline constexpr double kKuramotoModMax = 0.25;  // |γ·(η−η₀)| ≤ 0.25
@@ -64,13 +72,15 @@ inline constexpr double kToneKappa = 0.5;        // κ en (3.7)
 // ── BioControl5D: dinámica neural + lazo de control ─────────────────────────
 class BioControl5D {
   public:
-    // eta0: basal del oyente; tauEta: constante cortical en [1,4] s
-    // (fuera de rango se clampa al intervalo de la propuesta).
-    explicit BioControl5D(double eta0 = 0.5, double tauEta = 2.0)
+    // eta0: basal del oyente; tauEta: se IGNORA salvo registro (§18-8:
+    // el intervalo admisible colapsó a un punto: τ_η = 4.0 s; pedir 1 s,
+    // 2 s u 8 s da 4.0 s. Ver test StabilityGuards517).
+    explicit BioControl5D(double eta0 = 0.5, double tauEta = 4.0)
         : state_{} {
         state_.eta0 = std::clamp(eta0, 0.0, 1.0);
         state_.eta = state_.eta0;
-        state_.tauEta = std::clamp(tauEta, 1.0, 4.0);
+        state_.tauEta = std::clamp(tauEta, FiveDLimits::kTauEtaStableSec,
+                                   FiveDLimits::kTauEtaStableSec);
         state_.etaStar = state_.eta0;
     }
 
@@ -85,7 +95,9 @@ class BioControl5D {
         if (!state_.sensorPresent && !state_.fading) state_.eta = state_.eta0;
     }
     void setTau(double tauEta) {
-        state_.tauEta = std::clamp(tauEta, 1.0, 4.0);
+        // §18-8: τ_η = 4.0 s fijo; cualquier valor pedido colapsa a 4.0 s.
+        state_.tauEta = std::clamp(tauEta, FiveDLimits::kTauEtaStableSec,
+                                   FiveDLimits::kTauEtaStableSec);
     }
 
     // El sensor aparece (Fase 1+). En Fase 0 el simulador lo marca para
@@ -155,7 +167,7 @@ class BioControl5D {
         state_.eta = std::clamp(state_.eta + k2 * h, 0.0, 1.0);
     }
 
-    // (3.3a) Γ_b con clamp ±3 dB y slew 0.5 dB/s. El slew se aplica en
+    // (3.3a) Γ_b con clamp ±3 dB y slew 1.0 dB/s (§18-8). El slew se aplica en
     // dominio dB (la unidad del límite). Primera llamada: snap al
     // objetivo (no hay valor previo del que limitar la velocidad).
     // Sin sensor (y sin desvanecimiento): devuelve gamma0 exacto.

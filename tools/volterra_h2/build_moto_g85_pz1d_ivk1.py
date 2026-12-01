@@ -30,7 +30,9 @@ docs/MOTO_G85_PZ1D_KERNEL.md. El scale 0.985 / soft ceiling -0.15 dBFS
 del contenedor del mensaje NO se empaquetan.
 
   off  0: magic "IVK1" (4B)
-  off  4: format_version u16 = 1
+  off  4: format_version u16 = 2 (v2, §18-5: convención ×2 declarada;
+         los h2 guardados son las entradas de la matriz simétrica y el
+         runtime duplica los cruces; la v1 se rechaza)
   off  6: kernel_length u16 = 64
   off  8: sample_rate u32 = 48000
   off 12: crc32 u32 (CRC-32 IEEE sobre bytes [24, fin) = device_id + h1 + h2)

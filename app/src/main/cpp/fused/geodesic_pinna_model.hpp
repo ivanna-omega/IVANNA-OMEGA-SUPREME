@@ -2,10 +2,15 @@
 // GEODÉSICA (pabellón) — 2026-11-18, Trabajador A.
 //
 // La esfera rígida (physical_head_model.hpp) es física EXISTENTE y NO
-// explica los cues espectrales del pabellón. Este módulo formula un modelo
-// NUEVO — la Ley Geodésica del Notch (LGN) — que deriva los notches de
-// pinna de la HRTF desde UN solo principio, en vez de leerlos de una tabla
-// medida:
+// explica los cues espectrales del pabellón. Este módulo formula un
+// MODELO — el Modelo Geodésico del Notch (LGN; antes llamado "Ley
+// Geodésica del Notch") — que deriva los notches de pinna de la HRTF
+// desde UN solo principio, en vez de leerlos de una tabla medida.
+// LGN es un MODELO empírico intra-sujeto, NO una ley universal
+// (Frente B 517, FISICA-NUEVA-MATEMATICA.md §4, M4/DE): predice el
+// notch del MISMO oído con RMS 172.2 Hz en ajuste y 235.9 Hz en LOO
+// por elevación (KEMAR independiente); NO generaliza entre sujetos
+// (H4 muerto en CIPIC: LOSO 1563 Hz vs parábola 1551 Hz).
 //
 // PRINCIPIO (interferencia de dos caminos geodésicos): la presión en el
 // oído es la suma de la onda que entra directa al canal y las ondas que
@@ -26,11 +31,16 @@
 // simetría; 12 y 10 elevaciones, −40°…+90°):
 //   familia BAJA: M = 23.90 mm, B = 8.70 mm, φ0 = −18.0°
 //   familia ALTA: M = 16.00 mm, B = 3.48 mm, φ0 = −31.0°
-// Verificación (leave-one-out, predicción de elevaciones NO usadas en el
-// ajuste): familia BAJA RMS 147 Hz, máx 278 Hz (nulo f=cte: RMS 1718 Hz);
-// familia ALTA RMS 445 Hz, máx 904 Hz (nulo: 1242 Hz). Ajuste completo:
-// BAJA RMS 104 Hz / máx 174 Hz; ALTA RMS 273 Hz / máx 487 Hz.
-// El modelo predice la MIGRACIÓN del notch con la elevación (6.37 kHz a
+// Verificación (M4/DE, KEMAR independiente — FISICA-NUEVA-MATEMATICA.md
+// §4): familia BAJA en ajuste RMS 172.2 Hz; LOO por elevación (predicción
+// de elevaciones NO usadas en el ajuste) RMS 235.9 Hz, frente a nulo
+// 1907.9 Hz (mejora 8.1×), recta 330.9 Hz y parábola 324.2 Hz. Los
+// "RMS 104 Hz" y "12×" del Doc 18 son in-sample sobre sus 12 puntos y
+// mezclan denominadores (nulo LOO de 10 puntos vs RMS de 12): NO son
+// comparables con los 172.2/235.9 Hz. Criterio H4 (falsador): RMS ≤400 Hz
+// en ≥80% de los oídos con protocolo LOO; entre sujetos H4 YA ESTÁ MUERTO
+// (CIPIC LOSO: LGN 1563 Hz vs parábola 1551 Hz). El modelo predice la
+// MIGRACIÓN del notch con la elevación (6.37 kHz a
 // −40° → 11.16 kHz a +70°, familia baja) — algo que la esfera NO puede
 // hacer en absoluto (su |H| es suave y sin notches).
 //
@@ -43,13 +53,17 @@
 // frecuencia genera los notches y su migración.
 //
 // ALCANCE HONESTO (límites medidos, no excusas):
-//  - La ley es INTERPOLATIVA en elevación: el ajuste con elev ≤ 10° NO
+//  - INTRA-SUJETO SOLAMENTE: los parámetros (M, B, φ0) son de UN KEMAR.
+//    El modelo NO generaliza entre sujetos (CIPIC LOSO: LGN 1563 Hz vs
+//    parábola 1551 Hz — H4 muerto entre sujetos). NO usarlo como ley
+//    universal ni como HRTF genérica sin medir el oído del oyente.
+//  - El modelo es INTERPOLATIVO en elevación: el ajuste con elev ≤ 10° NO
 //    extrapola a elev ≥ 20° (error hasta +3.4 kHz) — los 3 parámetros no
 //    se identifican desde un rango corto. Dentro del rango medido predice.
 //  - Azimut (elev 0): el notch bajo migra 8.0 → 10.0 kHz de az 0° a 150°.
 //    La corrección implementada (término −D_az·(1−cosθ)/2, D_az = 4.4 mm)
 //    es de PRIMER ORDEN y aproximada (residuos ±400 Hz, 9 % a 180°).
-//    NO está verificada al nivel de la ley de elevación.
+//    NO está verificada al nivel del modelo de elevación.
 //  - La profundidad del notch se aproxima (ρ constantes); la medida varía
 //    6–35 dB con la dirección. El modelo acierta la POSICIÓN del notch,
 //    no su profundidad exacta.
@@ -63,9 +77,10 @@
 
 namespace ivanna::physical {
 
-// Constantes de la Ley Geodésica del Notch (KEMAR, pabellón normal).
+// Constantes del Modelo Geodésico del Notch (LGN) — KEMAR, pabellón normal.
 // M, B en mm; phi0 en radianes. Derivadas del SOFA MIT KEMAR medido
 // (ver cabecera); son geometría del pabellón, independientes de c.
+// MODELO intra-sujeto: válidas para EL KEMAR medido, no universales.
 struct PinnaNotchFamily {
     double meanPathMm;   // M_j: desvío medio canal→borde (mm)
     double amplitudeMm;  // B_j: proyección del vector canal→borde (mm)
@@ -83,7 +98,7 @@ inline constexpr double kPinnaAzimuthDropMm = 4.4;
 double pinnaPathDifferenceMm(const PinnaNotchFamily& family, double elevationRad) noexcept;
 
 // Diferencia de camino con corrección de azimut de primer orden.
-//   azimuthRad : 0 = frontal. A az = 0 coincide con la ley de elevación.
+//   azimuthRad : 0 = frontal. A az = 0 coincide con el modelo de elevación.
 double pinnaPathDifferenceMm(const PinnaNotchFamily& family, double elevationRad,
                              double azimuthRad) noexcept;
 
@@ -100,7 +115,7 @@ std::complex<double> pinnaFactor(double freqHz, double elevationRad, double azim
 // Operador unificado cabeza + pabellón (un solo principio, dos escalas):
 // H = H_esfera(f, azimut) · F_pinna(f, elevación, azimut), por oído.
 // El factor de pabellón es el mismo para ambos oídos en esta versión
-// (la ley de elevación es simétrica L/R a az = 0; el refinamiento
+// (el modelo de elevación es simétrico L/R a az = 0; el refinamiento
 // por-oído del azimut es trabajo abierto, ver cabecera).
 // Devuelve false con argumentos inválidos (sin tocar las salidas).
 bool headPlusPinnaEarTransfer(double freqHz, double azimuthRad, double elevationRad,

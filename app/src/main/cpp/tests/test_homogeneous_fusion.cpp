@@ -45,7 +45,7 @@ static std::vector<std::uint8_t> buildPkg(std::uint32_t k, const char* dataset,
     const std::size_t total = ivk1::kHeaderSize + 4ull * k + 4ull * tri;
     std::vector<std::uint8_t> b(total, 0);
     std::memcpy(b.data() + ivk1::kOffMagic, ivk1::kMagic, 4);
-    b[ivk1::kOffVersion] = 1;
+    b[ivk1::kOffVersion] = 2;  // IVK1 v2 (§18-5)
     b[ivk1::kOffKernelLen] = static_cast<std::uint8_t>(k & 0xFF);
     b[ivk1::kOffKernelLen + 1] = static_cast<std::uint8_t>((k >> 8) & 0xFF);
     const std::uint32_t fs = 48000;

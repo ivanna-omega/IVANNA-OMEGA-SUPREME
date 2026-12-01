@@ -19,7 +19,7 @@ enum class EquipmentClass : int32_t {
     HEADPHONES_E1     = 0, // κ = 0.00, f_lo = 20 Hz
     PHONE_SPEAKER_E2  = 1, // κ = 0.70, f_lo = 350 Hz
     BT_SPEAKER_E3     = 2, // κ = 0.45, f_lo = 90 Hz
-    HOME_STEREO_E4    = 3, // κ = 0.30, f_lo = 50 Hz (Sony Genezi MHC-PZ1D)
+    HOME_STEREO_E4    = 3, // κ = 0.979, f_lo = 50 Hz (Sony Genezi MHC-PZ1D)
     CAR_E6            = 4, // κ = 0.35, f_lo = 50 Hz
     PA_CLUB_E7        = 5, // WFS, f_lo = 35 Hz
     STADIUM_E8        = 6  // WFS + Aire, f_lo = 28 Hz

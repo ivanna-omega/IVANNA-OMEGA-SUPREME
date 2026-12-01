@@ -158,6 +158,49 @@ TEST(NewPhysicsConsolidated, OmegaDmaxAndBandRule) {
     EXPECT_NEAR(out.bands[10].gainDb, 2.0, 1e-9);
 }
 
+// 4b ── κ físico E4 verificado (Frente B 517, FISICA-NUEVA-MATEMATICA.md §3, M3)
+// κ E4 = r_d/r_x = 3.2358/3.3053 = 0.979 (límite LF de la κ(f) física;
+// |κ| = 0.948 @ 500 Hz, 0.872 @ 1 kHz, 0.703 @ 2 kHz, 0.509 @ 4 kHz).
+// El 0.30 viejo era una estimación sin medir (H-XTC-1). Solo E4 cambia.
+TEST(NewPhysicsConsolidated, OmegaSigmaKappaE4Verified) {
+    double kappa = 0.0, fLo = 0.0, fHi = 0.0;
+    OmegaSigmaOperator::classDefaults(EquipmentClass::HOME_STEREO_E4,
+                                      kappa, fLo, fHi);
+    EXPECT_NEAR(kappa, 0.979, 1e-9);
+    EXPECT_DOUBLE_EQ(fLo, 50.0);
+    EXPECT_DOUBLE_EQ(fHi, 18500.0);
+
+    OmegaSigmaOperator op;
+    NewPhysicsControls c;
+    c.eqClass = EquipmentClass::HOME_STEREO_E4;  // Sony Genezi
+    const auto out = op.compute(c);
+    // D_max(0.979) = −20·log10(0.979) ≈ 0.18 dB (era 10.46 dB con 0.30).
+    EXPECT_NEAR(out.dMaxDb, -20.0 * std::log10(0.979), 1e-9);
+    EXPECT_NEAR(out.dMaxDb, 0.184, 0.01);
+
+    // Las demás clases NO cambian (sin geometría verificada en M3).
+    double k2 = 0.0;
+    OmegaSigmaOperator::classDefaults(EquipmentClass::PHONE_SPEAKER_E2,
+                                      k2, fLo, fHi);
+    EXPECT_NEAR(k2, 0.70, 1e-9);
+    OmegaSigmaOperator::classDefaults(EquipmentClass::HEADPHONES_E1,
+                                      k2, fLo, fHi);
+    EXPECT_NEAR(k2, 0.00, 1e-9);
+
+    // El motor publica el mismo techo en telemetría (tras compilar).
+    NewPhysicsEngine eng;
+    eng.prepare(48000.0f);
+    NewPhysicsControls ce;
+    ce.amount = 1.0f;
+    ce.eqClass = EquipmentClass::HOME_STEREO_E4;
+    eng.setControls(ce);
+    auto L = makeTone(2048, 440.0, 0.5);
+    auto R = makeTone(2048, 440.0, 0.5);
+    eng.process(L.data(), R.data(), 2048);
+    EXPECT_NEAR(eng.telemetry().crosstalkCeilingDb,
+                -20.0 * std::log10(0.979), 1e-4);
+}
+
 // 5 ── Motor completo con NaN/Inf + conmutación ──────────────────────────────
 TEST(NewPhysicsConsolidated, FullEngineNanInfAndSwitching) {
     NewPhysicsEngine eng;
@@ -522,6 +565,198 @@ TEST(NewPhysicsConsolidated, WakeV3DefaultsAndCpu) {
     EXPECT_LT(eng.telemetry().cpuUsPerHop, 6670.0f);
     EXPECT_TRUE(allFinite(L));
     EXPECT_TRUE(allFinite(R));
+}
+
+// 12 ── §18-1 (v2.5.517): thermalGain continua en la rodilla 115 °C ──────────
+// Antes: salto de 1.17685 a 1.00000 (−1.41 dB) en dTv=90, con clamp 1.18
+// inalcanzable. Ahora: pico exacto 1.17685, derating desde el pico.
+TEST(NewPhysicsConsolidated, ThermalGainContinuousAtKnee517) {
+    using E = NewPhysicsEngine;
+    // Pico exacto en la rodilla (25 + 90 = 115 °C).
+    EXPECT_NEAR(E::thermalGain(90.0), 1.17685, 1e-6);
+    // Continuidad fina a ambos lados de la rodilla: sin salto.
+    EXPECT_LT(std::abs(E::thermalGain(90.0) - E::thermalGain(89.9)), 0.001);
+    EXPECT_LT(std::abs(E::thermalGain(90.1) - E::thermalGain(90.0)), 0.005);
+    EXPECT_LT(std::abs(E::thermalGain(90.0) - E::thermalGain(89.99)), 1e-4);
+    // Barrido fino 80..100 °C de dTv: el salto máximo entre muestras
+    // consecutivas (0.01 °C) es la pendiente del derating, no un salto.
+    double maxStep = 0.0, prev = E::thermalGain(80.0);
+    for (double d = 80.01; d <= 100.0; d += 0.01) {
+        const double g = E::thermalGain(d);
+        maxStep = std::max(maxStep, std::abs(g - prev));
+        prev = g;
+    }
+    EXPECT_LT(maxStep, 0.001);
+    // Monótona creciente hasta la rodilla, decreciente después.
+    EXPECT_LT(E::thermalGain(0.0), E::thermalGain(45.0));
+    EXPECT_LT(E::thermalGain(45.0), E::thermalGain(89.0));
+    EXPECT_GT(E::thermalGain(90.0), E::thermalGain(100.0));
+    EXPECT_GT(E::thermalGain(100.0), E::thermalGain(120.0));
+    // El clamp 1.18 ya no existe: el máximo en [0, 90] es el pico exacto.
+    double mx = 0.0;
+    for (double d = 0.0; d <= 90.0; d += 0.01) mx = std::max(mx, static_cast<double>(E::thermalGain(d)));
+    EXPECT_NEAR(mx, 1.17685, 1e-4);
+    // Suelo de protección 0.35 y ganancia unidad en frío.
+    EXPECT_FLOAT_EQ(E::thermalGain(0.0), 1.0f);
+    EXPECT_FLOAT_EQ(E::thermalGain(300.0), 0.35f);
+    // Derating con la pendiente documentada: 135 °C -> pico - 0.5.
+    EXPECT_NEAR(E::thermalGain(110.0), 1.17685 - 0.5, 1e-6);
+}
+
+// 13 ── §18-2 (v2.5.517): punto de calibración de la doble ley de nivel ─────
+// La ley canónica es la del engine (klippelSplScale): a 85 dB da 1.0 exacto
+// (kernel tal como se ajustó). La standalone (levelScale) da 0.464 a 85 dB.
+TEST(NewPhysicsConsolidated, LevelLawCalibrationPoint517) {
+    using E = NewPhysicsEngine;
+    // Punto de calibración: 85 dB SPL, nivel de referencia del ajuste.
+    EXPECT_FLOAT_EQ(E::klippelSplScale(85.0f), 1.0f);
+    EXPECT_NEAR(LaguerreVolterraH2::levelScale(85.0f), 13.0f / 28.0f, 1e-7);
+    // Divergencia documentada a 100 dB (§18-2): H2 5.62×, H3 31.62×.
+    const float s100 = E::klippelSplScale(100.0f);
+    const float l100 = LaguerreVolterraH2::levelScale(100.0f);
+    EXPECT_NEAR(s100, 5.623413f, 1e-5);
+    EXPECT_FLOAT_EQ(l100, 1.0f);
+    EXPECT_NEAR(s100 / l100, 5.623413, 1e-5);        // H2: engine/standalone
+    EXPECT_NEAR((s100 * s100) / l100, 31.622777, 1e-4); // H3: engine/standalone
+    // Abajo (72 dB) casi coinciden; la divergencia crece con el nivel.
+    EXPECT_NEAR(E::klippelSplScale(72.0f), 0.223872f, 1e-5);
+    EXPECT_FLOAT_EQ(LaguerreVolterraH2::levelScale(72.0f), 0.25f);
+    EXPECT_LT(E::klippelSplScale(85.0f) / LaguerreVolterraH2::levelScale(85.0f),
+              s100 / l100);
+}
+
+// 13b ── §18-7 (v2.5.517): tope de splScale a 115 dB ────────────────────────
+// Sin tope, a 115 dB splScale=31.62 (H2 ×31.6, H3 ×1000). Con el tope 10.0
+// (SPL-equivalente 105 dB): H2 ≤10×, H3 ≤100×. Por debajo del tope la ley
+// no cambia (100 dB sigue en 5.623413).
+TEST(NewPhysicsConsolidated, SplScaleCap517) {
+    using E = NewPhysicsEngine;
+    EXPECT_FLOAT_EQ(E::kKlippelSplScaleMax, 10.0f);
+    EXPECT_FLOAT_EQ(E::klippelSplScale(85.0f), 1.0f);
+    EXPECT_NEAR(E::klippelSplScale(100.0f), 5.623413f, 1e-5);  // bajo el tope
+    EXPECT_FLOAT_EQ(E::klippelSplScale(105.0f), 10.0f);        // borde del tope
+    EXPECT_FLOAT_EQ(E::klippelSplScale(115.0f), 10.0f);        // antes 31.622777
+    EXPECT_FLOAT_EQ(E::klippelSplScale(120.0f), 10.0f);        // SPL clamp 115 + tope
+    const float s115 = E::klippelSplScale(115.0f);
+    EXPECT_FLOAT_EQ(s115 * s115, 100.0f);  // H3 ≤100×, no 1000×
+    EXPECT_LT(E::klippelSplScale(65.0f), E::klippelSplScale(85.0f));
+    EXPECT_LT(E::klippelSplScale(85.0f), E::klippelSplScale(100.0f));
+    EXPECT_LT(E::klippelSplScale(100.0f), E::klippelSplScale(115.0f));
+}
+
+// 13c ── §18-6 (v2.5.517): polo por defecto 0.9983, no 0.72 ─────────────────
+// Cargar sin polo explícito debe comportarse EXACTO como polo 0.9983
+// (τ≈12.2 ms @48k) y DISTINTO del polo viejo 0.72 (τ≈63 µs, 200× menor).
+TEST(NewPhysicsConsolidated, PoleDefault517) {
+    const float* tri = kNp483Tri21Approx;
+    const float* c3 = kNp483C3Approx;
+    auto controlsE4 = []() {
+        NewPhysicsControls c;
+        c.amount = 1.0f;
+        c.eqClass = EquipmentClass::HOME_STEREO_E4;
+        c.volterraMix = 1.0f;
+        c.splEstimateDb = 85.0f;
+        return c;
+    };
+    NewPhysicsEngine engDef, eng9983, eng072;
+    engDef.prepare(48000.0f);
+    eng9983.prepare(48000.0f);
+    eng072.prepare(48000.0f);
+    engDef.setControls(controlsE4());
+    eng9983.setControls(controlsE4());
+    eng072.setControls(controlsE4());
+    ASSERT_TRUE(engDef.loadKlippelH2H3(tri, tri, c3, c3,
+                                        kNp483Alpha3Approx, kNp483Alpha3Approx));
+    ASSERT_TRUE(eng9983.loadKlippelH2H3(tri, tri, c3, c3,
+                                         kNp483Alpha3Approx, kNp483Alpha3Approx, 0.9983f));
+    ASSERT_TRUE(eng072.loadKlippelH2H3(tri, tri, c3, c3,
+                                        kNp483Alpha3Approx, kNp483Alpha3Approx, 0.72f));
+    auto tone = []() { return makeTone(96000, 68.5, 0.75); };
+    auto LD = tone(); auto RD = tone();
+    auto L9 = tone(); auto R9 = tone();
+    auto L7 = tone(); auto R7 = tone();
+    engDef.process(LD.data(), RD.data(), 96000);
+    eng9983.process(L9.data(), R9.data(), 96000);
+    eng072.process(L7.data(), R7.data(), 96000);
+    float peakDef9983 = 0.0f, peakDef072 = 0.0f;
+    for (int i = 0; i < 96000; ++i) {
+        peakDef9983 = std::max(peakDef9983, std::abs(LD[i] - L9[i]));
+        peakDef072 = std::max(peakDef072, std::abs(LD[i] - L7[i]));
+    }
+    EXPECT_FLOAT_EQ(peakDef9983, 0.0f) << "default == 0.9983 explicito";
+    EXPECT_GT(peakDef072, 1e-4f) << "default != 0.72 viejo";
+}
+
+// 14 ── §18-3 (v2.5.517): defaults del polo Laguerre ya no mienten ──────────
+// Antes: alpha_=0.92f (τ = 0.25 ms) aunque prepare() usa 0.9983 (τ = 12.5 ms).
+// Ahora el default ES prepare() a 48 kHz: mismo comportamiento con y sin
+// prepare() (la única diferencia residual es lpCoef_ 0.18 vs 0.1784).
+TEST(NewPhysicsConsolidated, LaguerreDefaultsMatchPrepare48k517) {
+    LaguerreVolterraH2 fresh;  // sin prepare(): defaults
+    LaguerreVolterraH2 prepared;
+    prepared.prepare(48000.0f);
+    float tri[21] = {};
+    tri[0] = 0.02f;
+    ASSERT_TRUE(fresh.loadCoefficients(tri, tri));
+    ASSERT_TRUE(prepared.loadCoefficients(tri, tri));
+    auto L1 = makeTone(48000, 68.5, 0.5);
+    auto R1 = makeTone(48000, 68.5, 0.5);
+    auto L2 = L1, R2 = R1;
+    const float pFresh = fresh.processBlock(L1.data(), R1.data(), 48000, 1.0f, 85.0f);
+    const float pPrep = prepared.processBlock(L2.data(), R2.data(), 48000, 1.0f, 85.0f);
+    EXPECT_GT(pFresh, 1e-4f) << "el kernel actúa también sin prepare()";
+    EXPECT_NEAR(pFresh, pPrep, 1e-3);
+    double maxDiff = 0.0;
+    for (int i = 0; i < 48000; ++i)
+        maxDiff = std::max(maxDiff, static_cast<double>(std::abs(L1[i] - L2[i])));
+    EXPECT_LT(maxDiff, 2e-3);
+}
+
+// 15 ── §18-4 (v2.5.517): H3 es diagonal (7/56), no simétrico completo ──────
+// La API solo carga 6 diagonales c3[m] + alpha3 (cúbico sin memoria). No hay
+// API para los 49 cruces del H3 simétrico completo (56 términos). Este test
+// fija la semántica diagonal: cada término actúa por su propio modo.
+// Umbrales a ~1/3 de lo medido en host (m0: 0.0178, m1: 0.00887, m0-m1: 0.0255).
+TEST(NewPhysicsConsolidated, KlippelH3IsDiagonalOnly517) {
+    auto controlsE4 = []() {
+        NewPhysicsControls c;
+        c.amount = 1.0f;
+        c.lgnPinnaMix = 0.0f;
+        c.brightSpotDamp = 0.0f;
+        c.torsoEchoMix = 0.0f;
+        c.omegaSignatureMix = 0.0f;
+        c.crosstalkCompMix = 0.0f;
+        c.eqClass = EquipmentClass::HOME_STEREO_E4;
+        c.volterraMix = 1.0f;
+        c.splEstimateDb = 85.0f;
+        return c;
+    };
+    auto runH3 = [&](const float* c3) {
+        NewPhysicsEngine e;
+        e.prepare(48000.0f);
+        e.setControls(controlsE4());
+        float tri[21] = {};
+        tri[0] = 0.02f;
+        EXPECT_TRUE(e.loadKlippelH2H3(tri, tri, c3, c3, 0.0f, 0.0f, 0.9983f));
+        auto L = makeTone(96000, 68.5, 0.75);
+        auto R = makeTone(96000, 68.5, 0.75);
+        e.process(L.data(), R.data(), 96000);
+        return L;
+    };
+    float c3zero[6] = {};
+    float c3m0[6] = {-0.000167f, 0, 0, 0, 0, 0};
+    float c3m1[6] = {0, -0.000083f, 0, 0, 0, 0};
+    const auto b = runH3(c3zero);
+    const auto a0 = runH3(c3m0);
+    const auto a1 = runH3(c3m1);
+    auto peakDiff = [](const std::vector<float>& x, const std::vector<float>& y) {
+        float m = 0.0f;
+        for (int i = 48000; i < 96000; ++i) m = std::max(m, std::abs(x[i] - y[i]));
+        return m;
+    };
+    EXPECT_GT(peakDiff(a0, b), 0.005f) << "la diagonal m=0 actúa";
+    EXPECT_GT(peakDiff(a1, b), 0.002f) << "la diagonal m=1 actúa";
+    EXPECT_GT(peakDiff(a0, a1), 0.008f) << "cada diagonal es su propio modo";
 }
 
 } // namespace

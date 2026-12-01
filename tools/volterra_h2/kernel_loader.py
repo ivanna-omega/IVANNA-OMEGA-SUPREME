@@ -30,7 +30,12 @@ import zlib
 from dataclasses import dataclass
 
 MAGIC = b"IVK1"
-FORMAT_VERSION = 1
+# v2 (§18-5): la v2 declara normativamente la convención ×2 (los h2
+# guardados son las entradas de la matriz simétrica; el runtime duplica
+# los cruces). La v1 se rechaza: un .ivk1 v1 es ambiguo (28.8 % RMS con
+# tonos reales leyendo sin el ×2) y no se puede desambiguar solo con
+# documentar. Sin kernel medido en producción con v1, no hay migración.
+FORMAT_VERSION = 2
 MAX_COEFF = 8.0
 L1_EPS = 1e-6
 # SHA-256 del .mdat de procedencia permitido para kernels marcados DATASET0

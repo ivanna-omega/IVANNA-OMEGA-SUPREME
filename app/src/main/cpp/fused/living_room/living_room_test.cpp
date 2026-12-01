@@ -168,6 +168,77 @@ int main() {
               "cambio desde NaN: invalido");
     }
 
+    // ── 6. P1: triple coincidencia 171.5 Hz (Frente B 517, M1) ───────────
+    {
+        // c(T): 343.0 a 20 C; +0.606 m/s por grado.
+        check(near(speedOfSoundMps(20.0), 343.0, 1e-9), "c(20 C) = 343.0 m/s");
+        check(near(speedOfSoundMps(25.0), 346.03, 1e-9), "c(25 C) = 346.03 m/s");
+        check(near(speedOfSoundMps(-99.0), 343.0 + 0.606 * (-30.0), 1e-9),
+              "c fuera de rango: clampa a -10 C");
+        // Con la altura NOMINAL 2.5 m la triple SE ROMPE: solo doble.
+        TripleCoincidenceResult nominal = tripleCoincidenceHz(room, 20.0);
+        check(nominal.valid && !nominal.isTriple && nominal.isDouble,
+              "altura nominal 2.5 m: doble, no triple");
+        check(near(nominal.peakHz, 171.5, 1e-9),
+              "doble coincidencia (4,0,0)+(0,7,0) = 171.5 Hz");
+        check(near(nominal.verticalHz, 205.8, 1e-9),
+              "vertical (0,0,3) a 2.5 m = 205.8 Hz");
+        // Con altura 3.0 m (contexto M1) la triple es EXACTA.
+        RoomGeometry room3m = room;
+        room3m.heightM = 3.0;
+        TripleCoincidenceResult triple = tripleCoincidenceHz(room3m, 20.0);
+        check(triple.valid && triple.isTriple && triple.isDouble,
+              "altura 3.0 m: triple coincidencia");
+        check(near(triple.peakHz, 171.5, 1e-9), "triple = 171.5 Hz exacto");
+        check(near(triple.verticalHz, 171.5, 1e-9), "vertical a 3.0 m = 171.5 Hz");
+        // Temperatura: el pico se desplaza con c(T) (+1.5 Hz a 25 C,
+        // +3.0 Hz a 30 C; el documento cita +1.6/+3.0, dif. 0.1 Hz por
+        // redondeo de c(T), dentro de la tolerancia ±4 Hz).
+        TripleCoincidenceResult t25 = tripleCoincidenceHz(room3m, 25.0);
+        check(t25.valid && t25.isTriple &&
+                  near(t25.peakHz - 171.5, 1.6, 0.2),
+              "pico a 25 C: +1.6 Hz (tol 0.2)");
+        TripleCoincidenceResult t30 = tripleCoincidenceHz(room3m, 30.0);
+        check(t30.valid && t30.isTriple &&
+                  near(t30.peakHz - 171.5, 3.0, 0.2),
+              "pico a 30 C: +3.0 Hz (tol 0.2)");
+        // Geometría inválida: fail-closed.
+        RoomGeometry bad = room;
+        bad.heightM = 0.0;
+        check(!tripleCoincidenceHz(bad).valid, "altura 0: sin coincidencia");
+        // Constantes P1.
+        check(near(kTripleCoincidenceBaseHz, 171.5, 1e-9) &&
+                  near(kModalProminenceMinDb, 3.0, 1e-9) &&
+                  near(kModalPeakToleranceHz, 4.0, 1e-9) &&
+                  near(kModalPeakWidthHz, 6.5, 1e-9),
+              "constantes P1: 171.5 Hz / 3 dB / +-4 Hz / 6.5 Hz");
+    }
+
+    // ── 7. P1: espec. del notch modal (fail-closed sin medición) ─────────
+    {
+        // Sin prominencia medida: NO hay corte (profundidad inventada = no).
+        ModalNotchSpec off = modalNotchSpec(room, 0.0, 20.0);
+        check(!off.valid && off.gainDb == 0.0,
+              "prominencia 0: notch invalido (fail-closed)");
+        check(!modalNotchSpec(room, -1.0, 20.0).valid,
+              "prominencia negativa: invalida");
+        // Con prominencia medida (p. ej. 3 dB, el mínimo P1): corte en
+        // 171.5 Hz (doble coincidencia con altura nominal), Q ≈ 26.4.
+        ModalNotchSpec s3 = modalNotchSpec(room, 3.0, 20.0);
+        check(s3.valid && near(s3.freqHz, 171.5, 1e-9) &&
+                  near(s3.q, 171.5 / 6.5, 0.05) &&
+                  near(s3.gainDb, -3.0, 1e-9),
+              "prominencia 3 dB: notch 171.5 Hz, Q 26.4, -3 dB");
+        // La frecuencia sigue a la temperatura.
+        ModalNotchSpec s30 = modalNotchSpec(room, 3.0, 30.0);
+        check(s30.valid && near(s30.freqHz - 171.5, 3.0, 0.2),
+              "notch a 30 C: 174.5 Hz");
+        // La profundidad se clampa a -12 dB (cut-only).
+        ModalNotchSpec deep = modalNotchSpec(room, 15.0, 20.0);
+        check(deep.valid && near(deep.gainDb, -12.0, 1e-9),
+              "prominencia 15 dB: corte clampado a -12 dB");
+    }
+
     std::printf("P9: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

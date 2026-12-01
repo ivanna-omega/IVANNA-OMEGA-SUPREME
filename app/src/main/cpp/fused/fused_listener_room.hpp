@@ -92,6 +92,7 @@
 #include "fused/sdrf_diffuse_field.hpp"
 #include "spatial/BioControl5D.hpp"
 #include "spatial/HearingAdaptationEngine.hpp"
+#include "spatial/ModalPeakNotch.hpp"
 #include "spatial/RirConvolver.hpp"
 #include "spatial/RoomCorrectionEq.hpp"
 #include "spatial/RoomGeometryConfig.hpp"
@@ -133,6 +134,9 @@ public:
 
     // Diagnóstico (hilo de control / tests).
     bool rirLoaded() const noexcept { return rir_.isLoaded(); }
+    // Notch modal P1 activo (Frente B 517): true solo cuando el corte
+    // está enganchado (prominencia medida > 0 y ganancia ya deslizada).
+    bool modalNotchActive() const noexcept { return modalNotch_.isActive(); }
     // Wet efectivo tras el limitador físico de sala (<= roomWet pedido).
     float effectiveRoomWet() const noexcept { return effectiveWet_; }
     float schroederFrequencyHz() const noexcept { return schroederHz_; }
@@ -173,6 +177,10 @@ private:
     ivanna::spatial::HearingAdaptationEngine hearing_;
     Ivanna::RirConvolver rir_;
     ivanna::dsp::RoomCorrectionEq roomEq_;
+    // Notch modal P1 (Frente B 517): pico 171.5 Hz, Q ≈ 26.4, cut-only.
+    // OFF por defecto (prominencia 0 = sin medir); se configura en
+    // applyControls() desde ListenerRoomControls::modalPeakProminenceDb.
+    ivanna::dsp::ModalPeakNotch modalNotch_;
     Ivanna::BioControl5D bio_;
     ivanna::spatial::RoomGeometryConfig geometry_;
 

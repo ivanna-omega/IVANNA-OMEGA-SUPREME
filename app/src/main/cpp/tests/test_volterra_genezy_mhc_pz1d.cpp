@@ -142,7 +142,7 @@ TEST(GenezyKernel, PackageExistsAndHasRepoLayout) {
     ASSERT_EQ(pkg.size(), kPkgSize) << "genera el .ivk1 con "
                                        "tools/volterra_h2/build_genezy_mhc_pz1d_ivk1.py";
     EXPECT_EQ(std::memcmp(pkg.data(), "IVK1", 4), 0);
-    EXPECT_EQ(ivanna::dsp::ivk1::rdU16(&pkg[4]), 1u);   // format_version
+    EXPECT_EQ(ivanna::dsp::ivk1::rdU16(&pkg[4]), 2u);   // format_version v2 (§18-5)
     EXPECT_EQ(ivanna::dsp::ivk1::rdU16(&pkg[6]), kK);   // kernel_length
     EXPECT_EQ(ivanna::dsp::ivk1::rdU32(&pkg[8]), kFs);  // sample_rate
     EXPECT_EQ(std::memcmp(&pkg[16], "GENEZY01", 8), 0);

@@ -23,7 +23,7 @@
 //   (iv)  TEORIA NUEVA (A/B): medida con el MISMO arnes — RigidSphere-
 //         VsMeasured (esfera rigida vs MIT KEMAR), CurvatureLawVsMeasured
 //         (ley de curvatura vs MIT r=1.4 m y TU-Berlin r=0.5 m; la prueba
-//         que cierra el mapa de B) y PinnaNotchVsMeasured (Ley Geodesica
+//         que cierra el mapa de B) y PinnaNotchVsMeasured (Modelo Geodesico
 //         del Notch vs extraccion PROPIA de C del SOFA + operador unificado
 //         esfera x pinna vs medido; LOO refitado por C en Python).
 //         Tabla final de 3 columnas en ComparisonTableForNewPhysics.
@@ -244,9 +244,9 @@ TEST(SofaComparison, CurvatureLawVsMeasured) {
     }
 }
 
-// ── TRABAJADOR A (2): Ley Geodesica del Notch (fused/geodesic_pinna_model.hpp)
+// ── TRABAJADOR A (2): Modelo Geodesico del Notch (fused/geodesic_pinna_model.hpp)
 // FISICA NUEVA candidata: el pabellon como interferometro de dos caminos
-// geodesicos. La ley predice la MIGRACION del notch con la elevacion
+// geodesicos. El modelo predice la MIGRACION del notch con la elevacion
 // (6.4 kHz a -40° -> 11.2 kHz a +70°, familia baja) — algo que la esfera
 // rigida NO puede hacer en absoluto (su |H| es suave, sin notches).
 // Verificacion INDEPENDIENTE de C (no la tabla de A):
@@ -277,7 +277,7 @@ TEST(SofaComparison, PinnaNotchVsMeasured) {
     // (a) Ley vs MI extraccion independiente del SOFA (az=0, oido L).
     const double kLowEl[] = {-20, -10, 0, 10, 20, 30, 40, 50};
     const double kLowMine[] = {6503, 7106, 8145, 8753, 9394, 9857, 10627, 11213};
-    std::printf("[sofa_compare] LEY GEODESICA DEL NOTCH (A) vs EXTRACCION PROPIA (C)\n");
+    std::printf("[sofa_compare] MODELO GEODESICO DEL NOTCH (A) vs EXTRACCION PROPIA (C)\n");
     for (int i = 0; i < 8; ++i) {
         const double pred = pinnaNotchFrequencyHz(kPinnaLowFamily, kLowEl[i] * M_PI / 180.0);
         std::printf("[sofa_compare]   baja el=%+3.0f: pred %7.0f Hz | extraido C %7.0f Hz | "
@@ -905,7 +905,7 @@ TEST(SofaComparison, ComparisonTableForNewPhysics) {
     std::printf("[sofa_compare]   ORBE actual: |err ITD xcorr| %.1f us, |err ILD| %.2f dB, "
                 "SD forma %.2f dB (*ITD ORBE por xcorr banda ancha, no LB)\n",
                 sItdOrbe / n, sIldOrbe / n, sSdO / n);
-    std::printf("[sofa_compare]   ley geodesica del notch (teoria nueva, A): predice la "
+    std::printf("[sofa_compare]   modelo geodesico del notch (A): predice la "
                 "migracion del notch con la elevacion, que la esfera NO puede hacer; "
                 "LOO refitado por C: RMS 119 Hz / max 185 Hz (baja), 464 Hz / max 990 Hz "
                 "(alta); nulo 1718/1242 Hz. Operador unificado: dip 11.0 dB a elev 0 "

@@ -2,6 +2,8 @@
 // Ver fused_listener_room.hpp para el mapeo de motores.
 #include "fused/fused_listener_room.hpp"
 
+#include "fused/living_room/living_room.hpp"
+
 #include <algorithm>
 
 namespace ivanna::fused {
@@ -54,6 +56,7 @@ void FusedListenerRoom::prepare(double sampleRate) noexcept {
     diffuse_.prepare(sampleRate_);
     rir_.setSampleRate(static_cast<int>(sampleRate_));
     roomEq_.prepare(static_cast<float>(sampleRate_));
+    modalNotch_.prepare(sampleRate_);
     applyControls();
     // FALLO 5: la BRIR sintetizada se horneó con la SR vigente en su
     // momento (p. ej. 48 kHz por defecto en el ctor); si prepare() corre
@@ -85,6 +88,7 @@ void FusedListenerRoom::reset() noexcept {
     diffuse_.reset();
     diffuseActive_ = false;
     roomEq_.prepare(static_cast<float>(sampleRate_));
+    modalNotch_.reset();
     applyControls();  // prepare() resetea los targets del EQ; reponerlos
 }
 
@@ -131,6 +135,24 @@ void FusedListenerRoom::applyControls() noexcept {
     // 3. Corrección de sala, instancia propia, cut-only (Fase 4).
     roomEq_.setCutOnly(true);
     roomEq_.setTarget(controls_.roomCorrDb);
+
+    // 3b. Notch modal P1 (Frente B 517): pico 171.5 Hz de la sala de Esse.
+    // La geometría es la de SALA VIVA (living_room: 7.0 x 4.0 m, altura
+    // nominal 2.5 m): la doble coincidencia (4,0,0)+(0,7,0) en 171.5 Hz
+    // no depende de la altura; si la altura real es 3.0 m la triple
+    // coincide en el mismo 171.5 Hz. Sin prominencia medida el spec es
+    // inválido y el notch queda OFF (bypass bit-exacto).
+    {
+        living_room::RoomGeometry salaViva;
+        const living_room::ModalNotchSpec spec = living_room::modalNotchSpec(
+            salaViva, static_cast<double>(controls_.modalPeakProminenceDb),
+            static_cast<double>(controls_.modalPeakTempC));
+        if (spec.valid) {
+            modalNotch_.setTarget(spec.freqHz, spec.q, spec.gainDb);
+        } else {
+            modalNotch_.setTarget(171.5, 26.4, 0.0);
+        }
+    }
 
     // 6. Geometría: roomSizeM = profundidad de la sala; el layout de
     //    referencia (3.83 x 7.00 x 2.83 m) se escala proporcionalmente para
@@ -222,6 +244,9 @@ void FusedListenerRoom::processChunk(double* l, double* r, const double* dryL,
 
     // 3. Corrección de sala cut-only (no-op bit-exacto si targets en 0).
     roomEq_.process(l, r, n);
+
+    // 3b. Notch modal P1 (171.5 Hz): no-op bit-exacto si está OFF.
+    modalNotch_.process(l, r, n);
 }
 
 // Recupera el wet puro del convolver, lo difunde con el campo SDRF (sin

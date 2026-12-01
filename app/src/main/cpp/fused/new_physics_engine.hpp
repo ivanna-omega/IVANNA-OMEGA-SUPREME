@@ -8,7 +8,7 @@
 //   5) Cola MIMO 2x2 de Sala UPOLA (24 particiones = 64 ms, 0 latencia extra)
 //   6) Solver integrado Kirkeby-Nelson 2x2 (para IR medidas por Farina ESS)
 //   7) Banco Modal Sub-100 Hz IIR en 64-bit double (resuelve 68.5 Hz, 0 lat.)
-//   8) Klippel Volterra H2 + H3 O(M) Laguerre + Red Térmica Dual-RC (Tv, Tm)
+//   8) Klippel Volterra H2 + H3 diagonal Laguerre + Red Térmica Dual-RC (Tv, Tm)
 //   9) Lazo F heurístico (MOC + Onsets) independiente de sampleRate
 //       [P1+P4 2026-11-26: antes "Lazo variacional F" — no hay funcional
 //       F ni ∂F/∂Γ; ver free_energy_loop.hpp]
@@ -174,9 +174,11 @@ public:
         return ok;
     }
 
-    // Extensión Klippel completa: H2 (21 términos) + H3 simétrico O(M).
-    // El polo por defecto (0.72) es para kernels Klippel genéricos, NO para
-    // el Genezi (que pasa por loadGeneziVolterra con su polo calibrado).
+    // Extensión Klippel completa: H2 (21 términos) + H3 diagonal (6 términos).
+    // §18-6 (v2.5.517) — polo por defecto 0.9983 (τ≈12.2 ms @48k, el del
+    // Genezi calibrado): un kernel genérico cargado sin polo explícito ya no
+    // cae a τ≈63 µs (polo 0.72, 200× menor que el Genezi). Quien necesite
+    // otro banco lo pasa explícito; el default es el seguro (lento).
     //
     // v2.5.483 — setKlippelH3: carga SOLO los coeficientes H3 (diagonal
     // Laguerre c3[6] + término cúbico sin memoria alpha3) sin tocar H2, polo
@@ -184,6 +186,14 @@ public:
     // (órgano apagado, nunca crash). Los valores por defecto de la 483 son
     // los APROXIMADOS de np483_defaults.hpp (H3 ≈ 0.20% @85 dB SPL, típico
     // de bocina pequeña; ver ~/workspace/np483/APPROXIMATIONS.md).
+    //
+    // §18-4 (v2.5.517) — H3 DIAGONAL, NO SIMÉTRICO COMPLETO: la API implementa
+    // 7 de los 56 términos del H3 simétrico (6 diagonales c3[m]·u[m]³ + 1
+    // cúbico sin memoria alpha3·exc³). Los 49 cruces (u[a]·u[b]·u[c], a≠b≠c)
+    // NO existen: implementarlos exige cambio de formato IVK1 (nuevos
+    // coeficientes) + cambio del fit (tools/genezi_calibrate.py) + nuevos
+    // tests, y deja sin resolver la saturación de riel que el Doc 7 excluye
+    // de H1/H2. Coste valorado, no prometido: no se implementan aquí.
     bool setKlippelH3(const float* h3DiagL, const float* h3DiagR,
                       float alpha3L, float alpha3R) noexcept {
         for (int m = 0; m < kLagOrder; ++m) {
@@ -197,8 +207,8 @@ public:
         return true;
     }
 
-    // v2.5.483 — mezcla H3 (0..1, default 1.0 = H3 completo). 0 = H3 off
-    // sin tocar H2. NaN -> 1.0 (default, fail-closed).
+    // v2.5.483 — mezcla H3 diagonal (0..1, default 1.0 = H3 diagonal completo).
+    // 0 = H3 off sin tocar H2. NaN -> 1.0 (default, fail-closed).
     void setKlippelH3Mix(float mix) noexcept {
         h3Mix_ = std::isfinite(mix) ? std::clamp(mix, 0.0f, 1.0f) : 1.0f;
     }
@@ -222,7 +232,7 @@ public:
     }
     bool loadKlippelH2H3(const float* tri21L, const float* tri21R,
                          const float* h3DiagL, const float* h3DiagR,
-                         float alpha3L, float alpha3R, float pole = 0.72f) noexcept {
+                         float alpha3L, float alpha3R, float pole = 0.9983f) noexcept {
         if (!tri21L || !tri21R) return false;
         double sumL = 0.0, sumR = 0.0;
         for (int i = 0; i < kLagTri21; ++i) {
@@ -440,6 +450,65 @@ public:
         telemetry_.cpuUsPerHop = 0.9f * telemetry_.cpuUsPerHop + 0.1f * (us * kHopSize / std::max(n, 1));
     }
 
+    // ── Ley térmica de la bobina (§18-1, v2.5.517) ─────────────────────────
+    // Rama PRETENDIDA (documentada; antes implícita y discontinua):
+    //   · tempC ≤ 115 °C: la ganancia SUBE con la temperatura (R de la
+    //     bobina sube con T; 1 + 0.00393·dTv·0.5) hasta el pico exacto en
+    //     la rodilla: 1 + 0.00393·90·0.5 = 1.17685 (+1.41 dB). El clamp
+    //     viejo 1.18 era INALCANZABLE (la rama baja llega solo a 1.17685);
+    //     el techo ahora es el pico exacto, no 1.18.
+    //   · tempC > 115 °C: protección por derating, la ganancia CAE con la
+    //     misma pendiente de antes (−0.5 por cada 20 °C sobre la rodilla),
+    //     desde el pico (no desde 1.0) hasta el suelo 0.35.
+    // La curva es CONTINUA en la rodilla 115 °C (antes saltaba −1.41 dB,
+    // de 1.17685 a 1.00000, justo donde el estacionario a plena escala
+    // continua se asienta, 114.5 °C). Queda un codo (derivada discontinua)
+    // en la rodilla, inaudible: las constantes térmicas son de segundos.
+    // Función pura y pública para poder testearla en host sin estado.
+    static float thermalGain(double dTv) noexcept {
+        constexpr double ambC = 25.0, kneeC = 115.0;
+        constexpr double kPeak = 1.0 + 0.00393 * 90.0 * 0.5; // 1.17685
+        const double tempC = ambC + dTv;
+        if (tempC <= kneeC) {
+            return static_cast<float>(std::clamp(1.0 + 0.00393 * dTv * 0.5, 1.0, kPeak));
+        }
+        const double over = (tempC - kneeC) / 20.0;
+        return static_cast<float>(std::clamp(kPeak - 0.5 * over, 0.35, kPeak));
+    }
+
+    // ── Ley de nivel canónica ξ(L) (§18-2, v2.5.517) ────────────────────────
+    // RUTA DE PRODUCCIÓN: esta es la ley que decide cuánto H2/H3 se aplica.
+    //   splScale = 10^((SPL−85)/20), SPL clampado a [65, 115] dB, CON TOPE
+    //   10.0 (§18-7, v2.5.517: SPL-equivalente 105 dB; ver klippelSplScale).
+    //   H2 ∝ splScale, H3 ∝ splScale² (ver evalKlippelChannel).
+    // PUNTO DE CALIBRACIÓN: a 85 dB SPL (nivel de referencia del ajuste
+    // Klippel, tools/genezi_calibrate.py) splScale = 1.0 EXACTO: el kernel
+    // se aplica tal como se ajustó. Esa es la razón por la que esta ley es
+    // la canónica y no la de la clase standalone (ver abajo).
+    // DIVERGENCIA DOCUMENTADA con LaguerreVolterraH2::levelScale (clase
+    // standalone, NO ruta de producción: su único uso es el test
+    // LaguerreVolterra68Hz): a 100 dB el engine aplica 5.62× más H2 y
+    // 31.62× más H3 que la clase standalone; a 85 dB, 2.15×. La clase
+    // standalone es una aproximación legacy (M1 de Σ) que infra-aplica el
+    // kernel justo en su nivel de ajuste (0.464 a 85 dB). NO se unifica por
+    // la fuerza: decidir cuál ley es la física exige medir ξ(L) — protocolo
+    // en laguerre_volterra_h2.hpp. Hasta entonces, el engine manda y la
+    // divergencia queda fijada por el test LevelLawCalibrationPoint517.
+    // Ver también §18-7 (tope de splScale a 115 dB).
+    // §18-7 (v2.5.517) — TOPE de splScale en 10.0 (SPL-equivalente 105 dB).
+    // Sin tope, a 115 dB splScale=31.62: H2 ×31.6 y H3 ×1000, extrapolación
+    // cuadrática/cúbica sin soporte medido (el kernel se ajustó a 85 dB;
+    // por encima de ~105 dB el Genezi está en compresión/riel y la ley deja
+    // de ser física). Con el tope: H2 ≤10×, H3 ≤100×. Una curva medida hasta
+    // 115 dB sigue pendiente (hueco §19: ξ(L) sin medir); el tope es guarda,
+    // no curva. La salida final ya se clampaba a ±0.35 (evalKlippelChannel),
+    // pero eso no contenía la ganancia interna del no-lineal.
+    static constexpr float kKlippelSplScaleMax = 10.0f;
+    static float klippelSplScale(float splDb) noexcept {
+        return std::min(std::pow(10.0f, (std::clamp(splDb, 65.0f, 115.0f) - 85.0f) / 20.0f),
+                        kKlippelSplScaleMax);
+    }
+
 private:
     struct Mat2x2 {
         std::complex<float> m00{1.0f, 0.0f}, m01{0.0f, 0.0f};
@@ -518,8 +587,22 @@ private:
         // (omega_sigma_operator.hpp:88-89), no 0.15/0.10.
         // [V5] kSpanDegTable: ángulos SUPUESTOS (no medidos); solo fijan
         // tauXtalk. Si se miden los spans reales, se actualiza la tabla.
-        static constexpr double kKappaTable[7]   = {0.00, 0.70, 0.45, 0.30, 0.35, 0.20, 0.20};
-        static constexpr double kSpanDegTable[7] = {0.0,  6.0,  14.0, 28.0, 22.0, 35.0, 40.0};
+        // EXCEPCIÓN E4 (Frente B 517): el span 23.43° YA está verificado
+        // (M3: atan(1.30/3.00); Genezi a 2.60 m, escucha a 3.00 m) y da
+        // tauXtalk = 0.2057 ms (Woodworth; Δt geométrico 0.2028 ms).
+        // ── κ VERIFICADO (Frente B 517, FISICA-NUEVA-MATEMATICA.md §3) ──
+        // κ E4 = 0.979 = r_d/r_x (3.2358/3.3053 m), límite LF de la κ(f)
+        // física κ(f) = (r_d/r_x)·S_x(f)·e^{−jkΔr} (M3: |κ| = 0.948 @
+        // 500 Hz, 0.872 @ 1 kHz, 0.703 @ 2 kHz, 0.509 @ 4 kHz). El 0.30
+        // viejo era una estimación sin medir (H-XTC-1). La dependencia en
+        // frecuencia ya la aporta gPlant abajo (κ·hShadow·e^{−jωτ}).
+        // CONSECUENCIA: con κ=0.979, D_max = 0.18 dB y maxBoostDb queda
+        // topado a 0.18 dB (antes mandaba boostCapDb = 3 dB): la inversa
+        // de Tikhonov se amortigua más. Ver el comentario largo en
+        // omega_sigma_operator.hpp::classDefaults — el tope D_max como
+        // cap del boost es diseño a revisar, no número verificado.
+        static constexpr double kKappaTable[7]   = {0.00, 0.70, 0.45, 0.979, 0.35, 0.20, 0.20};
+        static constexpr double kSpanDegTable[7] = {0.0,  6.0,  14.0, 23.43, 22.0, 35.0, 40.0};
         const int eqIdx = std::clamp(static_cast<int>(controls_.eqClass), 0, 6);
         const double kappa    = kKappaTable[eqIdx];
         const double xtalkMix = static_cast<double>(controls_.crosstalkCompMix);
@@ -821,7 +904,7 @@ private:
         }
     }
 
-    // ── Klippel Volterra H2 + H3 O(M) Laguerre + Red Térmica Dual-RC ───────────
+    // ── Klippel Volterra H2 + H3 diagonal Laguerre + Red Térmica Dual-RC ───────
     void prepareKlippelVolterra() noexcept {
         const float wc = 2.0f * static_cast<float>(kPi) * 15.0f / sampleRate_;
         dcPole_ = std::exp(-wc);
@@ -847,7 +930,7 @@ private:
     }
 
     float processKlippelBlock(float* L, float* R, int n, float mix, float splDb, bool thermalActive) noexcept {
-        const float splScale = std::pow(10.0f, (std::clamp(splDb, 65.0f, 115.0f) - 85.0f) / 20.0f);
+        const float splScale = klippelSplScale(splDb); // ley canónica §18-2
         const float gThL = thermalActive ? thermalGain(dTvL_) : 1.0f;
         const float gThR = thermalActive ? thermalGain(dTvR_) : 1.0f;
 
@@ -912,12 +995,15 @@ private:
             }
         }
 
+        // H3 DIAGONAL (§18-4): solo u[m]³ por modo + cúbico sin memoria.
+        // Sin cruces u[a]·u[b]·u[c]: el H3 simétrico completo (56 términos)
+        // no está implementado (ver setKlippelH3).
         float h3 = alpha3 * excState * excState * excState;
         for (int m = 0; m < kLagOrder; ++m) {
             const float um = u[m];
             h3 += c3[m] * um * um * um;
         }
-        h3 *= h3Mix_;  // v2.5.483: mezcla H3 (1.0 = completo, 0 = H3 off)
+        h3 *= h3Mix_;  // v2.5.483: mezcla H3 diagonal (1.0 = completo, 0 = H3 off)
 
         const float rawNl = (h2 + h3 * splScale) * splScale;
         const float yDc = rawNl - dcIn + dcPole_ * dcOut;
@@ -935,15 +1021,7 @@ private:
         dTm = std::max(0.0, dTm + (fluxVm - dTm / rTm) * (dt / cTm));
     }
 
-    float thermalGain(double dTv) const noexcept {
-        constexpr double ambC = 25.0, maxC = 135.0;
-        const double tempC = ambC + dTv;
-        if (tempC < maxC - 20.0) {
-            return static_cast<float>(std::clamp(1.0 + 0.00393 * dTv * 0.5, 1.0, 1.18));
-        }
-        const double over = (tempC - (maxC - 20.0)) / 20.0;
-        return static_cast<float>(std::clamp(1.0 - 0.5 * over, 0.35, 1.0));
-    }
+    // thermalGain vive en la sección pública (ley pura, §18-1).
 
     // ── FFTs iterativas cero-malloc (512 y 256) ────────────────────────────────
     void fft512(std::complex<float>* x, bool inverse) const noexcept {
@@ -1030,8 +1108,8 @@ private:
     // Klippel H2 + H3 + Térmico
     bool klippelLoaded_ = false;
     bool geneziKernel_ = false; // [V3] kernel Genezi: polo calibrado 0.9983
-    float h3Mix_ = 1.0f;        // v2.5.483: mezcla H3 (1.0 = completo)
-    float lagPole_ = 0.72f, lagSqrt1mp2_ = 0.6939f;
+    float h3Mix_ = 1.0f;        // v2.5.483: mezcla H3 diagonal (1.0 = completo)
+    float lagPole_ = 0.9983f, lagSqrt1mp2_ = 0.0583f;  // §18-6: default 0.9983 (τ≈12.2 ms @48k), no 0.72
     float dcPole_ = 0.998f, excAlpha_ = 0.057f;
     std::array<float, kLagOrder> uL_{}, uR_{}, uPrevL_{}, uPrevR_{};
     std::array<float, kLagTri21> c2L_{}, c2R_{};

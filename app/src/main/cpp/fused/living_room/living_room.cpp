@@ -1,6 +1,7 @@
 // living_room.cpp — P9 simulador en host (ver header).
 #include "living_room.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace ivanna::fused::living_room {
@@ -104,6 +105,65 @@ DeltaChangeResult predictDeltaChange(const RoomGeometry& room, double fromM,
     r.changeDb = b.deltaDb - a.deltaDb;
     r.valid = std::isfinite(r.changeDb);
     return r;
+}
+
+double speedOfSoundMps(double tempC) noexcept {
+    if (!std::isfinite(tempC)) return 343.0;
+    const double t = std::clamp(tempC, -10.0, 45.0);
+    return 343.0 + 0.606 * (t - 20.0);
+}
+
+TripleCoincidenceResult tripleCoincidenceHz(const RoomGeometry& room,
+                                            double tempC) noexcept {
+    TripleCoincidenceResult r;
+    if (!std::isfinite(room.lengthM) || !std::isfinite(room.widthM) ||
+        !std::isfinite(room.heightM) || room.lengthM <= 0.0 ||
+        room.widthM <= 0.0 || room.heightM <= 0.0) {
+        return r;  // valid=false
+    }
+    // Axial n en el eje de longitud L: f = (c/2)·n/L. La coincidencia
+    // triple exige 4/4.0 = 7/7.0 = 3/3.0 = 1.0 m⁻¹; con otra altura solo
+    // el axial vertical se mueve (los dos horizontales no dependen de
+    // la altura). c(T) escala las tres frecuencias por igual.
+    const double c = speedOfSoundMps(tempC);
+    const double fx = (c / 2.0) * 4.0 / room.widthM;   // (4,0,0)
+    const double fy = (c / 2.0) * 7.0 / room.lengthM;  // (0,7,0)
+    const double fz = (c / 2.0) * 3.0 / room.heightM;  // (0,0,3)
+    if (!std::isfinite(fx) || !std::isfinite(fy) || !std::isfinite(fz)) {
+        return r;
+    }
+    r.verticalHz = fz;
+    const double tol = kModalPeakToleranceHz;
+    r.isDouble = std::fabs(fx - fy) <= tol;
+    r.isTriple = r.isDouble && std::fabs(fz - 0.5 * (fx + fy)) <= tol;
+    if (r.isTriple) {
+        r.peakHz = (fx + fy + fz) / 3.0;
+    } else if (r.isDouble) {
+        r.peakHz = 0.5 * (fx + fy);
+    } else {
+        return r;  // valid=false: ni la doble coincidencia se da
+    }
+    r.valid = std::isfinite(r.peakHz) && r.peakHz > 0.0;
+    return r;
+}
+
+ModalNotchSpec modalNotchSpec(const RoomGeometry& room, double prominenceDb,
+                              double tempC) noexcept {
+    ModalNotchSpec s;
+    // Fail-closed: sin prominencia medida no hay corte. La profundidad
+    // es la prominencia MEDIDA (M-1); el criterio P1 solo fija el mínimo
+    // (≥3 dB) que el pico debe tener para existir, no la profundidad del
+    // corte. Un corte con profundidad inventada excitaría/compensaría un
+    // pico que quizá no está ahí.
+    if (!std::isfinite(prominenceDb) || prominenceDb <= 0.0) return s;
+    TripleCoincidenceResult t = tripleCoincidenceHz(room, tempC);
+    if (!t.valid) return s;
+    s.freqHz = t.peakHz;
+    s.q = t.peakHz / kModalPeakWidthHz;
+    s.gainDb = -std::clamp(prominenceDb, 0.0, 12.0);
+    s.valid = std::isfinite(s.freqHz) && std::isfinite(s.q) &&
+              std::isfinite(s.gainDb) && s.freqHz > 0.0 && s.q > 0.0;
+    return s;
 }
 
 }  // namespace ivanna::fused::living_room

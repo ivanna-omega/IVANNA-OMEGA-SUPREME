@@ -193,6 +193,14 @@ struct ListenerRoomControls {
     // paquete Física Nueva Consolidada). Con 0 la sala firma no actúa.
     int signatureRoom = 0;
     float roomCorrDb[10] = {};  // corrección de sala, cut-only (-12..0 dB).
+    // P1 (Frente B 517): prominencia MEDIDA del pico modal 171.5 Hz, en
+    // dB (0.0 = sin medir → notch modal OFF, fail-closed). La profundidad
+    // del corte es esta prominencia (clamp [0, 12]); la frecuencia y Q
+    // las calcula living_room::modalNotchSpec (171.5 Hz a 20 °C, Q≈26.4).
+    // Sin JNI todavía: la medición M-1 (barrido ESS) y su ABX la ponen
+    // aquí; el cableado Kotlin/UI pertenece a otro frente.
+    float modalPeakProminenceDb = 0.0f;  // [0..12] dB, 0 = sin medir (OFF).
+    float modalPeakTempC = 20.0f;        // temperatura ambiente [−10..45] °C.
 
     void clamp() noexcept {
         rt60Sec = clampf(rt60Sec, 0.05f, 1.5f);
@@ -202,9 +210,12 @@ struct ListenerRoomControls {
         signatureRoom = std::clamp(signatureRoom, 0, 3);
         for (int i = 0; i < 10; ++i)
             roomCorrDb[i] = clampf(roomCorrDb[i], -12.0f, 0.0f);
+        modalPeakProminenceDb = clampf(modalPeakProminenceDb, 0.0f, 12.0f);
+        modalPeakTempC = clampf(modalPeakTempC, -10.0f, 45.0f);
     }
     bool isNeutral() const noexcept {
         if (roomWet > 0.0f || hearingProfile != 0 || signatureRoom != 0) return false;
+        if (modalPeakProminenceDb != 0.0f) return false;
         for (int i = 0; i < 10; ++i)
             if (roomCorrDb[i] != 0.0f) return false;
         return true;
@@ -404,6 +415,8 @@ struct FusedControls {
         listenerRoom.roomWet = 0.0f;
         listenerRoom.hearingProfile = 0;
         listenerRoom.signatureRoom = 0;  // v2.5.472: sin sala firma en neutro.
+        listenerRoom.modalPeakProminenceDb = 0.0f;  // P1: notch modal OFF.
+        listenerRoom.modalPeakTempC = 20.0f;
         for (int i = 0; i < 10; ++i) listenerRoom.roomCorrDb[i] = 0.0f;
         transducer.correction = 0.0f;
         transducer.temporalAmount = 0.0f;
