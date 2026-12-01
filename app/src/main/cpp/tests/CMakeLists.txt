@@ -2971,6 +2971,24 @@ ivanna_add_test(test_transducer_operator LABELS fused)
 # motor completo NaN/Inf + presupuesto CPU por hop (6670 µs).
 ivanna_add_test(test_new_physics_consolidated LABELS fused)
 
+# ── Notch modal P1 171.5 Hz (Frente B 517, v2.5.517) ────────────────────────
+# ModalPeakNotch (spatial/) + espec. living_room::modalNotchSpec + cableado
+# ListenerRoomControls (prominencia medida → corte; 0 = OFF fail-closed).
+# add_executable explícito (no ivanna_add_test): el test usa
+# living_room.cpp, que no vive en ivanna_dsp_under_test.
+add_executable(test_modal_peak_notch
+  test_modal_peak_notch.cpp
+  ../fused/living_room/living_room.cpp
+)
+target_link_libraries(test_modal_peak_notch PRIVATE GTest::gtest_main ivanna_dsp_under_test)
+target_include_directories(test_modal_peak_notch PRIVATE .. ../include ../visualizer)
+target_compile_options(test_modal_peak_notch PRIVATE -Wall -Wextra)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_modal_peak_notch PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_modal_peak_notch PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_modal_peak_notch PROPERTIES LABELS "fused")
+
 # ── Tiempos por etapa del DSP (v2.5.411, tarea 4) ────────────────────────────
 # ivanna_stage_timings.h: media/p99/max por etapa (lock-free, anillo 256).
 # La instancia g_stageTimings vive en ../ivanna_route_a_asrc.cpp (misma

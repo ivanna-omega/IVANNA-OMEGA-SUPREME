@@ -170,6 +170,10 @@ static FusedControls lerpControls(const FusedControls& from,
     out.listenerRoom.roomSizeM =
         lerpParam(from.listenerRoom.roomSizeM, to.listenerRoom.roomSizeM, t);
     out.listenerRoom.roomWet = lerpParam(from.listenerRoom.roomWet, to.listenerRoom.roomWet, t);
+    out.listenerRoom.modalPeakProminenceDb =
+        lerpParam(from.listenerRoom.modalPeakProminenceDb, to.listenerRoom.modalPeakProminenceDb, t);
+    out.listenerRoom.modalPeakTempC =
+        lerpParam(from.listenerRoom.modalPeakTempC, to.listenerRoom.modalPeakTempC, t);
     for (int i = 0; i < 10; ++i) {
         out.listenerRoom.roomCorrDb[i] =
             lerpParam(from.listenerRoom.roomCorrDb[i], to.listenerRoom.roomCorrDb[i], t);
@@ -217,6 +221,8 @@ int FusedChain::rampHopsFor(const FusedControls& from, const FusedControls& to) 
         std::fabs(to.tonal.highDb - from.tonal.highDb),
         std::fabs(to.tonal.presenceDb - from.tonal.presenceDb),
         std::fabs(to.dynamics.compThresholdDb - from.dynamics.compThresholdDb),
+        std::fabs(to.listenerRoom.modalPeakProminenceDb -
+                  from.listenerRoom.modalPeakProminenceDb),
     };
     for (float d : dbDeltas) maxDbDelta = std::max(maxDbDelta, d);
     for (int i = 0; i < 10; ++i) {

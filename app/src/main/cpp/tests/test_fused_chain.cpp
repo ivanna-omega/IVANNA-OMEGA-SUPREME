@@ -70,6 +70,52 @@ TEST(FusedChain, NeutralIsBitExactDouble) {
     EXPECT_TRUE(nr.bitExact) << "residual R " << nr.residualDb << " dB";
 }
 
+// Notch modal P1 (Frente B 517): con prominencia medida (3 dB) el tono a
+// 171.5 Hz se atenúa ~3 dB en la cadena; con prominencia 0 la cadena
+// sigue neutra (bit-exacta) y el notch no se engancha.
+TEST(FusedChain, ModalPeakNotch171Hz) {
+    // Caso OFF: prominencia 0 → neutro bit-exacto, notch inactivo.
+    {
+        FusedChain chain;
+        chain.prepare(kFs);
+        FusedControls c;
+        c.setNeutral();
+        c.listenerRoom.modalPeakProminenceDb = 0.0f;
+        chain.setControls(c);
+        EXPECT_TRUE(chain.listenerRoom().isNeutral());
+        const std::size_t n = 48000;
+        std::vector<double> l = tone(n, 0.5, 171.5), r = tone(n, 0.5, 171.5);
+        const std::vector<double> lIn = l;
+        chain.process(l.data(), r.data(), static_cast<int>(n));
+        EXPECT_FALSE(chain.listenerRoom().modalNotchActive());
+        const NullResult nl = nullTest(lIn.data(), l.data(), n);
+        EXPECT_TRUE(nl.bitExact) << "residual " << nl.residualDb << " dB";
+    }
+    // Caso ON: prominencia 3 dB → notch enganchado, ~−3 dB a 171.5 Hz.
+    {
+        FusedChain chain;
+        chain.prepare(kFs);
+        FusedControls c;
+        c.setNeutral();
+        c.listenerRoom.modalPeakProminenceDb = 3.0f;
+        c.listenerRoom.modalPeakTempC = 20.0f;
+        chain.setControls(c);
+        EXPECT_FALSE(chain.listenerRoom().isNeutral());
+        const std::size_t n = 48000;
+        std::vector<double> l = tone(n, 0.5, 171.5), r = tone(n, 0.5, 171.5);
+        // Slew 0.25 dB/bloque + asentamiento del biquad (Q/f0 ≈ 0.15 s):
+        // 1 s entero y medida de la RMS del último tramo (0.2 s).
+        chain.process(l.data(), r.data(), static_cast<int>(n));
+        EXPECT_TRUE(chain.listenerRoom().modalNotchActive());
+        double s = 0.0;
+        for (std::size_t i = n - 9600; i < n; ++i) s += l[i] * l[i];
+        const double outRms = std::sqrt(s / 9600.0);
+        const double inRms = 0.5 / std::sqrt(2.0);
+        const double attDb = 20.0 * std::log10(outRms / inRms);
+        EXPECT_NEAR(attDb, -3.0, 0.5) << "atenuacion a 171.5 Hz";
+    }
+}
+
 // Puerta HRTF (phone-loop, 2026-11-26): FusedControls con ORBE apagado
 // (spatial.amount = 0) pero hrtfWet = 1.0 (como lo deja el slider) deben
 // salir de setControls() con la HRTF cerrada y la cadena neutra:
