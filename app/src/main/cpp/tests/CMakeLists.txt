@@ -3630,6 +3630,27 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_518_fisica_nueva_20h PROPERTIES LABELS fused)
 
+# ── Bloque 5, 518 (TΩ / matriz Kirkeby) ──────────────────────────────────
+# Matriz directa por banda + residuo de inversión A·W al oído (@0.85 m
+# modelo y @3.0 m geometría real), TΩ sola vs control sin TΩ y ablación en
+# cadena completa (multitono, THD+N, IMD SMPTE, ILD), respuesta al oído a
+# través de la cadena, s1 compilado con/sin TΩ, candidatos de re-calibración.
+add_executable(test_518_fisica_nueva_20i
+  test_518_fisica_nueva_20i.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_518_fisica_nueva_20i PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_518_fisica_nueva_20i PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_518_fisica_nueva_20i PRIVATE -Wall -Wextra)
+target_link_libraries(test_518_fisica_nueva_20i PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_518_fisica_nueva_20i PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_518_fisica_nueva_20i PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_518_fisica_nueva_20i PROPERTIES LABELS fused)
+
 # ── Botón FUSIÓN (FUSION-BOTON.md §3.6, Fase 4; tabla GENEZI P8) ─────────
 # Modo GENEZI expuesto como botón "Fusión · Genezi": cadena real en host,
 # 8 checks + 2a (trim compilado por modo). Mismas fuentes que
