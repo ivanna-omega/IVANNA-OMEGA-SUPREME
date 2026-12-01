@@ -1,4 +1,7 @@
 package com.ivanna.omega.ui.oem
+
+import com.ivanna.omega.ui.FusedControlSpecs
+import com.ivanna.omega.ui.PlainLabelBlock
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 
 import androidx.compose.foundation.*
@@ -76,6 +79,7 @@ fun OemSpatialScreen(
                         )
                     }
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.oemHrtf)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.weight(1f)) {
@@ -130,6 +134,7 @@ fun OemSpatialScreen(
                 OemSliderRow("Anchura espacial", width, 0f, 2f, "${"%.2f".format(width)}×") {
                     width = it; onSetWidth(it)
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.oemWidth)
 
                 if (expertMode) {
                     // FIX Fase 2: el ángulo empezaba en 0° local aunque el motor
@@ -142,6 +147,7 @@ fun OemSpatialScreen(
                     OemSliderRow("Ángulo (°)", angle, CanonicalRanges.binauralAzimuthDeg.start, CanonicalRanges.binauralAzimuthDeg.endInclusive, "${"%.0f".format(angle)}°") {
                         angle = it; onSetAngle(it)
                     }
+                PlainLabelBlock(spec = FusedControlSpecs.oemAngle)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { onSafFeedback(0, true) }, modifier = Modifier.weight(1f)) {
                             Text("SAF +", fontSize = 9.sp, color = PhosphorGreen)

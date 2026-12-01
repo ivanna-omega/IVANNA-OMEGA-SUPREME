@@ -1277,4 +1277,67 @@ object FusedControlSpecs {
         whenAvoid = "Si usas otro audífono sin su perfil, apágalo. El llamador DSP no se trazó en esta fase (hueco de trazado, no muerto)."
     )
 
+    // ── Re-señalización A.12 (OEM++, 2026-11-30) ────────────────────
+    // 7 SIN DEFINIR (§A.12) + 1 con nivel definido (ángulo 0°). Varias vías
+    // son duplicados legacy de FUSIÓN (mapa §B.2): Nivel/Tamaño de sala y
+    // Anchura/Ángulo duplican SALA VIVA/ORBE; HRTF duplica el modo
+    // Audífonos. Difusión es la ÚNICA vía del campo diffuse. Los botones
+    // de diagnóstico (modo experto, medir latencia, reset clips) quedan fuera.
+    val oemRoomWet = SpecInfo(
+        title = "OEM · Nivel de sala",
+        what = "El nivel de sala OEM (0–1).",
+        purpose = "Cuánta sala se oye en la vía OEM.",
+        whenUse = "Con bocinas, si quieres sala por la vía OEM.",
+        whenAvoid = "No la subas sin saberlo: este control duplica FUSIÓN · SALA VIVA (legacy, §B.2)."
+    )
+    val oemRoomSize = SpecInfo(
+        title = "OEM · Tamaño de sala",
+        what = "El tamaño de sala OEM (RT60 0.1–1.5 s).",
+        purpose = "Decir lo grande que suena la sala OEM.",
+        whenUse = "Con bocinas.",
+        whenAvoid = "No lo muevas para 'más eco': el tamaño no es la cantidad de eco. Duplica FUSIÓN · SALA VIVA."
+    )
+    val oemDiffuse = SpecInfo(
+        title = "OEM · Difusión",
+        what = "La difusión del campo OEM (0–1).",
+        purpose = "Decir lo difuso que suena el campo.",
+        whenUse = "Si el campo suena demasiado directo.",
+        whenAvoid = "No la muevas sin escuchar: es la única vía del campo diffuse (FUSIÓN no tiene control)."
+    )
+    val oemWidth = SpecInfo(
+        title = "OEM · Anchura espacial",
+        what = "La anchura espacial OEM (0–2×).",
+        purpose = "Abrir o cerrar la escena.",
+        whenUse = "Si la escena suena estrecha.",
+        whenAvoid = "No la subas a 2× sin escuchar: duplica FUSIÓN · ORBE (legacy, §B.2)."
+    )
+    val oemAngle = SpecInfo(
+        title = "OEM · Ángulo de la escena",
+        what = "El ángulo de la escena OEM (−180..180°).",
+        purpose = "Colocar la escena a la izquierda o a la derecha.",
+        whenUse = "Si la escena suena descentrada.",
+        whenAvoid = "Déjalo en 0° si escuchas al frente: el centro es 0°."
+    )
+    val oemHrtf = SpecInfo(
+        title = "OEM · HRTF (SOFA)",
+        what = "El HRTF OEM (SOFA): activar la HRTF por la vía OEM.",
+        purpose = "Encender la HRTF medida.",
+        whenUse = "Con audífonos.",
+        whenAvoid = "No lo toques sin saberlo: duplica el modo Audífonos de FUSIÓN (legacy, §B.2)."
+    )
+    val oemAdapt = SpecInfo(
+        title = "OEM · Adaptación IA",
+        what = "La adaptación IA OEM: el clasificador decide y adapta.",
+        purpose = "Que la IA adapte el sonido al contenido.",
+        whenUse = "Si quieres que la IA trabaje sola.",
+        whenAvoid = "No la enciendas esperando magia: en fallback no adapta nada."
+    )
+    val oemAux = SpecInfo(
+        title = "OEM · Campo auxiliar (MODO AUX)",
+        what = "El campo auxiliar OEM (MODO AUX · ALTAVOCES).",
+        purpose = "Activar la salida por AUX / amplificador.",
+        whenUse = "Con el DAC por AUX al amplificador.",
+        whenAvoid = "No lo actives con audífonos: el AUX es para altavoces."
+    )
+
 }

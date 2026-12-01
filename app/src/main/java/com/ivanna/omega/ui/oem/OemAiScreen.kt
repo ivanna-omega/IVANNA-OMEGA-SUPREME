@@ -1,4 +1,7 @@
 package com.ivanna.omega.ui.oem
+
+import com.ivanna.omega.ui.FusedControlSpecs
+import com.ivanna.omega.ui.PlainLabelBlock
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 
 import androidx.compose.foundation.*
@@ -60,6 +63,7 @@ fun OemAiScreen(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                     }
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.oemAdapt)
                 Spacer(Modifier.height(10.dp))
                 ClassBar("VOZ",    state.probVoice,   AuroraCyan,    state.dominantClass == 0)
                 Spacer(Modifier.height(5.dp))

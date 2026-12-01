@@ -1,4 +1,7 @@
 package com.ivanna.omega.ui.oem
+
+import com.ivanna.omega.ui.FusedControlSpecs
+import com.ivanna.omega.ui.PlainLabelBlock
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 
 import androidx.compose.foundation.*
@@ -111,6 +114,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                     runCatching { IvannaNativeLib.nativeSetSpatialWet(it) }
                     runCatching { com.ivanna.omega.ui.SpatialAudioPrefs.save(appContext, savedRoom.copy(rirWet = it)) }
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.oemRoomWet)
                 OemSliderRow("Tamaño", roomSize, 0f, 1f, "${"%.0f".format(roomSize*100)}%") {
                     roomSize = it
                     // v2.5.476 — Tamaño cableado: RT60 [0.1, 1.5] s (puerta
@@ -121,6 +125,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                     }
                     runCatching { com.ivanna.omega.ui.SpatialAudioPrefs.save(appContext, savedRoom.copy(rirRt60 = 0.1f + it * 1.4f)) }
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.oemRoomSize)
                 OemSliderRow("Difusión", diffusion, 0f, 1f, "${"%.0f".format(diffusion*100)}%") {
                     diffusion = it
                     // v2.5.476 — Difusión cableada: orbe_diffuse [0,1] a
@@ -146,6 +151,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                         )
                     }
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.oemDiffuse)
             }
 
             // SAF info card — explicar que NO es reverb simple

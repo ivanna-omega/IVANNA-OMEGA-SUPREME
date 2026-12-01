@@ -348,6 +348,16 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         cochlearIntensity -> PlainLabel(AUD, null) // SIN DEFINIR (§A.11): sin nivel recomendable en el código
         pinnaMetrics -> PlainLabel(AUD, null) // SIN DEFINIR (§A.11): sin nivel recomendable en el código
         phase7Eq -> PlainLabel(SIN, null) // SIN DEFINIR (§A.11): sin nivel recomendable en el código
+
+        // ── Re-señalización A.12 (OEM++) ──
+        oemRoomWet -> PlainLabel(DOS, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
+        oemRoomSize -> PlainLabel(DOS, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
+        oemDiffuse -> PlainLabel(COM, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
+        oemWidth -> PlainLabel(COM, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
+        oemAngle -> PlainLabel(AUD, "0°")
+        oemHrtf -> PlainLabel(AUD, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
+        oemAdapt -> PlainLabel(COM, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
+        oemAux -> PlainLabel(DOS, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
         else -> null
     }
 }
