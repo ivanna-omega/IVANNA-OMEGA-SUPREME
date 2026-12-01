@@ -222,6 +222,30 @@ void projectFund(const double* x, std::size_t n, double freqHz, double& amp,
 // El assert del vínculo vuelve a valer con los valores post-puerta; la
 // identidad total = suma + interacción (siempre cierta) se sigue
 // verificando y el printf deja el valor a la vista.
+// ACTUALIZACIÓN 2026-11-30 (re-baseline ORBE, release/2.5.514): el
+// default de headTracking cambió de false a true (commit 33053ef, fix
+// ORBE, v2.5.513: el head-tracking es función anunciada y en false no
+// suena en instalación limpia). all7Controls() usa el default del
+// struct, así que este test ahora corre con headTracking ON — sin
+// fijarlo en false, que escondería el cambio de default. Con el flag
+// ON, FusedSpatial::applyPose() alimenta la pose viva del tracker
+// (yaw/pitch/roll) a la escena y el render de ORBE pasa por el camino
+// con pose: el marginal ORBE pasa de +0.022 a −6.281 dB (medido 2
+// corridas, clang++-18, 0 diferencias, idéntico a la CI de la 514).
+// La suma se mueve en la misma cantidad (−10.263 → −16.589) y la
+// interacción (+2.398, era −3.915). El total ALL7 NO cambia (−14.190
+// dB): solo cambia la ATRIBUCIÓN entre ORBE y la interacción, mismo
+// patrón que las actualizaciones anteriores.
+// RE-DERIVACIÓN 2026-11-30 (P8, rama feature/p8-caller-nominal): la
+// tabla nominal se re-deriva con esta descomposición (ORBE −6.281,
+// NEURO −8.764 = LOO −11.162 + interacción +2.398; suma −19.482 dB,
+// trim +19.482 dB sin cambio). El vínculo P8 queda RESTAURADO:
+// neuroMarg + interacción = nominal −8.764 dB (brecha 0.000 dB en el
+// run de este worktree) y el test lo verifica con el assert del
+// vínculo, no solo con el printf. Los demás marginales no cambian
+// (HOLOS +0.047, SALA −0.044, VOLTERRA 0.000, ARMONÍA +0.860,
+// PULSO −0.008, NEURO −11.162 — NEURO a 0.008 dB de su ref −11.154,
+// dentro de tolerancia).
 TEST(P1P4Ablation, LeaveOneOutAt1kHz) {
     const ToneResult all7 = runTone(all7Controls(), 1000.0);
     std::printf("[P1P4-LOO] ALL7 trim0 1kHz: netL=%+.3f netR=%+.3f media=%+.3f "
@@ -244,13 +268,15 @@ TEST(P1P4Ablation, LeaveOneOutAt1kHz) {
                     "L=%+.3f R=%+.3f media=%+.3f\\n",
                     kOpName[o], loo.netL, loo.netR, margL, margR, marg);
         if (o == 0) {
-            // Puerta HRTF (phone-loop): sin ORBE la HRTF se cierra, así
-            // que el run sin-ORBE es neutro en espacial y el marginal es
-            // +0.022 dB (era −6.336 dB con la HRTF de reserva activa:
-            // la reserva costaba ~6.36 dB a 1 kHz en ese run). El total
-            // ALL7 no cambia; solo la atribución ORBE↔interacción.
-            EXPECT_NEAR(marg, +0.022, 1.0)
-                << "marginal ORBE distinto del valor con la puerta HRTF (+0.022 dB)";
+            // headTracking ON (default desde v2.5.513, fix ORBE): la
+            // pose viva del tracker entra en la escena y el render de
+            // ORBE pasa por el camino con pose, así que el marginal es
+            // −6.281 dB (era +0.022 dB con el flag en false y la puerta
+            // HRTF cerrando la reserva). El run sin-ORBE sigue siendo
+            // neutro en espacial; el total ALL7 no cambia; solo la
+            // atribución ORBE↔interacción. Medido 2 corridas, 0 diffs.
+            EXPECT_NEAR(marg, -6.281, 1.0)
+                << "marginal ORBE distinto del valor con headTracking ON (-6.281 dB)";
         }
         if (o == 6) {
             EXPECT_NEAR(marg, -11.154, 1.0)
@@ -268,23 +294,25 @@ TEST(P1P4Ablation, LeaveOneOutAt1kHz) {
     const double total = meanLr(all7.netL, all7.netR);
     const double interaction = total - sumLoo;
     std::printf("[P1P4-LOO] suma marginales=%+.3f dB | total=%+.3f dB | "
-                "interacción=%+.3f dB (ref puerta-HRTF: suma -10.263, interacción -3.915)\\n",
+                "interacción=%+.3f dB (ref headTracking ON 2026-11-30: suma -16.589, interacción +2.398)\\n",
                 sumLoo, total, interaction);
-    EXPECT_NEAR(sumLoo, -10.263, 1.0);
-    EXPECT_NEAR(interaction, -3.915, 1.0);
-    // El coeficiente nominal P8 de NEURO (−15.067) es LOO + interacción:
-    // el modelo nominal queda atado a la medición, no a un número suelto.
+    EXPECT_NEAR(sumLoo, -16.589, 1.0);
+    EXPECT_NEAR(interaction, +2.398, 1.0);
+    // El coeficiente nominal P8 de NEURO (−8.764, re-derivado 2026-11-30
+    // con headTracking ON) es LOO + interacción: el modelo nominal queda
+    // atado a la medición, no a un número suelto.
     const double neuroCoeff =
         experience_compiler::nominalGainDbPerUnit(6);
-    EXPECT_NEAR(neuroCoeff, -15.067, 0.05);
-    // VÍNCULO RESTAURADO POR LA RE-DERIVACIÓN POST-PUERTA (phone-loop):
-    // neuroMarg + interacción = −15.066 dB con la puerta HRTF (era
-    // −8.711 dB con la HRTF de reserva activa), igual al nominal −15.067
-    // (brecha ~0.002 dB). La tabla nominal se re-derivó apareada por
-    // segunda vez (ORBE +0.022, NEURO −15.067; la suma sigue en
-    // −19.482 dB). Aquí se verifica la identidad de la descomposición
-    // (total = suma + interacción) y se deja el valor a la vista; NO se
-    // ensancha la tolerancia.
+    EXPECT_NEAR(neuroCoeff, -8.764, 0.05);
+    // VÍNCULO P8 RESTAURADO (2026-11-30, re-derivación con headTracking
+    // ON): neuroMarg + interacción debe igualar el nominal −8.764 dB.
+    // Antes de la re-derivación era −8.764 dB frente al nominal −15.067
+    // (brecha +6.303 dB). La tolerancia NO se ensancha (0.05 dB, la
+    // misma que antes): si la descomposición medida se mueve, este
+    // assert lo delata y la tabla se re-deriva de nuevo, nunca se
+    // afloja el vínculo.
+    EXPECT_NEAR(neuroMarg + interaction, neuroCoeff, 0.05)
+        << "vínculo P8 roto: neuroMarg + interacción != nominal NEURO";
     EXPECT_NEAR(total, sumLoo + interaction, 0.01)
         << "la descomposición LOO no cuadra (total != suma + interacción)";
     std::printf("[P1P4-LOO] P8: neuroMarg + interacción = %+.3f dB "

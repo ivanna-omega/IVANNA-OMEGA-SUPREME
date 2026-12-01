@@ -67,10 +67,30 @@ inline constexpr std::size_t kComponentToOperator[kNumComponents] = {
 // y el trim sigue en +19.482 dB. La calibración intermedia (ORBE −6.336,
 // NEURO −8.709) queda superada: describía la descomposición con la HRTF
 // de reserva activa, configuración que la puerta elimina.
+// RE-DERIVACIÓN 2026-11-30 (headTracking ON por defecto, release/2.5.514,
+// commit 33053ef, fix ORBE v2.5.513): con el flag ON, FusedSpatial::
+// applyPose() alimenta la pose viva del tracker a la escena y el render
+// de ORBE pasa por el camino con pose: el marginal ORBE pasa de +0.022
+// a −6.281 dB (medido 2 corridas, clang++-18, 0 diffs; verificado en
+// runtime en este worktree: suma LOO −16.589, total ALL7 −14.190,
+// interacción +2.398, NEURO LOO −11.162). La interacción se mueve en la
+// misma cantidad (−3.915 → +2.398) y NEURO se re-deriva a −8.764 dB
+// (LOO −11.162 + interacción +2.398 = −8.764 medido; la suma queda en
+// exactamente −19.482 dB sin ajuste adicional). El total ALL7 no cambia
+// (−14.190 dB) y el trim sigue en +19.482 dB. Solo cambia la ATRIBUCIÓN
+// entre ORBE y la interacción, mismo patrón que las dos re-derivaciones
+// anteriores. Los demás marginales quedan en su valor sonda #1432
+// (HOLOS +0.057, SALA −0.044, VOLTERRA 0.000, ARMONÍA +0.858,
+// PULSO −5.308 efectivo): sus residuales contra el run con flag ON
+// (HOLOS +0.047, ARMONÍA +0.860) son ≤ 0.010 dB, ruido dentro de la
+// tolerancia ±1.0 dB del test, y no se tocan — el precedente (2026-11-26)
+// solo re-deriva ORBE y NEURO. La calibración con puerta HRTF (ORBE
+// +0.022, NEURO −15.067) queda superada: describía la descomposición
+// con headTracking OFF, configuración que el default ON elimina.
 inline constexpr double kNominalGainDb[kNumOperators] = {
-    +0.022,   // ORBE     (marginal +0.022 con la puerta HRTF: sin ORBE la
-              //           cadena es neutra en espacial, sin HRTF de reserva;
-              //           ORBE standalone es ~0 dB a 1 kHz)
+    -6.281,   // ORBE     (marginal −6.281 con headTracking ON y pose viva:
+              //           el camino con pose pierde ~6.30 dB a 1 kHz
+              //           respecto al run sin-ORBE neutro en espacial)
     +0.057,   // HOLOS    (leave-one-out; el campo es ~neutro en ganancia
               //           tras la conservación de centroide de OmniField)
     -0.044,   // SALA VIVA (leave-one-out)
@@ -78,9 +98,9 @@ inline constexpr double kNominalGainDb[kNumOperators] = {
     +0.858,   // ARMONÍA  (leave-one-out)
     -5.308,   // PULSO    (−0.008 ganancia − 5.300 absorción del trim;
               //           ver comentario de arriba)
-    -15.067,  // NEURO    (−11.150 leave-one-out − 3.915 de interacción
-              //           = −15.065 medido; −15.067 ajusta la suma a
-              //           exactamente −19.482 dB; puerta HRTF, phone-loop)
+    -8.764,   // NEURO    (−11.162 leave-one-out + 2.398 de interacción
+              //           = −8.764 medido; la suma queda en exactamente
+              //           −19.482 dB; headTracking ON, 2026-11-30)
 };
 
 double clamp01(double x) noexcept {
@@ -229,7 +249,17 @@ CompileResult compile(const ExperienceVector& target,
     }
     result.trimDb = -gain;
     result.netGainDb = gain + result.trimDb;  // 0.0 por construcción
-    result.ok = true;
+    // HALLAZGO-04 (513): ok=false solo si la entrada es TOTALMENTE no
+    // finita (NaN total, el caso del header). Antes ok era siempre true y
+    // la guarda `!compiled.ok` de FusedChain::applyCompiledExperience()
+    // era código muerto (el diseño P8.4 §6 paso 5 también la asumía).
+    // Un solo componente NaN sigue compilando (ok=true, Unreachable,
+    // punto más cercano en 0): lo fija el test "intencion con NaN".
+    bool anyFinite = false;
+    for (std::size_t i = 0; i < kNumComponents; ++i) {
+        if (std::isfinite(target.v[i])) { anyFinite = true; break; }
+    }
+    result.ok = anyFinite;
     return result;
 }
 

@@ -210,9 +210,39 @@ val isDaemonRunning: Boolean
                     write("\n".toByteArray(Charsets.UTF_8))
                     flush()
                 }
+                // Hallazgo app 513 (H10): una sola read() de 1024 B no
+                // garantiza el mensaje completo en un socket de stream; un
+                // JSON partido (GET_CLOCK_TELEMETRY ~710 B) fallaba el
+                // parseo del relay. Se lee hasta '}' balanceado o EOF
+                // (tope 8 KiB), igual que OmegaEngineBridge.exchange().
                 val buf = ByteArray(1024)
-                val n = runCatching { sock.inputStream.read(buf) }.getOrDefault(-1)
-                return if (n > 0) String(buf, 0, n, Charsets.UTF_8).trim() else "ACK"
+                val sb = StringBuilder()
+                var depth = 0
+                var started = false
+                var inStr = false
+                var esc = false
+                while (sb.length < 8192) {
+                    val n = runCatching { sock.inputStream.read(buf) }.getOrDefault(-1)
+                    if (n <= 0) break
+                    var done = false
+                    for (i in 0 until n) {
+                        val c = buf[i].toInt().toChar()
+                        sb.append(c)
+                        if (inStr) {
+                            if (esc) esc = false
+                            else if (c == '\\') esc = true
+                            else if (c == '"') inStr = false
+                            continue
+                        }
+                        when (c) {
+                            '"' -> inStr = true
+                            '{' -> { depth++; started = true }
+                            '}' -> if (started && --depth == 0) { done = true; break }
+                        }
+                    }
+                    if (done) break
+                }
+                return if (sb.isNotEmpty()) sb.toString().trim() else "ACK"
             }
         }.onFailure { logDaemonOfflineThrottled("abstract socket send failed: ${it.message}") }
 

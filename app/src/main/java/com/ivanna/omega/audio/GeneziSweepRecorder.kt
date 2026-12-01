@@ -241,6 +241,9 @@ object GeneziSweepRecorder {
             writer.join()
             if (got < rec.size) return@withContext LevelResult.Fail("La grabación se interrumpió")
         } catch (t: Throwable) {
+            // Hallazgo app 513 (H8): ver RoomMeasurement.kt — la cancelación
+            // se re-lanza, no se convierte en Fail.
+            if (t is kotlin.coroutines.cancellation.CancellationException) throw t
             Log.w(TAG, "barrido falló: ${t.message}")
             return@withContext LevelResult.Fail("Error de audio: ${t.message}")
         } finally {
@@ -313,8 +316,24 @@ object GeneziSweepRecorder {
             env.add(a); maxLevel = max(maxLevel, a)
             p += hop
         }
-        if (maxLevel < 1e-4f || db(maxLevel) - db(noise1k) < 12f)
-            return BurstResult.Fail("No se oyó la señal de prueba: sube un poco el volumen o acerca el teléfono a las bocinas")
+        // Bug #6 (513): mismo fallo mudo que RoomMeasurement — se clasifica
+        // con los valores medidos (RoomProbe::burstGate, nativo) y el motivo
+        // con números va en el texto. Fallback al mensaje histórico si el
+        // símbolo nativo falta.
+        val burstDb = db(maxLevel)
+        val noiseDb = db(noise1k)
+        val marginDb = burstDb - noiseDb
+        val gate = runCatching { IvannaNativeLib.nativeRoomBurstGate(maxLevel, noise1k) }.getOrDefault(-1)
+        if (gate != 0) {
+            val fmt = { v: Float -> "%.1f".format(java.util.Locale.ROOT, v) }
+            val why = when (gate) {
+                1 -> "el micrófono grabó en silencio (ráfaga ${fmt(burstDb)} dBFS): revisa que el micrófono del teléfono esté libre y que el DAC USB no desvíe la entrada"
+                2 -> "hay música o ruido durante la medición (ruido a 1 kHz ${fmt(noiseDb)} dBFS, ráfaga ${fmt(burstDb)} dBFS, margen ${fmt(marginDb)} dB < 12 dB): pausa la música y repite en silencio"
+                3 -> "la ráfaga llegó demasiado débil (ráfaga ${fmt(burstDb)} dBFS, ruido ${fmt(noiseDb)} dBFS, margen ${fmt(marginDb)} dB < 12 dB): sube un poco el volumen o acerca el teléfono a las bocinas"
+                else -> "sube un poco el volumen o acerca el teléfono a las bocinas"
+            }
+            return BurstResult.Fail("No se oyó la señal de prueba: $why")
+        }
         val thr = max(noise1k * 4f, maxLevel * 0.3f)
         val onsetIdx = env.indexOfFirst { it >= thr }
         if (onsetIdx < 0) return BurstResult.Fail("No se detectó el inicio de la señal de prueba")

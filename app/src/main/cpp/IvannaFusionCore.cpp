@@ -334,6 +334,19 @@ void IvannaFusionEngine::updateHeadPose(float yaw, float pitch, float roll) noex
     // IVANNA: mismo parallax de rotación (la pose llega por snapshot
     // head_yaw_rad → omega_apply_snapshot → updateHeadPose; sin pose, yaw=0).
     m_omni.setHeadPose(yaw);
+    // Fix ORBE (v2.5.513, Ruta B): alimentar TAMBIÉN la cadena fusionada.
+    // Antes la pose solo llegaba a estas 4 instancias legacy (camino
+    // process(), rollback) y FusedSpatial nunca la veía: trackerFusion_
+    // era 0 permanente y el parallax efectivo en processStereo() era 0
+    // aunque el flag estuviera en true. Único llamador vivo de
+    // updateHeadPose: omega_apply_snapshot() (omega_effect.cpp).
+    // CUIDADO — doble escala de parallax: el yaw/pitch del snapshot YA
+    // vienen escalados por parallaxAmount en el daemon (responder,
+    // headPoseParallaxScale, default 1.0). Por eso syncFusedControlsFromAtomics()
+    // NO debe sincronizar parallaxAmount en Ruta B: con el default 1.0 del
+    // struct la escala efectiva es daemon×1.0 = correcta; si algún día se
+    // sincroniza, un parallax de 0.5 se aplicaría dos veces (0.25 efectivo).
+    fusedChain_.spatial().feedHeadPose(yaw, pitch, roll);
 }
 
 void IvannaFusionEngine::setGoldenEarMode(bool enable) {

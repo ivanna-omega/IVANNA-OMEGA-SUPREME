@@ -376,8 +376,7 @@ class AudioTrackBufferPllTest {
     // medida oscila y no es un error real). El controlador debe congelar
     // su salida en la última corrección válida mientras el sensor no sea
     // fiable, y retomar en la próxima medida limpia.
-    @Test fun starvationHold_freezesActuatorDespiteQueueError420() {
-        val pll = AudioTrackBufferPll(48_000)
+    @Test fun starvationHold_freezesActuatorDespiteQueueError420() {        val pll = AudioTrackBufferPll(48_000)
         repeat(100) { k ->
             val t = 1.0 + k * 0.25
             val timeNs = (t * 1.0e9).toLong()
@@ -577,5 +576,46 @@ class AudioTrackBufferPllTest {
         pll.resetLevelIntegral()
         assertTrue("el reset de nivel no debe borrar la estima de reloj", pll.isDriftLocked)
         assertEquals(8.5, pll.measuredDriftPpm, 3.0)
+    }
+
+    // ── v2.5.513 (Bug #3, latencia 101.5 ms): LA INANICIÓN CIEGA EL PACING ──
+    // La 419/420 descartaba la estima de reloj y congelaba el actuador ante
+    // underruns (correcto), pero el ancla de nivel quedaba en el sondeo
+    // previo al stall: estimateOccupancy() extrapolaba el consumo a ritmo
+    // nominal desde ahí y subestimaba la cola real justo cuando se
+    // reconstruía tras el underrun, así que el pacing de captura no
+    // descartaba. El nivel (submitted − consumed en este instante) es un
+    // hecho medido y debe anclarse aunque la pendiente de reloj no valga.
+    @Test fun starvationKeepsLevelAnchorForPacing513() {
+        val pll = AudioTrackBufferPll(48_000)
+        // Fase 1 (limpia): reloj nominal, cola en el objetivo (5_000/10_000).
+        repeat(20) { k ->
+            val t = 1.0 + k * 0.25
+            val consumed = (t * 48_000.0).toLong()
+            pll.observe(consumed + 5_000L, consumed, 10_000, (t * 1.0e9).toLong(), underruns = 0L)
+        }
+        assertTrue("la estima debe estar bloqueada antes del stall", pll.isDriftLocked)
+        // Fase 2 (inanición): framePosition CONGELADA (el track se vació;
+        // el DAC no consumió nada) mientras la cola se reconstruye a ráfagas
+        // hasta 9_000, con underruns subiendo en cada sondeo.
+        val frozenConsumed = (5.75 * 48_000.0).toLong() // 276_000
+        repeat(4) { j ->
+            val t = 6.0 + j * 0.25
+            pll.observe(frozenConsumed + 9_000L, frozenConsumed, 10_000,
+                (t * 1.0e9).toLong(), underruns = (j + 1).toLong())
+        }
+        assertEquals("el actuador sigue en HOLD (420, sin tocar)", 0.0, pll.correctionPpm, 0.0)
+        assertEquals("la estima de reloj sigue descartada (419, sin tocar)", 0.0, pll.measuredDriftPpm, 0.0)
+        assertTrue("el hold no debe bloquear una estima de reloj", !pll.isDriftLocked)
+        assertEquals(4L, pll.starvationHolds)
+        // EL FIX: el nivel anclado es el vivo, no el previo al stall.
+        assertEquals(9_000L, pll.occupancyFrames)
+        assertEquals(5_000L, pll.targetOccupancyFrames)
+        // Y la estima de pacing extrapola desde el ancla nueva: 100 ms
+        // después del último sondeo (t=6.75), con 9_000 en cola y drenado
+        // nominal (4_800 f), la ocupación estimada es 4_200. Con el ancla
+        // vieja (t=5.75) la estima era 0 (consumo fantasma de 1,1 s).
+        val est = pll.estimateOccupancy(frozenConsumed + 9_000L, (6.85 * 1.0e9).toLong())
+        assertEquals(4_200L, est)
     }
 }

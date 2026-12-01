@@ -18,15 +18,17 @@
 //       NO se pueden "corregir" operador por operador sin romper el
 //       punto de calibracion del tono.
 //
-//   (2) EL COEFICIENTE NEURO, RE-DERIVADO DOS VECES (phone-loop).
-//       kNominalGainDb[NEURO] = -15.067 dB = LOO -11.150 + interaccion
-//       -3.915 (puerta HRTF: sin ORBE la HRTF se cierra y el run
-//       sin-ORBE es neutro en espacial), apareado con ORBE +0.022
-//       (su marginal medido; ORBE standalone es ~0 dB). La calibracion
+//   (2) EL COEFICIENTE NEURO, RE-DERIVADO TRES VECES (phone-loop).
+//       kNominalGainDb[NEURO] = -8.764 dB = LOO -11.162 + interaccion
+//       +2.398 (headTracking ON por defecto, 2026-11-30: con pose viva
+//       el marginal ORBE pasa de +0.022 a -6.281 y la interacción de
+//       -3.915 a +2.398), apareado con ORBE -6.281 (su marginal medido).
+//       La calibración anterior era -15.067 dB (LOO -11.150 +
+//       interacción -3.915, puerta HRTF con headTracking OFF); la
 //       intermedia era -8.709 dB (LOO -11.154 + 2.445, con la HRTF de
-//       reserva activa en el run sin-ORBE); la puerta la supero. NEURO
-//       standalone sigue midiendo 0.000 dB en todos los estimulos y
-//       niveles: el coeficiente nominal NO es su ganancia standalone.
+//       reserva activa en el run sin-ORBE). NEURO standalone sigue
+//       midiendo 0.000 dB en todos los estimulos y niveles: el
+//       coeficiente nominal NO es su ganancia standalone.
 //       La SUMA es load-bearing: debe seguir siendo -19.482 dB (el
 //       trim = +19.482 dB) o el tono 1 kHz se rompe (-14.7 dB). La
 //       descomposicion es arbitraria mientras la suma sea correcta
@@ -325,8 +327,8 @@ TEST(P8Calibration, LevelDependence) {
 }
 
 TEST(P8Calibration, NeuroStandaloneIsZero) {
-    // kNominalGainDb[NEURO] = -15.067 dB (re-derivado apareado con ORBE
-    // en phone-loop, post-puerta HRTF: LOO -11.150 + interaccion -3.915),
+    // kNominalGainDb[NEURO] = -8.764 dB (re-derivado apareado con ORBE
+    // en 2026-11-30, headTracking ON: LOO -11.162 + interaccion +2.398),
     // pero NEURO solo (trim 0) mide 0.000 dB en todo estimulo y nivel.
     // El coeficiente nominal NO es la ganancia standalone: la SUMA
     // (-19.482 dB) es load-bearing para el tono (ver cabecera).

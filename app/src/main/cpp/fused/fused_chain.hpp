@@ -96,6 +96,7 @@
 #include "fused/perceptual_conservation.hpp"  // 8. Árbitro de campo (2026-11-21)
 #include "fused/total_conservation/total_conservation.hpp"  // P7 (CORONA, cableado 2026-11-24)
 #include "fused/experience_compiler/experience_compiler.hpp"  // P8 (CORONA, cableado 2026-11-24)
+#include "fused/experience_compiler/experience_adapter.hpp"  // P8.4: el llamador vive aquí (2026-11-30)
 #include "fused/living_room/living_room.hpp"  // P9 (CORONA, cableado 2026-11-24, solo modelo/datos)
 #include "fused/unified_field_kernel.hpp"  // TΩ: kernel 2×2 64-bit (F1/472)
 #include "fused/tenth_dimension_action.hpp"  // CORONA D10 (2026-11-25): kernel LTI + árbitro
@@ -280,6 +281,18 @@ public:
 
     FusedChainStats stats() const noexcept { return stats_; }
     FusedTelemetry telemetry() const noexcept { return telemetry_; }
+    // ── BUG #2 release 513 (FÉLIX) ─────────────────────────────────────────
+    // Operadores activos en el ÚLTIMO bloque procesado (telemetry_.active,
+    // lo fija process() en cada bloque). Es la respuesta de la cadena a
+    // "¿se está aplicando algo?": con controles enganchados es > 0 cuando
+    // process() corre. Antes nadie lo leía fuera de tests: la UI mostraba
+    // el contador ADE (Ruta A) como si fuera la cadena. Solo lectura.
+    int appliedOperatorCount() const noexcept {
+        int n = 0;
+        for (int i = 0; i < kNumOperators; ++i)
+            n += telemetry_.active[static_cast<std::size_t>(i)] ? 1 : 0;
+        return n;
+    }
     void resetStats() noexcept;
 
     // Acceso directo a los operadores (telemetría / tests).
@@ -374,6 +387,63 @@ public:
         const experience_compiler::ReachableRegion& region) const noexcept;
     bool applyCompiledExperience(
         const experience_compiler::CompileResult& compiled) noexcept;
+
+    // P8.4 — LLAMADOR REAL (2026-11-30, rama feature/p8-caller-nominal).
+    // La cadena ES el llamador del adaptador: guarda el estado mínimo
+    // (AdapterState) y el objetivo E vigente, y los cruza con los dos
+    // eventos que existen en producción:
+    //   · setExperienceTarget(E): una intención E nueva declarada por el
+    //     llamador (hoy solo por JNI; la UI/P8.5 la alimentará después).
+    //     Evalúa con el adaptador y aplica si toca (la PRIMERA aplicación
+    //     aplica de inmediato, diseño §6 paso 3; un cambio justificado
+    //     mid-track se DIFERA y queda pendiente para el próximo cambio
+    //     de sesión). Devuelve true si aplicó ahora. Un objetivo
+    //     inválido (NaN / fuera de [0,1]) NO se guarda y devuelve false.
+    //     Un objetivo válido pero incierto (incertidumbre media > 0.80)
+    //     SÍ se guarda y devuelve false (modo seguro: kKeep).
+    //   · noteExperienceSessionChange(trackId): el cambio de sesión/pista
+    //     confirmado (el daemon lo publica por GET_STATUS y la app lo
+    //     notifica por JNI desde el watchdog de IvannaGlobalEffectManager;
+    //     ver experienceTrackToken()). El cambio lo decide el TOKEN:
+    //     repetir el aviso con el mismo token no es un cambio de pista.
+    //     Re-evalúa el objetivo vigente con trackChanged=true: aplica lo
+    //     diferido si sigue justificado y, si no, avanza el token
+    //     (noteTrackChange obligatorio aunque la decisión sea kKeep).
+    //     Sin objetivo declarado es solo bookkeeping del token.
+    //     Devuelve true si aplicó ahora.
+    //   · experienceTrackToken(sessionId, sessionGen): token opaco de
+    //     pista a partir del par del daemon. El gen delata la rotación
+    //     por pista aunque el ID se reutilice (Qobuz reabre el player
+    //     con el mismo ID); el ID distingue sesiones con el mismo gen
+    //     tras un reinicio del daemon.
+    // Reglas del adaptador (diseño §4/§6, sin tocar): distancia en E
+    // > 0.20, |Δamount| ≤ 0.20 por operador, Δ mínimo 0.01,
+    // incertidumbre media > 0.80 → modo seguro, máximo 1 re-aplicación
+    // por pista, trim recomputado sobre lo aplicado (neta 0.0 dB dura),
+    // inalcanzable declarado con su punto más cercano, nunca forzado.
+    // Sin entrada de movimiento ni de nivel (regla provisional §7).
+    // NADA audible sin ABX + decisión de Esse: sin objetivo declarado
+    // (el estado inicial) el llamador no aplica nada y la cadena es
+    // bit-idéntica a antes.
+    static std::uint64_t experienceTrackToken(
+        std::int32_t sessionId, std::uint64_t sessionGen) noexcept;
+    void setExperienceRegion(
+        const experience_compiler::ReachableRegion& region) noexcept;
+    bool setExperienceTarget(
+        const experience_compiler::ExperienceVector& target) noexcept;
+    bool noteExperienceSessionChange(std::uint64_t trackId) noexcept;
+    bool hasExperienceTarget() const noexcept {
+        return hasExperienceTarget_;
+    }
+    experience_compiler::ExperienceVector experienceTarget() const noexcept {
+        return experienceTarget_;
+    }
+    experience_compiler::AdapterState experienceAdapterState() const noexcept {
+        return experienceAdapterState_;
+    }
+    experience_compiler::CompileResult experienceLastApplied() const noexcept {
+        return experienceAdapterState_.lastApplied;
+    }
 
     // P9 Sala Viva: el simulador es MODELO/DATOS para el gemelo, NO un
     // efecto activo. Estos métodos delegan en las funciones puras del
@@ -625,6 +695,23 @@ private:
     // solo abre la puerta, no inventa una experiencia. Con OFF, apply
     // es no-op.
     std::atomic<bool> experienceCompilerEnabled_{true};
+    // ── CORONA P8.4 — estado del llamador (2026-11-30) ────────────────
+    // El adaptador es puro + estado explícito: la cadena guarda ese
+    // estado y el objetivo E vigente. Sin objetivo declarado
+    // (hasExperienceTarget_ == false) el llamador no aplica nada.
+    // nowMs de recordApplied() es 0: lastDecisionTimeMs es SOLO
+    // telemetría (§3.4) y ninguna regla de la v1 lo usa; la cadena no
+    // inventa un reloj para él.
+    experience_compiler::AdapterState experienceAdapterState_{};
+    experience_compiler::ExperienceVector experienceTarget_{};
+    bool hasExperienceTarget_ = false;
+    experience_compiler::ReachableRegion experienceRegion_{};
+    // Evalúa el objetivo vigente con el adaptador y aplica según la
+    // decisión; persiste recordApplied()/noteTrackChange() según el
+    // contrato del adaptador. Devuelve true si aplicó ahora.
+    bool evaluateAndApplyExperience(
+        const experience_compiler::ExperienceVector& target,
+        std::uint64_t trackId, bool trackChanged) noexcept;
     void prepareVolumetric() noexcept;
     void resetVolumetric() noexcept;
     // LEGACY (F1/472): la matriz volumétrica WOLA ya no se llama —

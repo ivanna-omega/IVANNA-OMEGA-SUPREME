@@ -22,9 +22,12 @@
 
 namespace {
 
+using ivanna::audio::WriteStageAbsence;
 using ivanna::audio::WriteStageAsrcSample;
+using ivanna::audio::classifyWriteStageAbsence;
 using ivanna::audio::parseWriteStageAsrcDumpLine;
 using ivanna::audio::readWriteStageAsrc;
+using ivanna::audio::writeStageAbsenceReason;
 
 // Línea real del dump v5 (formato de dump_once(), 2026-11-10 04:40 CST:
 // ratio=1.000058055 drift +58.055 ppm clock=write-timing opens=8 ok=8).
@@ -154,6 +157,57 @@ TEST_F(WriteStageAsrcTelemetryTest, EmptyLineRejected) {
     WriteStageAsrcSample s;
     EXPECT_FALSE(parseWriteStageAsrcDumpLine("", 1000, s));
     EXPECT_FALSE(parseWriteStageAsrcDumpLine(nullptr, 1000, s));
+}
+
+// Bug #4 (release 513): la ausencia del write-stage ya no es muda.
+// Cada estado del dump cae en exactamente un motivo estable.
+TEST_F(WriteStageAsrcTelemetryTest, MissingFileIsRetiredV5) {
+    EXPECT_EQ(classifyWriteStageAbsence("/tmp/ivanna_ws_asrc_no_existe_12345.txt"),
+              WriteStageAbsence::kRetiredV5);
+    const std::string reason =
+        writeStageAbsenceReason(WriteStageAbsence::kRetiredV5);
+    EXPECT_NE(reason.find("2026-11-14"), std::string::npos)
+        << "El motivo de retirado debe citar la fecha del RETIRO";
+}
+
+TEST_F(WriteStageAsrcTelemetryTest, StaleFileIsStaleDump) {
+    ASSERT_TRUE(writeFile(std::string(kRealLine) + "\n"));
+    struct utimbuf old {};
+    old.actime = 0;
+    old.modtime = 0;  // 1970: muy viejo
+    ASSERT_EQ(::utime(path_.c_str(), &old), 0);
+    EXPECT_EQ(classifyWriteStageAbsence(path_.c_str()),
+              WriteStageAbsence::kStaleDump);
+}
+
+TEST_F(WriteStageAsrcTelemetryTest, CorruptFreshFileIsCorruptDump) {
+    ASSERT_TRUE(writeFile("BASURA sin cabecera v5\n"));
+    EXPECT_EQ(classifyWriteStageAbsence(path_.c_str()),
+              WriteStageAbsence::kCorruptDump);
+}
+
+TEST_F(WriteStageAsrcTelemetryTest, FreshValidFileIsActive) {
+    ASSERT_TRUE(writeFile(std::string(kRealLine) + "\n"));
+    EXPECT_EQ(classifyWriteStageAbsence(path_.c_str()),
+              WriteStageAbsence::kActive);
+    EXPECT_STREQ(writeStageAbsenceReason(WriteStageAbsence::kActive),
+                 "write-stage-activo");
+}
+
+TEST_F(WriteStageAsrcTelemetryTest, AbsenceReasonsAreStableAndDistinct) {
+    const char* names[] = {
+        writeStageAbsenceReason(WriteStageAbsence::kActive),
+        writeStageAbsenceReason(WriteStageAbsence::kRetiredV5),
+        writeStageAbsenceReason(WriteStageAbsence::kStaleDump),
+        writeStageAbsenceReason(WriteStageAbsence::kCorruptDump),
+    };
+    for (const char* n : names) {
+        ASSERT_NE(n, nullptr);
+        EXPECT_NE(n[0], '\0');
+    }
+    for (int i = 0; i < 4; ++i)
+        for (int j = i + 1; j < 4; ++j)
+            EXPECT_STRNE(names[i], names[j]);
 }
 
 } // namespace

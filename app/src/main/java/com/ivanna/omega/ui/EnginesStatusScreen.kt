@@ -68,6 +68,8 @@ fun EnginesStatusScreen(onBack: () -> Unit) {
     var routeBFrames   by remember { mutableStateOf(-1L) }
     var spatialWidth   by remember { mutableStateOf(0f) }
     var adaptTelemetry by remember { mutableStateOf<FloatArray?>(null) }
+    // BUG #2 (513): estado Applied CON motivo (contador + razón, no % falso).
+    var appliedStatus  by remember { mutableStateOf<FloatArray?>(null) }
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -108,6 +110,10 @@ fun EnginesStatusScreen(onBack: () -> Unit) {
             if (nativeLoaded) {
                 adaptTelemetry = runCatching {
                     IvannaNativeLib.nativeGetAdaptiveTelemetry()
+                }.getOrNull()
+                // BUG #2 (513): misma cadencia de 500 ms (una llamada JNI más por ciclo).
+                appliedStatus = runCatching {
+                    IvannaNativeLib.nativeGetAppliedStatus()
                 }.getOrNull()
                 spatialWidth = runCatching {
                     IvannaNativeLib.nativeGetUnifiedPipelineStatus()?.getOrElse(6) { 0f } ?: 0f
@@ -210,11 +216,37 @@ fun EnginesStatusScreen(onBack: () -> Unit) {
                 status = if (nativeLoaded) "libivanna_omega_native.so cargada" else "NO CARGADA",
                 ok     = nativeLoaded,
                 detail = if (t != null && t.size >= 10) buildString {
-                    append("RMS: ${"%.3f".format(t[0])}  Peak: ${"%.3f".format(t[1])}\n")
+                    // BUG #2 (513): "Applied: N%" era un contador mostrado
+                    // como porcentaje (y 0% mudo en Ruta B). Ahora: contador
+                    // + motivo explícito + procedencia/edad del RMS + lo que
+                    // la FusedChain aplica de verdad en Ruta A.
+                    val ap = appliedStatus
+                    val reasonText = when (ap?.getOrNull(1)?.toInt()) {
+                        0 -> "Aplicando en Ruta A"
+                        1 -> "Motor adaptativo sin arrancar"
+                        2 -> "Motor arrancado, sin estados publicados"
+                        3 -> "Estados publicados; Ruta A no los consume"
+                        4 -> "Ruta B: sin consumidor en este proceso"
+                        5 -> "Sin ruta de audio activa"
+                        else -> "Motivo no disponible"
+                    }
+                    val rmsSource = when (ap?.getOrNull(4)?.toInt()) {
+                        1 -> "Ruta A"
+                        2 -> "Ruta B"
+                        3 -> "Captura"
+                        else -> "Sin fuente"
+                    }
+                    val rmsAge = ap?.getOrNull(5) ?: -1f
+                    val rmsAgeText = if (rmsAge < 0f) "sin dato" else "hace ${"%.0f".format(rmsAge)} ms"
+                    append("RMS: ${"%.3f".format(t[0])} ($rmsSource, $rmsAgeText)  Peak: ${"%.3f".format(t[1])}\n")
                     append("GR: ${"%.1f".format(t[2])}dB  Target: ${"%.3f".format(t[3])}\n")
                     append("Comp: ${"%.0f".format(t[4]*100)}%  Exciter↓: ${"%.0f".format(t[5]*100)}%\n")
                     append("SpatialW: ${"%.2f".format(spatialWidth)}  Safety↑: ${"%.0f".format(t[7]*100)}%\n")
-                    append("VoiceProt: ${"%.0f".format(t[8]*100)}%  Applied: ${"%.0f".format(t[9]*100)}%")
+                    append("VoiceProt: ${"%.0f".format(t[8]*100)}%  Applied: ${"%.0f".format(ap?.getOrNull(0) ?: t[9])} · $reasonText")
+                    val fusedOps = ap?.getOrNull(6)?.toInt()
+                    if (fusedOps != null) {
+                        append("\nFusedChain (Ruta A): $fusedOps/7 operadores · ${"%.0f".format(ap?.getOrNull(7) ?: 0f)} bloques")
+                    }
                 } else if (nativeLoaded) "Telemetría disponible cuando hay señal activa"
                   else "Cargar módulo Magisk o verificar libivanna_omega_native.so"
             )

@@ -904,6 +904,12 @@ int main() {
                 lastPublishedSession = sessionId;
             }
         }
+        // HALLAZGO-01 (513): espejo para GET_HEALTH — si el escritor del
+        // bus está abierto. Corre cada iteración, dentro o fuera del
+        // `if (shmOk)`: si openWriter/publish falló, shmOk es false y
+        // GET_HEALTH lo refleja; si no, true. Sin este espejo GET_HEALTH
+        // leía el singleton controlBus(), que este proceso no abre.
+        cmdState.busWriterOpen.store(shmOk, std::memory_order_relaxed);
         // 0044 (Fallo 6, reconciliado con 0043): auto-reparación del
         // beacon/bus si quedó ciego tras el arranque (máx 1x/10 s). Usa las
         // constantes de ruta (0043 las apunta a /data/adb/ivanna_omega/).

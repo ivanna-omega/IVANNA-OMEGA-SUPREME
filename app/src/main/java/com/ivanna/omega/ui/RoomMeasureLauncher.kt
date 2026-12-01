@@ -40,7 +40,9 @@ import kotlinx.coroutines.launch
 class RoomMeasureLauncher internal constructor(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val paramStore: ParameterStore
+    private val paramStore: ParameterStore,
+    /** Pausa la reproducción antes de medir (la medición exige silencio, protocolo Farina §2.2). null = sin pausa (comportamiento anterior). Sin reanudación automática, igual que el barrido Genezi: reanuda el usuario o la MediaSession. */
+    private val onPausePlayback: (() -> Unit)? = null
 ) {
     var gains by mutableStateOf(paramStore.getRoomCorrectionGains())
         private set
@@ -100,6 +102,11 @@ class RoomMeasureLauncher internal constructor(
             val prevGains = gains; val prevEnabled = enabled
             busy = true; progress = 0f
             status = "Prepara: volumen cómodo, teléfono donde te sientas, sala en silencio."
+            // Bug #6 (513): con música sonando, la ventana de "silencio"
+            // (0.1-0.9 s) mide música y la puerta de 12 dB falla aunque la
+            // ráfaga sonó por las bocinas. Se pausa antes de medir, paridad
+            // con el barrido Genezi (startSweep -> onPausePlayback).
+            runCatching { onPausePlayback?.invoke() }
             try {
                 when (val out = RoomMeasurement.runVerified(
                     context, prevGains, prevEnabled, ::applyRoom
@@ -121,6 +128,14 @@ class RoomMeasureLauncher internal constructor(
                     }
                 }
             } catch (t: Throwable) {
+                // Hallazgo app 513 (H8): ver RoomMeasurement.kt — la
+                // cancelación se re-lanza, pero DESPUÉS de restaurar el
+                // perfil previo (runVerified lo deshabilitó al empezar y
+                // una excepción/cancelación salta su rollback interno).
+                if (t is kotlin.coroutines.cancellation.CancellationException) {
+                    applyRoom(prevGains, prevEnabled)
+                    throw t
+                }
                 applyRoom(prevGains, prevEnabled)
                 status = "Falló la calibración; se restauró el perfil previo: ${t.message ?: "error desconocido"}"
             } finally {
@@ -148,13 +163,13 @@ class RoomMeasureLauncher internal constructor(
     }
 }
 
-/** Crea el launcher con su permiso de micrófono cableado. */
+/** Crea el launcher con su permiso de micrófono cableado. `onPausePlayback` pausa la reproducción antes de medir (sin ella, la medición corre con la música sonando y la puerta de 12 dB falla). */
 @Composable
-fun rememberRoomMeasureLauncher(): RoomMeasureLauncher {
+fun rememberRoomMeasureLauncher(onPausePlayback: (() -> Unit)? = null): RoomMeasureLauncher {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val paramStore = remember(context) { ParameterStore(context) }
-    val launcher = remember(context, scope) { RoomMeasureLauncher(context, scope, paramStore) }
+    val launcher = remember(context, scope) { RoomMeasureLauncher(context, scope, paramStore, onPausePlayback) }
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> launcher.onMicPermissionResult(granted) }

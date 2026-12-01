@@ -590,6 +590,41 @@ object OmegaEngineBridge {
                 effectState == 2 && status == "dsp_block_applied"
     }
 
+    /**
+     * BUG 513 #1 (Ruta B, "Motor adaptativo Inactivo"): pipe[7] solo cuenta
+     * Ruta A (g_lastAdaptiveApplied solo se incrementa en nativeProcess).
+     * En Ruta B el motor real es AdaptiveEngineV2 dentro de omega_effect
+     * (audioserver) y publica su avance en GET_PROCESSOR_EVIDENCE
+     * (adaptive_enabled / adaptive_apply_blocks). Solo el AVANCE del
+     * contador cuenta como "corre": congelado o ausente = Inactivo.
+     */
+    data class AdaptiveEvidence(
+        val adaptiveEnabled: Boolean,
+        val adaptiveApplyBlocks: Long
+    )
+
+    /** Read-back real de la evidencia del efecto (sin I/O en el parseo). */
+    fun requestAdaptiveEvidence(): AdaptiveEvidence? {
+        val raw = queryDaemonEphemeral(JSONObject().apply { put("action", "GET_PROCESSOR_EVIDENCE") }) ?: return null
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return parseAdaptiveEvidence(json)
+    }
+
+    /**
+     * Parseo puro de la respuesta GET_PROCESSOR_EVIDENCE a AdaptiveEvidence
+     * (sin I/O). Extraído de requestAdaptiveEvidence para poder probarlo en
+     * host con JSON de ejemplo. Devuelve null si "ok" es false o si faltan
+     * las claves adaptativas (daemon viejo: sin inventar).
+     */
+    internal fun parseAdaptiveEvidence(json: JSONObject): AdaptiveEvidence? {
+        if (!json.optBoolean("ok", false)) return null
+        if (!json.has("adaptive_enabled") || !json.has("adaptive_apply_blocks")) return null
+        return AdaptiveEvidence(
+            adaptiveEnabled = json.optInt("adaptive_enabled", 0) != 0,
+            adaptiveApplyBlocks = json.optLong("adaptive_apply_blocks", 0L)
+        )
+    }
+
     /** Read-back real: el daemon informa la generación del último snapshot usado por un bloque DSP completo. */
     fun requestControlPlaneEvidence(): ControlPlaneEvidence? {
         val raw = queryDaemonEphemeral(JSONObject().apply { put("action", "GET_STATUS") }) ?: return null
