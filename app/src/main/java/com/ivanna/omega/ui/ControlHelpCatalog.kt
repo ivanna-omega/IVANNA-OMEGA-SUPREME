@@ -66,7 +66,7 @@ private val controlHelpGroups = listOf(
         ControlHelpEntry("Selector RIR", "Elige la sala real del dataset de 200 habitaciones; rir_0101 es la más parecida a la sala de Esse (3.5×2.9×4.6 m, RT60 0.34 s).", "Cambia de sala para probar otra acústica; el botón restablece rir_0101."),
         ControlHelpEntry("Mezcla H3", "Corrección del armónico 3 del Genezi (Klippel, H3 0.20% aproximado; 0–1, default 1.0).", "1.0 con el Genezi; 0 = sin corrección H3."),
         ControlHelpEntry("Temperatura de bobina", "Modelo térmico Klippel de la bobina (protección sobre 115 °C, límite 135 °C). Solo con equipo de bocinas; solo lectura.", "Si se acerca al límite, baja el volumen; no fuerces los límites para ganar volumen."),
-        ControlHelpEntry("Ruta A / Ruta B (v3)", "Los sliders v3 mueven solo Ruta A en vivo; Ruta B suena con estos mismos defaults compilados hasta la extensión ABI del snapshot.", "Si un ajuste v3 no se oye en Tidal/Qobuz (Ruta B), es por esto, no porque el control esté roto."),
+        ControlHelpEntry("Ruta A / Ruta B (v3)", "Los 17 controles v1 (Ω) sí llegan a Ruta B. Solo los órganos v3 (5 etapas sub-graves, mezcla de cola, mezcla H3, selector RIR) mueven solo Ruta A en vivo; en Ruta B suenan con sus defaults compilados hasta la extensión ABI del snapshot para v3.", "Si un ajuste v3 no se oye en Tidal/Qobuz (Ruta B), es por esto, no porque el control esté roto."),
         ControlHelpEntry("Telemetría v3", "Cola activa/inactiva, sub-graves n/5, K2 MEDIDO/APROXIMADO/sin kernel, µs por hop. Solo lectura.", "K2 APROXIMADO significa kernel aproximado (H2 0.50%/H3 0.20%), no medido.")
     )),
     ControlHelpGroup("CONTROL · SALA, AUX Y CAMPO ESPACIAL", listOf(

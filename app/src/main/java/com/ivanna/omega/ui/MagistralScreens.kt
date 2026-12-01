@@ -370,11 +370,12 @@ fun FisicaNuevaScreen(onBack: () -> Unit) {
                 color = AmberSignal, fontSize = 11.sp, fontWeight = FontWeight.Bold
             )
             Text(
-                "Estos sliders mueven solo la Ruta A en vivo (música dentro de " +
-                    "IVANNA). En Ruta B (Tidal, Qobuz y demás apps) suenan los " +
-                    "valores por defecto hasta la extensión ABI del snapshot. Si " +
-                    "un ajuste no se oye fuera de la app, es por esto: el control " +
-                    "no está roto.",
+                "Los 17 controles v1 (Ω) sí llegan a Ruta B en vivo. Solo los " +
+                    "órganos v3 (sub-graves, cola RIR, mezcla H3, selector RIR) " +
+                    "mueven solo la Ruta A (música dentro de IVANNA): en Ruta B " +
+                    "(Tidal, Qobuz y demás apps) los órganos v3 suenan con sus " +
+                    "defaults compilados. Si un ajuste v3 no se oye fuera de la " +
+                    "app, es por esto: el control no está roto.",
                 color = TextSecondary, fontSize = 11.sp, lineHeight = 16.sp
             )
         }
