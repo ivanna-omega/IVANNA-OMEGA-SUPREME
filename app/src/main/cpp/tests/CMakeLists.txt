@@ -3396,6 +3396,7 @@ gtest_discover_tests(test_fused_field PROPERTIES LABELS fused)
 add_executable(test_fused_listener_room
   test_fused_listener_room.cpp
   ../fused/fused_listener_room.cpp
+  ../fused/living_room/living_room.cpp  # 517: modalNotchSpec (FusedListenerRoom::applyControls); no vive en ivanna_dsp_under_test
   ../spatial/RirConvolver.cpp
 )
 target_include_directories(test_fused_listener_room PRIVATE .. ../include host_stubs)
