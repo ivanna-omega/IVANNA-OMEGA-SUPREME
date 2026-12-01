@@ -31,7 +31,10 @@ data class IvannaColors(
     // ── Texto: off-white cálido, nunca #FFFFFF en cuerpo ───────────────────
     val textPrimary: Color = IvannaPrimitives.Neutral100,
     val textSecondary: Color = IvannaPrimitives.Neutral400,
-    val textMuted: Color = IvannaPrimitives.Neutral600,
+    // T2 (2026-12-01): Neutral600 = 2.63:1 sobre canvas, FALLA AA (4.5:1);
+    // Neutral500 = 5.17:1 sobre canvas, PASA AA. El rol queda seguro para
+    // usos futuros; los archivos de esta oleada usan textSecondary, no este rol.
+    val textMuted: Color = IvannaPrimitives.Neutral500,
     val textDisabled: Color = IvannaPrimitives.Neutral600.copy(
         alpha = IvannaPrimitives.AlphaDisabled
     ),
