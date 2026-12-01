@@ -15,7 +15,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.audio.FusedControlsBridge
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.ui.theme.*
@@ -66,8 +65,8 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
     var telemetry by remember { mutableStateOf(ConservationTelemetry()) }
 
     val magenta = NeonMagenta
-    val emerald = PhosphorGreen
-    val gold = AmberSignal
+    val emerald = IvannaDesignSystem.colors.success
+    val gold = IvannaDesignSystem.colors.accentGold
     val bgCard = ObsidianRaised
     val bgSub = ObsidianInset
 
@@ -112,11 +111,11 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         "CONSERVACIÓN PERCEPTUAL · ÁRBITRO DE CAMPO",
-                        color = magenta, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp
+                        color = magenta, fontWeight = FontWeight.ExtraBold, style = IvannaType.BodySmall
                     )
                     Text(
                         "El campo que los 7 operadores respetan · nunca crea energía · causal",
-                        color = TextSecondary, fontSize = 10.sp
+                        color = TextSecondary, style = IvannaType.MicroLabel
                     )
                 }
                 Switch(
@@ -144,8 +143,8 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
             ) {
                 Text(
                     if (telemetry.active) "ACTIVA" else "APAGADA",
-                    color = if (telemetry.active) emerald else TextMuted,
-                    fontWeight = FontWeight.Bold, fontSize = 14.sp
+                    color = if (telemetry.active) emerald else IvannaDesignSystem.colors.textSecondary,
+                    fontWeight = FontWeight.Bold, style = IvannaType.Body
                 )
                 Text(
                     if (FusedControlsBridge.isLoaded) {
@@ -162,14 +161,14 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
                     } else {
                         "Sin nativo — sin lectura"
                     },
-                    color = TextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace
+                    color = TextPrimary, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace
                 )
             }
 
             Spacer(Modifier.height(8.dp))
             Text(
                 "Amount 0 = apagada (bypass bit-exacto). La ganancia de la capa nunca pasa de 1: solo puede recortar, nunca amplificar.",
-                color = gold, fontSize = 11.sp
+                color = gold, style = IvannaType.MicroLabel
             )
 
             Spacer(Modifier.height(10.dp))
@@ -179,7 +178,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
             // Cantidad (0..1, default 0 = apagada)
             Text(
                 String.format(Locale.US, "Cantidad de conservación: %.2f", amount),
-                color = TextPrimary, fontSize = 11.sp
+                color = TextPrimary, style = IvannaType.MicroLabel
             )
             Slider(
                 value = amount, valueRange = 0f..1f,
@@ -196,7 +195,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
             // Techo de energía (0..1, default 1.0 = sin techo)
             Text(
                 String.format(Locale.US, "Techo de energía por banda: %.2f", energyCap),
-                color = TextPrimary, fontSize = 11.sp
+                color = TextPrimary, style = IvannaType.MicroLabel
             )
             Slider(
                 value = energyCap, valueRange = 0f..1f,
@@ -212,7 +211,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
             // Coherencia de fase (0..1, default 0.5)
             Text(
                 String.format(Locale.US, "Coherencia de fase (suavidad del cambio de ganancia): %.2f", phaseCoherence),
-                color = TextPrimary, fontSize = 11.sp
+                color = TextPrimary, style = IvannaType.MicroLabel
             )
             Slider(
                 value = phaseCoherence, valueRange = 0f..1f,
@@ -228,7 +227,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
             // Inercia (0..0.99, default 0.82)
             Text(
                 String.format(Locale.US, "Inercia del estado de campo: %.2f", inertia),
-                color = TextPrimary, fontSize = 11.sp
+                color = TextPrimary, style = IvannaType.MicroLabel
             )
             Slider(
                 value = inertia, valueRange = 0f..0.99f,
