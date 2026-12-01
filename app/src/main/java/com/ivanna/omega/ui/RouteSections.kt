@@ -251,6 +251,32 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         axis5Farrow -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
         axis5Mso -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
         axis5Ebpf -> PlainLabel(SIN, null) // SIN DEFINIR (§A.5): sin nivel recomendable en el código
+
+        // ── Re-señalización A.6 (FÍSICA NUEVA) ──
+        // Todas SIN DEFINIR (§A.6): defaults aproximados, no medidos.
+        npMaster -> PlainLabel(COM, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npMasterMix -> PlainLabel(COM, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npLgn -> PlainLabel(AUD, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npBright -> PlainLabel(AUD, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npTorso -> PlainLabel(AUD, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npAzimuth -> PlainLabel(AUD, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npElevation -> PlainLabel(AUD, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npBoost -> PlainLabel(COM, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npAir -> PlainLabel(COM, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npHeadRadius -> PlainLabel(AUD, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npHarman -> PlainLabel(COM, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npXtc -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npSigmaDist -> PlainLabel(COM, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npSpl -> PlainLabel(COM, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npVolterra -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        npFreeEnergy -> PlainLabel(COM, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        v3StageSwitch -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        v3StageFreq -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        v3StageQ -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        v3StageGain -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        v3TailMix -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        v3H3Mix -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+        v3RirSelector -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
         else -> null
     }
 }

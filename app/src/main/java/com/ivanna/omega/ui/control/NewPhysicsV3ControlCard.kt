@@ -15,6 +15,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import com.ivanna.omega.ui.ControlHelpText
+import com.ivanna.omega.ui.FusedControlSpecs
+import com.ivanna.omega.ui.PlainLabelBlock
 import com.ivanna.omega.ui.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -193,18 +195,22 @@ fun NewPhysicsV3ControlCard(
                         onCheckedChange = { on -> setStage(i, st.copy(active = on)) }
                     )
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.v3StageSwitch)
                 V3Slider(
                     "Frecuencia", st.freqHz.toFloat(), 15f..120f, "%.1f Hz",
                     helpLabel = "sub-graves etapa frecuencia"
                 ) { setStage(i, st.copy(freqHz = it.toDouble())) }
+                PlainLabelBlock(spec = FusedControlSpecs.v3StageFreq)
                 V3Slider("Q", st.q.toFloat(), 0.3f..18f, "%.1f",
                     helpLabel = "sub-graves etapa q") {
                     setStage(i, st.copy(q = it.toDouble()))
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.v3StageQ)
                 V3Slider("Ganancia", st.gainDb.toFloat(), -12f..6f, "%+.1f dB",
                     helpLabel = "sub-graves etapa ganancia") {
                     setStage(i, st.copy(gainDb = it.toDouble()))
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.v3StageGain)
             }
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -213,6 +219,7 @@ fun NewPhysicsV3ControlCard(
             V3Slider(
                 "Mezcla de cola", state.roomTailMix, 0f..1f, "%.2f"
             ) { apply(state.copy(roomTailMix = it)) }
+            PlainLabelBlock(spec = FusedControlSpecs.v3TailMix)
             val currentIdx = rirs.indexOfFirst { it.file == state.roomRirFile }
                 .takeIf { it >= 0 } ?: 0
             val current = rirs.getOrNull(currentIdx)
@@ -255,6 +262,7 @@ fun NewPhysicsV3ControlCard(
                 onClick = { selectRir("rir_0101.wav") },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Restablecer rir_0101 (sala de Esse)") }
+            PlainLabelBlock(spec = FusedControlSpecs.v3RirSelector)
             Spacer(modifier = Modifier.height(8.dp))
 
             // ── (c) Klippel H3 + térmica ──────────────────────────────────
@@ -262,6 +270,7 @@ fun NewPhysicsV3ControlCard(
             V3Slider("Mezcla H3", state.klippelH3Mix, 0f..1f, "%.2f") {
                 apply(state.copy(klippelH3Mix = it))
             }
+            PlainLabelBlock(spec = FusedControlSpecs.v3H3Mix)
             Text(
                 text = "Bobina L ${"%.1f".format(telemetryV3.coilTempL)} °C · " +
                     "R ${"%.1f".format(telemetryV3.coilTempR)} °C · " +

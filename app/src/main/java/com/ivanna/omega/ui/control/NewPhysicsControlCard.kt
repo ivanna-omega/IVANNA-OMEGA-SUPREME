@@ -15,6 +15,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import com.ivanna.omega.ui.ControlHelpText
+import com.ivanna.omega.ui.FusedControlSpecs
+import com.ivanna.omega.ui.PlainLabelBlock
 import com.ivanna.omega.ui.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -103,6 +105,7 @@ fun NewPhysicsControlCard(
                     }
                 )
             }
+            PlainLabelBlock(spec = FusedControlSpecs.npMaster)
             // v2.5.484: para qué sirve el interruptor maestro.
             ControlHelpText("interruptor maestro omega")
             Text(
@@ -169,58 +172,73 @@ fun NewPhysicsControlCard(
             NpSlider("Mezcla Maestra", state.amount, 0f..1.5f, "%.2f") {
                 apply(state.copy(amount = it))
             }
+            PlainLabelBlock(spec = FusedControlSpecs.npMasterMix)
             NpSlider("LGN 3D Pinna", state.lgnPinnaMix, 0f..1f, "%.2f") {
                 apply(state.copy(lgnPinnaMix = it))
             }
+            PlainLabelBlock(spec = FusedControlSpecs.npLgn)
             NpSlider("Amortiguación Bright-Spot", state.brightSpotDamp, 0f..1f, "%.2f") {
                 apply(state.copy(brightSpotDamp = it))
             }
+            PlainLabelBlock(spec = FusedControlSpecs.npBright)
             // v2.5.483: los 5 sliders que faltaban del struct NewPhysicsControls.
             NpSlider("Eco de Torso (retardo torso)", state.torsoEchoMix, 0f..0.5f, "%.2f") {
                 apply(state.copy(torsoEchoMix = it))
             }
+            PlainLabelBlock(spec = FusedControlSpecs.npTorso)
             NpSlider(
                 "Azimut Ω (${"%.0f".format(state.azimuthDeg)}°)",
                 state.azimuthDeg, -180f..180f, "%.0f"
             ) { apply(state.copy(azimuthDeg = it)) }
+            PlainLabelBlock(spec = FusedControlSpecs.npAzimuth)
             NpSlider(
                 "Elevación Ω (${"%.0f".format(state.elevationDeg)}°)",
                 state.elevationDeg, -40f..70f, "%.0f"
             ) { apply(state.copy(elevationDeg = it)) }
+            PlainLabelBlock(spec = FusedControlSpecs.npElevation)
             NpSlider(
                 "Tope de Refuerzo Ω (${"%.1f".format(state.boostCapDb)} dB)",
                 state.boostCapDb, 0f..9f, "%.1f"
             ) { apply(state.copy(boostCapDb = it)) }
+            PlainLabelBlock(spec = FusedControlSpecs.npBoost)
             NpSlider("Compensación de Aire", state.airCompMix, 0f..1f, "%.2f") {
                 apply(state.copy(airCompMix = it))
             }
+            PlainLabelBlock(spec = FusedControlSpecs.npAir)
             // LEGACY (Fase 2 UI, mapa §B.2): segunda vía de escritura del
             // radio de cabeza; la canónica es MEDIR CABEZA (HeadMeasureScreen).
             NpSlider(
                 "Radio Cabeza Personal (${"%.1f".format(state.headRadiusM * 100f)} cm)",
                 state.headRadiusM, 0.065f..0.115f, "%.3f"
             ) { apply(state.copy(headRadiusM = it)) }
+            PlainLabelBlock(spec = FusedControlSpecs.npHeadRadius)
             NpSlider("Ω Firma Élite Harman2018 − H_b", state.omegaSignatureMix, 0f..1f, "%.2f") {
                 apply(state.copy(omegaSignatureMix = it))
             }
+            PlainLabelBlock(spec = FusedControlSpecs.npHarman)
             NpSlider("Pre-Compensación Diafonía Ec.7", state.crosstalkCompMix, 0f..1.5f, "%.2f") {
                 apply(state.copy(crosstalkCompMix = it))
             }
+            PlainLabelBlock(spec = FusedControlSpecs.npXtc)
             NpSlider(
                 "Σ Distancia / Escala (${"%.2f".format(state.sigmaDistanceM)} m)",
                 state.sigmaDistanceM, 0.15f..5.0f, "%.2f",
                 helpLabel = "sigma distancia"
             ) { apply(state.copy(sigmaDistanceM = it)) }
+            PlainLabelBlock(spec = FusedControlSpecs.npSigmaDist)
             NpSlider(
                 "Σ Nivel SPL Estimado (${"%.0f".format(state.splEstimateDb)} dB)",
                 state.splEstimateDb, 65f..115f, "%.0f"
             ) { apply(state.copy(splEstimateDb = it)) }
+            PlainLabelBlock(spec = FusedControlSpecs.npSpl)
             NpSlider("Genezi Volterra Laguerre H2", state.volterraMix, 0f..1f, "%.2f") {
                 apply(state.copy(volterraMix = it))
             }
+            PlainLabelBlock(spec = FusedControlSpecs.npVolterra)
             NpSlider("Lazo F (heurística MOC + onsets)", state.freeEnergyMix, 0f..1f, "%.2f") {
                 apply(state.copy(freeEnergyMix = it))
             }
+            PlainLabelBlock(spec = FusedControlSpecs.npFreeEnergy)
 
             Spacer(modifier = Modifier.height(8.dp))
             // ABX cíclico: Off -> A (Bypass) -> B (Física Nueva) -> Off.

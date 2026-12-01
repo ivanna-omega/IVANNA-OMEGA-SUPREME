@@ -668,4 +668,171 @@ object FusedControlSpecs {
         whenAvoid = "No lo actives sin saberlo: sin AudioFlinger no hay mezcla del sistema."
     )
 
+    // ── Re-señalización A.6 (FÍSICA NUEVA, 2026-11-30) ─────────────
+    // SIN DEFINIR en los 22 del mapa (§A.6): los defaults son aproximados,
+    // no medidos (NewPhysicsV3ControlCard.kt:84). La Ganancia de etapa dice
+    // cut-only en la tarjeta pero el rango permite +6 dB (discrepancia §B.5).
+    // El selector RIR es fila extra de la tabla A.6 (fuera del conteo 22).
+    val npMaster = SpecInfo(
+        title = "Física Nueva · Interruptor maestro",
+        what = "El interruptor que enciende o apaga toda la Física Nueva (Ω·Σ·LGN·GENEZY).",
+        purpose = "Activar la física nueva completa.",
+        whenUse = "Cuando quieras probar la Física Nueva.",
+        whenAvoid = "Si suena raro, apágalo: con amount 0 es bypass bit-exacto."
+    )
+    val npMasterMix = SpecInfo(
+        title = "Física Nueva · Mezcla Maestra",
+        what = "Cuánta Física Nueva se mezcla (0–1.5).",
+        purpose = "El volumen general de toda la física nueva.",
+        whenUse = "Con el maestro encendido; súbelo poco a poco.",
+        whenAvoid = "No la subas a 1.5 sin escuchar: por encima de 1.0 refuerza."
+    )
+    val npLgn = SpecInfo(
+        title = "Física Nueva · LGN 3D Pinna",
+        what = "Mezcla del modelo LGN 3D de tu oreja (0–1).",
+        purpose = "Añadir la forma 3D de tu oreja al sonido.",
+        whenUse = "Con audífonos.",
+        whenAvoid = "Con bocinas no hace nada útil: la pinna es de audífonos."
+    )
+    val npBright = SpecInfo(
+        title = "Física Nueva · Amortiguación Bright-Spot",
+        what = "Cuánto se amortigua el punto brillante (0–1).",
+        purpose = "Suavizar el punto donde el sonido se concentra demasiado.",
+        whenUse = "Con audífonos, si un punto suena chillón.",
+        whenAvoid = "No la subas si no hay punto brillante: amortigua algo que no molesta."
+    )
+    val npTorso = SpecInfo(
+        title = "Física Nueva · Eco de Torso",
+        what = "Mezcla del eco de tu torso (retardo torso, 0–0.5).",
+        purpose = "Añadir el rebote del sonido en tu propio cuerpo.",
+        whenUse = "Con audífonos, para que el sonido no flote en el aire.",
+        whenAvoid = "Con bocinas no hace nada útil: el torso ya está en la sala."
+    )
+    val npAzimuth = SpecInfo(
+        title = "Física Nueva · Azimut Ω",
+        what = "Hacia dónde se oye la fuente: izquierda/derecha, −180..180°.",
+        purpose = "Mover la fuente en el plano horizontal.",
+        whenUse = "Con audífonos, para colocar la fuente donde quieras.",
+        whenAvoid = "No lo muevas para 'centrar': el centro es 0°; si suena descentrado, el problema es otro."
+    )
+    val npElevation = SpecInfo(
+        title = "Física Nueva · Elevación Ω",
+        what = "Hacia dónde se oye la fuente: arriba/abajo, −40..70°.",
+        purpose = "Mover la fuente en altura.",
+        whenUse = "Con audífonos, para colocar la fuente en altura.",
+        whenAvoid = "No la subas buscando 'aire': la altura no es brillo."
+    )
+    val npBoost = SpecInfo(
+        title = "Física Nueva · Tope de Refuerzo Ω",
+        what = "El máximo refuerzo permitido (0–9 dB).",
+        purpose = "Ponerle un tope a lo que la física nueva puede reforzar.",
+        whenUse = "Siempre que la Física Nueva esté activa: es el seguro.",
+        whenAvoid = "No lo pongas en 9 dB sin escuchar: un tope alto deja reforzar demasiado."
+    )
+    val npAir = SpecInfo(
+        title = "Física Nueva · Compensación de Aire",
+        what = "Cuánto se compensa la absorción del aire (0–1).",
+        purpose = "Devolverle al sonido lo que el aire se come en distancia.",
+        whenUse = "Con bocinas y distancia larga.",
+        whenAvoid = "De cerca no hace falta: el aire apenas absorbe a 3 m."
+    )
+    val npHeadRadius = SpecInfo(
+        title = "Física Nueva · Radio Cabeza Personal",
+        what = "El radio de tu cabeza en metros (0.065–0.115 m).",
+        purpose = "Decirle al motor lo grande que es tu cabeza para calcular los tiempos.",
+        whenUse = "Solo si lo mediste; la vía canónica es MEDIR CABEZA.",
+        whenAvoid = "No lo muevas a ojo: es una medida, y esta es la segunda vía (legacy, §B.2)."
+    )
+    val npHarman = SpecInfo(
+        title = "Física Nueva · Ω Firma Élite Harman2018",
+        what = "Mezcla de la curva objetivo Harman 2018 (0–1).",
+        purpose = "Acercar el timbre a la curva que prefiere la mayoría.",
+        whenUse = "Si quieres un timbre de referencia probado.",
+        whenAvoid = "No la subas al 100% si tu sala ya suena bien: la curva es un promedio, no tu sala."
+    )
+    val npXtc = SpecInfo(
+        title = "Física Nueva · Pre-Compensación Diafonía Ec.7",
+        what = "Cuánto se pre-compensa la diafonía entre bocinas (0–1.5).",
+        purpose = "Quitarle a cada bocina lo que le llega de la otra (XTC, tercera vía).",
+        whenUse = "Con bocinas 2.0+, si el estéreo se oye estrecho.",
+        whenAvoid = "No la subas a 1.5 sin escuchar: una XTC pasada vacía el centro."
+    )
+    val npSigmaDist = SpecInfo(
+        title = "Física Nueva · Σ Distancia / Escala",
+        what = "La distancia/escala del modelo Σ (0.15–5.0 m).",
+        purpose = "Decirle al motor a qué distancia está la fuente.",
+        whenUse = "Si la fuente suena demasiado cerca o lejos.",
+        whenAvoid = "No la muevas para 'más escena': es una distancia, no un efecto."
+    )
+    val npSpl = SpecInfo(
+        title = "Física Nueva · Σ Nivel SPL Estimado",
+        what = "El nivel estimado en dB (65–115 dB).",
+        purpose = "Decirle al motor lo fuerte que suena para ajustar lo que depende del nivel.",
+        whenUse = "Si el nivel real cambia mucho.",
+        whenAvoid = "Es estimado, no medido: no lo uses como medidor de dB."
+    )
+    val npVolterra = SpecInfo(
+        title = "Física Nueva · Genezi Volterra Laguerre H2",
+        what = "Mezcla del modelo Volterra-Laguerre H2 del Genezi (0–1).",
+        purpose = "Compensar la distorsión de 2º orden de tu Genezi.",
+        whenUse = "Con el Genezi; si está medido (K2: MEDIDO) mejor.",
+        whenAvoid = "Sin kernel es identidad: si dice K2: IDENTIDAD, el slider no hace nada."
+    )
+    val npFreeEnergy = SpecInfo(
+        title = "Física Nueva · Lazo F",
+        what = "Mezcla de la heurística de energía libre (MOC + onsets, 0–1).",
+        purpose = "Que el motor anticipe los ataques (onsets) y ajuste.",
+        whenUse = "Con la Física Nueva activa.",
+        whenAvoid = "No la subas buscando 'más pegada': es una heurística, no un compresor."
+    )
+    val v3StageSwitch = SpecInfo(
+        title = "V3 · Etapa sub-graves",
+        what = "El interruptor de cada etapa de sub-graves modal (5 editables; la 0 es automática).",
+        purpose = "Encender o apagar esa etapa del modal.",
+        whenUse = "Si esa frecuencia modal molesta en tu sala.",
+        whenAvoid = "No apagues todas: los sub-graves modales son la corrección de tu sala."
+    )
+    val v3StageFreq = SpecInfo(
+        title = "V3 · Frecuencia de etapa",
+        what = "La frecuencia de la etapa (15–120 Hz).",
+        purpose = "Decir en qué frecuencia actúa la etapa.",
+        whenUse = "Si el modo de tu sala no está en la frecuencia del default.",
+        whenAvoid = "No la muevas sin medir: los modos se calculan con f = c/2L de tu sala."
+    )
+    val v3StageQ = SpecInfo(
+        title = "V3 · Q de etapa",
+        what = "Lo estrecha que es la etapa (Q 0.3–18).",
+        purpose = "Decir si la etapa actúa en una franja estrecha o ancha.",
+        whenUse = "Si el modo es muy puntual (Q alta) o ancho (Q baja).",
+        whenAvoid = "No la subas a 18 sin medir: una Q altísima solo pica una frecuencia."
+    )
+    val v3StageGain = SpecInfo(
+        title = "V3 · Ganancia de etapa",
+        what = "Cuánto se corta (o se sube) esa frecuencia (−12..+6 dB).",
+        purpose = "Bajar el modo que resuena en tu sala.",
+        whenUse = "Si un modo retumba: corta solo lo que molesta.",
+        whenAvoid = "La tarjeta dice cut-only, pero el rango permite +6 dB: no subas nunca, solo corta (discrepancia §B.5)."
+    )
+    val v3TailMix = SpecInfo(
+        title = "V3 · Mezcla de cola",
+        what = "Cuánta cola de sala (RIR real) se mezcla (0–1).",
+        purpose = "Añadir la reverberación medida de una sala real.",
+        whenUse = "Con bocinas, si quieres cola de sala real en vez de sintética.",
+        whenAvoid = "No la subas al 100% sin escuchar: la cola se come la claridad."
+    )
+    val v3H3Mix = SpecInfo(
+        title = "V3 · Mezcla H3",
+        what = "Mezcla del Klippel H3 + térmica de bobina (0–1).",
+        purpose = "Compensar la distorsión de 3er orden y el calentamiento de la bobina.",
+        whenUse = "Con bocinas y volumen alto, si la bobina se calienta.",
+        whenAvoid = "Con audífonos la térmica está en espera: el slider no hace nada."
+    )
+    val v3RirSelector = SpecInfo(
+        title = "V3 · Selector RIR",
+        what = "Elegir la sala real (de 200 habitaciones medidas) cuya cola se oye.",
+        purpose = "Ponerle a tu música la cola de una sala real concreta.",
+        whenUse = "Con la mezcla de cola subida; la sala de Esse es rir_0101.",
+        whenAvoid = "No cambies de sala en cada canción: cada sala suena distinto."
+    )
+
 }
