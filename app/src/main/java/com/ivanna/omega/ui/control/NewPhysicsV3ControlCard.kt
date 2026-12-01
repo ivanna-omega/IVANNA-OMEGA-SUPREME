@@ -18,6 +18,7 @@ import com.ivanna.omega.ui.ControlHelpText
 import com.ivanna.omega.ui.FusedControlSpecs
 import com.ivanna.omega.ui.PlainLabelBlock
 import com.ivanna.omega.ui.Slider
+import com.ivanna.omega.ui.SpecInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -300,6 +301,7 @@ private fun V3Slider(
     range: ClosedFloatingPointRange<Float>,
     format: String,
     helpLabel: String? = null,
+    spec: SpecInfo? = null, // Señalización magistral: etiqueta llana
     onChange: (Float) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -317,5 +319,7 @@ private fun V3Slider(
         // Las etiquetas "Frecuencia"/"Q"/"Ganancia" son genéricas: los
         // call sites pasan helpLabel con la clave del catálogo.
         ControlHelpText(helpLabel ?: label)
+        // Señalización magistral: etiqueta llana bajo el control.
+        PlainLabelBlock(spec = spec)
     }
 }

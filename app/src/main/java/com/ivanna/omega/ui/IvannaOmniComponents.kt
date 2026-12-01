@@ -488,6 +488,10 @@ internal fun AuroraSlider(
         // Fase 2: además, la ficha de 4 partes (FusedControlSpecs) visible:
         // su "qué es" bajo el control cuando el llamador lo pide.
         if (showSpecInline && spec != null) SpecInline(spec = spec)
+        // Señalización magistral: etiqueta llana (sección + Para qué / Cuándo
+        // + Nivel) bajo el control cuando tiene ficha mapeada. Contraste AA:
+        // mínimo 10sp, sin TextMuted (ver RouteSections.kt).
+        PlainLabelBlock(spec = spec)
     }
 }
 

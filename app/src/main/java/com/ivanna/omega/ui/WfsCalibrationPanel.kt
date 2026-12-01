@@ -302,20 +302,25 @@ private fun WfsSlider(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit,
-    onValueChangeFinished: (() -> Unit)?
+    onValueChangeFinished: (() -> Unit)?,
+    spec: SpecInfo? = null // Señalización magistral: etiqueta llana
 ) {
-    Slider(
-        value = value,
-        onValueChange = onValueChange,
-        onValueChangeFinished = onValueChangeFinished,
-        valueRange = range,
-        modifier = Modifier.fillMaxWidth(),
-        colors = SliderDefaults.colors(
-            thumbColor = AuroraCyan,
-            activeTrackColor = AuroraCyan,
-            inactiveTrackColor = GlassOutline
+    Column {
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = range,
+            modifier = Modifier.fillMaxWidth(),
+            colors = SliderDefaults.colors(
+                thumbColor = AuroraCyan,
+                activeTrackColor = AuroraCyan,
+                inactiveTrackColor = GlassOutline
+            )
         )
-    )
+        // Señalización magistral: etiqueta llana bajo el control.
+        PlainLabelBlock(spec = spec)
+    }
 }
 
 @Composable

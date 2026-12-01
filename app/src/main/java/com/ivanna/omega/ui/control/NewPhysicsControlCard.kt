@@ -18,6 +18,7 @@ import com.ivanna.omega.ui.ControlHelpText
 import com.ivanna.omega.ui.FusedControlSpecs
 import com.ivanna.omega.ui.PlainLabelBlock
 import com.ivanna.omega.ui.Slider
+import com.ivanna.omega.ui.SpecInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -278,6 +279,7 @@ private fun NpSlider(
     range: ClosedFloatingPointRange<Float>,
     format: String,
     helpLabel: String? = null,
+    spec: SpecInfo? = null, // Señalización magistral: etiqueta llana
     onChange: (Float) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -295,5 +297,7 @@ private fun NpSlider(
         // Por defecto la clave es su propia etiqueta; helpLabel la anula
         // cuando la etiqueta no casa con el catálogo (Σ usa "sigma", no σ).
         ControlHelpText(helpLabel ?: label)
+        // Señalización magistral: etiqueta llana bajo el control.
+        PlainLabelBlock(spec = spec)
     }
 }

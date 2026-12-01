@@ -833,26 +833,30 @@ private fun StatusBadge(text: String, color: Color, pulse: Boolean = false) {
 }
 
 @Composable
-private fun IvannaToggleRow(label: String, checked: Boolean, accent: Color, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label, color = TextPrimary,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f))
-        Switch(
-            checked = checked, onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor   = ObsidianVoid,
-                checkedTrackColor   = accent,
-                uncheckedThumbColor = TextMuted,
-                uncheckedTrackColor = ObsidianDeep,
-                uncheckedBorderColor = ObsidianEdge
+private fun IvannaToggleRow(label: String, checked: Boolean, accent: Color, spec: SpecInfo? = null, onChange: (Boolean) -> Unit) {
+    Column {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, color = TextPrimary,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f))
+            Switch(
+                checked = checked, onCheckedChange = onChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor   = ObsidianVoid,
+                    checkedTrackColor   = accent,
+                    uncheckedThumbColor = TextMuted,
+                    uncheckedTrackColor = ObsidianDeep,
+                    uncheckedBorderColor = ObsidianEdge
+                )
             )
-        )
+        }
+        // Señalización magistral: etiqueta llana bajo el interruptor.
+        PlainLabelBlock(spec = spec)
     }
 }
 
@@ -861,6 +865,7 @@ private fun IvannaSlider(
     label: String, value: Float, min: Float, max: Float,
     color: Color = AuroraCyan, valueText: String? = null,
     steps: Int = 0, enabled: Boolean = true,
+    spec: SpecInfo? = null, // Señalización magistral: etiqueta llana
     onChanged: (Float) -> Unit
 ) {
     val safeValue = com.ivanna.omega.safmus.SafmusUniversalKernel
@@ -889,6 +894,8 @@ private fun IvannaSlider(
                 inactiveTrackColor  = ObsidianDeep
             )
         )
+        // Señalización magistral: etiqueta llana bajo el control.
+        PlainLabelBlock(spec = spec)
     }
 }
 

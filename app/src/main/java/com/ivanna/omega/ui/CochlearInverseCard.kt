@@ -176,6 +176,7 @@ private fun CochlearIntensitySlider(
     enabled       : Boolean,
     intensity     : Float,
     accentColor   : androidx.compose.ui.graphics.Color,
+    spec          : SpecInfo? = null, // Señalización magistral: etiqueta llana
     onValueChange : (Float) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -239,6 +240,8 @@ private fun CochlearIntensitySlider(
                 Text(label, color = TextMuted, fontSize = 8.sp)
             }
         }
+        // Señalización magistral: etiqueta llana bajo el control.
+        PlainLabelBlock(spec = spec)
     }
 }
 

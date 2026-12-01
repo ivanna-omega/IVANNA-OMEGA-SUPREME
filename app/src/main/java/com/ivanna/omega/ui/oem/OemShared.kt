@@ -10,6 +10,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ivanna.omega.ui.PlainLabelBlock
+import com.ivanna.omega.ui.SpecInfo
 import com.ivanna.omega.ui.theme.*
 
 @Composable
@@ -45,6 +47,7 @@ fun OemSliderRow(
     min: Float,
     max: Float,
     display: String,
+    spec: SpecInfo? = null, // Señalización magistral: etiqueta llana
     onValueChange: (Float) -> Unit
 ) {
     val safeValue = com.ivanna.omega.safmus.SafmusUniversalKernel
@@ -70,5 +73,7 @@ fun OemSliderRow(
                 inactiveTrackColor = ObsidianEdge
             )
         )
+        // Señalización magistral: etiqueta llana bajo el control.
+        PlainLabelBlock(spec = spec)
     }
 }
