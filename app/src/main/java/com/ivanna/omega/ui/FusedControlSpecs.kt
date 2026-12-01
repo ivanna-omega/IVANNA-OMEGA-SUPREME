@@ -1076,4 +1076,143 @@ object FusedControlSpecs {
         whenAvoid = "No elijas 384 kHz esperando más calidad en la bocina: la captura por software procesa a 48 kHz fijos."
     )
 
+    // ── Re-señalización A.10 (MÚSICA/INTELIGENCIA/4D/CONSERVACIÓN) ──
+    // 18 SIN DEFINIR (§A.10: inteligencia ×8 + 4D ×10) + 6 con nivel
+    // definido en el mapa (estilo AUTO −1; conservación OFF/0.0/1.0/0.5/0.82).
+    // Los 5 controles 4D duplicados de A.8 reutilizan sus fichas wfs4d*
+    // (FourDPredictionPanel es el canónico; WFS el duplicado legacy).
+    val miScene = SpecInfo(
+        title = "Inteligencia · Reconstrucción de escena",
+        what = "La reconstrucción de escena: el sistema identifica qué música suena y reconstruye la escena.",
+        purpose = "Que IVANNA sepa si es un concierto, un estudio o una calle.",
+        whenUse = "Siempre que quieras que la inteligencia musical actúe.",
+        whenAvoid = "No la apagues para 'oír la música tal cual': sin escena, la inteligencia no sabe qué hacer."
+    )
+    val miStyle = SpecInfo(
+        title = "Inteligencia · Arquetipo de escena",
+        what = "El arquetipo de escena: 12 estilos que el sistema detecta solo (AUTO) o que fijas tú a mano.",
+        purpose = "Decirle al motor qué tipo de música suena.",
+        whenUse = "En AUTO casi siempre; a mano solo si el sistema se equivoca de estilo.",
+        whenAvoid = "No fijes un estilo a mano y lo olvides: se queda fijo hasta que vuelvas a AUTO."
+    )
+    val miDereverb = SpecInfo(
+        title = "Inteligencia · De-Reverberación Estadística",
+        what = "La de-reverberación estadística (Lebart/Habets M5): quita la reverb de la grabación con estadística.",
+        purpose = "Limpiar la cola de la grabación para reconstruir la escena.",
+        whenUse = "Con bocinas, si la grabación suena embarrada de reverb.",
+        whenAvoid = "No la enciendas con grabaciones secas: no hay reverb que quitar."
+    )
+    val miEarlyRefl = SpecInfo(
+        title = "Inteligencia · Reflexiones Tempranas Físicas 3D",
+        what = "Las reflexiones tempranas físicas 3D (6 fuentes imagen M7).",
+        purpose = "Recrear las primeras reflexiones de una sala real.",
+        whenUse = "Con bocinas, si quieres reflexiones de sala física.",
+        whenAvoid = "No la enciendas con el RIR de A.7 a la vez sin comparar: son dos salas."
+    )
+    val miShaper = SpecInfo(
+        title = "Inteligencia · Excitador Armónico Chebyshev",
+        what = "El excitador armónico polinomial Chebyshev T2+T3 (M9).",
+        purpose = "Añadir armónicos pares (triodo) e impares (cinta) con anti-IMD.",
+        whenUse = "Si quieres color armónico con control.",
+        whenAvoid = "No lo enciendas para 'más calidez' sin comparar: añade armónicos, no grabación."
+    )
+    val miWfsCouple = SpecInfo(
+        title = "Inteligencia · Acoplamiento a WFS",
+        what = "El acoplamiento automático a WFS: sincroniza la apertura de campo de ondas y la ganancia armónica con el arquetipo.",
+        purpose = "Que el WFS siga al estilo de música.",
+        whenUse = "Con WFS y un arquetipo activo.",
+        whenAvoid = "No lo enciendas sin WFS: no hay nada que acoplar."
+    )
+    val miWarmth = SpecInfo(
+        title = "Inteligencia · Calidez de usuario",
+        what = "La calidez de usuario: el balance entre armónicos pares (T2) e impares (T3).",
+        purpose = "Decir cuánta calidez par o impar quieres.",
+        whenUse = "Si el balance automático del estilo no te convence.",
+        whenAvoid = "No la muevas para 'más graves': la calidez es armónica, no es ecualización."
+    )
+    val miCeilingGain = SpecInfo(
+        title = "Inteligencia · Ganancia inversa máx.",
+        what = "El techo de ganancia inversa máxima (maxInvGain, 10–45%).",
+        purpose = "Ponerle un tope a cuánto puede limpiar la sala.",
+        whenUse = "Si la limpieza de sala suena agresiva.",
+        whenAvoid = "No lo subas al 45% sin escuchar: un techo alto deja limpiar demasiado."
+    )
+    val miCeilingWet = SpecInfo(
+        title = "Inteligencia · Wet de proyección máx.",
+        what = "El techo de wet de proyección máxima (maxProjWet, 8–40%).",
+        purpose = "Ponerle un tope a cuánta proyección 3D se mezcla.",
+        whenUse = "Si la proyección 3D suena exagerada.",
+        whenAvoid = "No lo subas al 40% sin escuchar: la proyección se puede volver difusa."
+    )
+    val fdHaptics = SpecInfo(
+        title = "4D · Háptica multibanda",
+        what = "La háptica multibanda predictiva: el teléfono vibra al ritmo del campo 4D.",
+        purpose = "Sentir el golpe antes de oírlo.",
+        whenUse = "Con el 4D activo y si quieres sentir la música.",
+        whenAvoid = "No la enciendas en una llamada: la vibración es del campo, no una notificación."
+    )
+    val fdHapticScale = SpecInfo(
+        title = "4D · Escala háptica",
+        what = "La escala háptica (0–0.85).",
+        purpose = "Cuánto vibra el teléfono con el campo.",
+        whenUse = "Con la háptica activa.",
+        whenAvoid = "No la subas al máximo sin probar: la vibración fuerte cansa."
+    )
+    val fdCrosstalk = SpecInfo(
+        title = "4D · Cancelación transaural",
+        what = "La cancelación transaural del 4D: quita la diafonía entre bocinas.",
+        purpose = "Que cada oído oiga solo su bocina.",
+        whenUse = "Solo con bocinas externas declaradas.",
+        whenAvoid = "Sin bocinas externas no hace nada: el propio control lo comprueba."
+    )
+    val fdLatency = SpecInfo(
+        title = "4D · Latencia de salida",
+        what = "La latencia de salida del dispositivo (0–40 ms).",
+        purpose = "Decirle al motor cuánto tarda en salir el sonido por el altavoz o el DAC.",
+        whenUse = "Siempre que uses el 4D: sin este valor el campo llega tarde.",
+        whenAvoid = "No la pongas a ojo: es la latencia real de tu salida."
+    )
+    val fdDosimeter = SpecInfo(
+        title = "4D · Calibración dosímetro",
+        what = "La calibración del dosímetro (70–145 dB SPL a fondo de escala).",
+        purpose = "Decirle al dosímetro a qué nivel está el fondo de escala.",
+        whenUse = "Si usas el dosímetro (WHO/NIOSH/OSHA).",
+        whenAvoid = "No la muevas sin un medidor: es una calibración, no un volumen."
+    )
+    val consvOn = SpecInfo(
+        title = "Conservación · Árbitro de conservación",
+        what = "El árbitro de conservación perceptual: el campo que los 7 operadores respetan.",
+        purpose = "Que nada cree energía ni rompa la causalidad.",
+        whenUse = "Apagado por defecto (fail-closed): enciéndelo solo si sabes qué es.",
+        whenAvoid = "No lo enciendas para 'más seguridad': con amount 0 es bypass bit-exacto."
+    )
+    val consvAmount = SpecInfo(
+        title = "Conservación · Cantidad",
+        what = "Cuánto aplica la conservación (0–1).",
+        purpose = "Decir cuánto recorta el árbitro.",
+        whenUse = "Con el árbitro activo.",
+        whenAvoid = "No lo subas al 1.0 sin escuchar: la conservación solo recorta, nunca amplifica."
+    )
+    val consvEnergyCap = SpecInfo(
+        title = "Conservación · Techo de energía",
+        what = "El techo de energía por banda (0–1).",
+        purpose = "Ponerle un tope a la energía de cada banda.",
+        whenUse = "Con el árbitro activo.",
+        whenAvoid = "Déjalo en 1.0 si no sabes qué es: 1.0 es sin techo."
+    )
+    val consvPhaseCoherence = SpecInfo(
+        title = "Conservación · Coherencia de fase",
+        what = "La coherencia de fase: la suavidad del cambio de ganancia (0–1).",
+        purpose = "Que la ganancia cambie sin tirones.",
+        whenUse = "Con el árbitro activo.",
+        whenAvoid = "No la muevas para 'más suavidad': 0.5 es el default medido."
+    )
+    val consvInertia = SpecInfo(
+        title = "Conservación · Inercia",
+        what = "La inercia del estado de campo (0–0.99).",
+        purpose = "La continuidad temporal del campo.",
+        whenUse = "Con el árbitro activo.",
+        whenAvoid = "No la subas a 0.99 sin saberlo: demasiada inercia congela el campo."
+    )
+
 }

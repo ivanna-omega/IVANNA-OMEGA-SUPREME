@@ -317,6 +317,27 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         genezyLateral -> PlainLabel(DOS, "ON (default true)")
         hiresReinject -> PlainLabel(COM, null) // SIN DEFINIR (§A.9): sin nivel recomendable en el código
         hiresRateDepth -> PlainLabel(COM, null) // SIN DEFINIR (§A.9): sin nivel recomendable en el código
+
+        // ── Re-señalización A.10 (MÚSICA/INTELIGENCIA/4D/CONSERVACIÓN) ──
+        miScene -> PlainLabel(COM, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        miStyle -> PlainLabel(COM, "AUTO (−1)")
+        miDereverb -> PlainLabel(DOS, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        miEarlyRefl -> PlainLabel(DOS, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        miShaper -> PlainLabel(COM, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        miWfsCouple -> PlainLabel(DOS, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        miWarmth -> PlainLabel(COM, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        miCeilingGain -> PlainLabel(COM, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        miCeilingWet -> PlainLabel(COM, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        fdHaptics -> PlainLabel(SIN, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        fdHapticScale -> PlainLabel(SIN, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        fdCrosstalk -> PlainLabel(DOS, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        fdLatency -> PlainLabel(COM, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        fdDosimeter -> PlainLabel(SIN, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
+        consvOn -> PlainLabel(COM, "OFF (0.0) por defecto")
+        consvAmount -> PlainLabel(COM, "0.0 (apagado por defecto)")
+        consvEnergyCap -> PlainLabel(COM, "1.0 (sin techo)")
+        consvPhaseCoherence -> PlainLabel(COM, "0.5")
+        consvInertia -> PlainLabel(COM, "0.82")
         else -> null
     }
 }

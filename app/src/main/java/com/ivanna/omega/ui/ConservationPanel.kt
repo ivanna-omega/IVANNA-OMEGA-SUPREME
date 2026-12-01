@@ -132,6 +132,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
                         push()
                     }
                 )
+                PlainLabelBlock(spec = FusedControlSpecs.consvOn)
             }
 
             Spacer(Modifier.height(10.dp))
@@ -188,6 +189,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
                     push()
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.consvAmount)
 
             // Techo de energía (0..1, default 1.0 = sin techo)
             Text(
@@ -202,6 +204,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
                     push()
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.consvEnergyCap)
 
             // Coherencia de fase (0..1, default 0.5)
             Text(
@@ -216,6 +219,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
                     push()
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.consvPhaseCoherence)
 
             // Inercia (0..0.99, default 0.82)
             Text(
@@ -230,6 +234,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
                     push()
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.consvInertia)
         }
     }
 }
