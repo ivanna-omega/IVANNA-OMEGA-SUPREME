@@ -27,7 +27,8 @@ import com.ivanna.omega.neuromorphic.NeuroMicDriver
 import com.ivanna.omega.neuromorphic.NeuroSensorGateway
 import com.ivanna.omega.neuromorphic.NeuroUdpDriver
 import com.ivanna.omega.ui.theme.AuroraCyan
-import com.ivanna.omega.ui.theme.TextMuted
+import com.ivanna.omega.ui.theme.IvannaComponents
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -72,6 +73,7 @@ internal fun neuroLoopStatusLine(
 @Composable
 fun NeuroLoopPanel() {
     val context = LocalContext.current
+    val colors = IvannaDesignSystem.colors
     val micDriver = remember { NeuroMicDriver(context) }
     val udpDriver = remember { NeuroUdpDriver() }
     var mode by remember { mutableStateOf(loadNeuroMode(context)) }
@@ -119,14 +121,18 @@ fun NeuroLoopPanel() {
             enabled, status[0] > 0.5f, status[2].roundToInt(), mode, micPermission
         ),
         rightSlot = {
-            Switch(enabled, onCheckedChange = { want ->
-                if (want) {
-                    tryEnable()
-                } else {
-                    NeuroSensorGateway.disable()
-                    enabled = false
-                }
-            })
+            Switch(
+                enabled,
+                onCheckedChange = { want ->
+                    if (want) {
+                        tryEnable()
+                    } else {
+                        NeuroSensorGateway.disable()
+                        enabled = false
+                    }
+                },
+                colors = IvannaComponents.switchColors()
+            )
         }
     ) {
         Row {
@@ -142,7 +148,7 @@ fun NeuroLoopPanel() {
             }) {
                 Text(
                     "MICRÓFONO",
-                    color = if (mode == NeuroSensorMode.MIC) AuroraCyan else TextMuted
+                    color = if (mode == NeuroSensorMode.MIC) AuroraCyan else colors.textSecondary
                 )
             }
             TextButton(onClick = {
@@ -157,7 +163,7 @@ fun NeuroLoopPanel() {
             }) {
                 Text(
                     "SENSOR EXTERNO",
-                    color = if (mode == NeuroSensorMode.UDP) AuroraCyan else TextMuted
+                    color = if (mode == NeuroSensorMode.UDP) AuroraCyan else colors.textSecondary
                 )
             }
         }
@@ -169,7 +175,7 @@ fun NeuroLoopPanel() {
             }
             Text(
                 "Confianza ${(status[1] * 100).roundToInt()} % · wet ${"%.2f".format(status[3])} · $counters",
-                style = MaterialTheme.typography.labelSmall, color = TextMuted
+                style = MaterialTheme.typography.labelSmall, color = colors.textSecondary
             )
         }
         Text(
@@ -178,7 +184,7 @@ fun NeuroLoopPanel() {
             } else {
                 "Solo datos reales: un procesador de sensor externo (EEG/ABR/fNIRS) envía frames por UDP local. El Moto G85 no trae ninguno; sin él no se inventa nada y el audio queda intacto. Ajustes acotados (±6 dB, con slew); la firma vive solo en RAM. No es un dispositivo médico."
             },
-            style = MaterialTheme.typography.labelSmall, color = TextMuted
+            style = MaterialTheme.typography.labelSmall, color = colors.textSecondary
         )
     }
 }
