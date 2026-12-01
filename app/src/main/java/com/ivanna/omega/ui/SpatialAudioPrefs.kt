@@ -11,6 +11,10 @@ data class SpatialAudioState(
     // fail-closed = comportamiento vigente); HEADPHONES = audífonos en el
     // mismo adaptador. Solo decide cuando hay DAC USB (RouteBDeviceGate).
     val usbDacTarget: UsbDacTarget = UsbDacTarget.SPEAKERS,
+    // FUSIÓN (botón Fusión · Genezi, §3.5.1): override manual explícito
+    // de Esse para habilitar FUSIÓN sin DAC USB presente. Default false:
+    // sin DAC y sin override, el gate cae a SPEAKERS, nunca a FUSIÓN.
+    val fusionOverride: Boolean = false,
     val hrtfSubject: String = "kemar",
     val rirEnabled: Boolean = true,
     val rirRt60: Float = 0.34f,
@@ -47,6 +51,7 @@ object SpatialAudioPrefs {
             usbDacTarget      = runCatching {
                 UsbDacTarget.valueOf(p.getString("usbDacTarget", d.usbDacTarget.name) ?: d.usbDacTarget.name)
             }.getOrDefault(d.usbDacTarget),
+            fusionOverride    = p.getBoolean("fusionOverride", d.fusionOverride),
             hrtfSubject       = p.getString("hrtfSubject", d.hrtfSubject) ?: d.hrtfSubject,
             rirEnabled        = p.getBoolean("rirEnabled", d.rirEnabled),
             rirRt60           = p.getFloat("rirRt60", d.rirRt60),
@@ -66,6 +71,7 @@ object SpatialAudioPrefs {
             .putBoolean("hrtfEnabled", s.hrtfEnabled)
             .putBoolean("externalStereoLineOut", s.externalStereoLineOut)
             .putString("usbDacTarget", s.usbDacTarget.name)
+            .putBoolean("fusionOverride", s.fusionOverride)
             .putString("hrtfSubject", s.hrtfSubject)
             .putBoolean("rirEnabled", s.rirEnabled)
             .putFloat("rirRt60", s.rirRt60)

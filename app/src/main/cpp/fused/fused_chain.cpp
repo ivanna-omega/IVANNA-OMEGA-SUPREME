@@ -960,6 +960,12 @@ bool FusedChain::applyCompiledExperience(
     }
     if (!compiled.ok) return false;
     FusedControls nc = userControls_;
+    // (Retirado 2026-12-01, integración auditoría): el BLOQUEO DE TRIM P8
+    // EN FUSIÓN (GENEZI) era interino — "hasta que exista la tabla nominal
+    // GENEZI medida" (FUSION-BOTON.md §3.4/§3.5). La tabla ya existe (P8,
+    // +14.652 dB, neto 0.000 dB), así que el trim se aplica en GENEZI con
+    // su tabla. El trim 0 interino queda retirado; este comentario registra
+    // el retiro, no se borra sin rastro.
     nc.spatial.amount =
         static_cast<float>(compiled.amounts[0]);  // ORBE
     nc.field.amount = static_cast<float>(compiled.amounts[1]);  // HOLOS
@@ -991,6 +997,8 @@ bool FusedChain::applyCompiledExperience(
         appliedGain += experience_compiler::nominalGainDbPerUnit(o, table) *
                        compiled.amounts[o];
     }
+    // El trim nominal se aplica en ambos modos con la tabla del modo
+    // vigente (GENEZI +14.652 dB, HEADPHONES +19.482 dB). Sin bloqueo.
     nc.tonal.trimDb = static_cast<float>(-appliedGain);
     setControls(nc);  // clamp + fundido de modo + reparto existentes.
     return true;
