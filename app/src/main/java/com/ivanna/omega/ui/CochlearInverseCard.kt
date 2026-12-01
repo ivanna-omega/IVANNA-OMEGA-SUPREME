@@ -95,6 +95,7 @@ fun CochlearInverseCard(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 
             // ── Badge técnico / estado ─────────────────────────────────────────
+            PlainLabelBlock(spec = FusedControlSpecs.cochlearEnabled)
             BadgeRow(enabled = enabled, intensity = intensity)
 
             HorizontalDivider(
@@ -118,6 +119,7 @@ fun CochlearInverseCard(
                     }
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.cochlearIntensity)
 
             // ── Info técnica compacta ─────────────────────────────────────────
             TechInfoRow(intensity = intensity)

@@ -1215,4 +1215,66 @@ object FusedControlSpecs {
         whenAvoid = "No la subas a 0.99 sin saberlo: demasiada inercia congela el campo."
     )
 
+    // ── Re-señalización A.11 (FOTOHOLO/COCLEAR/PINNA/CABEZA) ────────
+    // 7 SIN DEFINIR (§A.11) + 1 con nivel definido (bypass A/B OFF). Pinna
+    // es UNA fila del mapa con 3 sliders: una ficha, 3 bloques. Los botones
+    // de HeadMeasureScreen (captura foto, APLICAR, VOLVER AL ESTÁNDAR) son
+    // acciones y quedan fuera. Phase7: llamador DSP no trazado en esta fase.
+    val fotoholoEnabled = SpecInfo(
+        title = "FotoHolo · Modular el ancho estéreo",
+        what = "Modular el ancho estéreo con FotoHolo: el ancho sigue al espectro en vivo.",
+        purpose = "Que el estéreo se abra y se cierre con la música.",
+        whenUse = "Con audífonos.",
+        whenAvoid = "Con bocinas no hace nada útil: la modulación de ancho es binaural."
+    )
+    val fotoholoIntensity = SpecInfo(
+        title = "FotoHolo · Intensidad",
+        what = "La intensidad de la modulación de ancho (0–100%).",
+        purpose = "Cuánto se mueve el ancho con el espectro.",
+        whenUse = "Con FotoHolo activo.",
+        whenAvoid = "No la subas al 100% sin escuchar: el ancho se puede volver mareante."
+    )
+    val fotoholoBypass = SpecInfo(
+        title = "FotoHolo · Bypass A/B",
+        what = "El bypass A/B: oír sin modular para comparar.",
+        purpose = "Comparar con y sin FotoHolo.",
+        whenUse = "Para A/B: enciéndelo, escucha, apágalo.",
+        whenAvoid = "No lo dejes encendido: en bypass FotoHolo no hace nada."
+    )
+    val fotoholoScene = SpecInfo(
+        title = "FotoHolo · Escena",
+        what = "La escena FotoHolo: el entorno que se le pone al sonido (estadio, estudio, iglesia…).",
+        purpose = "Elegir en qué entorno suena la música.",
+        whenUse = "Con FotoHolo activo.",
+        whenAvoid = "No cambies de escena en cada canción: cada escena escala el ancho distinto."
+    )
+    val cochlearEnabled = SpecInfo(
+        title = "Coclear · Inversión coclear",
+        what = "La inversión biomecánica coclear: descompresión OHC activa.",
+        purpose = "Descomprimir lo que la cóclea comprime.",
+        whenUse = "Con audífonos, si el sonido suena aplastado.",
+        whenAvoid = "No la enciendas por curiosidad: es una inversión biomecánica, no un efecto."
+    )
+    val cochlearIntensity = SpecInfo(
+        title = "Coclear · Intensidad de descompresión",
+        what = "La intensidad de la descompresión coclear.",
+        purpose = "Cuánto se descomprime.",
+        whenUse = "Con la inversión coclear activa.",
+        whenAvoid = "No la subas al máximo sin escuchar: demasiada descompresión suena raro."
+    )
+    val pinnaMetrics = SpecInfo(
+        title = "Pinna · Geometría de tu oreja",
+        what = "Las medidas de tu oreja: concha (20–45 mm), hélix (50–80 mm) y fosa (15–35 mm).",
+        purpose = "Elegir el sujeto HRTF más cercano a tu oreja.",
+        whenUse = "Al estrenar audífonos: mide tu oreja y pulsa el botón de aplicar.",
+        whenAvoid = "No inventes las medidas: son milímetros reales de tu oreja."
+    )
+    val phase7Eq = SpecInfo(
+        title = "Fase 7 · AutoEQ (Neutralización OEM)",
+        what = "El AutoEQ (neutralización OEM): quita el color propio del audífono (HD650) para que el espacial suene como se diseñó.",
+        purpose = "Que el HRTF y la sala no hereden el color del audífono.",
+        whenUse = "Con el HD650 (u otro perfil, si lo cambias).",
+        whenAvoid = "Si usas otro audífono sin su perfil, apágalo. El llamador DSP no se trazó en esta fase (hueco de trazado, no muerto)."
+    )
+
 }

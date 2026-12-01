@@ -338,6 +338,16 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         consvEnergyCap -> PlainLabel(COM, "1.0 (sin techo)")
         consvPhaseCoherence -> PlainLabel(COM, "0.5")
         consvInertia -> PlainLabel(COM, "0.82")
+
+        // ── Re-señalización A.11 (FOTOHOLO/COCLEAR/PINNA/CABEZA) ──
+        fotoholoEnabled -> PlainLabel(AUD, null) // SIN DEFINIR (§A.11): sin nivel recomendable en el código
+        fotoholoIntensity -> PlainLabel(AUD, null) // SIN DEFINIR (§A.11): sin nivel recomendable en el código
+        fotoholoBypass -> PlainLabel(AUD, "OFF")
+        fotoholoScene -> PlainLabel(AUD, null) // SIN DEFINIR (§A.11): sin nivel recomendable en el código
+        cochlearEnabled -> PlainLabel(AUD, null) // SIN DEFINIR (§A.11): sin nivel recomendable en el código
+        cochlearIntensity -> PlainLabel(AUD, null) // SIN DEFINIR (§A.11): sin nivel recomendable en el código
+        pinnaMetrics -> PlainLabel(AUD, null) // SIN DEFINIR (§A.11): sin nivel recomendable en el código
+        phase7Eq -> PlainLabel(SIN, null) // SIN DEFINIR (§A.11): sin nivel recomendable en el código
         else -> null
     }
 }
