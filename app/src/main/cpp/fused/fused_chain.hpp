@@ -84,6 +84,7 @@
 #include <vector>
 
 #include "fused/fused_controls.hpp"
+#include "fused/unified_controls.hpp"  // FUSIÓN HOMOGÉNEA 518 (Vía 3): resolutor único de controles
 #include "fused/acoustic_twin/acoustic_twin.hpp"  // gemelo + calibración P3 (call site)
 #include "fused/fused_spatial.hpp"
 #include "fused/fused_field.hpp"
@@ -118,6 +119,9 @@ struct FusedTelemetry {
     // Harman de SALA VIVA quedó suprimida por tener dueño la curva.
     float tonalBudgetPhiScale = 1.0f;
     bool hearingHarmanSuppressed = false;
+    // FUSIÓN HOMOGÉNEA 518 (Vía 3): dueño único de la curva Harman tras la
+    // resolución unificada (U3): 0 nadie, 1 ARMONÍA, 2 Φ, 3 SALA VIVA.
+    HarmanOwner harmanOwner = HarmanOwner::kNone;
     int dominantGenre = 0;           // género del clasificador (NEURO·Ω)
     float genreConfidence = 0.0f;
     bool active[7] = {};             // por operador, en el último bloque

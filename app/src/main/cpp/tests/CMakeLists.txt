@@ -3478,6 +3478,21 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_fused_chain PROPERTIES LABELS fused)
 
+# ── FUSIÓN HOMOGÉNEA 518, Vía 3: resolutor único + A/B de no-degradación ──
+# (matriz U1–U5, cadena completa contra literales pre-fusión 9183ece,
+# neutral y CPU en caliente). Ver test_fusion_unified_518.cpp.
+add_executable(test_fusion_unified_518
+  test_fusion_unified_518.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_fusion_unified_518 PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_fusion_unified_518 PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_fusion_unified_518 PRIVATE -Wall -Wextra)
+target_link_libraries(test_fusion_unified_518 PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+gtest_discover_tests(test_fusion_unified_518 PROPERTIES LABELS fused)
+
 # ── Botón FUSIÓN (FUSION-BOTON.md §3.6, Fase 4; tabla GENEZI P8) ─────────
 # Modo GENEZI expuesto como botón "Fusión · Genezi": cadena real en host,
 # 8 checks + 2a (trim compilado por modo). Mismas fuentes que
