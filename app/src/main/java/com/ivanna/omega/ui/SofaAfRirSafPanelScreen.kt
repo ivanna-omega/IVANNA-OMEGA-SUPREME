@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -30,6 +31,7 @@ import com.ivanna.omega.saf.SaFBridge
 import com.ivanna.omega.saf.SaFRoomBridge
 import com.ivanna.omega.spatial.IvannaSpatialManager
 import com.ivanna.omega.ui.theme.*
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaTick
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.LazyColumn
@@ -101,6 +103,7 @@ fun SofaAfRirSafPanelScreen(
     var safIntensity  by remember { mutableStateOf(0.78f) }
     var safEnabled    by remember { mutableStateOf(true) }
     var safStepResult by remember { mutableStateOf<Float?>(null) }
+    val haptic = LocalHapticFeedback.current
 
     // ── Motor en proceso (Ruta A, sin root) + Daemon (Ruta B, opcional) ──────
     // v2.5.448: el pipeline NO depende del daemon. El motor nativo en proceso
@@ -243,7 +246,7 @@ fun SofaAfRirSafPanelScreen(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) {
                 IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = TextMuted)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = IvannaDesignSystem.colors.textSecondary)
                 }
                 Spacer(Modifier.width(4.dp))
             }
@@ -251,9 +254,9 @@ fun SofaAfRirSafPanelScreen(
                 Text("MOTOR ESPACIAL", color = AuroraCyan,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 13.sp, letterSpacing = 2.sp)
+                    style = IvannaType.ControlValue, letterSpacing = 2.sp)
                 Text("SOFA · RIR · SAF · HRTF",
-                    color = TextMuted, fontSize = 10.sp, letterSpacing = 1.sp)
+                    color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, letterSpacing = 1.sp)
             }
             // Badge del motor en proceso (Ruta A, sin root) — la vía primaria.
             // El daemon (Ruta B) es opcional; sin root el badge ya no dice
@@ -291,7 +294,7 @@ fun SofaAfRirSafPanelScreen(
             Spacer(Modifier.height(4.dp))
 
             // Selector de sujeto SOFA
-            Text("DATASET DE SUJETO", color = TextMuted, fontSize = 9.sp,
+            Text("DATASET DE SUJETO", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                 letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
 
@@ -315,7 +318,7 @@ fun SofaAfRirSafPanelScreen(
                                 Text(
                                     subject.replace("cipic_", "C").replace("kemar_large", "KEMAR_L")
                                           .replace("tu_berlin_kemar", "TUB").uppercase(),
-                                    fontSize = 8.sp,
+                                    style = IvannaType.Telemetry,
                                     fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Normal,
                                     fontFamily = FontFamily.Monospace
                                 )
@@ -324,7 +327,7 @@ fun SofaAfRirSafPanelScreen(
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = PhosphorGreen.copy(0.18f),
                                 selectedLabelColor = PhosphorGreen,
-                                labelColor = TextMuted,
+                                labelColor = IvannaDesignSystem.colors.textSecondary,
                                 containerColor = ObsidianDeep
                             ),
                             border = FilterChipDefaults.filterChipBorder(
@@ -432,7 +435,7 @@ fun SofaAfRirSafPanelScreen(
 
             // Selector de sala específica vs auto
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Sala", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                Text("Sala", color = TextSecondary, style = IvannaType.MicroLabel, modifier = Modifier.weight(1f))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("AUTO" to -1, "SALAS…" to -2).forEach { (label, idx) ->
                         val sel = (idx >= 0 && rirRoomIdx == idx) || (idx == -1 && rirRoomIdx < 0) || (idx == -2 && rirRoomIdx >= 0)
@@ -444,12 +447,12 @@ fun SofaAfRirSafPanelScreen(
                                     showRoomPicker = true
                                 } else { rirRoomIdx = idx; applyRir(); persist() }
                             },
-                            label    = { Text(label, fontSize = 8.sp, fontFamily = FontFamily.Monospace,
+                            label    = { Text(label, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace,
                                 fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.Normal) },
                             colors   = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = AmberSignal.copy(0.18f),
                                 selectedLabelColor = AmberSignal,
-                                labelColor = TextMuted,
+                                labelColor = IvannaDesignSystem.colors.textSecondary,
                                 containerColor = ObsidianDeep
                             ),
                             border = FilterChipDefaults.filterChipBorder(
@@ -479,11 +482,11 @@ fun SofaAfRirSafPanelScreen(
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { showRoomPicker = false },
                     title = { Text("SALAS RIR (${rirRoomLines.size})", color = AmberSignal,
-                        fontFamily = FontFamily.Monospace, fontSize = 13.sp) },
+                        fontFamily = FontFamily.Monospace, style = IvannaType.ControlValue) },
                     text = {
                         if (rirRoomLines.isEmpty()) {
                             Text("Dataset no cargado en este dispositivo.",
-                                color = TextMuted, fontSize = 11.sp)
+                                color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
                         } else LazyColumn {
                             items(rirRoomLines.size) { i ->
                                 val parts = rirRoomLines[i].split("|")
@@ -492,7 +495,7 @@ fun SofaAfRirSafPanelScreen(
                                         parts.getOrElse(1) { "?" } + " s  ·  " +
                                         parts.getOrElse(2) { "?" } + " m³",
                                     color = if (rirRoomIdx == i) AmberSignal else TextSecondary,
-                                    fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                                    style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
@@ -550,7 +553,7 @@ fun SofaAfRirSafPanelScreen(
 
             // Diagnóstico en tiempo real
             HorizontalDivider(color = ObsidianEdge.copy(0.3f), thickness = 0.5.dp)
-            Text("TELEMETRÍA SAF", color = TextMuted, fontSize = 9.sp,
+            Text("TELEMETRÍA SAF", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                 letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
 
@@ -573,13 +576,14 @@ fun SofaAfRirSafPanelScreen(
 
             // Botones de feedback y control
             HorizontalDivider(color = ObsidianEdge.copy(0.3f), thickness = 0.5.dp)
-            Text("FEEDBACK MANUAL", color = TextMuted, fontSize = 9.sp,
+            Text("FEEDBACK MANUAL", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                 letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // Feedback positivo (dirección 1)
                 Button(
                     onClick = {
+                        haptic.ivannaTick()
                         runCatching {
                             SaFBridge.nativeSaFFeedback(1, true)
                             safStepResult = SaFRoomBridge.step()
@@ -601,6 +605,7 @@ fun SofaAfRirSafPanelScreen(
                 // Feedback negativo (dirección -1)
                 Button(
                     onClick = {
+                        haptic.ivannaTick()
                         runCatching {
                             SaFBridge.nativeSaFFeedback(-1, false)
                             safStepResult = SaFRoomBridge.step()
@@ -731,11 +736,11 @@ fun SofaAfRirSafPanelScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(stageText(ok), color = stageColor(ok),
-                        fontSize = 14.sp, fontFamily = FontFamily.Monospace,
+                        style = IvannaType.Body, fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.ExtraBold)
                     Column(Modifier.weight(1f)) {
-                        Text(label, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                        Text(detail, color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                        Text(label, color = TextPrimary, style = IvannaType.MicroLabel, fontWeight = FontWeight.Medium)
+                        Text(detail, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
                     }
                 }
             }
@@ -807,8 +812,8 @@ private fun SectionCard(
                     Text(title, color = accent,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize   = 11.sp, letterSpacing = 0.5.sp)
-                    Text(subtitle, color = TextMuted, fontSize = 9.sp, letterSpacing = 0.3.sp)
+                        style   = IvannaType.Telemetry, letterSpacing = 0.5.sp)
+                    Text(subtitle, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, letterSpacing = 0.3.sp)
                 }
                 StatusBadge(statusText, if (statusOk) PhosphorGreen else AmberSignal, pulse = statusOk)
             }
@@ -835,7 +840,7 @@ private fun StatusBadge(text: String, color: Color, pulse: Boolean = false) {
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Box(Modifier.size(5.dp).clip(CircleShape).background(color.copy(alpha)))
-        Text(text, color = color.copy(alpha), fontSize = 8.sp,
+        Text(text, color = color.copy(alpha), style = IvannaType.Telemetry,
             fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace,
             letterSpacing = 0.5.sp)
     }
@@ -858,7 +863,7 @@ private fun IvannaToggleRow(label: String, checked: Boolean, accent: Color, spec
                 colors = SwitchDefaults.colors(
                     checkedThumbColor   = ObsidianVoid,
                     checkedTrackColor   = accent,
-                    uncheckedThumbColor = TextMuted,
+                    uncheckedThumbColor = IvannaDesignSystem.colors.textSecondary,
                     uncheckedTrackColor = ObsidianDeep,
                     uncheckedBorderColor = ObsidianEdge
                 )
@@ -884,7 +889,7 @@ private fun IvannaSlider(
             Text(label, color = TextSecondary, style = MaterialTheme.typography.labelSmall)
             Text(
                 valueText ?: "${"%.3f".format(value)}",
-                color = if (enabled) color else TextMuted,
+                color = if (enabled) color else IvannaDesignSystem.colors.textSecondary,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace
@@ -898,8 +903,8 @@ private fun IvannaSlider(
             },
             valueRange = min..max, steps = steps, enabled = enabled,
             colors = SliderDefaults.colors(
-                thumbColor          = if (enabled) color else TextMuted,
-                activeTrackColor    = if (enabled) color else TextMuted,
+                thumbColor          = if (enabled) color else IvannaDesignSystem.colors.textSecondary,
+                activeTrackColor    = if (enabled) color else IvannaDesignSystem.colors.textSecondary,
                 inactiveTrackColor  = ObsidianDeep
             )
         )
@@ -929,16 +934,20 @@ private fun MetricChip(label: String, value: String, color: Color) {
             .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(value, color = color, fontSize = 12.sp,
+        Text(value, color = color, style = IvannaType.ControlLabel,
             fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
-        Text(label, color = TextMuted, fontSize = 8.sp, letterSpacing = 0.5.sp)
+        Text(label, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, letterSpacing = 0.5.sp)
     }
 }
 
 @Composable
 private fun ExpertButton(label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
     OutlinedButton(
-        onClick  = onClick,
+        onClick  = {
+            haptic.ivannaTick()
+            onClick()
+        },
         modifier = modifier.height(42.dp),
         shape    = RoundedCornerShape(10.dp),
         colors   = ButtonDefaults.outlinedButtonColors(contentColor = color),
