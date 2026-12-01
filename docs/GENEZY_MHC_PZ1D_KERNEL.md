@@ -88,7 +88,7 @@ valida la puerta de producción:
 | Offset | Campo | Valor |
 |---|---|---|
 | 0 | magic "IVK1" (4B) | `IVK1` |
-| 4 | format_version u16 | 1 |
+| 4 | format_version u16 | 2 (v2, §18-5: convención ×2 declarada; v1 rechazada) |
 | 6 | kernel_length u16 | 64 |
 | 8 | sample_rate u32 | 48000 |
 | 12 | crc32 u32 | CRC-32 IEEE sobre bytes [24, fin) |

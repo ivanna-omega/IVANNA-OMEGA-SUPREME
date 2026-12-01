@@ -14,7 +14,11 @@
  * CONTENEDOR IVK1 (little-endian, idéntico a kernel_loader.py::build_payload)
  *   off size campo
  *     0    4 magic           "IVK1"
- *     4    2 format_version  u16 = 1
+ *     4    2 format_version  u16 = 2 (v2, §18-5: convención ×2 declarada;
+ *                            la v1 se RECHAZA con BadVersion: un .ivk1 v1
+ *                            es ambiguo y no se puede desambiguar solo con
+ *                            documentar. No existe ningún kernel medido en
+ *                            producción con v1, así que no hay migración.)
  *     6    2 kernel_length   u16 K
  *     8    4 sample_rate_hz  u32
  *    12    4 crc32           u32 CRC-32 IEEE sobre los bytes [24, fin)
@@ -29,6 +33,18 @@
  *    40 4*K  h1[K] float32
  *   ... 4*K(K+1)/2 h2 triangular superior por filas, idx(k,l)=k*K+l-k(k+1)/2
  *   Tamaño total exacto = 40 + 4*K + 4*K(K+1)/2.
+ *
+ * CONVENCIÓN NORMATIVA ×2 (§18-5, v2): los coeficientes h2 guardados son
+ * las entradas de la matriz simétrica K[a][b] (a ≤ b, triangular superior
+ * por filas). El runtime DUPLICA los cruces: la forma cuadrática es
+ *   y2 = Σ_{a≤b} (a==b ? 1 : 2)·h2[a][b]·u[a]·u[b].
+ * La diagonal se usa tal cual; cada cruce cuenta DOS veces (K[a][b] =
+ * K[b][a]). Sin esta convención un kernel guardado es ambiguo: leer el
+ * .ivk1 Genezi sin el ×2 da un 28.8 % RMS distinto con tonos reales
+ * (medido en host, v2.5.517). La mención de h2_budget ("off-diagonal x2")
+ * es política de presupuesto, NO esta declaración.
+ * El productor (kernel_loader.py::build_payload) y el validador C++
+ * (volterraValidatePackage) comparten esta convención y la versión 2.
  *
  * Header-only, sin asignaciones, sin excepciones, compatible -fno-exceptions.
  * ============================================================================
@@ -110,7 +126,7 @@ inline const char* volterraLoadStatusName(VolterraLoadStatus s) noexcept {
 
 namespace ivk1 {
 constexpr char     kMagic[4]       = {'I', 'V', 'K', '1'};
-constexpr uint16_t kFormatVersion  = 1;
+constexpr uint16_t kFormatVersion  = 2;  // v2 (§18-5): convención ×2 declarada; v1 rechazada
 constexpr size_t   kOffMagic       = 0;
 constexpr size_t   kOffVersion     = 4;
 constexpr size_t   kOffKernelLen   = 6;
