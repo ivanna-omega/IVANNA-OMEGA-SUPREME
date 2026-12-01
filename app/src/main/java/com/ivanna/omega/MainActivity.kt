@@ -719,16 +719,20 @@ fun OmegaApp() {
                         com.ivanna.omega.dsp.NewPhysicsStore.pushToDaemon(np)
                     }
                 }
-                // Organización UI MAGISTRAL (2026-11-30): el estado
-                // adaptativo ya no baja a MainScaffold (CONTROL clásico vive
-                // en su ruta outer y lee su propio estado).
+                // 517 (rebase sobre main d2478a1): el estado adaptativo SÍ baja
+                // a MainScaffold — la UI Aurora lo necesita (modo/intensidad
+                // adaptativa en ESCUCHA). El comentario viejo de la 516 ya no
+                // aplica: MainScaffold 517 delega en Magistral517Scaffold.
+                val audioStateMs by com.ivanna.omega.audio.AudioStateManager.audioState.collectAsState()
                 MainScaffold(
                     outerNav     = nav,
                     dsp          = dsp,
+                    adaptiveBack = adaptiveBackend,
                     voiceMgr     = voiceProtectionManager,
                     player       = bridgePlayer,
                     captureActive = captureActive,
                     onToggleCapture = toggleCapture,
+                    onPausePlayback = { bridgePlayer.pause() },
                     // F4b — selector de ruta junto al panel de métricas.
                     routeSelection = routeSelectorState.selection,
                     routeLifecycle = routeSelectorState.lifecycle,
@@ -736,6 +740,19 @@ fun OmegaApp() {
                     onSelectRoute = { selection ->
                         com.ivanna.omega.audio.RouteSelector.select(context, selection)
                     },
+                    metrics      = com.ivanna.omega.audio.OmegaMetrics.shared.collectAsState().value,
+                    adaptiveMode = com.ivanna.omega.audio.AdaptiveMode.valueOf(audioStateMs.adaptiveMode.name),
+                    onAdaptiveModeChange = { uiMode ->
+                        val bm = com.ivanna.omega.audio.AdaptiveMode.valueOf(uiMode.name)
+                        com.ivanna.omega.audio.AudioStateManager.updateState { it.copy(adaptiveMode = bm) }
+                        // P2 (2.5.461): re-evaluar "todo apagado" tras cambiar el modo.
+                        EffectsOffTransition.evaluate(context)
+                    },
+                    adaptiveIntensity = audioStateMs.adaptiveIntensity * 100f,
+                    onAdaptiveIntensityChange = { percent ->
+                        val v = percent / 100f
+                        com.ivanna.omega.audio.AudioStateManager.updateState { it.copy(adaptiveIntensity = v) }
+                    }
                 )
             }
             composable("magisk") {
