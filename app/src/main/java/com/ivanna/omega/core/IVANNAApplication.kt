@@ -229,6 +229,16 @@ class IVANNAApplication : Application() {
             Log.i("IVANNAApp", "AudioSessionReceiver dinámico registrado (RECEIVER_EXPORTED)")
         }.onFailure { Log.w("IVANNAApp", "AudioSessionReceiver dyn reg failed: ${it.message}") }
 
+        // F4b (v2.5.512, Lote 6) — Selector de ruta: restaurar la
+        // selección persistida ANTES de arrancar el escáner de sesiones.
+        // Con Ruta A persistida, la puerta de attach se cierra aquí y el
+        // watchdog ya no puede acoplar omega en ninguna sesión. El
+        // restore NUNCA arranca la captura (exige consentimiento de
+        // MediaProjection, gesto del usuario): solo arma las puertas.
+        runCatching {
+            com.ivanna.omega.audio.RouteSelector.restore(this)
+        }.onFailure { Log.w(TAG, "RouteSelector restore falló (no crítico): ${it.message}") }
+
         // v2.5.374 — Escáner de sesiones activas: el broadcast solo avisa
         // de sesiones creadas DESPUÉS de que la app empiece a escuchar.
         // Si la sesión ya existía (música sonando antes de abrir IVANNA) o
@@ -241,6 +251,20 @@ class IVANNAApplication : Application() {
         runCatching {
             globalEffectManager.startSessionScanner()
         }.onFailure { Log.w("IVANNAApp", "Session scanner no arrancó: ${it.message}") }
+
+        // F5a (v2.5.512, Lote 7) — Respaldo degradado del re-attach: si el
+        // interruptor maestro del Organismo está apagado no hay FGS que
+        // ancle el proceso en segundo plano; el trabajo periódico de
+        // WorkManager (15 min, sin garantía en segundo plano — ver
+        // RouteBReattachWorker) despierta el proceso para que el watchdog
+        // corra al menos un pase por ventana. KEEP idempotente: programarlo
+        // en cada arranque no reinicia el reloj ni duplica el trabajo; con
+        // el Organismo ON el worker es no-op (el FGS es el ancla).
+        runCatching {
+            if (!com.ivanna.omega.organism.OrganismController.isEnabled(this)) {
+                com.ivanna.omega.audio.RouteBReattachScheduler.schedule(this)
+            }
+        }.onFailure { Log.w(TAG, "RouteBReattachScheduler no se programó: ${it.message}") }
 
         // FIX: OmegaEngine se inicializa con el Context ANTES del scope IO
         OmegaEngine.init(this)

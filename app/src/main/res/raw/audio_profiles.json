@@ -50,7 +50,7 @@
         "orbeSpread": 1.0,
         "orbeProximityDb": 3.0,
         "orbeDiffuse": 0.5,
-        "orbeHeadTracking": false,
+        "orbeHeadTracking": true,
         "orbeAzimuthDeg": 0.0,
         "orbeWidth": 1.15,
         "orbeHeadRadiusM": 0.0875
@@ -175,7 +175,7 @@
         "orbeSpread": 1.0,
         "orbeProximityDb": 3.0,
         "orbeDiffuse": 0.5,
-        "orbeHeadTracking": false,
+        "orbeHeadTracking": true,
         "orbeAzimuthDeg": 0.0,
         "orbeWidth": 1.0,
         "orbeHeadRadiusM": 0.0875

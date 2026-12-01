@@ -96,6 +96,29 @@ void FusedSpatial::setControls(const SpatialControls& c) noexcept {
     if (prepared_) applyControls();
 }
 
+// Sala firma (slot JNI 62): solo hilo de control, nunca process().
+// El parseo del .sofa corre en este hilo; el HrtfManager lo carga en el
+// banco inactivo y conmuta con crossfade (seguro concurrente con el
+// audio). Fail-closed: HrtfManager::setSignatureRoom devuelve false
+// (sin tocar nada) si el .sofa no se puede cargar como medido.
+// El try/catch solo existe con excepciones activas (patrón del repo:
+// #if defined(__EXCEPTIONS), como en evolutionary_kernel_jni.cpp):
+// el build NDK compila con -fno-exceptions (BASE_FLAGS en
+// app/src/main/cpp/CMakeLists.txt) y 'try' no compila ahí.
+bool FusedSpatial::setSignatureRoom(int id) noexcept {
+    if (id < 0 || id > 3) return false;
+    if (id == hrtf_.signatureRoom()) return true;
+#if defined(__EXCEPTIONS)
+    try {
+        return hrtf_.setSignatureRoom(id);
+    } catch (...) {
+        return false;
+    }
+#else
+    return hrtf_.setSignatureRoom(id);
+#endif
+}
+
 void FusedSpatial::applyControls() noexcept {
     // XTC/AuxField: bocina plana o Genezi (trayecto de altavoz).
     const bool speakers = isSpeakersLike();
@@ -250,6 +273,29 @@ void FusedSpatial::feedRotationVector(const float rv[4], float timestampMs) noex
     }
     headTracker_.update(rv, timestampMs);
     trackerFusion_.updateRotationVector(rv, timestampMs);
+}
+
+void FusedSpatial::feedHeadPose(float yawRad, float pitchRad, float rollRad) noexcept {
+    // Fix ORBE (v2.5.513): puente de pose para Ruta B. El cuaternión es
+    // q = qz(yaw) * qy(pitch) * qx(roll) — orden ZYX, la misma convención
+    // que Quaternion::yawDegrees()/pitchDegrees()/rollDegrees()
+    // (ivanna_head_tracker.hpp). Verificado en host contra ese header:
+    // round-trip exacto (<0.01°) en 15 casos incl. yaw ±179° y pitch ±45°.
+    // Sin este puente, en Ruta B la pose moría en las instancias legacy
+    // (updateHeadPose) y trackerFusion_.latest() era 0 permanente.
+    if (!std::isfinite(yawRad) || !std::isfinite(pitchRad) ||
+        !std::isfinite(rollRad)) return;
+    const float cy = std::cos(yawRad * 0.5f), sy = std::sin(yawRad * 0.5f);
+    const float cp = std::cos(pitchRad * 0.5f), sp = std::sin(pitchRad * 0.5f);
+    const float cr = std::cos(rollRad * 0.5f), sr = std::sin(rollRad * 0.5f);
+    const float rv[4] = {
+        cy * cp * sr - sy * sp * cr,  // x
+        sy * cp * sr + cy * sp * cr,  // y
+        sy * cp * cr - cy * sp * sr,  // z
+        cy * cp * cr + sy * sp * sr,  // w
+    };
+    // Timestamp = hora de llegada: el snapshot no trae timestamp de sensor.
+    feedRotationVector(rv, nowMsBoottime());
 }
 
 float FusedSpatial::trackerYawDeg() const noexcept {

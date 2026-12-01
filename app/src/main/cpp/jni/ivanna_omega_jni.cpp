@@ -29,7 +29,7 @@
 // El estado de Upmixing escrito desde la UI vive en el PROCESO APP; el DSP
 // system-wide corre en el PROCESO AUDIOSERVER (libomega_effect.so). Son
 // address-spaces separados: un std::atomic aqui jamas lo ve el efecto.
-// El canal oficial es: JNI -> socket @omega_command_socket -> daemon
+// El canal oficial es: JNI -> socket @omega_daemon_socket -> daemon
 // (command_server) -> OmegaControlBus (SHM seqlock) -> omega_effect.
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -51,6 +51,7 @@
 #include "../spatial/OmegaOperator.hpp"  // Ω (v2.5.444): operador universal (equipo + firma)
 #include "../spatial/OmniField.hpp"  // IVANNA (v2.5.375): operador unificado de campo espacial
 #include "fused/fused_chain.hpp"  // FUSIÓN MAGISTRAL (2026-11-18): núcleo compartido Ruta A/Ruta B
+#include "applied_status.hpp"  // BUG #2 (513): motivo explícito de Applied == 0 (resolutor puro)
 #include "fused/new_physics_engine.hpp"  // FÍSICA NUEVA (Fase 2, v2.5.472): LGN 3D + Ω·Σ + Laguerre + lazo F
 #include "fused/np483_defaults.hpp"  // v2.5.483: valores por defecto de los órganos v3 (sub-graves, Klippel H2+H3, cola rir_0101)
 #include "../include/GainStage.h"
@@ -390,6 +391,10 @@ extern std::atomic<float> g_holos_room_rt60;
 extern std::atomic<float> g_holos_eq_low;
 extern std::atomic<float> g_holos_eq_mid;
 extern std::atomic<float> g_holos_eq_high;
+extern std::atomic<float> g_holos_eq_presence;  // S3/510: syncFusedControlsRouteA()
+                                                 // lo lee antes de su extern de
+                                                 // más abajo (~615); redeclarar
+                                                 // extern aquí es legal en C++.
 extern std::atomic<float> g_room_corr_db[10];
 // PARCHE v2.6 (punto 10): estos 3 atomics se usan en syncFusedControlsRouteA()
 // (líneas ~432-435) pero sus externs estaban más abajo (~576-582), después
@@ -443,6 +448,18 @@ static void omniProcessRouteA(float* l, float* r, int n) noexcept {
 // solo actualiza los campos que los atomics gobiernan (el modo de salida y
 // los campos sin atomic conservan su valor). Hilo de audio, solo loads.
 static void syncFusedControlsRouteA() noexcept {
+    // S12/510 — GUARDA DE RAMPA: mientras una rampa de aplicación está
+    // activa, el sync NO re-empuja controles. El sync reconstruye `c`
+    // desde controls() (valor interpolado vigente) y sobrescribe los
+    // campos con atomic con el objetivo: un setControls() ahí aplicaría
+    // el objetivo de golpe (mataría la rampa) y corrompería los campos
+    // SIN atomic (trim, compresor…) tomando valores intermedios como
+    // objetivo. La rampa ya lleva el objetivo en paramRampTo_ y el push
+    // rampado espeja los atomics igual que el inmediato; al completarse
+    // (≤32 hops, ~85 ms) el sync siguiente ve el estado asentado y el
+    // setControls es no-op. Un cambio de slider durante la rampa espera
+    // como mucho ese tiempo: imperceptible y seguro.
+    if (g_fusedChainRouteA.paramRampActive()) return;
     using ivanna::fused::FusedControls;
     FusedControls c = g_fusedChainRouteA.controls();
     c.spatial.amount = g_orbe_amount.load(std::memory_order_relaxed);
@@ -469,6 +486,9 @@ static void syncFusedControlsRouteA() noexcept {
     c.tonal.lowDb = g_holos_eq_low.load(std::memory_order_relaxed);
     c.tonal.midDb = g_holos_eq_mid.load(std::memory_order_relaxed);
     c.tonal.highDb = g_holos_eq_high.load(std::memory_order_relaxed);
+    // S3/510: la presencia por fin tiene atomic en el sync (antes solo la
+    // leían los caminos legacy; la cadena fusionada la perdía).
+    c.tonal.presenceDb = g_holos_eq_presence.load(std::memory_order_relaxed);
     // PARCHE v2.6 (punto 10, espejo de Ruta B): coherencia AUX en SPEAKERS
     // y campo temporal — antes no llegaban a la cadena de Ruta A.
     c.spatial.auxEnabled = g_aux_field_enabled.load(std::memory_order_relaxed);
@@ -484,7 +504,8 @@ static void syncFusedControlsRouteA() noexcept {
         c.field.phiAmount <= 0.0f &&
         g_omni_amount.load(std::memory_order_relaxed) <= 0.0f &&
         roomCorrZero && c.tonal.lowDb == 0.0f &&
-        c.tonal.midDb == 0.0f && c.tonal.highDb == 0.0f;
+        c.tonal.midDb == 0.0f && c.tonal.highDb == 0.0f &&
+        c.tonal.presenceDb == 0.0f;  // S3/510: solo presencia tampoco es "todo apagado".
     if (allOperatorsOff) {
         c.setNeutral();
         c.tonal.loudnessComp = false;
@@ -1052,8 +1073,41 @@ static std::atomic<float> g_lastBandLow{0.0f};
 static std::atomic<float> g_lastBandMid{0.0f};
 static std::atomic<float> g_lastBandHigh{0.0f};
 static std::atomic<uint64_t> g_lastAdaptiveApplied{0};
+// ── BUG #2 (513) — procedencia del RMS y del estado aplicado ─────────────
+// g_lastRawRms/g_lastRawPeak tenían TRES escritores (Ruta A, Ruta B,
+// captura) que se pisaban sin etiqueta: un RMS 0.0005 no decía ni quién lo
+// escribió ni hace cuánto. Cada escritor fija ahora fuente + marca de
+// tiempo (ms, steady_clock). g_lastRouteAProcessMs marca el último bloque
+// de nativeProcess (el único consumidor de estados ADE). La sonda pasiva
+// (g_appliedProbeSeq) observa publish() sin robar secuencias: cada
+// consumidor lleva su propio lastSeenSeq, así que este probe solo lee.
+// Solo lectura desde getters JNI; sin locks, sin I/O, seguro fuera de RT.
+static std::atomic<int> g_lastRawRmsSource{0};  // 0 ? · 1 Ruta A · 2 Ruta B · 3 captura
+static std::atomic<std::uint64_t> g_lastRawRmsMs{0};
+static std::atomic<std::uint64_t> g_lastRouteAProcessMs{0};
+static std::atomic<bool> g_appliedProbePublishedEver{false};
+static std::atomic<std::uint64_t> g_appliedProbeSeq{0};
+static std::uint64_t nowSteadyMs() noexcept {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 // 0=NONE 1=RouteA_BridgePlayer 2=RouteB_OmegaEffect
 static std::atomic<int> g_activeRoute{0};
+// Ruta EFECTIVA con frescura (hallazgo auditoria app 513, H3):
+// g_activeRoute solo se escribe con 1/2 y nunca se limpia; sin esto, tras
+// la primera reproduccion la ruta queda latchada para siempre (kNoRoute
+// inalcanzable, OEM cree seguir en Ruta B y los getters espaciales
+// devuelven telemetria de Ruta B estando en Ruta A o parado). Una ruta
+// solo cuenta si su ultimo bloque es reciente (<= 2000 ms, mismo umbral
+// que el beacon de efecto). Solo lectura de atomicos; sin locks, sin I/O.
+static int effectiveActiveRoute(std::uint64_t nowMs) noexcept {
+    const std::uint64_t routeAMs = g_lastRouteAProcessMs.load(std::memory_order_relaxed);
+    const std::uint64_t rmsMs = g_lastRawRmsMs.load(std::memory_order_relaxed);
+    const int src = g_lastRawRmsSource.load(std::memory_order_relaxed);
+    if (src == 2 && rmsMs != 0 && (nowMs - rmsMs) <= 2000ULL) return 2;
+    if (routeAMs != 0 && (nowMs - routeAMs) <= 2000ULL) return 1;
+    return 0;
+}
 // Snapshot persistente AdaptiveState (independiente del audio callback)
 static std::atomic<float> g_adaptiveTargetGainSnapshot{1.0f};
 static std::atomic<float> g_adaptiveSpatialSnapshot{1.0f};
@@ -1212,7 +1266,7 @@ extern "C" float ivanna_get_routeB_subsample_delay() noexcept {
     return g_routeB_subsampleDelay.load(std::memory_order_relaxed);
 }
 extern "C" bool ivanna_is_routeB_active() noexcept {
-    return g_activeRoute.load(std::memory_order_relaxed) == 2;
+    return effectiveActiveRoute(nowSteadyMs()) == 2;
 }
 static void audioRouteBridgeLoop() {
     // Última lectura vista, para no republicar/loguear si omega_effect no
@@ -1308,6 +1362,8 @@ static void audioRouteBridgeLoop() {
             ivanna::experimental::RawMetricsBus::Source::RouteB_OmegaEffect, rawM);
         g_lastRawRms.store(rms,   std::memory_order_relaxed);
         g_lastRawPeak.store(peak, std::memory_order_relaxed);
+        g_lastRawRmsSource.store(2, std::memory_order_relaxed);  // BUG #2 (513): fuente Ruta B
+        g_lastRawRmsMs.store(nowSteadyMs(), std::memory_order_relaxed);
         g_lastRawGrDb.store(grDb, std::memory_order_relaxed);
         g_activeRoute.store(2, std::memory_order_relaxed);
         // La actuación SYSTEM_WIDE pertenece al ADE per-instance del
@@ -2923,6 +2979,9 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeProcess(
         // Snapshot para telemetría (getters JNI, fuera del audio thread).
         g_lastRawRms.store(rms,     std::memory_order_relaxed);
         g_lastRawPeak.store(peakAbs, std::memory_order_relaxed);
+        g_lastRawRmsSource.store(1, std::memory_order_relaxed);  // BUG #2 (513): fuente Ruta A
+        g_lastRawRmsMs.store(nowSteadyMs(), std::memory_order_relaxed);
+        g_lastRouteAProcessMs.store(nowSteadyMs(), std::memory_order_relaxed);
         g_lastRawGrDb.store(grDb,    std::memory_order_relaxed);
         g_activeRoute.store(1, std::memory_order_relaxed);
         // 5) Consumir el último AdaptiveState publicado por el hilo de
@@ -3303,6 +3362,8 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeProcess(
     g_lastRawRms.store((float)std::sqrt(capSumSq / (double)(2 * std::max(n, 1))),
                        std::memory_order_relaxed);
     g_lastRawPeak.store(capPeakAbs, std::memory_order_relaxed);
+    g_lastRawRmsSource.store(3, std::memory_order_relaxed);  // BUG #2 (513): fuente captura
+    g_lastRawRmsMs.store(nowSteadyMs(), std::memory_order_relaxed);
     env->ReleaseFloatArrayElements(buf, data, 0);
     // Cierre del gobernador de shed: alimenta la deuda/EMA con el coste
     // REAL de la cadena (incluye preemption del hilo: si el planificador
@@ -3330,7 +3391,11 @@ JNIEXPORT void JNICALL Java_com_ivanna_omega_dsp_DSPBridge_nativeSetBypass(
 
 // ── FUSIÓN MAGISTRAL (2026-11-18) — puente JNI de controles fusionados ────
 // Corresponde a FusedControlsBridge (com.ivanna.omega.audio). La firma de
-// nativeSetFusedControls es la del Kotlin (48 parámetros, mismo orden).
+// nativeSetFusedControls es la del Kotlin (62 parámetros, mismo orden;
+// 50 + tonalPresenceDb + roomCorrDb[10] + roomSignatureRoom (slot 62),
+// S3/510 + sala firma — antes la presencia no tenía slot y la corrección
+// de sala solo vivía en el espejo Kotlin y en nativeSetRoomCorrection,
+// así que el push fusionado no la empujaba).
 // TRAMPA DEL MODO: el contrato JNI es 0=HEADPHONES/1=SPEAKERS, pero el enum
 // C++ OmegaOutputMode es UNKNOWN=0/HEADPHONES=1/SPEAKERS=2 — se traduce
 // aquí (pasar el Int tal cual pondría UNKNOWN=fail-closed). Los valores que
@@ -3358,15 +3423,29 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     jfloat dynRatio, jfloat dynExciter, jfloat dynVoice, jfloat dynUpmix,
     jint brainMode, jfloat brainAdaptation,
     jfloat consvAmount, jfloat consvEnergyCap, jfloat consvPhaseCoherence,
-    jfloat consvInertia) {
+    jfloat consvInertia,
+    jfloat fieldOmniAmount, jfloat fieldDiffuse,
+    // S3/510: presencia 4-8 kHz + corrección de sala cut-only (10 bandas).
+    // Al final para no mover los 50 parámetros existentes.
+    jfloat tonalPresenceDb,
+    jfloat roomCorrDb0, jfloat roomCorrDb1, jfloat roomCorrDb2,
+    jfloat roomCorrDb3, jfloat roomCorrDb4, jfloat roomCorrDb5,
+    jfloat roomCorrDb6, jfloat roomCorrDb7, jfloat roomCorrDb8,
+    jfloat roomCorrDb9,
+    // Slot 62 — sala firma (ListenerRoomControls::signatureRoom, 0..3).
+    // Al final para no mover los 61 parámetros existentes.
+    jint roomSignatureRoom) {
     using ivanna::fused::FusedControls;
     FusedControls c = g_fusedChainRouteA.controls();
     c.spatial.amount = spatialAmount;
     c.spatial.azimuthDeg = spatialAzimuthDeg;
     c.spatial.distanceM = spatialDistanceM;
     c.spatial.width = spatialWidth;
-    c.spatial.mode = (spatialMode == 1) ? ivanna::OmegaOutputMode::SPEAKERS
-                                        : ivanna::OmegaOutputMode::HEADPHONES;
+    // FUSIÓN (GENEZI, botón Fusión · Genezi): 2 → GENEZI; 1 → SPEAKERS;
+    // cualquier otro valor → HEADPHONES (fail-closed, nunca GENEZI).
+    c.spatial.mode = (spatialMode == 2) ? ivanna::OmegaOutputMode::GENEZI
+                     : (spatialMode == 1) ? ivanna::OmegaOutputMode::SPEAKERS
+                                          : ivanna::OmegaOutputMode::HEADPHONES;
     c.spatial.wfsSpread = spatialWfsSpread;
     c.spatial.hrtfWet = spatialHrtfWet;
     c.spatial.headTracking = (spatialHeadTracking == JNI_TRUE);
@@ -3383,10 +3462,27 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     c.field.warmth = fieldWarmth;
     c.field.dynamics = fieldDynamics;
     c.field.roomRt60 = fieldRt60;
+    // Unificación 2.5.509 (paso 5): OmniField y diffuse tienen slot propio
+    // (antes OmniField seguía el amount de HOLOS y diffuse era fijo 0.85).
+    c.field.omniAmount = fieldOmniAmount;
+    c.field.diffuse = fieldDiffuse;
     c.listenerRoom.rt60Sec = roomRt60;
     c.listenerRoom.roomSizeM = roomSizeM;
     c.listenerRoom.roomWet = roomWet;
     c.listenerRoom.hearingProfile = roomHearingProfile;
+    // Slot 62 — sala firma (0 = ninguna, 1..3 = catálogo SOFA). El clamp
+    // (0..3) lo hace c.clamp() abajo; el banco HRTF se aplica tras
+    // setControls/setControlsRamped (applySignatureRoom, hilo de control).
+    c.listenerRoom.signatureRoom = roomSignatureRoom;
+    // S3/510 — corrección de sala cut-only (10 bandas): por fin con slot
+    // en la firma fusionada. El clamp (-12..0) lo hace c.clamp() abajo.
+    {
+        const jfloat roomCorrIn[10] = {roomCorrDb0, roomCorrDb1, roomCorrDb2,
+            roomCorrDb3, roomCorrDb4, roomCorrDb5, roomCorrDb6, roomCorrDb7,
+            roomCorrDb8, roomCorrDb9};
+        for (int i = 0; i < 10; ++i)
+            c.listenerRoom.roomCorrDb[i] = roomCorrIn[i];
+    }
     c.transducer.correction = transCorrection;
     c.transducer.temporalAmount = transTemporal;
     c.transducer.emfEnabled = (transEmf == JNI_TRUE);
@@ -3395,6 +3491,7 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     c.tonal.lowDb = tonalLowDb;
     c.tonal.midDb = tonalMidDb;
     c.tonal.highDb = tonalHighDb;
+    c.tonal.presenceDb = tonalPresenceDb;  // S3/510.
     c.tonal.loudnessComp = (tonalLoudness == JNI_TRUE);
     c.dynamics.punch = dynPunch;
     c.dynamics.width = dynWidth;
@@ -3413,6 +3510,12 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     c.conservation.inertia = consvInertia;
     c.clamp();
     g_fusedChainRouteA.setControls(c);
+    // Slot 62 — sala firma: el id ya está en userControls_ (arriba) y
+    // aquí se aplica al banco HRTF (hilo de control; nunca en process()).
+    // Discreto: se aplica en el push aunque el modo quede en fundido
+    // pendiente; el HrtfManager conmuta con crossfade. No-op si el id ya
+    // es el vigente; sin .sofa no cambia nada (fail-closed).
+    g_fusedChainRouteA.applySignatureRoom(c.listenerRoom.signatureRoom);
     // FALLO 5 (SALA VIVA, Ruta A): la sala fusionada nace con su BRIR
     // Master Studio cargada (misma síntesis determinista que HOLOS·Ω,
     // con el RT60 de HOLOS para que ambas salas suenen idénticas). Sin
@@ -3436,15 +3539,199 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     g_holos_dynamics.store(c.field.dynamics, std::memory_order_relaxed);
     g_holos_gamma.store(c.field.gamma, std::memory_order_relaxed);
     g_holos_room_rt60.store(c.field.roomRt60, std::memory_order_relaxed);
+    // Unificación 2.5.509 (paso 5): espejo de los dos campos nuevos; sin
+    // esto el sync por bloque los reescribiría con los valores viejos.
+    g_omni_amount.store(c.field.omniAmount, std::memory_order_relaxed);
+    g_holos_diffuse.store(c.field.diffuse, std::memory_order_relaxed);
     g_holos_eq_low.store(c.tonal.lowDb, std::memory_order_relaxed);
     g_holos_eq_mid.store(c.tonal.midDb, std::memory_order_relaxed);
     g_holos_eq_high.store(c.tonal.highDb, std::memory_order_relaxed);
+    // S3/510: espejo de los dos campos nuevos; sin esto el sync por
+    // bloque los reescribiría con los valores viejos (la presencia) o
+    // la corrección medida se perdería en el siguiente push (roomCorr).
+    g_holos_eq_presence.store(c.tonal.presenceDb, std::memory_order_relaxed);
+    for (int i = 0; i < 10; ++i)
+        g_room_corr_db[i].store(c.listenerRoom.roomCorrDb[i], std::memory_order_relaxed);
+}
+
+// ── S12/510 — FUNDIDO DE APLICACIÓN POR HOP (SLEW) ───────────────────────
+// nativeSetFusedControlsRamped: MISMA firma que nativeSetFusedControls (62
+// parámetros, mismo orden) + `rampHops` al final. F3c (v2.5.512): es el
+// ÚNICO camino de escritura de controles a Ruta A — TODOS los pushes
+// (sliders del panel, perfiles, restore) llegan aquí vía
+// FusedControlsBridge.safeSetFusedControls → applyToNative, con hops
+// EFECTIVOS 15–30 (40–80 ms @ 48 kHz, hop 128) calculados por
+// FusedRampPolicy; NUNCA rampHops = -1 sin traducir (el auto nativo
+// pediría 7 hops ~18.7 ms para un cambio solo de amount, bajo el piso
+// del consejo). La cadena interpola EQ/trim/compresor/operadores desde
+// el valor vigente hasta el objetivo sin escalón audible.
+//   rampHops < 0 → AUTO: FusedChain::rampHopsFor (≤0.5 dB por hop).
+//     Solo lo usa quien llame directo al JNI; Kotlin ya no lo pasa.
+//   rampHops == 0 → inmediato, idéntico a nativeSetFusedControls.
+//   rampHops > 0 → ese número de hops (acotado a 32 en la cadena).
+// El espejo a los atomics es IDÉNTICO al del push inmediato: sin él, el
+// sync por bloque reescribiría los campos mapeados con los valores viejos
+// al terminar la rampa. El desempaquetado se duplica deliberadamente (no
+// se refactoriza la función viva): la entrada inmediata queda byte a byte
+// intacta. Declaración Kotlin: FusedControlsBridge.
+// nativeSetFusedControlsRamped (FusedControls.kt), cableada en F3c.
+JNIEXPORT void JNICALL
+Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
+    JNIEnv* /*env*/, jobject /*thiz*/,
+    jfloat spatialAmount, jfloat spatialAzimuthDeg, jfloat spatialDistanceM,
+    jfloat spatialWidth, jint spatialMode, jfloat spatialWfsSpread,
+    jfloat spatialHrtfWet, jboolean spatialHeadTracking, jboolean spatialXtc,
+    jboolean spatialUpmix, jfloat spatialImmersivity,
+    jfloat fieldAmount, jfloat fieldPhiAmount, jint fieldPhiPreset,
+    jfloat fieldPumping, jfloat fieldCoherence, jfloat fieldHarmonics,
+    jfloat fieldGamma, jfloat fieldWarmth, jfloat fieldDynamics,
+    jfloat fieldRt60,
+    jfloat roomRt60, jfloat roomSizeM, jfloat roomWet, jint roomHearingProfile,
+    jfloat transCorrection, jfloat transTemporal, jboolean transEmf,
+    jint tonalCurve, jfloat tonalTrimDb, jfloat tonalLowDb, jfloat tonalMidDb,
+    jfloat tonalHighDb, jboolean tonalLoudness,
+    jfloat dynPunch, jfloat dynWidth, jfloat dynSafety, jfloat dynThrDb,
+    jfloat dynRatio, jfloat dynExciter, jfloat dynVoice, jfloat dynUpmix,
+    jint brainMode, jfloat brainAdaptation,
+    jfloat consvAmount, jfloat consvEnergyCap, jfloat consvPhaseCoherence,
+    jfloat consvInertia,
+    jfloat fieldOmniAmount, jfloat fieldDiffuse,
+    // S3/510: presencia 4-8 kHz + corrección de sala cut-only (10 bandas).
+    // Al final para no mover los 50 parámetros existentes.
+    jfloat tonalPresenceDb,
+    jfloat roomCorrDb0, jfloat roomCorrDb1, jfloat roomCorrDb2,
+    jfloat roomCorrDb3, jfloat roomCorrDb4, jfloat roomCorrDb5,
+    jfloat roomCorrDb6, jfloat roomCorrDb7, jfloat roomCorrDb8,
+    jfloat roomCorrDb9,
+    // Slot 62 — sala firma (igual que la variante inmediata).
+    jint roomSignatureRoom,
+    jint rampHops) {
+    using ivanna::fused::FusedControls;
+    FusedControls c = g_fusedChainRouteA.controls();
+    c.spatial.amount = spatialAmount;
+    c.spatial.azimuthDeg = spatialAzimuthDeg;
+    c.spatial.distanceM = spatialDistanceM;
+    c.spatial.width = spatialWidth;
+    // FUSIÓN (GENEZI, botón Fusión · Genezi): 2 → GENEZI; 1 → SPEAKERS;
+    // cualquier otro valor → HEADPHONES (fail-closed, nunca GENEZI).
+    c.spatial.mode = (spatialMode == 2) ? ivanna::OmegaOutputMode::GENEZI
+                     : (spatialMode == 1) ? ivanna::OmegaOutputMode::SPEAKERS
+                                          : ivanna::OmegaOutputMode::HEADPHONES;
+    c.spatial.wfsSpread = spatialWfsSpread;
+    c.spatial.hrtfWet = spatialHrtfWet;
+    c.spatial.headTracking = (spatialHeadTracking == JNI_TRUE);
+    c.spatial.xtcEnabled = (spatialXtc == JNI_TRUE);
+    c.spatial.upmixEnabled = (spatialUpmix == JNI_TRUE);
+    c.spatial.upmixImmersivity = spatialImmersivity;
+    c.field.amount = fieldAmount;
+    c.field.phiAmount = fieldPhiAmount;
+    c.field.phiPreset = fieldPhiPreset;
+    c.field.pumping = fieldPumping;
+    c.field.coherence = fieldCoherence;
+    c.field.harmonics = fieldHarmonics;
+    c.field.gamma = fieldGamma;
+    c.field.warmth = fieldWarmth;
+    c.field.dynamics = fieldDynamics;
+    c.field.roomRt60 = fieldRt60;
+    // Unificación 2.5.509 (paso 5): OmniField y diffuse tienen slot propio
+    // (antes OmniField seguía el amount de HOLOS y diffuse era fijo 0.85).
+    c.field.omniAmount = fieldOmniAmount;
+    c.field.diffuse = fieldDiffuse;
+    c.listenerRoom.rt60Sec = roomRt60;
+    c.listenerRoom.roomSizeM = roomSizeM;
+    c.listenerRoom.roomWet = roomWet;
+    c.listenerRoom.hearingProfile = roomHearingProfile;
+    // Slot 62 — sala firma (0 = ninguna, 1..3 = catálogo SOFA). El clamp
+    // (0..3) lo hace c.clamp() abajo; el banco HRTF se aplica tras
+    // setControls/setControlsRamped (applySignatureRoom, hilo de control).
+    c.listenerRoom.signatureRoom = roomSignatureRoom;
+    // S3/510 — corrección de sala cut-only (10 bandas): por fin con slot
+    // en la firma fusionada. El clamp (-12..0) lo hace c.clamp() abajo.
+    {
+        const jfloat roomCorrIn[10] = {roomCorrDb0, roomCorrDb1, roomCorrDb2,
+            roomCorrDb3, roomCorrDb4, roomCorrDb5, roomCorrDb6, roomCorrDb7,
+            roomCorrDb8, roomCorrDb9};
+        for (int i = 0; i < 10; ++i)
+            c.listenerRoom.roomCorrDb[i] = roomCorrIn[i];
+    }
+    c.transducer.correction = transCorrection;
+    c.transducer.temporalAmount = transTemporal;
+    c.transducer.emfEnabled = (transEmf == JNI_TRUE);
+    c.tonal.curve = tonalCurve;
+    c.tonal.trimDb = tonalTrimDb;
+    c.tonal.lowDb = tonalLowDb;
+    c.tonal.midDb = tonalMidDb;
+    c.tonal.highDb = tonalHighDb;
+    c.tonal.presenceDb = tonalPresenceDb;  // S3/510.
+    c.tonal.loudnessComp = (tonalLoudness == JNI_TRUE);
+    c.dynamics.punch = dynPunch;
+    c.dynamics.width = dynWidth;
+    c.dynamics.safety = dynSafety;
+    c.dynamics.compThresholdDb = dynThrDb;
+    c.dynamics.compRatio = dynRatio;
+    c.dynamics.exciter = dynExciter;
+    c.dynamics.voice = dynVoice;
+    c.dynamics.upmixImmersivity = dynUpmix;
+    c.brain.mode = brainMode;
+    c.brain.adaptation = brainAdaptation;
+    // 8. Conservación perceptual (árbitro de campo, 2026-11-21).
+    c.conservation.amount = consvAmount;
+    c.conservation.energyCap = consvEnergyCap;
+    c.conservation.phaseCoherence = consvPhaseCoherence;
+    c.conservation.inertia = consvInertia;
+    c.clamp();
+    // S12/510: AUTO (rampHops < 0) = regla ≤0.5 dB/hop desde el valor
+    // vigente; 0 = inmediato (setControlsRamped delega en setControls).
+    const int hops = (rampHops < 0)
+        ? ivanna::fused::FusedChain::rampHopsFor(g_fusedChainRouteA.controls(), c)
+        : static_cast<int>(rampHops);
+    g_fusedChainRouteA.setControlsRamped(c, hops);
+    // Slot 62 — sala firma: igual que el push inmediato (discreto, en
+    // el push, no en el snap final de la rampa; el HrtfManager conmuta
+    // con crossfade). No-op si el id ya es el vigente.
+    g_fusedChainRouteA.applySignatureRoom(c.listenerRoom.signatureRoom);
+    // FALLO 5 (SALA VIVA, Ruta A): igual que el push inmediato.
+    g_fusedChainRouteA.listenerRoom().synthesizeMasterStudioBrir(c.field.roomRt60);
+    // Espejo a los atomics (lo que el sync por bloque lee): sin esto el
+    // sync reescribiría los campos mapeados con los valores viejos.
+    g_orbe_amount.store(c.spatial.amount, std::memory_order_relaxed);
+    g_orbe_distance_m.store(c.spatial.distanceM, std::memory_order_relaxed);
+    g_orbe_head_tracking.store(c.spatial.headTracking, std::memory_order_relaxed);
+    g_wfs_enabled.store(c.spatial.wfsSpread > 0.0f, std::memory_order_relaxed);
+    g_wfs_spread.store(c.spatial.wfsSpread, std::memory_order_relaxed);
+    g_hrtf_wet_dry.store(c.spatial.hrtfWet, std::memory_order_relaxed);
+    g_hyper_xtc.store(c.spatial.xtcEnabled, std::memory_order_relaxed);
+    g_holos_amount.store(c.field.amount, std::memory_order_relaxed);
+    g_hyper_amount.store(c.field.phiAmount, std::memory_order_relaxed);
+    g_hyper_preset.store(c.field.phiPreset, std::memory_order_relaxed);
+    g_holos_harmonics.store(c.field.harmonics, std::memory_order_relaxed);
+    g_holos_warmth.store(c.field.warmth, std::memory_order_relaxed);
+    g_holos_dynamics.store(c.field.dynamics, std::memory_order_relaxed);
+    g_holos_gamma.store(c.field.gamma, std::memory_order_relaxed);
+    g_holos_room_rt60.store(c.field.roomRt60, std::memory_order_relaxed);
+    // Unificación 2.5.509 (paso 5): espejo de los dos campos nuevos; sin
+    // esto el sync por bloque los reescribiría con los valores viejos.
+    g_omni_amount.store(c.field.omniAmount, std::memory_order_relaxed);
+    g_holos_diffuse.store(c.field.diffuse, std::memory_order_relaxed);
+    g_holos_eq_low.store(c.tonal.lowDb, std::memory_order_relaxed);
+    g_holos_eq_mid.store(c.tonal.midDb, std::memory_order_relaxed);
+    g_holos_eq_high.store(c.tonal.highDb, std::memory_order_relaxed);
+    // S3/510: espejo de los dos campos nuevos; sin esto el sync por
+    // bloque los reescribiría con los valores viejos (la presencia) o
+    // la corrección medida se perdería en el siguiente push (roomCorr).
+    g_holos_eq_presence.store(c.tonal.presenceDb, std::memory_order_relaxed);
+    for (int i = 0; i < 10; ++i)
+        g_room_corr_db[i].store(c.listenerRoom.roomCorrDb[i], std::memory_order_relaxed);
 }
 
 JNIEXPORT void JNICALL
 Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedNeutral(
     JNIEnv* /*env*/, jobject /*thiz*/) {
     g_fusedChainRouteA.setNeutral();
+    // Slot 62 — el neutro es sin sala firma (fused_controls.hpp:406):
+    // el banco HRTF vuelve a IHR1/síntesis. Sin esto el .sofa cargado
+    // seguiría activo aunque los controles digan signatureRoom = 0.
+    g_fusedChainRouteA.applySignatureRoom(0);
 }
 
 JNIEXPORT jfloat JNICALL
@@ -4343,6 +4630,101 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetLoudnessTrimEnabled(
     g_loudness_trim_enabled.store(enabled == JNI_TRUE, std::memory_order_relaxed);
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// JNI API: P8.4 — llamador real del Compilador de Experiencia (2026-11-30)
+// ═══════════════════════════════════════════════════════════════════════════
+// La cadena (g_fusedChainRouteA) ES el llamador: guarda el objetivo E
+// vigente y el estado del adaptador. Los eventos llegan por aquí:
+//   · nativeSetExperienceTarget: intención E nueva (hoy sin llamador
+//     Kotlin; la UI/P8.5 la alimentará después). Las 7 incertidumbres
+//     son OBLIGATORIAS: con el default 1.0 el modo seguro rechaza la
+//     intención (diseño §4.4, fail-closed). Devuelve true si aplicó ahora.
+//   · nativeNoteExperienceSessionChange: cambio de sesión/pista
+//     confirmado por el daemon (GET_STATUS, watchdog de
+//     IvannaGlobalEffectManager, ≤3 s). sessionId<=0 se ignora (sin
+//     sesión no hay pista que anotar). El token combina (id, gen).
+//   · nativeGetExperienceStatus: telemetría de solo lectura
+//     [hasTarget, hasApplied, reappliedInCurrentTrack, amounts 0..6,
+//     trimDb] para UI/diagnóstico.
+// ESPEJO DE ATOMICS: si algo aplicó, los amounts ORBE/HOLOS se espejan
+// a g_orbe_amount/g_holos_amount. Sin esto, syncFusedControlsRouteA()
+// (1× por bloque de audio) reescribiría esos dos campos con los valores
+// viejos de la UI y la aplicación P8 duraría un bloque. Los otros 5
+// amounts (SALA VIVA, VOLTERRA, ARMONÍA, PULSO, NEURO) y el trim NO
+// tienen atomic en el sync y sobreviven sin espejo. Mismo patrón que
+// nativeSetParams ("Espejo a los atomics"). El espejo SOLO corre cuando
+// algo aplicó de verdad: si no, el slider del usuario manda.
+static void mirrorExperienceAppliedAmounts() noexcept {
+    const auto applied = g_fusedChainRouteA.experienceLastApplied();
+    if (!applied.ok) return;
+    g_orbe_amount.store(static_cast<float>(applied.amounts[0]),
+                        std::memory_order_relaxed);
+    g_holos_amount.store(static_cast<float>(applied.amounts[1]),
+                         std::memory_order_relaxed);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetExperienceTarget(
+    JNIEnv* env, jobject, jfloatArray e, jfloatArray uncertainty) {
+    if (env == nullptr || e == nullptr || uncertainty == nullptr) return JNI_FALSE;
+    if (env->GetArrayLength(e) < 7 || env->GetArrayLength(uncertainty) < 7) {
+        return JNI_FALSE;
+    }
+    jfloat ev[7];
+    jfloat uv[7];
+    env->GetFloatArrayRegion(e, 0, 7, ev);
+    env->GetFloatArrayRegion(uncertainty, 0, 7, uv);
+    ivanna::fused::experience_compiler::ExperienceVector target;
+    for (int i = 0; i < 7; ++i) {
+        const double v = static_cast<double>(ev[i]);
+        const double u = static_cast<double>(uv[i]);
+        if (!std::isfinite(v) || !std::isfinite(u) || v < 0.0 || v > 1.0 ||
+            u < 0.0 || u > 1.0) {
+            return JNI_FALSE;  // fail-closed en la frontera JNI
+        }
+        target.v[static_cast<std::size_t>(i)] = v;
+        target.uncertainty[static_cast<std::size_t>(i)] = u;
+    }
+    const bool applied = g_fusedChainRouteA.setExperienceTarget(target);
+    if (applied) mirrorExperienceAppliedAmounts();
+    return applied ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_ivanna_omega_core_IvannaNativeLib_nativeNoteExperienceSessionChange(
+    JNIEnv*, jobject, jint sessionId, jlong sessionGen) {
+    if (sessionId <= 0) return;  // sin sesión descubierta no hay pista
+    const std::uint64_t token = ivanna::fused::FusedChain::experienceTrackToken(
+        static_cast<std::int32_t>(sessionId),
+        static_cast<std::uint64_t>(sessionGen));
+    const bool applied = g_fusedChainRouteA.noteExperienceSessionChange(token);
+    if (applied) mirrorExperienceAppliedAmounts();
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetExperienceStatus(
+    JNIEnv* env, jobject) {
+    jfloatArray out = env->NewFloatArray(11);
+    if (!out) return nullptr;
+    const auto st = g_fusedChainRouteA.experienceAdapterState();
+    const auto applied = g_fusedChainRouteA.experienceLastApplied();
+    const jfloat vals[11] = {
+        g_fusedChainRouteA.hasExperienceTarget() ? 1.0f : 0.0f,
+        st.hasApplied ? 1.0f : 0.0f,
+        st.reappliedInCurrentTrack ? 1.0f : 0.0f,
+        static_cast<jfloat>(applied.amounts[0]),
+        static_cast<jfloat>(applied.amounts[1]),
+        static_cast<jfloat>(applied.amounts[2]),
+        static_cast<jfloat>(applied.amounts[3]),
+        static_cast<jfloat>(applied.amounts[4]),
+        static_cast<jfloat>(applied.amounts[5]),
+        static_cast<jfloat>(applied.amounts[6]),
+        static_cast<jfloat>(applied.trimDb),
+    };
+    env->SetFloatArrayRegion(out, 0, 11, vals);
+    return out;
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetAudioSpectrum(
     JNIEnv* env, jobject) {
@@ -5035,8 +5417,10 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeNeuroLoopStatus(
 // el bucle está habilitado (nativeSensorRoomCorrectionSetEnabled/Amount,
 // apagado por defecto). Sin micrófono no hay frames válidos y la
 // corrección se desvanece a 0 (fail-closed).
-// nativeSensorLatestFrame: FloatArray[74] = mag[0..23], err[24..47],
-// coh[48..71], level[72], valid[73] (1/0). nativeSensorFrameIndex: long.
+// nativeSensorLatestFrame: FloatArray[76] = mag[0..23], err[24..47],
+// coh[48..71], level[72], valid[73] (1/0), referenceFresh[74] (1/0),
+// referenceLevelDb[75] (media del mic 250 Hz–2 kHz, dBFS; S1/510).
+// nativeSensorFrameIndex: long.
 // nativeSensorRoomCorrectionStatus: [0] enabled 0/1, [1] amount 0..1,
 // [2] frame válido 0/1, [3] coherencia media 0..1.
 JNIEXPORT jboolean JNICALL
@@ -5112,7 +5496,11 @@ JNIEXPORT jfloatArray JNICALL
 Java_com_ivanna_omega_core_IvannaNativeLib_nativeSensorLatestFrame(
         JNIEnv* env, jobject) {
     const ivanna::spatial::SensorFrame fr = g_acousticSensorA.latestFrame();
-    jfloat v[74] = {};
+    // S1/510: FloatArray[76] = mag[0..23], err[24..47], coh[48..71],
+    // level[72], valid[73] (1/0), referenceFresh[74] (1/0),
+    // referenceLevelDb[75] (media del mic 250 Hz–2 kHz, dBFS — NO es el
+    // nivel de la señal de referencia; ver RealAcousticSensor.hpp:269).
+    jfloat v[76] = {};
     for (int b = 0; b < 24; ++b) {
         v[b] = fr.magnitude_db[b];
         v[24 + b] = fr.error_db[b];
@@ -5120,9 +5508,11 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeSensorLatestFrame(
     }
     v[72] = fr.level_dbfs;
     v[73] = fr.valid ? 1.0f : 0.0f;
-    jfloatArray out = env->NewFloatArray(74);
+    v[74] = fr.reference_fresh ? 1.0f : 0.0f;
+    v[75] = g_acousticSensorA.referenceLevelDb();
+    jfloatArray out = env->NewFloatArray(76);
     if (!out) return nullptr;
-    env->SetFloatArrayRegion(out, 0, 74, v);
+    env->SetFloatArrayRegion(out, 0, 76, v);
     return out;
 }
 
@@ -5683,7 +6073,7 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetSpatialWet(
 //   - En Ruta A/C (proceso app): controla únicamente g_cochlearEngine (manteniendo
 //     g_liveAudioPipeline.cochlearEngine() apagado para impedir doble procesado).
 //   - En Ruta B (daemon + audioserver): publica en effectControlBus() y envía
-//     SET_COCHLEAR_INVERSE_ENABLED / SET_COCHLEAR_INTENSITY por @omega_command_socket.
+//     SET_COCHLEAR_INVERSE_ENABLED / SET_COCHLEAR_INTENSITY por @omega_daemon_socket.
 static void omegaSendCochlearToDaemon(bool enabled, float intensity) noexcept {
     {
         auto& bus = ivanna::effectControlBus();
@@ -5696,26 +6086,37 @@ static void omegaSendCochlearToDaemon(bool enabled, float intensity) noexcept {
             bus.publish(snap);
         }
     }
-    int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) return;
-    struct timeval tv{0, 200000};
-    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
-    addr.sun_path[0] = '\0';
-    std::memcpy(addr.sun_path + 1, name, std::strlen(name));
-    socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
-    if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), len) == 0) {
-        char json[160];
-        int n = std::snprintf(json, sizeof(json),
-            "{\"action\":\"SET_COCHLEAR_INVERSE_ENABLED\",\"enabled\":%d}\n"
-            "{\"action\":\"SET_COCHLEAR_INTENSITY\",\"intensity\":%.4f}",
-            enabled ? 1 : 0, static_cast<double>(intensity));
-        if (n > 0) (void)::write(fd, json, static_cast<size_t>(n));
-    }
-    ::close(fd);
+    // BUG 513 (resto del #1): el daemon vivo solo bindea @omega_daemon_socket
+    // (ivanna_daemon.cpp:151). El responder procesa UN objeto JSON por
+    // conexion (daemon_command_responder.h:1300-1301, :1370: corta al primer
+    // '}' balanceado), asi que los dos comandos van en dos conexiones: un
+    // solo write con ambos objetos dejaba caer SET_COCHLEAR_INTENSITY.
+    auto sendOne = [](const char* json, size_t len) noexcept {
+        int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd < 0) return;
+        struct timeval tv{0, 200000};
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
+        addr.sun_family = AF_UNIX;
+        const char* name = "omega_daemon_socket";
+        addr.sun_path[0] = '\0';
+        std::memcpy(addr.sun_path + 1, name, std::strlen(name));
+        socklen_t slen = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
+        if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), slen) == 0) {
+            (void)::write(fd, json, len);
+        }
+        ::close(fd);
+    };
+    char json[128];
+    int n = std::snprintf(json, sizeof(json),
+        "{\"action\":\"SET_COCHLEAR_INVERSE_ENABLED\",\"enabled\":%d}",
+        enabled ? 1 : 0);
+    if (n > 0) sendOne(json, static_cast<size_t>(n));
+    n = std::snprintf(json, sizeof(json),
+        "{\"action\":\"SET_COCHLEAR_INTENSITY\",\"intensity\":%.4f}",
+        static_cast<double>(intensity));
+    if (n > 0) sendOne(json, static_cast<size_t>(n));
 }
 
 extern "C" void ivanna_cochlear_set_enabled(bool on) noexcept {
@@ -5766,7 +6167,7 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetCochlearEnabled(
 
 // ── Puente app→daemon para Upmixing (HOA) ────────────────────────────────
 // Envia un comando JSON al socket de control del daemon (abstract namespace
-// "@omega_command_socket", el mismo que bindea ivanna_daemon.cpp). El daemon
+// "@omega_daemon_socket", el que bindea ivanna_daemon.cpp). El daemon
 // actualiza su OmegaDspState y publica el snapshot en el OmegaControlBus
 // (SHM seqlock); omega_effect.cpp lo lee en el callback de audio (RT-safe,
 // lock-free) y llama fc->setUpmixingEnabled()/setImmersivity().
@@ -5788,7 +6189,7 @@ static void omegaSendUpmixingToDaemon(bool enabled, float immersivity) noexcept 
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket"; // '@' abstract -> sun_path[0]='\0'
+    const char* name = "omega_daemon_socket"; // '@' abstract -> sun_path[0]='\0'
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -5845,7 +6246,7 @@ static void omegaSendWfsToDaemon(bool enabled, float spread) noexcept {
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -5868,7 +6269,7 @@ static void omegaSendAuxFieldToDaemon(bool enabled, float xoverHz, float coheren
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -5945,7 +6346,7 @@ static void omegaSendRoomCorrectionToDaemon(const float* g) noexcept {
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -5991,7 +6392,11 @@ static bool omegaSendNpeToDaemon(bool enabled, float lateral, float ohc, float m
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    // BUG 513 #1: el daemon vivo solo bindea @omega_daemon_socket
+    // (ivanna_daemon.cpp:151); @omega_command_socket no lo escucha nadie
+    // (CommandServer sin instanciar) y connect() fallaba siempre ->
+    // moduleLink NO_DAEMON con daemon vivo y SHM activa.
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -6023,7 +6428,7 @@ extern "C" void ivanna_send_crosstalk_to_daemon(bool on) noexcept {
     ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -6094,6 +6499,14 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeRoomLockIn(
     return a;
 }
 
+/** Clasificación de la puerta de ráfaga (RoomProbe::burstGate, Bug #6/513):
+ * 0=se oyó, 1=micrófono en silencio, 2=fondo ruidoso (música), 3=ráfaga débil. */
+JNIEXPORT jint JNICALL
+Java_com_ivanna_omega_core_IvannaNativeLib_nativeRoomBurstGate(
+    JNIEnv*, jobject, jfloat maxLevel, jfloat noise1k) {
+    return static_cast<jint>(ivanna::room::burstGate(maxLevel, noise1k));
+}
+
 /** Diseña la corrección (10 ganancias en dB) a partir de 27 niveles (dB) y 27 SNR (dB). Vacío si no hay referencia. */
 JNIEXPORT jfloatArray JNICALL
 Java_com_ivanna_omega_core_IvannaNativeLib_nativeRoomDesign(
@@ -6138,7 +6551,7 @@ static void omegaSendTemporalFieldToDaemon(bool enabled, float amount, bool auto
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -6255,7 +6668,7 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetWfsSpeakerLayout(
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     struct sockaddr_un addr; std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char* name = "omega_command_socket";
+    const char* name = "omega_daemon_socket";
     addr.sun_path[0] = '\0';
     std::memcpy(addr.sun_path + 1, name, std::strlen(name));
     socklen_t slen = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
@@ -6656,13 +7069,17 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetBandEnergies(
 //   [5] excReduction      (0..1)
 //   [6] spatialWidth      (0..1.5)
 //   [7] adaptiveActive    (1.0 si ADE running y applied>0)
+//       BUG #2 (513): [7] NO puede ser 1.0 en Ruta B — applied solo lo
+//       mueve nativeProcess (Ruta A) y el ADE per-instance de omega_effect
+//       no publica su contador en el snapshot. Ver nativeGetAppliedStatus,
+//       que da el motivo explícito en vez de un 0.0 mudo.
 JNIEXPORT jfloatArray JNICALL
 Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetUnifiedPipelineStatus(
     JNIEnv* env, jobject) {
     jfloatArray arr = env->NewFloatArray(8);
     if (!arr) return nullptr;
     const float v[8] = {
-        (float)g_activeRoute.load(std::memory_order_relaxed),
+        (float)effectiveActiveRoute(nowSteadyMs()),
         g_lastRawRms.load(std::memory_order_relaxed),
         g_lastRawPeak.load(std::memory_order_relaxed),
         g_lastAdaptiveVoiceProtect.load(std::memory_order_relaxed),
@@ -6673,6 +7090,69 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetUnifiedPipelineStatus(
          g_lastAdaptiveApplied.load(std::memory_order_relaxed) > 0) ? 1.0f : 0.0f
     };
     env->SetFloatArrayRegion(arr, 0, 8, v);
+    return arr;
+}
+// ── nativeGetAppliedStatus — BUG #2 (513): Applied CON motivo ─────────────
+// Reemplaza la lectura muda "Applied: N%" (nativeGetAdaptiveTelemetry()[9]
+// es un CONTADOR, no un porcentaje, y en Ruta B es 0 por construcción).
+// FloatArray[10]:
+//   [0] appliedCount      (nº de estados ADE consumidos por nativeProcess, Ruta A)
+//   [1] reasonCode        (ivanna::applied::AppliedReason: 0 aplicando,
+//                          1 ADE sin arrancar, 2 sin estados publicados,
+//                          3 Ruta A sin consumir, 4 Ruta B sin consumidor,
+//                          5 sin ruta activa)
+//   [2] rms               [3] peak (mismos atómicos que la telemetría vieja)
+//   [4] rmsSource         (0 sin fuente, 1 Ruta A, 2 Ruta B, 3 captura)
+//   [5] rmsAgeMs          (ms desde el último RMS; -1 = sin dato)
+//   [6] fusedActiveOps    (operadores FusedChain activos en el último bloque, 0..7)
+//   [7] fusedTotalBlocks  (bloques procesados por FusedChain en Ruta A)
+//   [8] routeALastProcessAgeMs (ms desde el último bloque nativeProcess; -1 = nunca)
+//   [9] publishedEver     (1.0 si el ADE publicó algún estado desde el arranque)
+// La sonda de publicación es pasiva: consumeIfNewer con secuencia propia
+// (cada consumidor lleva la suya), así que observar no roba estados del
+// hilo de audio. Solo lectura de atómicos; sin locks, sin I/O.
+JNIEXPORT jfloatArray JNICALL
+Java_com_ivanna_omega_core_IvannaNativeLib_nativeGetAppliedStatus(
+    JNIEnv* env, jobject) {
+    jfloatArray arr = env->NewFloatArray(10);
+    if (!arr) return nullptr;
+    ivanna::experimental::AdaptiveState probeSt{};
+    std::uint64_t probeSeq = g_appliedProbeSeq.load(std::memory_order_relaxed);
+    if (g_adaptiveEngine.adaptiveState.consumeIfNewer(probeSt, probeSeq)) {
+        g_appliedProbePublishedEver.store(true, std::memory_order_relaxed);
+    }
+    g_appliedProbeSeq.store(probeSeq, std::memory_order_relaxed);
+    const std::uint64_t nowMs = nowSteadyMs();
+    const std::uint64_t rmsMs = g_lastRawRmsMs.load(std::memory_order_relaxed);
+    const std::uint64_t routeAMs = g_lastRouteAProcessMs.load(std::memory_order_relaxed);
+    ivanna::applied::AppliedStatusInput in;
+    in.engineStarted = g_adaptiveEngineStarted.load(std::memory_order_acquire);
+    in.engineRunning = g_adaptiveEngine.running();
+    in.publishedEver = g_appliedProbePublishedEver.load(std::memory_order_relaxed);
+    in.appliedCount = g_lastAdaptiveApplied.load(std::memory_order_relaxed);
+    in.activeRoute = effectiveActiveRoute(nowMs);
+    in.routeALastProcessAgeMs =
+        (routeAMs == 0) ? UINT64_MAX : (nowMs - routeAMs);
+    in.rmsSource = g_lastRawRmsSource.load(std::memory_order_relaxed);
+    in.rmsAgeMs = (rmsMs == 0) ? UINT64_MAX : (nowMs - rmsMs);
+    in.fusedActiveOps = g_fusedChainRouteA.appliedOperatorCount();
+    in.fusedTotalBlocks = g_fusedChainRouteA.stats().totalBlocks;
+    const ivanna::applied::AppliedStatus st =
+        ivanna::applied::resolveAppliedStatus(in);
+    const float v[10] = {
+        static_cast<float>(st.appliedCount),
+        static_cast<float>(static_cast<int>(st.reason)),
+        g_lastRawRms.load(std::memory_order_relaxed),
+        g_lastRawPeak.load(std::memory_order_relaxed),
+        static_cast<float>(st.rmsSource),
+        (st.rmsAgeMs == UINT64_MAX) ? -1.0f : static_cast<float>(st.rmsAgeMs),
+        static_cast<float>(st.fusedActiveOps),
+        static_cast<float>(st.fusedTotalBlocks),
+        (in.routeALastProcessAgeMs == UINT64_MAX)
+            ? -1.0f : static_cast<float>(in.routeALastProcessAgeMs),
+        in.publishedEver ? 1.0f : 0.0f
+    };
+    env->SetFloatArrayRegion(arr, 0, 10, v);
     return arr;
 }
 // ── nativeGetEffectAmounts — amounts de los 4 efectos principales ───────

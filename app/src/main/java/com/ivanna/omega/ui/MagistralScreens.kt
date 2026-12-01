@@ -310,26 +310,33 @@ fun EscuchaMagistralScreen(
         }
         MagistralAnimatedCard(visible = visible, index = 1) {
             MagistralSectionTitle("4 MAESTROS")
+            // LEGACY (Fase 2 UI, mapa §B.2): resumen duplicado exacto de
+            // FUSIÓN; la canónica es FusedOperatorsScreen.
+            LegacyBanner("FUSIÓN · 7 operadores (FusedOperatorsScreen)")
             AuroraSlider(
                 "ORBE · Ω", controls.spatial.amount, 0f..1f,
                 spec = FusedControlSpecs.orbeAmount, showSpecInline = true,
                 displayValue = { "%.2f".format(it) }
             ) { update(controls.copy(spatial = controls.spatial.copy(amount = it))) }
+            PlainLabelBlock(spec = FusedControlSpecs.orbeAmount)
             AuroraSlider(
                 "HOLOS · Ω", controls.field.amount, 0f..1f,
                 spec = FusedControlSpecs.holosAmount, showSpecInline = true,
                 displayValue = { "%.2f".format(it) }
             ) { update(controls.copy(field = controls.field.copy(amount = it))) }
+            PlainLabelBlock(spec = FusedControlSpecs.holosAmount)
             AuroraSlider(
                 "Φ · HIPER-OPERADOR", controls.field.phiAmount, 0f..1f,
                 spec = FusedControlSpecs.phiAmount, showSpecInline = true,
                 displayValue = { "%.2f".format(it) }
             ) { update(controls.copy(field = controls.field.copy(phiAmount = it))) }
+            PlainLabelBlock(spec = FusedControlSpecs.phiAmount)
             AuroraSlider(
                 "VOLTERRA · Ω", controls.transducer.correction, 0f..1f,
                 spec = FusedControlSpecs.volterraCorrection, showSpecInline = true,
                 displayValue = { "%.2f".format(it) }
             ) { update(controls.copy(transducer = controls.transducer.copy(correction = it))) }
+            PlainLabelBlock(spec = FusedControlSpecs.volterraCorrection)
         }
         MagistralAnimatedCard(visible = visible, index = 2) {
             Row(
@@ -370,11 +377,12 @@ fun FisicaNuevaScreen(onBack: () -> Unit) {
                 color = AmberSignal, fontSize = 11.sp, fontWeight = FontWeight.Bold
             )
             Text(
-                "Estos sliders mueven solo la Ruta A en vivo (música dentro de " +
-                    "IVANNA). En Ruta B (Tidal, Qobuz y demás apps) suenan los " +
-                    "valores por defecto hasta la extensión ABI del snapshot. Si " +
-                    "un ajuste no se oye fuera de la app, es por esto: el control " +
-                    "no está roto.",
+                "Los 17 controles v1 (Ω) sí llegan a Ruta B en vivo. Solo los " +
+                    "órganos v3 (sub-graves, cola RIR, mezcla H3, selector RIR) " +
+                    "mueven solo la Ruta A (música dentro de IVANNA): en Ruta B " +
+                    "(Tidal, Qobuz y demás apps) los órganos v3 suenan con sus " +
+                    "defaults compilados. Si un ajuste v3 no se oye fuera de la " +
+                    "app, es por esto: el control no está roto.",
                 color = TextSecondary, fontSize = 11.sp, lineHeight = 16.sp
             )
         }

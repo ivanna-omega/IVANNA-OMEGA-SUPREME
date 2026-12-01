@@ -40,6 +40,24 @@ object FusedControlSpecs {
         whenUse = "Actívala solo cuando vayas a escuchar fuera de la app; te pedirá el permiso de captura.",
         whenAvoid = "No la dejes encendida siempre: captura todo lo que suena en el teléfono."
     )
+    // ── Re-señalización A.2 (CONTROL, 2026-11-30) ────────────────────────
+    // Fichas nuevas para controles de CONTROL sin ficha propia. Niveles
+    // literales del mapa; sin nivel definible, la entrada plainLabelFor
+    // lleva null + motivo (no se inventa).
+    val auxField = SpecInfo(
+        title = "MODO AUX · Altavoces",
+        what = "Graves en fase y misma presión en ambos lados por AUX/amplificador (Linkwitz-Riley 4º orden).",
+        purpose = "Que los graves suenen coherentes por el amplificador; la HRTF, el HOA y el WFS binaural quedan en pausa.",
+        whenUse = "Solo con salida por AUX/amplificador; apagado, el audio queda intacto.",
+        whenAvoid = "No lo enciendas con audífonos: es un modo de altavoces por AUX."
+    )
+    val organismMaster = SpecInfo(
+        title = "Organismo automático",
+        what = "El micrófono escucha la sala y la sesión viaja sola al organismo perceptual.",
+        purpose = "Medir la sala en vivo y alimentar al DSP con lo que el mic oye.",
+        whenUse = "Enciéndelo cuando quieras que la app escuche la sala; apagarlo corta todo envío.",
+        whenAvoid = "No lo dejes encendido si no quieres que el mic escuche: corta el envío apagándolo."
+    )
     val orbeAmount = SpecInfo(
         title = "ORBE · Cantidad",
         what = "Intensidad del campo cercano esférico (0 = apagado, 1 = pleno).",
@@ -201,6 +219,13 @@ object FusedControlSpecs {
         whenUse = "Plana si no tienes medición; Harman es la referencia élite.",
         whenAvoid = "No elijas 'Personalizada' sin una medición real: sería una curva inventada."
     )
+    val salaSignatureRoom = SpecInfo(
+        title = "SALA VIVA · Sala firma",
+        what = "Una sala medida de verdad (catálogo SOFA): una cabeza artificial grabada en una sala sin eco.",
+        purpose = "Usa la respuesta medida de una sala real como sala de escucha, en vez de la sala sintetizada.",
+        whenUse = "Pruébala una por vez con tu música de referencia; si ninguna te convence, déjala en Ninguna.",
+        whenAvoid = "No la elijas esperando 'la mejor': el código no recomienda una sala; cada una es una medición distinta."
+    )
     val salaMeasure = SpecInfo(
         title = "SALA VIVA · Medir sala",
         what = "Medición acústica con el micrófono (tonos + corrección).",
@@ -355,4 +380,1042 @@ object FusedControlSpecs {
         whenUse = "0.60 es el valor vivo; por encima de 0.50 el eco / comb filtering vuelve.",
         whenAvoid = "No la subas por encima de 0.50: el original suena al 100% y la copia ya no se funde como cuerpo."
     )
+    // ── Fase 2 UI (reorganización, 2026-11-30) ──────────────────────────
+    // Controles nuevos del §C.1 del mapa: campos que viajaban por JNI sin
+    // ningún control. Niveles: solo el valor por defecto del código; sin
+    // referencia de escucha no se inventa recomendación.
+    val orbeUpmixImmersivity = SpecInfo(
+        title = "ORBE · Inmersividad upmix",
+        what = "Cuánto empuja el upmixer HOA la escena (0–2).",
+        purpose = "Intensidad del upmix: cuánto se abre el estéreo en campo espacial.",
+        whenUse = "Solo con el upmixer HOA encendido.",
+        whenAvoid = "No lo subas con el upmixer apagado: no hace nada."
+    )
+    val holosOmni = SpecInfo(
+        title = "HOLOS · OmniField",
+        what = "Cantidad del campo omnidireccional OmniField (0–1, 1 = pleno).",
+        purpose = "El campo que envuelve por igual en todas direcciones; base de HOLOS.",
+        whenUse = "1.0 es el valor por defecto.",
+        whenAvoid = "No lo confundas con la cantidad de HOLOS: son dos mandos del mismo campo."
+    )
+    val holosDiffuse = SpecInfo(
+        title = "HOLOS · Difusión",
+        what = "Cola difusa del campo HOLOS (0–1).",
+        purpose = "Cuánta reverberación difusa aporta el campo.",
+        whenUse = "0.85 es el valor por defecto (ATREVIDA 502).",
+        whenAvoid = "No la subas para 'más sala': eso lo manda SALA VIVA, no la cola difusa."
+    )
+    val salaRoomCorr = SpecInfo(
+        title = "SALA VIVA · Corrección por banda",
+        what = "Corrección de sala en 10 bandas (31.5 Hz–16 kHz), solo corte (−12..0 dB).",
+        purpose = "Recorta lo que la sala y las bocinas exageran, banda por banda.",
+        whenUse = "En 0.0 dB en las 10 bandas manda la medición guardada (si está activada); al mover una banda, manda tu ajuste.",
+        whenAvoid = "Nunca subas: solo corta. Sin medición, 0.0 dB en todo es lo correcto."
+    )
+    val dynUpmixImmersivity = SpecInfo(
+        title = "PULSO · Inmersividad upmix (dinámica)",
+        what = "Inmersividad del upmixer en la dinámica (0–2, 0 = apagado).",
+        purpose = "Cuánto empuja la dinámica al upmix espacial.",
+        whenUse = "Solo con upmixer activo.",
+        whenAvoid = "No lo toques sin comparar: es el segundo mando de inmersividad (el primero está en ORBE)."
+    )
+    // ── Re-señalización A.4 (MOTOR ADAPTATIVO, 2026-11-30) ──────────────
+    // Cadena legacy adaptativa, distinta de la fusionada: sus EQ /
+    // compresor / exciter / ancho / master son OTRA vía al mismo DSP
+    // (mapa §B.2). Sin referencia de nivel en el código: todas las
+    // entradas plainLabelFor llevan null + motivo (no se inventa).
+    val adaptVoice = SpecInfo(
+        title = "Motor adaptativo · Protección de voz",
+        what = "Reduce el exciter solo cuando el clasificador detecta voz.",
+        purpose = "Que la voz no se castigue con el exciter mientras suena música.",
+        whenUse = "Déjala encendida si escuchas voz o podcast; el motor decide solo.",
+        whenAvoid = "No esperes que proteja la voz si el exciter está a 0: no hay nada que reducir."
+    )
+    val adaptMode = SpecInfo(
+        title = "Motor adaptativo · Modo",
+        what = "Cómo se comporta el motor adaptativo: OFF, NATURAL, STUDIO o EXTREME.",
+        purpose = "Elegir cuánto interviene el motor en el sonido.",
+        whenUse = "Cámbialo solo si sabes qué modo quieres; el cambio se notifica al motor nativo.",
+        whenAvoid = "No lo cambies a EXTREME sin comparar con NATURAL: cada modo interviene distinto."
+    )
+    val adaptIntensity = SpecInfo(
+        title = "Motor adaptativo · Intensidad",
+        what = "Cuánto manda el motor adaptativo, de 0 a 100%.",
+        purpose = "Subir o bajar la intervención del motor.",
+        whenUse = "Mientras el motor adaptativo gobierna; el valor se guarda y se notifica al motor nativo.",
+        whenAvoid = "No la subas al 100% esperando que suene mejor: más intervención no es mejor sonido."
+    )
+    val adaptManual = SpecInfo(
+        title = "Motor adaptativo · Modo manual",
+        what = "Pausa el Motor A y te entrega el pipeline (AudioState → Modulador → DSP).",
+        purpose = "Ajustar compresor, EQ, exciter, ancho y ganancia a mano.",
+        whenUse = "Para ajustes manuales; al apagarlo, el Motor A recupera el control con el estado actual.",
+        whenAvoid = "No lo dejes encendido siempre: en manual el motor no corrige nada solo."
+    )
+    val adaptThreshold = SpecInfo(
+        title = "Motor adaptativo · Umbral del compresor",
+        what = "Nivel en dB a partir del cual actúa el compresor adaptativo.",
+        purpose = "Decir cuándo empieza a comprimir.",
+        whenUse = "Solo en modo manual; más bajo = comprime antes.",
+        whenAvoid = "No lo bajes sin tocar el ratio: umbral y ratio van juntos."
+    )
+    val adaptRatio = SpecInfo(
+        title = "Motor adaptativo · Ratio del compresor",
+        what = "Cuánto reduce el compresor adaptativo cuando actúa.",
+        purpose = "Decir cuánto aprieta el compresor.",
+        whenUse = "Solo en modo manual, junto al umbral.",
+        whenAvoid = "No lo subas solo: sin umbral que lo dispare, el ratio no actúa."
+    )
+    val adaptAttack = SpecInfo(
+        title = "Motor adaptativo · Ataque del compresor",
+        what = "Lo rápido que el compresor reacciona al pico, en milisegundos.",
+        purpose = "Cazar los picos sin matar el ataque natural.",
+        whenUse = "Solo en modo manual.",
+        whenAvoid = "No lo toques sin escuchar el ataque: un ataque mal puesto mata los transitorios."
+    )
+    val adaptRelease = SpecInfo(
+        title = "Motor adaptativo · Liberación del compresor",
+        what = "Lo que tarda el compresor en soltar tras el pico, en milisegundos.",
+        purpose = "Que la ganancia vuelva suave tras comprimir.",
+        whenUse = "Solo en modo manual.",
+        whenAvoid = "No la alargues sin escuchar: una liberación larga deja la música apagada."
+    )
+    val adaptEqBass = SpecInfo(
+        title = "Motor adaptativo · Graves (vía legacy)",
+        what = "Graves del EQ legacy, por nativeSetParams (índices 8, 9, 10).",
+        purpose = "Dar forma a los graves desde la vía adaptativa.",
+        whenUse = "Solo en modo manual; una banda por vez, compara con bypass.",
+        whenAvoid = "No lo uses como EQ principal: la vía canónica es FUSIÓN · ARMONÍA."
+    )
+    val adaptEqMid = SpecInfo(
+        title = "Motor adaptativo · Medios (vía legacy)",
+        what = "Medios del EQ legacy, por nativeSetParams (índices 8, 9, 10).",
+        purpose = "Dar forma a la voz desde la vía adaptativa.",
+        whenUse = "Solo en modo manual; una banda por vez, compara con bypass.",
+        whenAvoid = "No lo uses como EQ principal: la vía canónica es FUSIÓN · ARMONÍA."
+    )
+    val adaptEqTreble = SpecInfo(
+        title = "Motor adaptativo · Agudos (vía legacy)",
+        what = "Agudos del EQ legacy, por nativeSetParams (índices 8, 9, 10).",
+        purpose = "Dar forma a los agudos desde la vía adaptativa.",
+        whenUse = "Solo en modo manual; una banda por vez, compara con bypass.",
+        whenAvoid = "No lo uses como EQ principal: la vía canónica es FUSIÓN · ARMONÍA."
+    )
+    val adaptExciter = SpecInfo(
+        title = "Motor adaptativo · Exciter (vía legacy)",
+        what = "Exciter de la vía adaptativa.",
+        purpose = "Añadir presencia y brillo percibidos.",
+        whenUse = "Solo en modo manual.",
+        whenAvoid = "No lo uses como exciter principal: la vía canónica es FUSIÓN · PULSO."
+    )
+    val adaptWidth = SpecInfo(
+        title = "Motor adaptativo · Ancho estéreo (vía legacy)",
+        what = "Ancho estéreo de la vía adaptativa (0–2).",
+        purpose = "Ensanchar la imagen sin mover el centro.",
+        whenUse = "Solo en modo manual.",
+        whenAvoid = "No lo uses como ancho principal: la vía canónica es FUSIÓN · ORBE Ancho."
+    )
+    val adaptMaster = SpecInfo(
+        title = "Motor adaptativo · Ganancia master (vía legacy)",
+        what = "Ganancia master de la vía adaptativa (0.1–2×).",
+        purpose = "Subir o bajar todo desde la vía adaptativa.",
+        whenUse = "Solo en modo manual; si algo distorsiona, baja aquí.",
+        whenAvoid = "No la confundas con el MASTER dB de CONTROL: son rutas distintas."
+    )
+
+    // ── Re-señalización A.5 (5 EJES, 2026-11-30) ────────────────────
+    // Ejes experimentales: el código no fija nivel recomendable ni estado
+    // ON/OFF recomendado para ninguno (mapa §A.5). Todas las entradas
+    // plainLabelFor llevan null + motivo (no se inventa).
+    val axis1Lattice = SpecInfo(
+        title = "Eje 1 · Celosía deformada",
+        what = "La celosía deformada: invierte lo que el altavoz deforma (su excursión Bl(x)).",
+        purpose = "Quitarle al altavoz su distorsión propia antes de que suene.",
+        whenUse = "Solo si sabes que tu altavoz lo necesita; es un eje experimental.",
+        whenAvoid = "No lo enciendas para 'más limpieza' sin comparar: cambia la física del altavoz."
+    )
+    val axis1BlDrive = SpecInfo(
+        title = "Eje 1 · Compensación Bl(x)",
+        what = "Cuánto compensa la no-linealidad del motor del altavoz (Bl(x)), de 0 a 100%.",
+        purpose = "Enderezar la excursión del cono.",
+        whenUse = "Con el eje 1 encendido; súbelo poco a poco.",
+        whenAvoid = "No lo pongas al 100% sin escuchar: una compensación pasada deforma al revés."
+    )
+    val axis1Lambda = SpecInfo(
+        title = "Eje 1 · Factor Bark λ",
+        what = "Factor de deformación del filtro alopaso en escala Bark (λ, 0.50–0.85).",
+        purpose = "Ajustar cuánto se deforma la celosía por frecuencia.",
+        whenUse = "Con el eje 1 encendido.",
+        whenAvoid = "No lo muevas sin la telemetría BARK λ(SR) delante: es un ajuste fino."
+    )
+    val axis1Chirp = SpecInfo(
+        title = "Eje 1 · Micro-Chirp",
+        what = "Un micro-chirp de −78 dBFS que se inyecta en los silencios (17.5–19 kHz).",
+        purpose = "Mantener el sistema despierto en los silencios para medirlo.",
+        whenUse = "Solo con el eje 1 encendido y si sabes para qué es el chirp.",
+        whenAvoid = "No lo enciendas por curiosidad: es una señal de medición, no un efecto."
+    )
+    val axis2Cvnn = SpecInfo(
+        title = "Eje 2 · Transarmónico CVNN+DDSP",
+        what = "Síntesis transarmónica con red neuronal compleja (CVNN) + DDSP.",
+        purpose = "Recrear armónicos coherentes en fase (k=2,3) por encima de 16 kHz.",
+        whenUse = "Solo si escuchas contenido con armónicos altos; es un eje experimental.",
+        whenAvoid = "No lo enciendas para 'más aire' sin comparar: añade síntesis, no grabación."
+    )
+    val axis2Gain = SpecInfo(
+        title = "Eje 2 · Ganancia transarmónica",
+        what = "Ganancia de los armónicos transarmónicos coherentes en fase (k=2,3).",
+        purpose = "Cuánto de esa síntesis se mezcla.",
+        whenUse = "Con el eje 2 encendido.",
+        whenAvoid = "No la subas al 100% sin escuchar: los armónicos sintetizados se notan."
+    )
+    val axis2Imd = SpecInfo(
+        title = "Eje 2 · Cancelación IMD",
+        what = "Cancelación destructiva de la distorsión de intermodulación (Volterra 2º orden).",
+        purpose = "Quitar la IMD que genera el propio sistema.",
+        whenUse = "Con el eje 2 encendido.",
+        whenAvoid = "No la subas esperando limpiar una grabación sucia: cancela la IMD del sistema, no la de la mezcla."
+    )
+    val axis2Tape = SpecInfo(
+        title = "Eje 2 · Histéresis de cinta",
+        what = "Histéresis magnética de cinta de 2 pulgadas (modelo Jiles-Atherton RK2).",
+        purpose = "Darle a la señal el carácter de la cinta magnética.",
+        whenUse = "Con el eje 2 encendido; si buscas color analógico.",
+        whenAvoid = "No lo subas para 'calidez' sin comparar: es un modelo físico, no un preset."
+    )
+    val axis3Snn = SpecInfo(
+        title = "Eje 3 · SNN-HOA Upmixer",
+        what = "Upmixer SNN-HOA: separa la mezcla con una red de neuronas de pulsos y la reparte en 16 canales esféricos (HOA 4º orden).",
+        purpose = "Crear campo espacial desde el estéreo con eventos, no con muestras.",
+        whenUse = "Solo si quieres upmix por eventos; es un eje experimental.",
+        whenAvoid = "No lo enciendas con el upmixer HOA de FUSIÓN a la vez sin comparar: son dos upmixers."
+    )
+    val axis3Immersivity = SpecInfo(
+        title = "Eje 3 · Inmersividad HOA",
+        what = "Cuánta inmersividad binaural esférica (HOA 4º orden) se mezcla.",
+        purpose = "Abrir la escena esférica del upmixer SNN.",
+        whenUse = "Con el eje 3 encendido.",
+        whenAvoid = "No la subas al 100% sin escuchar: la escena se puede volver difusa."
+    )
+    val axis3Threshold = SpecInfo(
+        title = "Eje 3 · Umbral LIF (V_th)",
+        what = "Umbral de potencial de membrana de las neuronas LIF (V_th, 0.15–1.50 V).",
+        purpose = "Decir cuándo dispara cada neurona de pulsos.",
+        whenUse = "Con el eje 3 encendido.",
+        whenAvoid = "No lo toques sin mirar los PULSOS LIF: es el ajuste fino de la red."
+    )
+    val axis3Sched = SpecInfo(
+        title = "Eje 3 · Hilo RT SCHED_FIFO",
+        what = "Sube el hilo SNN a SCHED_FIFO con prioridad 85 (tiempo real).",
+        purpose = "Que la red de pulsos nunca se quede sin CPU.",
+        whenUse = "Solo con el eje 3 encendido y si el sistema lo permite.",
+        whenAvoid = "No lo actives en un teléfono cargado: un hilo de tiempo real con prioridad 85 no perdona."
+    )
+    val axis4Pinna = SpecInfo(
+        title = "Eje 4 · Pinna Manifold (INR)",
+        what = "Modelo de tu oreja (Pinna Manifold INR): una red que aprende tu pabellón y sintetiza un FIR de 32 taps.",
+        purpose = "Hacer la HRTF a tu medida, no KEMAR.",
+        whenUse = "Con audífonos y tras calibrar las tres latentes (z₀, z₁, z₂).",
+        whenAvoid = "No lo enciendas sin calibrar: sin tus medidas, el modelo no es tuyo."
+    )
+    val axis4Wet = SpecInfo(
+        title = "Eje 4 · Mezcla wet/dry FIR",
+        what = "Mezcla seco/procesado del filtro FIR personalizado de tu oreja.",
+        purpose = "Cuánto de tu FIR se oye frente al sonido sin filtrar.",
+        whenUse = "Con el eje 4 encendido y calibrado.",
+        whenAvoid = "No lo pongas al 100% sin comparar: el FIR cambia el timbre."
+    )
+    val axis4Concha = SpecInfo(
+        title = "Eje 4 · Concha cavum (z₀)",
+        what = "Profundidad de tu concha (cavum) como coordenada latente z₀ (−1..1).",
+        purpose = "Decirle al modelo lo honda que es tu oreja.",
+        whenUse = "Al calibrar el eje 4; mide tu oreja, no inventes el número.",
+        whenAvoid = "No la muevas a ciegas: es una medida antropométrica, no un gusto."
+    )
+    val axis4Helix = SpecInfo(
+        title = "Eje 4 · Hélix/anti-hélix (z₁)",
+        what = "Curvatura de tu hélix/anti-hélix como coordenada latente z₁ (−1..1).",
+        purpose = "Decirle al modelo la forma de tu oreja.",
+        whenUse = "Al calibrar el eje 4.",
+        whenAvoid = "No la muevas a ciegas: es una medida, no un gusto."
+    )
+    val axis4Width = SpecInfo(
+        title = "Eje 4 · Ancho interaural (z₂)",
+        what = "Ancho interaural de tu cabeza como coordenada latente z₂ (−1..1).",
+        purpose = "Decirle al modelo lo ancha que es tu cabeza.",
+        whenUse = "Al calibrar el eje 4.",
+        whenAvoid = "No la muevas a ciegas: es una medida, no un gusto."
+    )
+    val axis5Farrow = SpecInfo(
+        title = "Eje 5 · Farrow MSO",
+        what = "Alineación de fase interaural MSO con filtro Farrow de 5º orden + arbitraje de memoria compartida (SHM).",
+        purpose = "Alinear la fase entre oídos con retardo sub-nanosegundo.",
+        whenUse = "Solo si sabes qué es el MSO; es un eje experimental.",
+        whenAvoid = "No lo enciendas por curiosidad: toca la fase interaural, lo más delicado del estéreo."
+    )
+    val axis5Mso = SpecInfo(
+        title = "Eje 5 · Alineación MSO",
+        what = "Retardo interaural MSO en nanosegundos (−50000..+50000 ns).",
+        purpose = "Mover la fase entre oídos con precisión fina.",
+        whenUse = "Con el eje 5 encendido.",
+        whenAvoid = "No lo muevas a lo loco: nanosegundos mal puestos descentran la imagen."
+    )
+    val axis5Ebpf = SpecInfo(
+        title = "Eje 5 · Bypass eBPF/XDP",
+        what = "Bypass del kernel eBPF/XDP: el audio va directo al HAL sin pasar por AudioFlinger.",
+        purpose = "Saltarse el mezclador de Android para ir directo al hardware.",
+        whenUse = "Solo si sabes lo que es eBPF y tu kernel lo soporta.",
+        whenAvoid = "No lo actives sin saberlo: sin AudioFlinger no hay mezcla del sistema."
+    )
+
+    // ── Re-señalización A.6 (FÍSICA NUEVA, 2026-11-30) ─────────────
+    // SIN DEFINIR en los 22 del mapa (§A.6): los defaults son aproximados,
+    // no medidos (NewPhysicsV3ControlCard.kt:84). La Ganancia de etapa dice
+    // cut-only en la tarjeta pero el rango permite +6 dB (discrepancia §B.5).
+    // El selector RIR es fila extra de la tabla A.6 (fuera del conteo 22).
+    val npMaster = SpecInfo(
+        title = "Física Nueva · Interruptor maestro",
+        what = "El interruptor que enciende o apaga toda la Física Nueva (Ω·Σ·LGN·GENEZY).",
+        purpose = "Activar la física nueva completa.",
+        whenUse = "Cuando quieras probar la Física Nueva.",
+        whenAvoid = "Si suena raro, apágalo: con amount 0 es bypass bit-exacto."
+    )
+    val npMasterMix = SpecInfo(
+        title = "Física Nueva · Mezcla Maestra",
+        what = "Cuánta Física Nueva se mezcla (0–1.5).",
+        purpose = "El volumen general de toda la física nueva.",
+        whenUse = "Con el maestro encendido; súbelo poco a poco.",
+        whenAvoid = "No la subas a 1.5 sin escuchar: por encima de 1.0 refuerza."
+    )
+    val npLgn = SpecInfo(
+        title = "Física Nueva · LGN 3D Pinna",
+        what = "Mezcla del modelo LGN 3D de tu oreja (0–1).",
+        purpose = "Añadir la forma 3D de tu oreja al sonido.",
+        whenUse = "Con audífonos.",
+        whenAvoid = "Con bocinas no hace nada útil: la pinna es de audífonos."
+    )
+    val npBright = SpecInfo(
+        title = "Física Nueva · Amortiguación Bright-Spot",
+        what = "Cuánto se amortigua el punto brillante (0–1).",
+        purpose = "Suavizar el punto donde el sonido se concentra demasiado.",
+        whenUse = "Con audífonos, si un punto suena chillón.",
+        whenAvoid = "No la subas si no hay punto brillante: amortigua algo que no molesta."
+    )
+    val npTorso = SpecInfo(
+        title = "Física Nueva · Eco de Torso",
+        what = "Mezcla del eco de tu torso (retardo torso, 0–0.5).",
+        purpose = "Añadir el rebote del sonido en tu propio cuerpo.",
+        whenUse = "Con audífonos, para que el sonido no flote en el aire.",
+        whenAvoid = "Con bocinas no hace nada útil: el torso ya está en la sala."
+    )
+    val npAzimuth = SpecInfo(
+        title = "Física Nueva · Azimut Ω",
+        what = "Hacia dónde se oye la fuente: izquierda/derecha, −180..180°.",
+        purpose = "Mover la fuente en el plano horizontal.",
+        whenUse = "Con audífonos, para colocar la fuente donde quieras.",
+        whenAvoid = "No lo muevas para 'centrar': el centro es 0°; si suena descentrado, el problema es otro."
+    )
+    val npElevation = SpecInfo(
+        title = "Física Nueva · Elevación Ω",
+        what = "Hacia dónde se oye la fuente: arriba/abajo, −40..70°.",
+        purpose = "Mover la fuente en altura.",
+        whenUse = "Con audífonos, para colocar la fuente en altura.",
+        whenAvoid = "No la subas buscando 'aire': la altura no es brillo."
+    )
+    val npBoost = SpecInfo(
+        title = "Física Nueva · Tope de Refuerzo Ω",
+        what = "El máximo refuerzo permitido (0–9 dB).",
+        purpose = "Ponerle un tope a lo que la física nueva puede reforzar.",
+        whenUse = "Siempre que la Física Nueva esté activa: es el seguro.",
+        whenAvoid = "No lo pongas en 9 dB sin escuchar: un tope alto deja reforzar demasiado."
+    )
+    val npAir = SpecInfo(
+        title = "Física Nueva · Compensación de Aire",
+        what = "Cuánto se compensa la absorción del aire (0–1).",
+        purpose = "Devolverle al sonido lo que el aire se come en distancia.",
+        whenUse = "Con bocinas y distancia larga.",
+        whenAvoid = "De cerca no hace falta: el aire apenas absorbe a 3 m."
+    )
+    val npHeadRadius = SpecInfo(
+        title = "Física Nueva · Radio Cabeza Personal",
+        what = "El radio de tu cabeza en metros (0.065–0.115 m).",
+        purpose = "Decirle al motor lo grande que es tu cabeza para calcular los tiempos.",
+        whenUse = "Solo si lo mediste; la vía canónica es MEDIR CABEZA.",
+        whenAvoid = "No lo muevas a ojo: es una medida, y esta es la segunda vía (legacy, §B.2)."
+    )
+    val npHarman = SpecInfo(
+        title = "Física Nueva · Ω Firma Élite Harman2018",
+        what = "Mezcla de la curva objetivo Harman 2018 (0–1).",
+        purpose = "Acercar el timbre a la curva que prefiere la mayoría.",
+        whenUse = "Si quieres un timbre de referencia probado.",
+        whenAvoid = "No la subas al 100% si tu sala ya suena bien: la curva es un promedio, no tu sala."
+    )
+    val npXtc = SpecInfo(
+        title = "Física Nueva · Pre-Compensación Diafonía Ec.7",
+        what = "Cuánto se pre-compensa la diafonía entre bocinas (0–1.5).",
+        purpose = "Quitarle a cada bocina lo que le llega de la otra (XTC, tercera vía).",
+        whenUse = "Con bocinas 2.0+, si el estéreo se oye estrecho.",
+        whenAvoid = "No la subas a 1.5 sin escuchar: una XTC pasada vacía el centro."
+    )
+    val npSigmaDist = SpecInfo(
+        title = "Física Nueva · Σ Distancia / Escala",
+        what = "La distancia/escala del modelo Σ (0.15–5.0 m).",
+        purpose = "Decirle al motor a qué distancia está la fuente.",
+        whenUse = "Si la fuente suena demasiado cerca o lejos.",
+        whenAvoid = "No la muevas para 'más escena': es una distancia, no un efecto."
+    )
+    val npSpl = SpecInfo(
+        title = "Física Nueva · Σ Nivel SPL Estimado",
+        what = "El nivel estimado en dB (65–115 dB).",
+        purpose = "Decirle al motor lo fuerte que suena para ajustar lo que depende del nivel.",
+        whenUse = "Si el nivel real cambia mucho.",
+        whenAvoid = "Es estimado, no medido: no lo uses como medidor de dB."
+    )
+    val npVolterra = SpecInfo(
+        title = "Física Nueva · Genezi Volterra Laguerre H2",
+        what = "Mezcla del modelo Volterra-Laguerre H2 del Genezi (0–1).",
+        purpose = "Compensar la distorsión de 2º orden de tu Genezi.",
+        whenUse = "Con el Genezi; si está medido (K2: MEDIDO) mejor.",
+        whenAvoid = "Sin kernel es identidad: si dice K2: IDENTIDAD, el slider no hace nada."
+    )
+    val npFreeEnergy = SpecInfo(
+        title = "Física Nueva · Lazo F",
+        what = "Mezcla de la heurística de energía libre (MOC + onsets, 0–1).",
+        purpose = "Que el motor anticipe los ataques (onsets) y ajuste.",
+        whenUse = "Con la Física Nueva activa.",
+        whenAvoid = "No la subas buscando 'más pegada': es una heurística, no un compresor."
+    )
+    val v3StageSwitch = SpecInfo(
+        title = "V3 · Etapa sub-graves",
+        what = "El interruptor de cada etapa de sub-graves modal (5 editables; la 0 es automática).",
+        purpose = "Encender o apagar esa etapa del modal.",
+        whenUse = "Si esa frecuencia modal molesta en tu sala.",
+        whenAvoid = "No apagues todas: los sub-graves modales son la corrección de tu sala."
+    )
+    val v3StageFreq = SpecInfo(
+        title = "V3 · Frecuencia de etapa",
+        what = "La frecuencia de la etapa (15–120 Hz).",
+        purpose = "Decir en qué frecuencia actúa la etapa.",
+        whenUse = "Si el modo de tu sala no está en la frecuencia del default.",
+        whenAvoid = "No la muevas sin medir: los modos se calculan con f = c/2L de tu sala."
+    )
+    val v3StageQ = SpecInfo(
+        title = "V3 · Q de etapa",
+        what = "Lo estrecha que es la etapa (Q 0.3–18).",
+        purpose = "Decir si la etapa actúa en una franja estrecha o ancha.",
+        whenUse = "Si el modo es muy puntual (Q alta) o ancho (Q baja).",
+        whenAvoid = "No la subas a 18 sin medir: una Q altísima solo pica una frecuencia."
+    )
+    val v3StageGain = SpecInfo(
+        title = "V3 · Ganancia de etapa",
+        what = "Cuánto se corta (o se sube) esa frecuencia (−12..+6 dB).",
+        purpose = "Bajar el modo que resuena en tu sala.",
+        whenUse = "Si un modo retumba: corta solo lo que molesta.",
+        whenAvoid = "La tarjeta dice cut-only, pero el rango permite +6 dB: no subas nunca, solo corta (discrepancia §B.5)."
+    )
+    val v3TailMix = SpecInfo(
+        title = "V3 · Mezcla de cola",
+        what = "Cuánta cola de sala (RIR real) se mezcla (0–1).",
+        purpose = "Añadir la reverberación medida de una sala real.",
+        whenUse = "Con bocinas, si quieres cola de sala real en vez de sintética.",
+        whenAvoid = "No la subas al 100% sin escuchar: la cola se come la claridad."
+    )
+    val v3H3Mix = SpecInfo(
+        title = "V3 · Mezcla H3",
+        what = "Mezcla del Klippel H3 + térmica de bobina (0–1).",
+        purpose = "Compensar la distorsión de 3er orden y el calentamiento de la bobina.",
+        whenUse = "Con bocinas y volumen alto, si la bobina se calienta.",
+        whenAvoid = "Con audífonos la térmica está en espera: el slider no hace nada."
+    )
+    val v3RirSelector = SpecInfo(
+        title = "V3 · Selector RIR",
+        what = "Elegir la sala real (de 200 habitaciones medidas) cuya cola se oye.",
+        purpose = "Ponerle a tu música la cola de una sala real concreta.",
+        whenUse = "Con la mezcla de cola subida; la sala de Esse es rir_0101.",
+        whenAvoid = "No cambies de sala en cada canción: cada sala suena distinto."
+    )
+
+    // ── Re-señalización A.7 (SOFA/AF/RIR/SAF, 2026-11-30) ──────────
+    // TODAS SIN DEFINIR (§A.7). Los botones de acción (APLICAR SUJETO,
+    // RELOAD HRTF, feedback SAF, ITERAR, RESETEAR, dataset RIR) quedan fuera.
+    val sofaHrtfMix = SpecInfo(
+        title = "SOFA · Intensidad de mezcla HRTF",
+        what = "Cuánta HRTF medida (SOFA) se mezcla en el sonido (0–100%).",
+        purpose = "Ponerle a cada oído su parte de la sala medida.",
+        whenUse = "Con audífonos y un sujeto HRTF cargado.",
+        whenAvoid = "Sin dataset HRTF cargado, el slider no hace nada."
+    )
+    val rirToggle = SpecInfo(
+        title = "RIR · Convolución de sala",
+        what = "La convolución de sala: la reverberación medida de una sala real.",
+        purpose = "Ponerle a la música la cola de una sala de verdad.",
+        whenUse = "Con bocinas, si quieres reverberación real en vez de sintética.",
+        whenAvoid = "Sin dataset RIR cargado, no hay sala que convolver: primero carga el dataset."
+    )
+    val rirRoomSize = SpecInfo(
+        title = "RIR · Tamaño de sala",
+        what = "El tamaño de la sala RIR (3–40 m).",
+        purpose = "Elegir si la sala suena pequeña o grande.",
+        whenUse = "Con la convolución de sala activa.",
+        whenAvoid = "No lo muevas para 'más eco': el tamaño no es la cantidad de eco."
+    )
+    val rirWet = SpecInfo(
+        title = "RIR · Mezcla Dry/Wet",
+        what = "Cuánta reverberación se mezcla frente al sonido seco (0–100%).",
+        purpose = "Decir cuánto de sala se oye.",
+        whenUse = "Con la convolución de sala activa.",
+        whenAvoid = "No la subas al 100%: sin seco no se entiende nada."
+    )
+    val safToggle = SpecInfo(
+        title = "SAF · Motor SAF Activo",
+        what = "El motor SAF: un optimizador que ajusta el sonido solo, por gradiente.",
+        purpose = "Dejar que el sistema busque solo el mejor ajuste.",
+        whenUse = "Si quieres que el sistema se auto-ajuste mientras escuchas.",
+        whenAvoid = "No lo enciendas y lo apagues a cada rato: el optimizador necesita iteraciones para converger."
+    )
+    val safQ = SpecInfo(
+        title = "SAF · Intensidad de modificación (q)",
+        what = "La intensidad de modificación del parámetro latente q (0–1).",
+        purpose = "Cuánto deja el SAF cambiar el sonido en cada paso.",
+        whenUse = "Con el motor SAF activo.",
+        whenAvoid = "No la subas al máximo: un paso demasiado grande no converge."
+    )
+    val hybridToggle = SpecInfo(
+        title = "Híbrido · Renderizador Híbrido Magistral",
+        what = "El renderizador híbrido magistral: VBAP 3D + Ambisonics + HRTF KEMAR de 128 taps + sala Schroeder/Moorer.",
+        purpose = "Renderizar el sonido en 3D con todo a la vez.",
+        whenUse = "Si quieres el render 3D completo.",
+        whenAvoid = "No lo enciendas con la HRTF SOFA a la vez sin comparar: son dos renderizadores binaurales."
+    )
+    val hybridBinaural = SpecInfo(
+        title = "Híbrido · Mezcla Binaural HRTF",
+        what = "Cuánta HRTF binaural se mezcla en el render híbrido (0–100%).",
+        purpose = "Decir cuánto de audífonos lleva el render 3D.",
+        whenUse = "Con el híbrido activo y audífonos.",
+        whenAvoid = "Con bocinas no hace nada útil: lo binaural es de audífonos."
+    )
+    val hybridAzimuth = SpecInfo(
+        title = "Híbrido · Azimut Virtual 3D",
+        what = "El azimut virtual 3D del render híbrido (5–90°).",
+        purpose = "Colocar la fuente virtual a la izquierda o a la derecha.",
+        whenUse = "Con el híbrido activo y audífonos.",
+        whenAvoid = "No lo muevas para 'centrar': el centro no es un azimut de 5–90°."
+    )
+    val hybridElevation = SpecInfo(
+        title = "Híbrido · Elevación Virtual 3D",
+        what = "La elevación virtual 3D del render híbrido (−45..45°).",
+        purpose = "Colocar la fuente virtual arriba o abajo.",
+        whenUse = "Con el híbrido activo y audífonos.",
+        whenAvoid = "No la muevas buscando 'aire': la altura no es brillo."
+    )
+    val hybridRoomSize = SpecInfo(
+        title = "Híbrido · Tamaño Sala Schroeder/Moorer",
+        what = "El tamaño de la sala Schroeder/Moorer del render híbrido (0.1–1).",
+        purpose = "Decir lo grande que suena la sala híbrida.",
+        whenUse = "Con el híbrido activo y bocinas.",
+        whenAvoid = "No lo muevas para 'más eco': el tamaño no es la cantidad de eco."
+    )
+    val hybridRoomWet = SpecInfo(
+        title = "Híbrido · Mezcla Sala Híbrida (Wet)",
+        what = "Cuánta sala híbrida (wet) se mezcla (0–60%).",
+        purpose = "Decir cuánta reverberación híbrida se oye.",
+        whenUse = "Con el híbrido activo y bocinas.",
+        whenAvoid = "No la subas al 60% sin escuchar: la sala se come la claridad."
+    )
+
+    // ── Re-señalización A.8 (WFS, 2026-11-30) ──────────────────────
+    // TODAS SIN DEFINIR (§A.8). La posición del oyente es la medida real
+    // del asiento, no un valor fijo recomendable. Las 5 fichas 4D se
+    // reutilizan en A.10 (FourDPredictionPanel es el canónico; WFS es el
+    // duplicado legacy, mapa §B.2).
+    val wfsX = SpecInfo(
+        title = "WFS · Oyente X",
+        what = "Dónde está tu cabeza a lo ancho de la sala (0–3.5 m).",
+        purpose = "Decirle al sistema si tu asiento queda a la izquierda o a la derecha del centro.",
+        whenUse = "Si tu asiento queda desplazado del centro.",
+        whenAvoid = "Si escuchas centrado, déjalo en 1.75 m: el nivel es tu posición real, no un gusto."
+    )
+    val wfsY = SpecInfo(
+        title = "WFS · Oyente Y (altura)",
+        what = "A qué altura están tus oídos (0–3.5 m).",
+        purpose = "Decirle al sistema la altura de referencia de los altavoces virtuales.",
+        whenUse = "Si tus oídos quedan muy por encima o por debajo de los altavoces.",
+        whenAvoid = "En audífonos, la altura la manda el HRTF, no este control."
+    )
+    val wfsZ = SpecInfo(
+        title = "WFS · Oyente Z (distancia)",
+        what = "A qué distancia estás del frente de la sala (0–7 m).",
+        purpose = "Situar el punto de escucha entre el frente y el fondo.",
+        whenUse = "Si conoces la distancia real asiento–frente.",
+        whenAvoid = "Si no conoces la distancia, usa el preset 7ch."
+    )
+    val wfsYaw = SpecInfo(
+        title = "WFS · Orientación (yaw)",
+        what = "Hacia dónde miras: el giro horizontal (0–360°).",
+        purpose = "Girar el marco de referencia si escuchas mirando hacia un lado.",
+        whenUse = "Si escuchas mirando hacia un lado.",
+        whenAvoid = "Si miras al frente, déjalo en 0°."
+    )
+    val wfs4dOn = SpecInfo(
+        title = "WFS · Campo 4D",
+        what = "El campo 4D: un campo anticipado que prepara el sonido antes de que llegue.",
+        purpose = "Activar el campo 4D.",
+        whenUse = "Si quieres probar el campo anticipado.",
+        whenAvoid = "No lo enciendas esperando una mejora audible verificada: aplicar no equivale a mejorar."
+    )
+    val wfs4dDepth = SpecInfo(
+        title = "WFS · Profundidad 4D",
+        what = "La profundidad del campo 4D (0–1).",
+        purpose = "Cuánto campo anticipado se mezcla.",
+        whenUse = "Con el 4D activo.",
+        whenAvoid = "No la subas al 100% sin escuchar: es un campo experimental."
+    )
+    val wfs4dLead = SpecInfo(
+        title = "WFS · Antelación 4D (lead)",
+        what = "La antelación del campo 4D (5–10 ms).",
+        purpose = "Cuánto antes se abre el campo.",
+        whenUse = "Con el 4D activo.",
+        whenAvoid = "No la muevas sin escuchar: milisegundos de más descentran el campo."
+    )
+    val wfs4dArc = SpecInfo(
+        title = "WFS · Arco 4D",
+        what = "El arco narrativo del 4D.",
+        purpose = "Activar el arco que sigue la narrativa de la música.",
+        whenUse = "Con el 4D activo.",
+        whenAvoid = "No lo enciendas sin el 4D: el arco es parte del campo."
+    )
+    val wfs4dArcDepth = SpecInfo(
+        title = "WFS · Profundidad del arco 4D",
+        what = "La profundidad del arco narrativo (0–1).",
+        purpose = "Cuánto arco se mezcla.",
+        whenUse = "Con el arco activo.",
+        whenAvoid = "No la subas sin escuchar: es un campo experimental."
+    )
+
+    // ── Re-señalización A.9 (MI SALA / MI EQUIPO, 2026-11-30) ───────
+    // 5 SIN DEFINIR (§A.9: phon ×2, satélites, HiRes ×2) + 6 con nivel
+    // definido en el mapa (ON/OFF, Estéreo 2.0). El botón APLICAR y los
+    // botones de navegación (RIR·SAF·SOFA, GRABAR BARRIDO, AUDIO HI-RES,
+    // CAMBIAR SALIDA) quedan fuera. Los dos desplegables Hi-Res (frecuencia
+    // y profundidad) comparten una ficha: el mapa los cuenta como una fila.
+    val isoNael = SpecInfo(
+        title = "ISO 226 · NAEL",
+        what = "La compensación de sonoridad a volumen bajo (ISO 226 / NAEL).",
+        purpose = "Que a volumen bajo no se pierdan los graves ni los agudos.",
+        whenUse = "Siempre: es la compensación de escucha a bajo volumen.",
+        whenAvoid = "No la apagues para 'oír plano': a bajo volumen el oído no oye plano."
+    )
+    val isoListenPhon = SpecInfo(
+        title = "ISO 226 · Nivel de escucha (phon)",
+        what = "El nivel al que escuchas, en phon (40–85).",
+        purpose = "Decirle al calibrador lo fuerte que suena en tus oídos.",
+        whenUse = "Al calibrar, con el volumen que usas de verdad.",
+        whenAvoid = "No lo pongas al azar: es tu nivel real de escucha, no un gusto."
+    )
+    val isoRefPhon = SpecInfo(
+        title = "ISO 226 · Nivel de referencia (phon)",
+        what = "El nivel de referencia de la calibración, en phon (70–90).",
+        purpose = "Decir contra qué nivel se calcula la compensación.",
+        whenUse = "Al calibrar (80 phon = estudio, 85 phon = broadcast).",
+        whenAvoid = "No lo muevas sin saber qué es el nivel de referencia."
+    )
+    val spkLineOut = SpecInfo(
+        title = "Mi equipo · DAC → Genezi",
+        what = "Declarar que el DAC va por línea estéreo al Sony Genezi.",
+        purpose = "Decirle a IVANNA que la salida es el equipo estéreo, no audífonos.",
+        whenUse = "Con el DAC USB al Genezi.",
+        whenAvoid = "Con audífonos en el mismo DAC, apágalo: Android no distingue la carga."
+    )
+    val spkMode = SpecInfo(
+        title = "Mi equipo · Estéreo / Surround",
+        what = "Declarar si la disposición es Estéreo (2.0) o Surround.",
+        purpose = "Decirle al motor cuántas bocinas hay y cómo se reparten.",
+        whenUse = "Con el Genezi, Estéreo (2.0): 2 frontales + 2 satélites que duplican + sub.",
+        whenAvoid = "No elijas Surround con el Genezi: no hay 5 canales PCM discretos."
+    )
+    val spkSatellites = SpecInfo(
+        title = "Mi equipo · Bocinas sin subwoofer",
+        what = "Cuántas bocinas sin subwoofer se declaran (2–8).",
+        purpose = "Decirle al motor el conteo de bocinas.",
+        whenUse = "Solo en modo Surround.",
+        whenAvoid = "En Estéreo (2.0) no se toca: el conteo solo matiza el ancho, no crea canales."
+    )
+    val spkSubwoofer = SpecInfo(
+        title = "Mi equipo · Subwoofer",
+        what = "Declarar que el equipo tiene subwoofer activo.",
+        purpose = "Decirle al motor que hay sub.",
+        whenUse = "Si el equipo tiene sub activo.",
+        whenAvoid = "El switch solo lo declara: el sub es un botón físico del Genezi."
+    )
+    val genezyProfile = SpecInfo(
+        title = "Genezi · Perfil como referencia espacial",
+        what = "Usar el perfil físico del Genezi MHC-PZ1D como referencia espacial.",
+        purpose = "Aplicar el ajuste de anchura del Genezi (hasta +8%).",
+        whenUse = "Con el Genezi.",
+        whenAvoid = "Sin Genezi no hace nada: el perfil es de ese equipo."
+    )
+    val genezyLateral = SpecInfo(
+        title = "Genezi · Extensión lateral de satélites",
+        what = "La extensión lateral de satélites L/R del Genezi.",
+        purpose = "Abrir la anchura con los satélites laterales.",
+        whenUse = "Con el Genezi y el perfil activo.",
+        whenAvoid = "No la apagues sin comparar: es el default del perfil."
+    )
+    val hiresReinject = SpecInfo(
+        title = "Hi-Res · Reinyectar 192 kHz",
+        what = "Reinyectar la pista a 192 kHz (Ruta A).",
+        purpose = "Subir la pista de salida a la tasa del DAC USB.",
+        whenUse = "Solo con DAC USB que anuncie más de 48 kHz.",
+        whenAvoid = "No lo enciendas sin DAC: sin DAC sigue a 48 kHz; y no crea información nueva (la fuente llega a 48 kHz)."
+    )
+    val hiresRateDepth = SpecInfo(
+        title = "Hi-Res · Frecuencia y profundidad",
+        what = "Elegir la frecuencia de muestreo (16–384 kHz) y la profundidad (bits).",
+        purpose = "Decir a qué tasa y con cuántos bits sale el audio.",
+        whenUse = "Con USB-DAC para 384 kHz/32-bit bit-perfect; por Bluetooth manda el codec A2DP.",
+        whenAvoid = "No elijas 384 kHz esperando más calidad en la bocina: la captura por software procesa a 48 kHz fijos."
+    )
+
+    // ── Re-señalización A.10 (MÚSICA/INTELIGENCIA/4D/CONSERVACIÓN) ──
+    // 18 SIN DEFINIR (§A.10: inteligencia ×8 + 4D ×10) + 6 con nivel
+    // definido en el mapa (estilo AUTO −1; conservación OFF/0.0/1.0/0.5/0.82).
+    // Los 5 controles 4D duplicados de A.8 reutilizan sus fichas wfs4d*
+    // (FourDPredictionPanel es el canónico; WFS el duplicado legacy).
+    val miScene = SpecInfo(
+        title = "Inteligencia · Reconstrucción de escena",
+        what = "La reconstrucción de escena: el sistema identifica qué música suena y reconstruye la escena.",
+        purpose = "Que IVANNA sepa si es un concierto, un estudio o una calle.",
+        whenUse = "Siempre que quieras que la inteligencia musical actúe.",
+        whenAvoid = "No la apagues para 'oír la música tal cual': sin escena, la inteligencia no sabe qué hacer."
+    )
+    val miStyle = SpecInfo(
+        title = "Inteligencia · Arquetipo de escena",
+        what = "El arquetipo de escena: 12 estilos que el sistema detecta solo (AUTO) o que fijas tú a mano.",
+        purpose = "Decirle al motor qué tipo de música suena.",
+        whenUse = "En AUTO casi siempre; a mano solo si el sistema se equivoca de estilo.",
+        whenAvoid = "No fijes un estilo a mano y lo olvides: se queda fijo hasta que vuelvas a AUTO."
+    )
+    val miDereverb = SpecInfo(
+        title = "Inteligencia · De-Reverberación Estadística",
+        what = "La de-reverberación estadística (Lebart/Habets M5): quita la reverb de la grabación con estadística.",
+        purpose = "Limpiar la cola de la grabación para reconstruir la escena.",
+        whenUse = "Con bocinas, si la grabación suena embarrada de reverb.",
+        whenAvoid = "No la enciendas con grabaciones secas: no hay reverb que quitar."
+    )
+    val miEarlyRefl = SpecInfo(
+        title = "Inteligencia · Reflexiones Tempranas Físicas 3D",
+        what = "Las reflexiones tempranas físicas 3D (6 fuentes imagen M7).",
+        purpose = "Recrear las primeras reflexiones de una sala real.",
+        whenUse = "Con bocinas, si quieres reflexiones de sala física.",
+        whenAvoid = "No la enciendas con el RIR de A.7 a la vez sin comparar: son dos salas."
+    )
+    val miShaper = SpecInfo(
+        title = "Inteligencia · Excitador Armónico Chebyshev",
+        what = "El excitador armónico polinomial Chebyshev T2+T3 (M9).",
+        purpose = "Añadir armónicos pares (triodo) e impares (cinta) con anti-IMD.",
+        whenUse = "Si quieres color armónico con control.",
+        whenAvoid = "No lo enciendas para 'más calidez' sin comparar: añade armónicos, no grabación."
+    )
+    val miWfsCouple = SpecInfo(
+        title = "Inteligencia · Acoplamiento a WFS",
+        what = "El acoplamiento automático a WFS: sincroniza la apertura de campo de ondas y la ganancia armónica con el arquetipo.",
+        purpose = "Que el WFS siga al estilo de música.",
+        whenUse = "Con WFS y un arquetipo activo.",
+        whenAvoid = "No lo enciendas sin WFS: no hay nada que acoplar."
+    )
+    val miWarmth = SpecInfo(
+        title = "Inteligencia · Calidez de usuario",
+        what = "La calidez de usuario: el balance entre armónicos pares (T2) e impares (T3).",
+        purpose = "Decir cuánta calidez par o impar quieres.",
+        whenUse = "Si el balance automático del estilo no te convence.",
+        whenAvoid = "No la muevas para 'más graves': la calidez es armónica, no es ecualización."
+    )
+    val miCeilingGain = SpecInfo(
+        title = "Inteligencia · Ganancia inversa máx.",
+        what = "El techo de ganancia inversa máxima (maxInvGain, 10–45%).",
+        purpose = "Ponerle un tope a cuánto puede limpiar la sala.",
+        whenUse = "Si la limpieza de sala suena agresiva.",
+        whenAvoid = "No lo subas al 45% sin escuchar: un techo alto deja limpiar demasiado."
+    )
+    val miCeilingWet = SpecInfo(
+        title = "Inteligencia · Wet de proyección máx.",
+        what = "El techo de wet de proyección máxima (maxProjWet, 8–40%).",
+        purpose = "Ponerle un tope a cuánta proyección 3D se mezcla.",
+        whenUse = "Si la proyección 3D suena exagerada.",
+        whenAvoid = "No lo subas al 40% sin escuchar: la proyección se puede volver difusa."
+    )
+    val fdHaptics = SpecInfo(
+        title = "4D · Háptica multibanda",
+        what = "La háptica multibanda predictiva: el teléfono vibra al ritmo del campo 4D.",
+        purpose = "Sentir el golpe antes de oírlo.",
+        whenUse = "Con el 4D activo y si quieres sentir la música.",
+        whenAvoid = "No la enciendas en una llamada: la vibración es del campo, no una notificación."
+    )
+    val fdHapticScale = SpecInfo(
+        title = "4D · Escala háptica",
+        what = "La escala háptica (0–0.85).",
+        purpose = "Cuánto vibra el teléfono con el campo.",
+        whenUse = "Con la háptica activa.",
+        whenAvoid = "No la subas al máximo sin probar: la vibración fuerte cansa."
+    )
+    val fdCrosstalk = SpecInfo(
+        title = "4D · Cancelación transaural",
+        what = "La cancelación transaural del 4D: quita la diafonía entre bocinas.",
+        purpose = "Que cada oído oiga solo su bocina.",
+        whenUse = "Solo con bocinas externas declaradas.",
+        whenAvoid = "Sin bocinas externas no hace nada: el propio control lo comprueba."
+    )
+    val fdLatency = SpecInfo(
+        title = "4D · Latencia de salida",
+        what = "La latencia de salida del dispositivo (0–40 ms).",
+        purpose = "Decirle al motor cuánto tarda en salir el sonido por el altavoz o el DAC.",
+        whenUse = "Siempre que uses el 4D: sin este valor el campo llega tarde.",
+        whenAvoid = "No la pongas a ojo: es la latencia real de tu salida."
+    )
+    val fdDosimeter = SpecInfo(
+        title = "4D · Calibración dosímetro",
+        what = "La calibración del dosímetro (70–145 dB SPL a fondo de escala).",
+        purpose = "Decirle al dosímetro a qué nivel está el fondo de escala.",
+        whenUse = "Si usas el dosímetro (WHO/NIOSH/OSHA).",
+        whenAvoid = "No la muevas sin un medidor: es una calibración, no un volumen."
+    )
+    val consvOn = SpecInfo(
+        title = "Conservación · Árbitro de conservación",
+        what = "El árbitro de conservación perceptual: el campo que los 7 operadores respetan.",
+        purpose = "Que nada cree energía ni rompa la causalidad.",
+        whenUse = "Apagado por defecto (fail-closed): enciéndelo solo si sabes qué es.",
+        whenAvoid = "No lo enciendas para 'más seguridad': con amount 0 es bypass bit-exacto."
+    )
+    val consvAmount = SpecInfo(
+        title = "Conservación · Cantidad",
+        what = "Cuánto aplica la conservación (0–1).",
+        purpose = "Decir cuánto recorta el árbitro.",
+        whenUse = "Con el árbitro activo.",
+        whenAvoid = "No lo subas al 1.0 sin escuchar: la conservación solo recorta, nunca amplifica."
+    )
+    val consvEnergyCap = SpecInfo(
+        title = "Conservación · Techo de energía",
+        what = "El techo de energía por banda (0–1).",
+        purpose = "Ponerle un tope a la energía de cada banda.",
+        whenUse = "Con el árbitro activo.",
+        whenAvoid = "Déjalo en 1.0 si no sabes qué es: 1.0 es sin techo."
+    )
+    val consvPhaseCoherence = SpecInfo(
+        title = "Conservación · Coherencia de fase",
+        what = "La coherencia de fase: la suavidad del cambio de ganancia (0–1).",
+        purpose = "Que la ganancia cambie sin tirones.",
+        whenUse = "Con el árbitro activo.",
+        whenAvoid = "No la muevas para 'más suavidad': 0.5 es el default medido."
+    )
+    val consvInertia = SpecInfo(
+        title = "Conservación · Inercia",
+        what = "La inercia del estado de campo (0–0.99).",
+        purpose = "La continuidad temporal del campo.",
+        whenUse = "Con el árbitro activo.",
+        whenAvoid = "No la subas a 0.99 sin saberlo: demasiada inercia congela el campo."
+    )
+
+    // ── Re-señalización A.11 (FOTOHOLO/COCLEAR/PINNA/CABEZA) ────────
+    // 7 SIN DEFINIR (§A.11) + 1 con nivel definido (bypass A/B OFF). Pinna
+    // es UNA fila del mapa con 3 sliders: una ficha, 3 bloques. Los botones
+    // de HeadMeasureScreen (captura foto, APLICAR, VOLVER AL ESTÁNDAR) son
+    // acciones y quedan fuera. Phase7: llamador DSP no trazado en esta fase.
+    val fotoholoEnabled = SpecInfo(
+        title = "FotoHolo · Modular el ancho estéreo",
+        what = "Modular el ancho estéreo con FotoHolo: el ancho sigue al espectro en vivo.",
+        purpose = "Que el estéreo se abra y se cierre con la música.",
+        whenUse = "Con audífonos.",
+        whenAvoid = "Con bocinas no hace nada útil: la modulación de ancho es binaural."
+    )
+    val fotoholoIntensity = SpecInfo(
+        title = "FotoHolo · Intensidad",
+        what = "La intensidad de la modulación de ancho (0–100%).",
+        purpose = "Cuánto se mueve el ancho con el espectro.",
+        whenUse = "Con FotoHolo activo.",
+        whenAvoid = "No la subas al 100% sin escuchar: el ancho se puede volver mareante."
+    )
+    val fotoholoBypass = SpecInfo(
+        title = "FotoHolo · Bypass A/B",
+        what = "El bypass A/B: oír sin modular para comparar.",
+        purpose = "Comparar con y sin FotoHolo.",
+        whenUse = "Para A/B: enciéndelo, escucha, apágalo.",
+        whenAvoid = "No lo dejes encendido: en bypass FotoHolo no hace nada."
+    )
+    val fotoholoScene = SpecInfo(
+        title = "FotoHolo · Escena",
+        what = "La escena FotoHolo: el entorno que se le pone al sonido (estadio, estudio, iglesia…).",
+        purpose = "Elegir en qué entorno suena la música.",
+        whenUse = "Con FotoHolo activo.",
+        whenAvoid = "No cambies de escena en cada canción: cada escena escala el ancho distinto."
+    )
+    val cochlearEnabled = SpecInfo(
+        title = "Coclear · Inversión coclear",
+        what = "La inversión biomecánica coclear: descompresión OHC activa.",
+        purpose = "Descomprimir lo que la cóclea comprime.",
+        whenUse = "Con audífonos, si el sonido suena aplastado.",
+        whenAvoid = "No la enciendas por curiosidad: es una inversión biomecánica, no un efecto."
+    )
+    val cochlearIntensity = SpecInfo(
+        title = "Coclear · Intensidad de descompresión",
+        what = "La intensidad de la descompresión coclear.",
+        purpose = "Cuánto se descomprime.",
+        whenUse = "Con la inversión coclear activa.",
+        whenAvoid = "No la subas al máximo sin escuchar: demasiada descompresión suena raro."
+    )
+    val pinnaMetrics = SpecInfo(
+        title = "Pinna · Geometría de tu oreja",
+        what = "Las medidas de tu oreja: concha (20–45 mm), hélix (50–80 mm) y fosa (15–35 mm).",
+        purpose = "Elegir el sujeto HRTF más cercano a tu oreja.",
+        whenUse = "Al estrenar audífonos: mide tu oreja y pulsa el botón de aplicar.",
+        whenAvoid = "No inventes las medidas: son milímetros reales de tu oreja."
+    )
+    val phase7Eq = SpecInfo(
+        title = "Fase 7 · AutoEQ (Neutralización OEM)",
+        what = "El AutoEQ (neutralización OEM): quita el color propio del audífono (HD650) para que el espacial suene como se diseñó.",
+        purpose = "Que el HRTF y la sala no hereden el color del audífono.",
+        whenUse = "Con el HD650 (u otro perfil, si lo cambias).",
+        whenAvoid = "Si usas otro audífono sin su perfil, apágalo. El llamador DSP no se trazó en esta fase (hueco de trazado, no muerto)."
+    )
+
+    // ── Re-señalización A.12 (OEM++, 2026-11-30) ────────────────────
+    // 7 SIN DEFINIR (§A.12) + 1 con nivel definido (ángulo 0°). Varias vías
+    // son duplicados legacy de FUSIÓN (mapa §B.2): Nivel/Tamaño de sala y
+    // Anchura/Ángulo duplican SALA VIVA/ORBE; HRTF duplica el modo
+    // Audífonos. Difusión es la ÚNICA vía del campo diffuse. Los botones
+    // de diagnóstico (modo experto, medir latencia, reset clips) quedan fuera.
+    val oemRoomWet = SpecInfo(
+        title = "OEM · Nivel de sala",
+        what = "El nivel de sala OEM (0–1).",
+        purpose = "Cuánta sala se oye en la vía OEM.",
+        whenUse = "Con bocinas, si quieres sala por la vía OEM.",
+        whenAvoid = "No la subas sin saberlo: este control duplica FUSIÓN · SALA VIVA (legacy, §B.2)."
+    )
+    val oemRoomSize = SpecInfo(
+        title = "OEM · Tamaño de sala",
+        what = "El tamaño de sala OEM (RT60 0.1–1.5 s).",
+        purpose = "Decir lo grande que suena la sala OEM.",
+        whenUse = "Con bocinas.",
+        whenAvoid = "No lo muevas para 'más eco': el tamaño no es la cantidad de eco. Duplica FUSIÓN · SALA VIVA."
+    )
+    val oemDiffuse = SpecInfo(
+        title = "OEM · Difusión",
+        what = "La difusión del campo OEM (0–1).",
+        purpose = "Decir lo difuso que suena el campo.",
+        whenUse = "Si el campo suena demasiado directo.",
+        whenAvoid = "No la muevas sin escuchar: es la única vía del campo diffuse (FUSIÓN no tiene control)."
+    )
+    val oemWidth = SpecInfo(
+        title = "OEM · Anchura espacial",
+        what = "La anchura espacial OEM (0–2×).",
+        purpose = "Abrir o cerrar la escena.",
+        whenUse = "Si la escena suena estrecha.",
+        whenAvoid = "No la subas a 2× sin escuchar: duplica FUSIÓN · ORBE (legacy, §B.2)."
+    )
+    val oemAngle = SpecInfo(
+        title = "OEM · Ángulo de la escena",
+        what = "El ángulo de la escena OEM (−180..180°).",
+        purpose = "Colocar la escena a la izquierda o a la derecha.",
+        whenUse = "Si la escena suena descentrada.",
+        whenAvoid = "Déjalo en 0° si escuchas al frente: el centro es 0°."
+    )
+    val oemHrtf = SpecInfo(
+        title = "OEM · HRTF (SOFA)",
+        what = "El HRTF OEM (SOFA): activar la HRTF por la vía OEM.",
+        purpose = "Encender la HRTF medida.",
+        whenUse = "Con audífonos.",
+        whenAvoid = "No lo toques sin saberlo: duplica el modo Audífonos de FUSIÓN (legacy, §B.2)."
+    )
+    val oemAdapt = SpecInfo(
+        title = "OEM · Adaptación IA",
+        what = "La adaptación IA OEM: el clasificador decide y adapta.",
+        purpose = "Que la IA adapte el sonido al contenido.",
+        whenUse = "Si quieres que la IA trabaje sola.",
+        whenAvoid = "No la enciendas esperando magia: en fallback no adapta nada."
+    )
+    val oemAux = SpecInfo(
+        title = "OEM · Campo auxiliar (MODO AUX)",
+        what = "El campo auxiliar OEM (MODO AUX · ALTAVOCES).",
+        purpose = "Activar la salida por AUX / amplificador.",
+        whenUse = "Con el DAC por AUX al amplificador.",
+        whenAvoid = "No lo actives con audífonos: el AUX es para altavoces."
+    )
+
+    // ── Re-señalización A.13 (MISCELÁNEA, 2026-11-30) ───────────────
+    // 8 SIN DEFINIR (§A.13) + 2 con nivel definido (selector de ruta AUTO;
+    // perfil de la banda que se escucha). ABX es UNA fila con 2 sliders:
+    // una ficha, 2 bloques. El maestro organismo NO se duplica: ya se hizo
+    // en A.2 (OrganismCard). Los sliders de posición de los reproductores
+    // (seek) son transporte, no controles DSP: quedan fuera. Corrección al
+    // mapa: el slider CMA-ES SÍ llama nativeSetMutationRate en onValueChange.
+    val abxScores = SpecInfo(
+        title = "ABX · Puntuación (1-10)",
+        what = "Puntuar la prueba ABX: localización y externalización (1–10) y naturalidad y fatiga (1–10).",
+        purpose = "Decir cuánto te gustó lo que oíste, para el veredicto.",
+        whenUse = "Tras cada comparación A/B/X.",
+        whenAvoid = "No es un nivel DSP: la puntuación no cambia el sonido, solo va en el veredicto."
+    )
+    val cmaStepSize = SpecInfo(
+        title = "CMA-ES · Step Size (σ)",
+        what = "El paso del optimizador CMA-ES (σ, 0.01–0.5).",
+        purpose = "Decir lo grande que es cada mutación por generación.",
+        whenUse = "En el laboratorio, para calibrar.",
+        whenAvoid = "Menor valor = mayor precisión, pero más lento. El mapa decía 'sin efecto directo', pero el slider SÍ llama nativeSetMutationRate en onValueChange (verificado en esta base)."
+    )
+    val fftFundHz = SpecInfo(
+        title = "Osciloscopio · Frecuencia fundamental",
+        what = "La frecuencia fundamental del osciloscopio (110–2000 Hz).",
+        purpose = "Afinar la visualización del osciloscopio.",
+        whenUse = "Solo para ver el osciloscopio afinado.",
+        whenAvoid = "No es un control DSP: solo guarda el valor en prefs; ninguna función DSP lo consume (legacy, §B.1). Panel huérfano."
+    )
+    val mlFatigue = SpecInfo(
+        title = "TinyML · Fatigue Index",
+        what = "El Fatigue Index: baja el corte de agudos en sesiones largas (19500 − v·3500 Hz).",
+        purpose = "Que las sesiones largas no cansen.",
+        whenUse = "En sesiones largas.",
+        whenAvoid = "No lo subas esperando 'más agudos': baja el corte, no lo sube. Panel huérfano."
+    )
+    val cogAggressiveness = SpecInfo(
+        title = "Cerebro · Agresividad",
+        what = "La agresividad del cerebro perceptual (0–100%).",
+        purpose = "Decir lo agresivo que es el perfil de decisión.",
+        whenUse = "Si quieres que el cerebro decida con más o menos fuerza.",
+        whenAvoid = "No es DSP directo: es un perfil de decisión, sin escritura DSP directa verificada."
+    )
+    val asstOmniRoute = SpecInfo(
+        title = "Asistente · OmniRoute",
+        what = "Habilitar OmniRoute en el asistente: el cerebro gratis en tu propio servidor.",
+        purpose = "Que el asistente use tu gateway OmniRoute.",
+        whenUse = "Si tienes tu gateway OmniRoute con el combo ivanna-free.",
+        whenAvoid = "Sin gateway, el asistente sigue con Gemini: no lo enciendas por curiosidad."
+    )
+    val labAutoMeasure = SpecInfo(
+        title = "Laboratorio · Auto-medición cada 30s",
+        what = "La auto-medición de laboratorio cada 30 segundos.",
+        purpose = "Que el laboratorio se mida solo.",
+        whenUse = "En el laboratorio, si quieres mediciones continuas.",
+        whenAvoid = "El llamador DSP no se trazó en esta fase (hueco de trazado)."
+    )
+    val navVoiceProtection = SpecInfo(
+        title = "Sistema · Voice Protection",
+        what = "La protección de voz: protege la voz al cambiar de app.",
+        purpose = "Que tu voz no se filtre al cambiar de aplicación.",
+        whenUse = "Siempre que quieras proteger tu voz.",
+        whenAvoid = "No la apagues sin saberlo: es una protección, no un efecto."
+    )
+    val routeSelector = SpecInfo(
+        title = "Sistema · Selector de ruta",
+        what = "Elegir la ruta de audio: AUTO, Ruta A o Ruta B.",
+        purpose = "Decir por dónde suena IVANNA.",
+        whenUse = "En AUTO casi siempre: el árbitro decide por beacon.",
+        whenAvoid = "No fuerces Ruta B sin el módulo: sin daemon no suena."
+    )
+    val profileSelector = SpecInfo(
+        title = "Sistema · Selector de perfil",
+        what = "Aplicar un perfil de banda completo: tocar un perfil lo aplica entero.",
+        purpose = "Cambiar todo el sonido de una vez, con el perfil de la banda.",
+        whenUse = "Un perfil por vez: el de la banda que se escucha.",
+        whenAvoid = "No apliques perfiles a ciegas: cada uno cambia ganancia, exciter, EQ y ancho a la vez."
+    )
+
 }

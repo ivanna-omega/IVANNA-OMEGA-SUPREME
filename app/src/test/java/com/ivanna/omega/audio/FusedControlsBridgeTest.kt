@@ -9,11 +9,20 @@
 // test_route_b_perceptual_state.cpp (sección 10, mismo JSON).
 package com.ivanna.omega.audio
 
+import com.ivanna.omega.magisk.PerceptualStatePayload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+// Robolectric: el test de outputMode usa PerceptualStatePayload.build*,
+// que construye org.json.JSONObject — stub en el android.jar de los unit
+// tests sin Robolectric (el put no guarda nada y getDouble devuelve 0.0).
+// Mismo patrón que RouteBDoctorTest y PerceptualStateDedupJsonTest.
+@RunWith(RobolectricTestRunner::class)
 class FusedControlsBridgeTest {
 
     private fun distinctiveControls(): FusedControls = FusedControls(
@@ -91,8 +100,11 @@ class FusedControlsBridgeTest {
         assertEquals(1.0f, fields["orbeDistanceM"]!!, 0.0f)
         assertEquals(1.5f, fields["orbeSpread"]!!, 0.0f)
         assertEquals(0.0f, fields["orbeHeadTracking"]!!, 0.0f)
-        // Modo de salida: SPEAKERS (jni 1) → outputMode 2 del daemon.
-        assertEquals(2.0f, fields["outputMode"]!!, 0.0f)
+        // Unificación 2.5.509 (paso 3): el mapa YA NO lleva outputMode —
+        // lo estampa el constructor único (PerceptualStatePayload.buildSet)
+        // desde el modo publicado por AudioRouteManager. El mapa no debe
+        // contenerlo (si lo llevara, el constructor lo sobrescribiría).
+        assertNull(fields["outputMode"])
         assertEquals(0.0f, fields["upmixingEnabled"]!!, 0.0f)
         assertEquals(1.25f, fields["upmixingImmersivity"]!!, 0.0f)
         // HOLOS·Ω
@@ -114,26 +126,71 @@ class FusedControlsBridgeTest {
         assertEquals(-1.0f, fields["holosEqMid"]!!, 0.0f)
         assertEquals(1.0f, fields["holosEqHigh"]!!, 0.0f)
         // PULSO
-        assertEquals(1.2f, fields["spatialWidth"]!!, 0.0f)
-        assertEquals(-12.0f, fields["compressor"]!!, 0.0f)
-        assertEquals(0.4f, fields["harmonicGain"]!!, 0.0f)
+        // F3b (v2.5.512): distinctiveControls() lleva brain.mode = AUTO,
+        // así que las 3 keys que solapan con el cerebro (spatialWidth,
+        // compressor, harmonicGain) YA NO viajan en el mapa del panel —
+        // el cerebro es el único escritor y el daemon conserva sus
+        // valores por merge. Los valores del panel se fijan en MANUAL
+        // (FusedBrainOwnershipTest: `en MANUAL el mapa incluye las 3
+        // keys del cerebro con los valores del panel`).
+        assertNull(fields["spatialWidth"])
+        assertNull(fields["compressor"])
+        assertNull(fields["harmonicGain"])
         // CONSERVACIÓN PERCEPTUAL (árbitro de campo, ABI v17)
         assertEquals(0.6f, fields["consvAmount"]!!, 0.0f)
         assertEquals(0.4f, fields["consvEnergyCap"]!!, 0.0f)
         assertEquals(0.75f, fields["consvPhaseCoherence"]!!, 0.0f)
         assertEquals(0.9f, fields["consvInertia"]!!, 0.0f)
+        // CAMPOS FUSIONADOS (ABI v18, F-6, 2026-11-30): los 12 controles
+        // que no tenían campo en el snapshot ahora viajan en este mapa y
+        // el daemon los parsea en SET_PERCEPTUAL_STATE como fused_*
+        // (daemon_command_responder.h). Por eso YA NO están en la lista
+        // de `campos sin equivalente en SET_PERCEPTUAL_STATE no se envian`.
+        // OJO: las keys fused usan nombres propios (fieldPumping,
+        // fieldCoherence, dynSafety, dynVoice) distintos de los campos
+        // sin equivalente (pumping, coherence, safety, voice), que siguen
+        // sin enviarse por aquí.
+        assertEquals(45.0f, fields["azimuthDeg"]!!, 0.0f)
+        assertEquals(0.0f, fields["fieldPumping"]!!, 0.0f)
+        assertEquals(0.8f, fields["fieldCoherence"]!!, 0.0f)
+        assertEquals(5.0f, fields["roomSizeM"]!!, 0.0f)
+        assertEquals(0.0f, fields["hearingProfile"]!!, 0.0f)
+        assertEquals(1.0f, fields["tonalCurve"]!!, 0.0f)
+        assertEquals(0.0f, fields["trimDb"]!!, 0.0f)
+        assertEquals(1.0f, fields["loudnessComp"]!!, 0.0f)
+        assertEquals(1.0f, fields["dynSafety"]!!, 0.0f)
+        assertEquals(0.0f, fields["dynVoice"]!!, 0.0f)
+        assertEquals(1.0f, fields["transducerCorrection"]!!, 0.0f)
+        assertEquals(0.8f, fields["hrtfWet"]!!, 0.0f)
     }
 
     @Test
-    fun `outputMode traduce HEADPHONES a 1 y SPEAKERS a 2`() {
-        val hp = FusedControlsBridge.buildFusedPerceptualFields(
-            FusedControls().copy(spatial = SpatialControls(mode = FusedSpatialMode.HEADPHONES))
-        )
-        assertEquals(1.0f, hp["outputMode"]!!, 0.0f)
-        val sp = FusedControlsBridge.buildFusedPerceptualFields(
-            FusedControls().copy(spatial = SpatialControls(mode = FusedSpatialMode.SPEAKERS))
-        )
-        assertEquals(2.0f, sp["outputMode"]!!, 0.0f)
+    fun `el constructor unico estampa outputMode 1-2-3 y el mapa no lo lleva`() {
+        // Unificación 2.5.509 (paso 3): outputMode lo estampa
+        // PerceptualStatePayload.buildSet desde el modo publicado
+        // (HEADPHONES 1 / SPEAKERS 2 / GENEZI 3), no el mapa.
+        val fields = FusedControlsBridge.buildFusedPerceptualFields(FusedControls())
+        assertNull(fields["outputMode"])
+        val hp = PerceptualStatePayload.buildSet(fields, RouteBOutput.HEADPHONES)
+        assertEquals(1.0, hp.getDouble("outputMode"), 0.0)
+        val sp = PerceptualStatePayload.buildSet(fields, RouteBOutput.SPEAKERS)
+        assertEquals(2.0, sp.getDouble("outputMode"), 0.0)
+        val gz = PerceptualStatePayload.buildSet(fields, RouteBOutput.GENEZI)
+        assertEquals(3.0, gz.getDouble("outputMode"), 0.0)
+        // El constructor gana aunque el mapa trajera un outputMode viejo.
+        val stale = fields.toMutableMap().apply { put("outputMode", 99.0f) }
+        val fixed = PerceptualStatePayload.buildSet(stale, RouteBOutput.SPEAKERS)
+        assertEquals(2.0, fixed.getDouble("outputMode"), 0.0)
+        // buildNeutral: acción SET + mapa neutro + outputMode del modo.
+        val neutral = PerceptualStatePayload.buildNeutral(RouteBOutput.HEADPHONES)
+        assertEquals("SET_PERCEPTUAL_STATE", neutral.getString("action"))
+        assertEquals(1.0, neutral.getDouble("outputMode"), 0.0)
+        assertEquals(0.0, neutral.getDouble("orbeAmount"), 0.0)
+        assertEquals(0.0, neutral.getDouble("holosAmount"), 0.0)
+        // buildSend: acción SEND con el mismo sello de modo.
+        val send = PerceptualStatePayload.buildSend(fields, RouteBOutput.GENEZI)
+        assertEquals("SEND_PERCEPTUAL_STATE", send.getString("action"))
+        assertEquals(3.0, send.getDouble("outputMode"), 0.0)
     }
 
     @Test
@@ -163,10 +220,15 @@ class FusedControlsBridgeTest {
         // SET_TEMPORAL_FIELD, SET_PUNCH, SET_ADAPTIVE_STATE, SET_INTENSITY,
         // SET_NPE, SET_XTC, SET_ROOM_RT60, SET_AUDIO_FEATURES) o no tienen
         // campo en el snapshot; no deben colarse en el SET_PERCEPTUAL_STATE.
-        assertFalse(fields.containsKey("azimuthDeg"))
+        // OJO (F-6, ABI v18, 2026-11-30): azimuthDeg, hrtfWet, roomSizeM,
+        // hearingProfile y trimDb YA NO están en esta lista: ahora SÍ tienen
+        // campo en el snapshot (fused_*) y viajan en este mapa — el daemon
+        // los parsea en SET_PERCEPTUAL_STATE (daemon_command_responder.h:
+        // fusedAzimuthDeg/fusedHrtfWet/fusedRoomSizeM/fusedHearingProfile/
+        // fusedTrimDb). Se afirman en positivo en `mapeo fusionado a
+        // SET_PERCEPTUAL_STATE es exacto` (sección F-6).
         assertFalse(fields.containsKey("wfsSpread"))
         assertFalse(fields.containsKey("wfsEnabled"))
-        assertFalse(fields.containsKey("hrtfWet"))
         assertFalse(fields.containsKey("hrtfEnabled"))
         assertFalse(fields.containsKey("temporalAmount"))
         assertFalse(fields.containsKey("temporalEnabled"))
@@ -178,9 +240,6 @@ class FusedControlsBridgeTest {
         assertFalse(fields.containsKey("xtcEnabled"))
         assertFalse(fields.containsKey("roomRt60S"))
         assertFalse(fields.containsKey("roomWet"))
-        assertFalse(fields.containsKey("roomSizeM"))
-        assertFalse(fields.containsKey("hearingProfile"))
-        assertFalse(fields.containsKey("trimDb"))
         assertFalse(fields.containsKey("safety"))
         assertFalse(fields.containsKey("voice"))
         assertFalse(fields.containsKey("pumping"))

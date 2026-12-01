@@ -30,7 +30,8 @@
 //     kill switch presente, o safe-mode.
 //   - Safe-mode tras 3 fallos consecutivos de lectura del SHM: passthrough
 //     latched hasta reiniciar el proceso (no hay recuperación en caliente
-//     dentro del HAL).
+//     dentro del HAL). Bug #4: el latch YA NO ES MUDO — safeModeReason()
+//     dice qué lo latchó (init-motor / lectura SHM / publicación SHM).
 //   - fstat ≥ sizeof(IvannaFusionState) antes de mmap (FIX C-2: sin
 //     SIGBUS si el archivo está truncado).
 //   - Seqlock con sequence (ivanna_fusion_read_seq, FIX H-1): el lector
@@ -140,6 +141,11 @@ public:
 
     bool isShmOpen() const noexcept { return shm_ != nullptr; }
     bool isSafeMode() const noexcept { return safeMode_; }
+    // Bug #4: el safe-mode ya no es mudo — safeModeReason() dice QUÉ lo
+    // latchó ("none" si no está en safe-mode): "init-motor-fallo",
+    // "shm-lectura-fallo" o "shm-publicacion-fallo". El latch sigue siendo
+    // hasta reiniciar el proceso (regla anti-bootloop); solo se reporta.
+    const char* safeModeReason() const noexcept { return safeModeReason_; }
     bool isPassthrough() const noexcept { return !engaged_; }
     int failureCount() const noexcept { return failures_; }
     float dspUsAvg() const noexcept { return dspUsAvg_; }
@@ -167,7 +173,8 @@ public:
             initAttempted_ = true;
             engine_ = new (std::nothrow) detail::HalEngine();
             if (!engine_) {
-                if (++failures_ >= kHalMaxConsecutiveFailures) safeMode_ = true;
+                if (++failures_ >= kHalMaxConsecutiveFailures)
+                    latchSafeMode("init-motor-fallo");
             }
         }
 
@@ -197,7 +204,8 @@ public:
                            st.verdict == IVANNA_VERDICT_LOADED &&
                            st.asrc_bypass == 0u;
             } else {
-                if (++failures_ >= kHalMaxConsecutiveFailures) safeMode_ = true;
+                if (++failures_ >= kHalMaxConsecutiveFailures)
+                    latchSafeMode("shm-lectura-fallo");
             }
         }
 
@@ -214,10 +222,47 @@ public:
         dspUsAvg_ = (dspUsAvg_ <= 0.0f) ? blockUs
                                         : dspUsAvg_ * 0.9f + blockUs * 0.1f;
         framesWritten_ += static_cast<uint64_t>(frames);
-        publishMuscle(frames, sampleRateHz, nowMs);
+        publishMuscle(frames, sampleRateHz, nowMs, t0);
+    }
+
+    // 514-T05 — Publicación del músculo SIN audio (para el efecto, Ruta B).
+    // El músculo no tenía llamador en producción: IvannaHalStage solo la
+    // usan los tests y la .so del HAL no existe; el daemon leía
+    // muscle_health=0, clock_write_ns=0, frames_written=0 (veredicto
+    // NO_CLOCK, servo_updates=0) y el snapshot de reloj HAL no existía
+    // (hardware_rate_millihz=0 en vivo). El efecto (audioserver) es el
+    // único proceso de producción que corre por bloque de audio: llama a
+    // esto en cada omega_process con los frames del bloque. Medición
+    // PURA: no recibe buffers (nunca toca el audio, ni siquiera si el
+    // engage se activara en 5A), no corre el motor, no decide engage.
+    // Solo estampa el par write-timing + salud del músculo en el SHM.
+    // `channels`: canales reales del stream (0/máscara sin informar = 2,
+    // misma convención que el puente ASRC). `nowNsOverride` (0 = reloj
+    // real): costura de test para el extremo a extremo con tiempo
+    // simulado; en producción siempre 0.
+    void noteBlock(int frames, uint32_t sampleRateHz, uint32_t channels = 2,
+                   uint64_t nowNsOverride = 0) noexcept {
+        if (frames <= 0) return;
+        const uint64_t t0 = (nowNsOverride != 0) ? nowNsOverride : detail::monotonicNs();
+        const uint64_t nowMs = t0 / 1000000ULL;
+        // Igual que processBlock: el contador avanza aunque no haya SHM
+        // (la etapa VIO los bloques); al abrirse el SHM, el primer par
+        // publicado lleva el acumulado y el daemon lo rechaza una vez
+        // por la puerta de outlier (<5000 ppm) antes de enganchar.
+        framesWritten_ += static_cast<uint64_t>(frames);
+        if (!shm_) return;
+        publishWriteTiming(frames, sampleRateHz, channels, nowMs, t0);
     }
 
 private:
+    // Latcha el safe-mode con motivo (Bug #4). Solo se llama cuando el
+    // contador de fallos llega al tope; el motivo queda hasta reiniciar
+    // el proceso, igual que el latch.
+    void latchSafeMode(const char* reason) noexcept {
+        safeMode_ = true;
+        safeModeReason_ = reason;
+    }
+
     bool brainFresh(const IvannaFusionState& st, uint64_t nowNs) const noexcept {
         if (st.brain_health != 1u) return false;
         if (st.daemon_heartbeat_ns == 0u) return false;
@@ -225,7 +270,19 @@ private:
         return (nowNs - st.daemon_heartbeat_ns) <= kHalHeartbeatMaxAgeNs;
     }
 
-    void publishMuscle(int frames, uint32_t sampleRateHz, uint64_t nowMs) noexcept {
+    // FIX 513-BUG5: estampa el par write-timing (clock_write_ns, frames_written)
+    // con el CLOCK_MONOTONIC de entrada del bloque (t0). Esta etapa corre en el
+    // hilo de escritura del HAL (equivalente a pal_stream_write): es el dueño
+    // del PCM, así que su propio instante de escritura + su contador de frames
+    // SON el par correlacionado que buildHardwareClockSample necesita en su
+    // rama fallback (hardware_clock_from_muscle.hpp:63-66). Antes frames_written
+    // avanzaba con clock_write_ns siempre en 0 y el helper devolvía false:
+    // el daemon no publicaba ningún snapshot, el tracker del efecto nunca
+    // validaba y el beacon hardware quedaba en 0 ("nadie abrió el PCM").
+    // clock_mmap_ns/clock_mmap_frames se dejan en 0 a propósito: aquí no hay
+    // timestamp HWSYNC del kernel y no se inventa uno. Solo medición: no toca
+    // los buffers, el audio sigue bit-exacto en passthrough.
+    void publishMuscle(int frames, uint32_t sampleRateHz, uint64_t nowMs, uint64_t nowNs) noexcept {
         if (!shm_) return;
         IvannaFusionState st{};
         bool ok = false;
@@ -233,7 +290,8 @@ private:
         for (int i = 0; i < 3 && !ok; ++i)
             ok = ivanna_fusion_read_seq(shm_, &st, &seq) != 0;
         if (!ok) {
-            if (++failures_ >= kHalMaxConsecutiveFailures) safeMode_ = true;
+            if (++failures_ >= kHalMaxConsecutiveFailures)
+                latchSafeMode("shm-publicacion-fallo");
             return;
         }
         // Read-modify-write: se conservan los campos del cerebro que se
@@ -242,6 +300,8 @@ private:
         // — limitación conocida del contrato, ver F5_HAL_PROTOCOL.md).
         IvannaFusionState w = st;
         w.frames_written = static_cast<uint32_t>(framesWritten_ & 0xFFFFFFFFu);
+        // 513-BUG5: par write-timing completo (timestamp de escritura, posición).
+        w.clock_write_ns = static_cast<int64_t>(nowNs);
         w.stream_rate_hz = sampleRateHz;
         w.stream_channels = 2;
         w.muscle_health = 1;
@@ -252,11 +312,51 @@ private:
         ivanna_fusion_write(shm_, &w);
     }
 
+    // 514-T05: solo el par write-timing + salud del músculo (camino del
+    // efecto, noteBlock). A diferencia de publishMuscle (camino HAL
+    // completo: dsp_us_avg, xrun_count), este camino NO toca dsp_us_avg,
+    // xrun_count, coherence ni clock_mmap_*: el efecto no mide DSP ni
+    // xruns del HAL ni HWSYNC del kernel; solo atestigua (timestamp,
+    // posición) del bloque que entrega. Sin SHM inicializado por el
+    // daemon (magic/version distintos) no se publica nada y NO se cuenta
+    // fallo: el daemon puede arrancar después que el efecto; en cuanto
+    // inicializa el magic, el siguiente bloque publica (sin latch).
+    // Un fallo de lectura del seqlock sí cuenta (3 = safe-mode, igual
+    // que publishMuscle).
+    void publishWriteTiming(int frames, uint32_t sampleRateHz, uint32_t channels,
+                            uint64_t nowMs, uint64_t nowNs) noexcept {
+        if (!shm_) return;
+        IvannaFusionState st{};
+        bool ok = false;
+        uint32_t seq = 0;
+        for (int i = 0; i < 3 && !ok; ++i)
+            ok = ivanna_fusion_read_seq(shm_, &st, &seq) != 0;
+        if (!ok) {
+            if (++failures_ >= kHalMaxConsecutiveFailures)
+                latchSafeMode("shm-publicacion-fallo");
+            return;
+        }
+        failures_ = 0;  // lectura consistente: el contador es de fallos CONSECUTIVOS
+        if (st.magic != IVANNA_FUSION_MAGIC || st.version < IVANNA_FUSION_VERSION)
+            return;  // SHM aún sin inicializar por el daemon: esperar, sin latch
+        IvannaFusionState w = st;
+        w.frames_written = static_cast<uint32_t>(framesWritten_ & 0xFFFFFFFFu);
+        // 513-BUG5: par write-timing completo (timestamp de escritura, posición).
+        w.clock_write_ns = static_cast<int64_t>(nowNs);
+        w.stream_rate_hz = sampleRateHz;
+        w.stream_channels = channels;
+        w.muscle_health = 1;
+        w.muscle_timestamp_ms = nowMs;
+        w.frames_passthrough += static_cast<uint64_t>(frames);
+        ivanna_fusion_write(shm_, &w);
+    }
+
     IvannaFusionState* shm_ = nullptr;
     int shmFd_ = -1;
     detail::HalEngine* engine_ = nullptr;
     bool initAttempted_ = false;
     bool safeMode_ = false;
+    const char* safeModeReason_ = "none";
     bool engaged_ = false;
     bool killSwitch_ = false;
     int failures_ = 0;

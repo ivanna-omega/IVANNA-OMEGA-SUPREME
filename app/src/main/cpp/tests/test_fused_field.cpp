@@ -15,6 +15,12 @@
 #include "../fused/fused_field.hpp"
 #include "../fused/fused_measure.hpp"
 
+#include "ivanna_test_seed.hpp"
+
+// C10: semilla global — imprime `seed=…` al inicio del log.
+namespace { [[maybe_unused]] const bool kIvannaSeedLogged =
+    [] { ivanna::test::PrintIvannaTestSeed(); return true; }(); }  // namespace
+
 using namespace ivanna::fused;
 using namespace ivanna::fused::measure;
 
@@ -26,6 +32,9 @@ constexpr int kFrames = 48000;  // 1 s = 1000 ciclos exactos a 1 kHz
 FieldControls engagedControls() {
     FieldControls c;
     c.amount = 0.5f;
+    c.omniAmount = 0.5f;  // Unificación 2.5.509 (paso 5): OmniField ya NO sigue a HOLOS —
+    // su amount es propio; el helper fija el valor explícito para
+    // preservar la configuración medida (antes lo ponía field.amount).
     c.phiAmount = 0.5f;
     c.phiPreset = 0;
     c.pumping = 0.0f;
@@ -142,7 +151,7 @@ TEST(FusedField, NoNaNOrInf) {
     // sobre una entrada de pico 0.9 → 1.8, más margen de cresta).
     {
         field.reset();
-        std::mt19937 rng(12345u);
+        std::mt19937 rng(ivanna::test::IvannaTestSeed32(1));
         std::uniform_real_distribution<double> dist(-0.9, 0.9);
         std::vector<double> l(kFrames), r(kFrames);
         for (int i = 0; i < kFrames; ++i) {
@@ -163,12 +172,15 @@ TEST(FusedField, ControlClamping) {
     field.prepare(kFs);
     FieldControls c;
     c.amount = 5.0f;
+    c.omniAmount = 5.0f;  // Unificación 2.5.509 (paso 5): el campo nuevo también se clampa.
     c.harmonics = 1.0f;
     c.phiPreset = 99;
     field.setControls(c);
     const FieldControls got = field.controls();
     EXPECT_LE(got.amount, 1.0f);
     EXPECT_GE(got.amount, 0.0f);
+    EXPECT_LE(got.omniAmount, 1.0f);
+    EXPECT_GE(got.omniAmount, 0.0f);
     EXPECT_LE(got.harmonics, 0.002f);  // guarda validada kHolosHarmonicsMaxValidated
     EXPECT_GE(got.harmonics, 0.0f);
     EXPECT_LE(got.phiPreset, 2);

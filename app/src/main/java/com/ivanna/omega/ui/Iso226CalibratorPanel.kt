@@ -155,6 +155,7 @@ fun Iso226CalibratorPanel(
                     }
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.isoNael)
             if (isCalibrated) {
                 Text(
                     "✓",
@@ -164,6 +165,11 @@ fun Iso226CalibratorPanel(
                 )
             }
         }
+
+        // VÍA ALTERNATIVA (Fase 2 UI, mapa §B.2): herramienta de
+        // calibración por phon (motor NAEL nativo); el interruptor de uso
+        // diario es FUSIÓN · ARMONÍA · Loudness.
+        LegacyBanner("FUSIÓN · ARMONÍA · Compensación de loudness (FusedOperatorsScreen)")
 
         // ── Slider: listenPhon ─────────────────────────────────────────────────
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -193,6 +199,7 @@ fun Iso226CalibratorPanel(
                 color = textMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
             )
         }
+            PlainLabelBlock(spec = FusedControlSpecs.isoListenPhon)
 
         // ── Slider: refPhon ────────────────────────────────────────────────────
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -222,6 +229,7 @@ fun Iso226CalibratorPanel(
                 color = textMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
             )
         }
+            PlainLabelBlock(spec = FusedControlSpecs.isoRefPhon)
 
         // ── Preview de la curva de compensación (10 bandas) ───────────────────
         Column(

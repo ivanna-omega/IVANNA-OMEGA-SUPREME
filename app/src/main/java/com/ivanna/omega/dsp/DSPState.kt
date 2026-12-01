@@ -56,25 +56,85 @@ data class DSPState(
         get() = floatArrayOf(low, mid, high, presence)
 
     /**
-     * Envía todos los parámetros al DSP nativo vía DSPBridge.
+     * F6 (v2.5.512, Lote 8) — DEDUP por snapshot efectivo + epoch.
+     * Antes, cada (re)creación de la Activity (rotación, cambio de
+     * configuración, vuelta al Dashboard) re-empuja el estado COMPLETO
+     * aunque nada hubiera cambiado: OmegaApp LaunchedEffect(Unit),
+     * los dos LaunchedEffect(Unit) del Dashboard (re-aplican el perfil
+     * guardado) y cualquier otro caller de pushToNative(). Ahora el
+     * empuje solo se ejecuta si el snapshot efectivo difiere del último
+     * empujado, o si se pide forzado / la epoch cambió:
+     *   - Clave de dedup: este DSPState (data-class equality, TODOS los
+     *     campos) + MasterStateController.isNeutralOffActive(). El neutro
+     *     (LIMPIO_OFF) cambia la emisión aunque el DSPState sea el mismo
+     *     (EQ/width/master a neutro), así que es parte de la clave. El
+     *     resto de la salida de pushToNative() es función pura de esos
+     *     dos: setParams/setStereoWidth/setBypass, el snapshot IO y el
+     *     array PF se derivan solo de ellos (ver cuerpo). Campos como
+     *     exciterDrive/makeupGain/compThreshold/compRatio NO los lee el
+     *     cuerpo (el compresor vivo deriva de alpha/beta): un cambio en
+     *     ellos dispara un empuje redundante, nunca uno perdido — el
+     *     dedup es conservador en esa dirección.
+     *   - Epoch: [pushEpoch] se incrementa en cada invalidación y se
+     *     registra con cada empuje. Proceso NUEVO = statics del companion
+     *     a cero = primer empuje siempre pasa (el riesgo del consejo
+     *     Rol 1 queda cerrado por construcción). [invalidatePushCache]
+     *     lo sube en: re-init del motor nativo (DSPBridge.init),
+     *     y cualquier caller que sepa que el receptor perdió el estado.
+     *   - Force-sync: pushToNative(force = true) en restore inicial
+     *     (BootRestoreReceiver), (re)arranque de ruta (AudioPipeline.
+     *     start) y [republishLastPushed] en reconexión del daemon
+     *     (OmegaEngineBridge keepalive). El cambio de sesión NO
+     *     necesita force-sync aquí: openSession aplica el tuning vivo
+     *     (tuning.live) a la sesión nueva vía applyProfileToSession, y
+     *     adjustLiveParams ya deduplica por tuning.live.
+     *   - Hilo: el trabajo pesado (IO/binder por sesión, socket PF) YA
+     *     iba fuera del hilo de llamada (appScope IO + canal CONFLATED);
+     *     lo que queda síncrono son 3 JNI baratos + submitState
+     *     (idempotente). NO se mueve el JNI a otro hilo: un empuje en
+     *     background podría aplicar un snapshot VIEJO después de uno
+     *     nuevo (inversión de orden sobre el store nativo global).
+     *   - El snapshot solo se registra si el cuerpo completa: si algo
+     *     lanza, el próximo push reintenta (fail-closed).
      *
-     * FIX (tuning magistral): stereoWidth nunca se enviaba — nativeSetParams
-     * no lo incluía en su firma. Ahora va por un canal JNI dedicado
-     * (nativeSetStereoWidth), separado de gamma (que sólo controla timing
-     * del compresor).
+     * FIX (tuning magistral, pre-F6): stereoWidth nunca se enviaba —
+     * nativeSetParams no lo incluía en su firma. Ahora va por un canal
+     * JNI dedicado (nativeSetStereoWidth), separado de gamma (que sólo
+     * controla timing del compresor).
      *
-     * FIX (auditoría del módulo Magisk — hallazgo crítico): IVANNAApplication.
-     * omegaBridge (el cliente socket hacia el daemon system-wide) sólo se
-     * usaba para connect()/disconnect() — ningún control de la UI le llegaba
-     * nunca. El daemon procesaba TODAS las apps del sistema con los valores
-     * por defecto de OmegaSharedState congelados desde el arranque, sordo a
-     * cualquier ajuste. Ahora pushToNative() —el único punto de entrada real
-     * de cambios de parámetros en toda la app— también espeja hacia el
-     * daemon. setPFParams() de OmegaEngineBridge ya maneja reconexión/no-op
+     * FIX (auditoría del módulo Magisk — hallazgo crítico, pre-F6):
+     * IVANNAApplication.omegaBridge (el cliente socket hacia el daemon
+     * system-wide) sólo se usaba para connect()/disconnect() — ningún
+     * control de la UI le llegaba nunca. El daemon procesaba TODAS las
+     * apps del sistema con los valores por defecto de OmegaSharedState
+     * congelados desde el arranque, sordo a cualquier ajuste. Ahora
+     * pushToNative() —el único punto de entrada real de cambios de
+     * parámetros en toda la app— también espeja hacia el daemon.
+     * setPFParams() de OmegaEngineBridge ya maneja reconexión/no-op
      * silencioso si el daemon no está disponible (modo no-root), así que
      * esta llamada es segura incondicionalmente.
+     *
+     * @param force true = empuja aunque el snapshot y la epoch sean los
+     *   del último empuje (restore, reattach, daemon restart).
      */
-    fun pushToNative() {
+    fun pushToNative(force: Boolean = false) {
+        // F6 — la lectura del neutro es parte de la clave de dedup (ver
+        // KDoc): se lee UNA vez aquí y se reutiliza en el cuerpo.
+        val neutralOff = MasterStateController.isNeutralOffActive()
+        if (!force) {
+            val alreadyPushed = synchronized(pushLock) {
+                if (lastPushedState == this && lastPushedNeutralOff == neutralOff &&
+                    lastPushedEpoch == pushEpoch
+                ) {
+                    dedupSkippedCount++
+                    true
+                } else false
+            }
+            if (alreadyPushed) {
+                Log.d("DSPState", "pushToNative: snapshot idéntico (epoch=$pushEpoch) — re-empuje suprimido (p. ej. recreación de Activity)")
+                return
+            }
+        }
         // FIX (ParameterValidator estaba huérfano — nadie lo llamaba en
         // todo el repo): estas 13 llamadas cruzan a C++ y luego a un socket
         // Unix system-wide (ver más abajo); un NaN/Infinity o un valor fuera
@@ -119,7 +179,7 @@ data class DSPState(
         // La emisión neutra sigue EXACTAMENTE lo que applyOff neutraliza:
         // EQ a 0 y width a 1.0 (drive/wet/mix/alpha/beta/gamma/freq/
         // resonance NO los toca applyOff, así que tampoco se tocan aquí).
-        val neutralOff = MasterStateController.isNeutralOffActive()
+        // (ver KDoc de pushToNative: neutralOff se leyó en la puerta F6).
         val neutralEmission = bypass || neutralOff
         MasterStateController.submitState(
             when {
@@ -212,6 +272,15 @@ data class DSPState(
                          safeFreq, safeResonance, safeLow, safeMid, safeHigh, safePresence, safeMaster)
         }
         IVANNAApplication.pfParamChannel.trySend(pfParams)
+
+        // F6 — registrar el snapshot SOLO si el cuerpo completó (si algo
+        // lanzó arriba, no se registra y el próximo push reintenta).
+        synchronized(pushLock) {
+            lastPushedState = this
+            lastPushedNeutralOff = neutralOff
+            lastPushedEpoch = pushEpoch
+            executedPushCount++
+        }
     }
 
     companion object {
@@ -222,6 +291,80 @@ data class DSPState(
          */
         @Volatile
         var globalEffectManager: com.ivanna.omega.audio.IvannaGlobalEffectManager? = null
+
+        // ── F6 (v2.5.512, Lote 8): dedup de pushToNative por snapshot + epoch ──
+        // Estado de PROCESO: los statics del companion mueren con el proceso,
+        // así que en un proceso nuevo lastPushedState == null y el primer
+        // pushToNative() siempre empuja aunque el snapshot sea idéntico al
+        // del proceso anterior (mitigación del riesgo del consejo Rol 1:
+        // "proceso nuevo con estado aún no sincronizado").
+        private val pushLock = Any()
+
+        /** Último snapshot efectivamente empujado (se conserva para republish). */
+        @Volatile
+        private var lastPushedState: DSPState? = null
+
+        /** Flag neutro vigente en el último empuje (parte de la clave). */
+        @Volatile
+        private var lastPushedNeutralOff: Boolean = false
+
+        /** Epoch vigente cuando se hizo el último empuje. */
+        @Volatile
+        private var lastPushedEpoch: Long = -1L
+
+        /** Epoch actual: cada invalidación la sube e invalida el dedup. */
+        @Volatile
+        private var pushEpoch: Long = 0L
+
+        /** Empujes reales ejecutados en este proceso (observabilidad/test). */
+        @Volatile
+        internal var executedPushCount: Long = 0L
+            private set
+
+        /** Re-empujes suprimidos por dedup en este proceso (test/telemetría). */
+        @Volatile
+        internal var dedupSkippedCount: Long = 0L
+            private set
+
+        /** Epoch actual de invalidación (para tests y logs). */
+        val currentPushEpoch: Long get() = pushEpoch
+
+        /**
+         * F6 — invalida el dedup: el próximo pushToNative() re-empuja
+         * aunque el snapshot sea idéntico. El snapshot retenido NO se
+         * borra (republishLastPushed lo necesita). Llamadores: re-init
+         * del motor nativo (DSPBridge.init) y cualquier sitio que sepa
+         * que el receptor (nativo/daemon/sesiones) perdió el estado.
+         */
+        fun invalidatePushCache(reason: String) {
+            synchronized(pushLock) { pushEpoch++ }
+            Log.d("DSPState", "invalidatePushCache($reason): epoch -> $pushEpoch; el próximo pushToNative re-empuja aunque el snapshot sea idéntico")
+        }
+
+        /**
+         * F6 — force-sync tras reinicio del daemon: re-empuja el último
+         * snapshot con force = true. Devuelve false si en este proceso
+         * aún no se empujó nada (nada que restaurar). Lo llama el
+         * keepalive de OmegaEngineBridge al detectar reconexión.
+         */
+        fun republishLastPushed(reason: String): Boolean {
+            val snapshot = synchronized(pushLock) { lastPushedState } ?: return false
+            Log.i("DSPState", "republishLastPushed($reason): re-empuje forzado del último snapshot (epoch=$pushEpoch)")
+            snapshot.pushToNative(force = true)
+            return true
+        }
+
+        /** Solo tests: simula proceso nuevo (statics a cero). */
+        internal fun resetPushDedupForTests() {
+            synchronized(pushLock) {
+                lastPushedState = null
+                lastPushedNeutralOff = false
+                lastPushedEpoch = -1L
+                pushEpoch = 0L
+                executedPushCount = 0L
+                dedupSkippedCount = 0L
+            }
+        }
 
         // ── Campos estáticos del PF Engine (escritos desde AudioEngine) ──────
         @JvmField var pfDrive:     Float = 0.65f

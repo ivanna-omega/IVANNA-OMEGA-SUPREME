@@ -38,6 +38,9 @@ FusedControls engagedControls() {
     c.spatial.distanceM = 1.0f;
     c.spatial.hrtfWet = 0.5f;
     c.field.amount = 0.5f;
+    c.field.omniAmount = 0.5f;  // Unificación 2.5.509 (paso 5): OmniField ya NO sigue a HOLOS —
+    // su amount es propio; el helper fija el valor explícito para
+    // preservar la configuración medida (antes lo ponía field.amount).
     c.field.phiAmount = 0.5f;
     c.listenerRoom.roomWet = 0.22f;
     c.transducer.correction = 1.0f;
@@ -76,6 +79,9 @@ TEST(FusedChain, NeutralIsBitExactDouble) {
 TEST(FusedChain, HrtfGateWhenOrbeOff) {
     FusedControls c;
     c.setNeutral();
+    // Fix ORBE (v2.5.513): el default de headTracking es true; la puerta
+    // HRTF solo se prueba con el flag explícitamente en false.
+    c.spatial.headTracking = false;
     c.spatial.amount = 0.0f;
     c.spatial.hrtfWet = 1.0f;  // como lo deja el slider al apagar ORBE
     c.spatial.mode = ivanna::OmegaOutputMode::HEADPHONES;
@@ -94,6 +100,21 @@ TEST(FusedChain, HrtfGateWhenOrbeOff) {
     const NullResult nr = nullTest(rIn.data(), r.data(), n);
     EXPECT_TRUE(nl.bitExact) << "residual L " << nl.residualDb << " dB";
     EXPECT_TRUE(nr.bitExact) << "residual R " << nr.residualDb << " dB";
+
+    // Fix ORBE (v2.5.513): con headTracking=true (nuevo default) la puerta
+    // NO cierra: la HRTF es la escena (ver PitchAudibleViaHrtfStage).
+    FusedControls ct;
+    ct.setNeutral();
+    ct.spatial.amount = 0.0f;
+    ct.spatial.hrtfWet = 1.0f;
+    ct.spatial.mode = ivanna::OmegaOutputMode::HEADPHONES;
+    EXPECT_TRUE(ct.spatial.headTracking);  // default true desde el fix ORBE
+    FusedChain chainT;
+    chainT.prepare(kFs);
+    chainT.setControls(ct);
+    EXPECT_FLOAT_EQ(chainT.controls().spatial.hrtfWet, 1.0f);
+    EXPECT_FALSE(chainT.controls().spatial.isNeutral());
+    EXPECT_FALSE(chainT.isNeutral());
 }
 
 TEST(FusedChain, NeutralIsBitExactFloat) {
@@ -800,7 +821,13 @@ TEST(FusedChain, TOmegaDspUs) {
         std::printf("[FusedChain] dsp_us %s: mean=%.1f p50=%.1f p95=%.1f "
                     "max=%.1f us/bloque(%d) compiles=%d\n",
                     name, mean, p50, p95, mx, kBlock, chain.tOmegaCompiles());
+        // Bajo ASan/TSan el CPU se infla 2-3x por diseño: el presupuesto
+        // por bloque NO se impone (el sanitizador mide seguridad de
+        // memoria, no rendimiento). La medición sigue (se reporta arriba)
+        // y el presupuesto sigue vigente en builds sin sanitizador.
+#if !defined(__SANITIZE_ADDRESS__) && !defined(IVANNA_SANITIZER_ACTIVE)
         EXPECT_LT(p50, 6666.67) << "mediana dsp_us " << name << " supera 1 periodo";
+#endif
         return mean;
     };
     const FusedControls hp = engagedControls();
@@ -1312,8 +1339,11 @@ TEST(FusedChainCoronaWiring, P8FlagOnAppliesWithZeroNetNominal) {
     EXPECT_FLOAT_EQ(c.dynamics.punch, 0.5f);       // PULSO (pegada)
     EXPECT_FLOAT_EQ(c.brain.adaptation, 0.5f);     // NEURO
     // Trim recomputado solo sobre lo aplicado:
-    // (+0.022 + 0.057 − 0.044 + 0.000 + 0.858 − 5.308 − 15.067) * 0.5
+    // (−6.281 + 0.057 − 0.044 + 0.000 + 0.858 − 5.308 − 8.764) * 0.5
     // = −19.482 * 0.5 = −9.741 -> trim +9.741.
+    // (Re-derivación 2026-11-30, headTracking ON: ORBE +0.022 → −6.281 y
+    // NEURO −15.067 → −8.764; la suma sigue en −19.482 dB, así que el
+    // trim a 0.5 sigue siendo +9.741 dB.)
     // (Fix #1432, 2026-11-25: coeficientes NOMINALES sustituidos por los
     // MEDIDOS en la cadena real — antes la suma era +0.29 y el trim
     // −0.145; la suma medida es −19.482 dB a 1.0 (incluye la absorción
@@ -1385,4 +1415,45 @@ TEST(FusedChainCoronaWiring, P9LivingRoomModesAreData) {
         EXPECT_NE(info.objective, nullptr);
         EXPECT_NE(info.objective[0], '\0');
     }
+}
+
+// ── Sala firma (slot JNI 62) ─────────────────────────────────────────────
+// applySignatureRoom lleva el id de sala firma al HRTF de ORBE (hilo de
+// control; nunca process()). El .sofa se busca en el dir de assets del
+// test (IVANNA_SOFA_ASSET_DIR, tests/CMakeLists.txt).
+TEST(FusedChain, SignatureRoomAppliesToHrtf) {
+    FusedChain chain;
+    chain.prepare(kFs);
+    chain.spatial().setSofaSearchDir(IVANNA_SOFA_ASSET_DIR);
+    EXPECT_EQ(chain.spatial().signatureRoom(), 0);
+    // TU-Berlin (10,5 MB, el .sofa mayor del catálogo): mide el coste
+    // del parseo en el hilo de control (referencia, no puerta dura).
+    const auto t0 = std::chrono::steady_clock::now();
+    ASSERT_TRUE(chain.applySignatureRoom(1)) << "id 1 (TU-Berlin QU KEMAR)";
+    const auto t1 = std::chrono::steady_clock::now();
+    EXPECT_EQ(chain.spatial().signatureRoom(), 1);
+    EXPECT_TRUE(chain.spatial().hasSofaDataset());
+    // MIT KEMAR.
+    ASSERT_TRUE(chain.applySignatureRoom(2)) << "id 2 (MIT KEMAR normal pinna)";
+    EXPECT_EQ(chain.spatial().signatureRoom(), 2);
+    // THK KU100.
+    ASSERT_TRUE(chain.applySignatureRoom(3)) << "id 3 (THK KU100)";
+    EXPECT_EQ(chain.spatial().signatureRoom(), 3);
+    // Id inválido: false y sin tocar el vigente.
+    EXPECT_FALSE(chain.applySignatureRoom(99));
+    EXPECT_FALSE(chain.applySignatureRoom(-1));
+    EXPECT_EQ(chain.spatial().signatureRoom(), 3);
+    EXPECT_TRUE(chain.spatial().hasSofaDataset());
+    // 0 = ninguna: vuelve a IHR1/síntesis. No-op repetido con el mismo id.
+    ASSERT_TRUE(chain.applySignatureRoom(0));
+    EXPECT_EQ(chain.spatial().signatureRoom(), 0);
+    EXPECT_FALSE(chain.spatial().hasSofaDataset());
+    ASSERT_TRUE(chain.applySignatureRoom(0));
+    EXPECT_EQ(chain.spatial().signatureRoom(), 0);
+    const auto ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
+    // El parseo del .sofa mayor en el hilo de control debe ser
+    // sub-segundo en host; si supera 2 s, el selector necesita carga
+    // en fondo antes de usarse en la app.
+    EXPECT_LT(ms, 2000) << "parseo TU-Berlin en hilo de control: " << ms << " ms";
 }

@@ -95,19 +95,11 @@ class TestScanTodoFixme(unittest.TestCase):
         self.assertEqual(r["total"], 1)
         self.assertEqual(r["items"][0]["file"],
                          "app/src/main/cpp/jni/ivanna_omega_jni.cpp")
-        # Línea 2244 (antes 1848, antes 1836, antes 1825, antes 1809, antes
-        # 1803): la 486 añadió ~396 líneas netas antes del TODO (motor
-        # double b10266c2 + NEURO 4c04b26f + fixes 486/487 en el JNI). La
-        # 0031 añadió 12 líneas netas antes del TODO (declaración de
-        # RouteShedGovernors + comentario, y el log throttled del
-        # gobernador grande, líneas ~1728-1784). La 0027 había añadido
-        # 11 líneas netas (include + declaración del multibanda + 2x
-        # setParams). La 0024 había añadido 16 líneas (comentario del
-        # default g_npeAOn{true}, línea ~611). El fix(rtlog) 598db138
-        # había añadido 6 líneas antes (drenaje rtLogDrainCallbackForShed,
-        # línea ~1748). El TODO es el mismo (route-arbiter-v2); el pin
-        # sigue la línea real, no la histórica.
-        self.assertEqual(r["items"][0]["line"], 2244)
+        # Línea 2289 (antes 2244): la 510 añadió 45 líneas netas antes del
+        # TODO en ivanna_omega_jni.cpp y el pin no se actualizó (Puerta
+        # roja en main desde la 510). El TODO es el mismo
+        # (route-arbiter-v2); el pin sigue la línea real, no la histórica.
+        self.assertEqual(r["items"][0]["line"], 2289)
 
 
 if __name__ == "__main__":

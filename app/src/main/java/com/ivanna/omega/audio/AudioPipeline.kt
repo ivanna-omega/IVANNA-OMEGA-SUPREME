@@ -140,7 +140,10 @@ class AudioPipeline {
         // SAMPLE_RATE ya sincronizado vía syncHardwareSampleRate() desde quien crea el pipeline
         DSPBridge.init(SAMPLE_RATE)
         IvannaUnifiedPipeline.notifyRouteAStarted()
-        dspState.pushToNative()
+        // F6 — (re)arranque de ruta: force-sync aunque el snapshot sea el
+        // mismo (la ruta re-engancha con el receptor en cero). start() ya
+        // está guardado por isRunning: solo corre en arranque real.
+        dspState.pushToNative(force = true)
         job = scope.launch { runPipeline() }
     }
 

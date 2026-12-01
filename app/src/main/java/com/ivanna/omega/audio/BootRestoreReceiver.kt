@@ -129,7 +129,10 @@ class BootRestoreReceiver : BroadcastReceiver() {
 
         runCatching {
             val state = DSPStatePrefs.load(context)
-            state.pushToNative()
+            // F6 — restore inicial por proceso: force-sync aunque el
+            // snapshot coincida con el del proceso anterior (el receptor
+            // —nativo/daemon— parte de cero tras el boot).
+            state.pushToNative(force = true)
             Log.i(TAG, "estado DSP restaurado tras boot (bypass=${state.bypass}, sr=$hwSr)")
         }.onFailure { Log.w(TAG, "restore DSPState: ${it.message}") }
 

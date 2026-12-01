@@ -133,6 +133,7 @@ fun HiResAudioScreen(onBack: () -> Unit = {}) {
                 HiResAudioManager.apply(context, rate, d) { status = it }
             }
         )
+            PlainLabelBlock(spec = FusedControlSpecs.hiresRateDepth)
 
         // HI-RES 192 kHz (v2.5.376): reinyección de Ruta A a 192 kHz.
         // Default OFF. Solo con DAC USB que anuncie > 48 kHz: la pista de
@@ -177,6 +178,7 @@ fun HiResAudioScreen(onBack: () -> Unit = {}) {
                         "Reinyección 192 kHz OFF: la pista vuelve a 48 kHz al (re)arrancar el motor."
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.hiresReinject)
         }
 
         Text(

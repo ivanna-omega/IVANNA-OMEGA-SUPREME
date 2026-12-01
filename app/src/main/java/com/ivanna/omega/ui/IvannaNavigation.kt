@@ -75,6 +75,12 @@ fun MainScaffold(
     captureActive : Boolean = false,
     onToggleCapture : () -> Unit = {},
     onPausePlayback : () -> Unit = {},
+    // F4b (v2.5.512, Lote 6) — Selector de ruta (MainActivity lo hoistea
+    // desde RouteSelector.state; aquí solo se pasa a CONTROL).
+    routeSelection : com.ivanna.omega.audio.RouteSelection = com.ivanna.omega.audio.RouteSelection.AUTO,
+    routeLifecycle : com.ivanna.omega.audio.RouteLifecycle = com.ivanna.omega.audio.RouteLifecycle.OFF,
+    routeDetail : String = "",
+    onSelectRoute : (com.ivanna.omega.audio.RouteSelection) -> Unit = {},
 ) {
     val tabNav  = rememberNavController()
     val entry   by tabNav.currentBackStackEntryAsState()
@@ -152,6 +158,10 @@ fun MainScaffold(
                     captureActive   = captureActive,
                     onToggleCapture = onToggleCapture,
                     onPausePlayback = onPausePlayback,
+                    routeSelection = routeSelection,
+                    routeLifecycle = routeLifecycle,
+                    routeDetail = routeDetail,
+                    onSelectRoute = onSelectRoute,
                 )
             }
 
@@ -292,6 +302,7 @@ fun SystemHubScreen(
                     checked = voiceProtectionEnabled,
                     onCheckedChange = { onVoiceProtectionChange(it) }
                 )
+                PlainLabelBlock(spec = FusedControlSpecs.navVoiceProtection)
             }
             androidx.compose.material3.OutlinedButton(onClick = {
                 runCatching {
@@ -322,6 +333,7 @@ fun SystemHubScreen(
             HubCard("FASE 7: HEGEMONÍA", "Computer Vision & AutoEQ", NeonMagenta) { onOpenDevRoute("phase7") }
             HubCard("WFS · CALIBRACIÓN DE SALA", "Posición X/Y/Z · Preset 7ch", NeonMagenta) { onOpenDevRoute("wfs_calibration") }
             HubCard("SOFA · AF · RIR · SAF", "Panel de motores avanzados", AuroraCyan) { onOpenDevRoute(IvannaRoute.AUDIO_CONTROL_HUB) }
+            HubCard("PANELES CLÁSICOS (LEGACY)", "Paneles huérfanos integrados · HRTF/RIR/SAF · FotoHolo · Coclear", AuroraCyan) { onOpenDevRoute(IvannaRoute.PANELES_CLASICOS) }
             HubCard("VISUALIZADOR DE ESPECTRO", "FFT 64-Band · Bark Perceptual", AuroraCyan) { onOpenDevRoute("visualizer") }
             HubCard("MUSIC INTELLIGENCE", "Análisis musical en tiempo real", PhosphorGreen) { onOpenDevRoute("music_intelligence") }
             HubCard("CONCIERTOS LEGENDARIOS", "Los 30 mejores conciertos de rock", AmberSignal) { onOpenDevRoute(IvannaRoute.ROCK_CONCERTS) }

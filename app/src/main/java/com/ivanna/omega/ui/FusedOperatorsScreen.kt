@@ -1,5 +1,7 @@
 package com.ivanna.omega.ui
 
+import android.content.Context
+import android.media.AudioManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +36,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,14 +50,17 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ivanna.omega.ai.BrainAppliedState
 import com.ivanna.omega.audio.AntiDolbyTelemetry
 import com.ivanna.omega.audio.FusedBrainMode
+import com.ivanna.omega.audio.RouteBDeviceGate
 import com.ivanna.omega.audio.FusedControls
 import com.ivanna.omega.audio.FusedControlsBridge
 import com.ivanna.omega.audio.FusedHearingProfile
 import com.ivanna.omega.audio.FusedPhiPreset
 import com.ivanna.omega.audio.FusedSpatialMode
 import com.ivanna.omega.audio.FusedTonalCurve
+import com.ivanna.omega.audio.SignatureRooms
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.ui.theme.AmberSignal
 import com.ivanna.omega.ui.theme.AuroraCyan
@@ -88,9 +94,12 @@ import kotlinx.coroutines.launch
  * PERSIST_DEBOUNCE_MS); sin él, arrastrar un slider dispararía un JNI por
  * cada frame. Los botones (Todo neutro / Restablecer) empujan de inmediato.
  *
- * El JNI fusionado aún no está implementado en C++: los envoltorios safe*
- * de FusedControlsBridge absorben el UnsatisfiedLinkError (log + no-op) y
- * la telemetría muestra "—" hasta que exista. Nada se inventa.
+ * El JNI fusionado SÍ está implementado en C++ (F-8, matriz root/sin-root,
+ * 2026-11-30): `nativeSetFusedControlsRamped` está definida en
+ * `app/src/main/cpp/jni/ivanna_omega_jni.cpp:3562` y llama a
+ * `FusedChain::setControlsRamped` (`:3662`). Los envoltorios safe* de
+ * FusedControlsBridge absorben el UnsatisfiedLinkError (log + no-op) solo
+ * si la lib no cargó; la telemetría muestra "—" solo sin nativo.
  */
 @Composable
 fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {}, onOpenFisicaNueva: () -> Unit = {}, onOpenAprende: () -> Unit = {}) {
@@ -102,6 +111,24 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
     var controls by remember { mutableStateOf(fusedStore.loadFusedControls()) }
     var thdDb by remember { mutableStateOf(Float.NaN) }
     var antiDolby by remember { mutableStateOf(AntiDolbyTelemetry()) }
+    // FUSIÓN (botón Fusión · Genezi, §3.5.1): el botón solo se habilita
+    // con DAC USB presente (RouteBDeviceGate.hasUsbDac); sin DAC, solo
+    // con override manual explícito persistido (fusionOverride). Sin
+    // ambos, fail-closed a SPEAKERS, nunca a FUSIÓN. La presencia del
+    // DAC se re-muestrea en el poll de telemetría (500 ms): al
+    // desenchufar el DAC con FUSIÓN activa, el modo cae a SPEAKERS.
+    var usbDacPresent by remember { mutableStateOf(false) }
+    var fusionOverride by remember {
+        mutableStateOf(SpatialAudioPrefs.load(context).fusionOverride)
+    }
+    fun refreshUsbDac() {
+        usbDacPresent = runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val types = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                ?.map { it.type }?.toIntArray()
+            types?.let { RouteBDeviceGate.hasUsbDac(it) } ?: false
+        }.getOrDefault(false)
+    }
     // v2.5.473 §2.3: último barrido Genezi (prefs "genezi_sweep", las
     // escribe GeneziSweepRecorder; sin barrido, "Sin barrido registrado").
     val sweepSummary = remember {
@@ -121,6 +148,19 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
     val scope = rememberCoroutineScope()
     var pushJob by remember { mutableStateOf<Job?>(null) }
 
+    // F3b (v2.5.512) — Últimos 7 campos del cerebro EFECTIVAMENTE
+    // aplicados (BrainAppliedState: solo se publica tras un SEND aceptado
+    // por el daemon). En AUTO los 3 sliders solapados muestran ESTOS
+    // valores en solo-lectura; null = el cerebro aún no ha despachado
+    // (se muestra "—", nunca un valor inventado). En MANUAL el bloque
+    // NEURO muestra el último aplicado con su etiqueta de "observa".
+    val brainApplied by BrainAppliedState.fields.collectAsState()
+    // El modo es la ÚNICA fuente de autoridad (FusedControls.brain.mode,
+    // persistido en ParameterStore): AUTO = manda el cerebro, MANUAL =
+    // manda el panel. ORBE/HOLOS no se tocan en este lote (siguen siendo
+    // del panel en ambos modos).
+    val isBrainAuto = controls.brain.mode == FusedBrainMode.AUTO
+
     // Empuje al nativo con debounce: el arrastre de un slider no dispara un
     // JNI por frame; el último valor gana a los 120 ms.
     fun pushSoon(next: FusedControls) {
@@ -132,6 +172,20 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
             // último valor gana); así el reinicio no revierte a legacy.
             fusedStore.saveFusedControls(next)
         }
+    }
+
+    // F3b — Empuje INMEDIATO (sin debounce) para el cambio de modo: el
+    // cambio AUTO↔MANUAL es un traspaso de autoridad, no un arrastre de
+    // slider. El writer previo debe detenerse ANTES de activar el nuevo:
+    // el panel empuja el modo nuevo + sus valores en el acto (en MANUAL
+    // el mapa ya incluye las 3 keys del panel; en AUTO ya las omite), y
+    // el cerebro lo lee en su próximo tick (≤500 ms) y deja de despachar.
+    // Sin este fast path, un cambio rápido de modo dejaría hasta 120 ms
+    // de debounce + 500 ms de poll con el writer viejo aún activo.
+    fun pushNow(next: FusedControls) {
+        pushJob?.cancel()
+        FusedControlsBridge.safeSetFusedControls(next)
+        fusedStore.saveFusedControls(next)
     }
 
     // A/B por operador (Fase 2): B = ese operador en neutro (los mismos
@@ -160,8 +214,19 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                 abStash = abStash - changed
             }
         }
+        // F3b: el cambio de MODO es un traspaso de autoridad — el modo
+        // previo se guarda ANTES de asignar para detectarlo.
+        val modeChanged = next.brain.mode != controls.brain.mode
         controls = next.clamp()
-        pushSoon(controls)
+        if (modeChanged) {
+            // Sin debounce (pushNow): el writer previo se detiene ANTES
+            // de activar el nuevo; el cerebro lo lee en su próximo tick
+            // (≤500 ms) y deja de despachar. El resto de cambios sigue
+            // con debounce (pushSoon).
+            pushNow(controls)
+        } else {
+            pushSoon(controls)
+        }
     }
 
     fun toggleOperatorAb(key: String, toNeutral: (FusedControls) -> FusedControls) {
@@ -189,10 +254,20 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
 
     // ── Telemetría en vivo (poll 500 ms, como EnginesStatusScreen) ───────
     LaunchedEffect(Unit) {
+        refreshUsbDac()
         while (true) {
             thdDb = runCatching { FusedControlsBridge.safeGetFusedThdDb() }.getOrDefault(Float.NaN)
             antiDolby = runCatching { FusedControlsBridge.safeGetAntiDolbyTelemetry() }
                 .getOrDefault(AntiDolbyTelemetry())
+            // FUSIÓN §3.5.1: re-muestrear el DAC y, si FUSIÓN quedó sin
+            // DAC y sin override (desenchufado en caliente), caer a
+            // SPEAKERS por el fundido de modo existente.
+            refreshUsbDac()
+            if (controls.spatial.mode == FusedSpatialMode.GENEZI &&
+                !RouteBDeviceGate.fusionAllowed(usbDacPresent, fusionOverride)
+            ) {
+                update(controls.copy(spatial = controls.spatial.copy(mode = FusedSpatialMode.SPEAKERS)))
+            }
             delay(500L)
         }
     }
@@ -306,14 +381,292 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                 ) { onOpenAprende() }
             }
 
-            // ── Fila 1: ORBE·Ω + HOLOS·Ω ─────────────────────────────────
+                        // ── SECCIÓN AUDÍFONOS ──────────────────────────────────────────
+            // Solo audífonos: HRTF, seguimiento de cabeza, parallax. Con
+            // bocinas estos controles no hacen nada útil (ver cabecera).
+            RouteSectionHeader(RouteSection.AUDIFONOS)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OperatorCard(
-                    title = "ORBE·Ω",
-                    subtitle = "Espacial único",
+                    title = "ORBE·Ω — AUDÍFONOS",
+                    subtitle = "Espacial · solo audífonos",
+                    neutral = controls.spatial.isNeutral(),
+                    modifier = Modifier.weight(1f),
+                    abActive = "orbe" in abNeutralOps,
+                    onAbToggle = {
+                        toggleOperatorAb("orbe") { c ->
+                            c.copy(spatial = c.spatial.copy(
+                                amount = 0.0f, wfsSpread = 0.0f, width = 1.0f,
+                                hrtfWet = 0.0f, xtcEnabled = false, upmixEnabled = false,
+                                upmixImmersivity = 0.0f,
+                            ))
+                        }
+                    }
+                ) {
+                    val s = controls.spatial
+                    FusedSliderRow(
+                        label = "Azimut (°)", value = s.azimuthDeg, range = -180f..180f,
+                        format = { "%.0f°".format(it) },
+                        hint = "Azimut −180..180°",
+                        spec = FusedControlSpecs.orbeAzimuth,
+                    ) { update(controls.copy(spatial = s.copy(azimuthDeg = it))) }
+                    FusedSliderRow(
+                        label = "Wet HRTF", value = s.hrtfWet, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Wet HRTF 0..1",
+                        spec = FusedControlSpecs.orbeHrtfWet,
+                    ) { update(controls.copy(spatial = s.copy(hrtfWet = it))) }
+                    FusedSwitchRow(
+                        label = "Seguimiento de cabeza (SO(3))", checked = s.headTracking,
+                        spec = FusedControlSpecs.orbeHeadTracking,
+                    ) { update(controls.copy(spatial = s.copy(headTracking = it))) }
+                    FusedSliderRow(
+                        label = "Parallax (head-tracking)", value = s.parallaxAmount, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Parallax 0..1 (1 = el tracker mueve el sonido)",
+                        spec = FusedControlSpecs.orbeParallax,
+                    ) { update(controls.copy(spatial = s.copy(parallaxAmount = it))) }
+                    Text(
+                        "Radio de cabeza: ${"%.4f".format(s.headRadiusM)} m (foto medida · default KEMAR 0.0875 m)",
+                        color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpecInfoButtonSmall(spec = FusedControlSpecs.orbeMeasureHead)
+                        FusedActionButton(label = "MEDIR CABEZA", enabled = true, modifier = Modifier.weight(1f)) {
+                            onOpenHeadMeasure()
+                        }
+                    }
+                }
+            }
+
+            // ── SECCIÓN SISTEMAS 2.0 EN ADELANTE ───────────────────────────
+            // Bocinas 2.0 en adelante (Genezi): XTC, SALA VIVA, corrector
+            // del altavoz. Es la escucha principal de IVANNA.
+            RouteSectionHeader(RouteSection.SISTEMAS_2_0)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OperatorCard(
+                    title = "ORBE·Ω — BOCINAS",
+                    subtitle = "Espacial · sistemas 2.0+",
+                    neutral = controls.spatial.isNeutral(),
+                    modifier = Modifier.weight(1f),
+                    abActive = "orbe" in abNeutralOps,
+                    onAbToggle = {
+                        toggleOperatorAb("orbe") { c ->
+                            c.copy(spatial = c.spatial.copy(
+                                amount = 0.0f, wfsSpread = 0.0f, width = 1.0f,
+                                hrtfWet = 0.0f, xtcEnabled = false, upmixEnabled = false,
+                                upmixImmersivity = 0.0f,
+                            ))
+                        }
+                    }
+                ) {
+                    val s = controls.spatial
+                    FusedSliderRow(
+                        label = "Apertura WFS", value = s.wfsSpread, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Apertura WFS 0..1 (0 = apagado)",
+                        spec = FusedControlSpecs.orbeWfs,
+                    ) { update(controls.copy(spatial = s.copy(wfsSpread = it))) }
+                    FusedSwitchRow(
+                        label = "Cancelación de diafonía (altavoces)", checked = s.xtcEnabled,
+                        spec = FusedControlSpecs.orbeXtc,
+                    ) { update(controls.copy(spatial = s.copy(xtcEnabled = it))) }
+                }
+                OperatorCard(
+                    title = "SALA VIVA",
+                    subtitle = "Oyente + sala",
+                    neutral = controls.listenerRoom.isNeutral(),
+                    modifier = Modifier.weight(1f),
+                    abActive = "sala" in abNeutralOps,
+                    onAbToggle = {
+                        toggleOperatorAb("sala") { c ->
+                            c.copy(listenerRoom = c.listenerRoom.copy(
+                                roomWet = 0.0f, hearingProfile = FusedHearingProfile.FLAT,
+                                signatureRoom = 0, roomCorrDb = List(10) { 0.0f },
+                            ))
+                        }
+                    }
+                ) {
+                    val r = controls.listenerRoom
+                    FusedSliderRow(
+                        label = "RT60 (s)", value = r.rt60Sec, range = 0.05f..1.5f,
+                        format = { "%.2f s".format(it) },
+                        hint = "RT60 0.05..1.5 s",
+                        spec = FusedControlSpecs.salaRoom,
+                    ) { update(controls.copy(listenerRoom = r.copy(rt60Sec = it))) }
+                    FusedSliderRow(
+                        label = "Tamaño de sala (m)", value = r.roomSizeM, range = 2f..12f,
+                        format = { "%.1f m".format(it) },
+                        hint = "Tamaño 2..12 m",
+                        spec = FusedControlSpecs.salaRoom,
+                    ) { update(controls.copy(listenerRoom = r.copy(roomSizeM = it))) }
+                    FusedSliderRow(
+                        label = "Wet RIR", value = r.roomWet, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Wet RIR 0..1",
+                        spec = FusedControlSpecs.salaRoom,
+                    ) { update(controls.copy(listenerRoom = r.copy(roomWet = it))) }
+                    FusedOptionRow(
+                        label = "Perfil auditivo",
+                        options = FusedHearingProfile.entries.map { it.label },
+                        selected = r.hearingProfile.ordinal,
+                        spec = FusedControlSpecs.salaHearing,
+                    ) {
+                        update(controls.copy(listenerRoom = r.copy(hearingProfile = FusedHearingProfile.entries[it])))
+                    }
+                    FusedOptionRow(
+                        label = "Sala firma (medida)",
+                        options = listOf("Ninguna") + SignatureRooms.rooms.map { it.name },
+                        selected = r.signatureRoom,
+                        spec = FusedControlSpecs.salaSignatureRoom,
+                    ) {
+                        // applyTo pone signatureRoom + su RT60/tamaño/wet
+                        // medidos (0 solo quita la sala, el resto intacto).
+                        // El id viaja a Ruta A por el slot JNI 62.
+                        update(controls.copy(listenerRoom = SignatureRooms.applyTo(r, it)))
+                    }
+                    Text(
+                        "Corrección de sala por banda (10 bandas, solo corte −12..0 dB). " +
+                            "En 0.0 dB en las 10 bandas manda la medición guardada; " +
+                            "al mover una banda, manda tu ajuste.",
+                        color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                    )
+                    // Fase 2 UI: controles nuevos (§C.1 del mapa). Las 10
+                    // bandas son las de RoomProbe (31.5 Hz–16 kHz, una
+                    // octava, Q ≈ 1.41); viajan por roomCorrDb0..9 del JNI
+                    // fusionado y se persisten con el resto de FUSIÓN.
+                    fun setRoomCorrBand(i: Int, v: Float) {
+                        update(controls.copy(listenerRoom = r.copy(roomCorrDb = r.roomCorrDb.toMutableList().also { it[i] = v })))
+                    }
+                    FusedSliderRow(
+                        label = "31.5 Hz", value = r.roomCorrDb[0], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 31.5 Hz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(0, it) }
+                    FusedSliderRow(
+                        label = "63 Hz", value = r.roomCorrDb[1], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 63 Hz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(1, it) }
+                    FusedSliderRow(
+                        label = "125 Hz", value = r.roomCorrDb[2], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 125 Hz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(2, it) }
+                    FusedSliderRow(
+                        label = "250 Hz", value = r.roomCorrDb[3], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 250 Hz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(3, it) }
+                    FusedSliderRow(
+                        label = "500 Hz", value = r.roomCorrDb[4], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 500 Hz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(4, it) }
+                    FusedSliderRow(
+                        label = "1 kHz", value = r.roomCorrDb[5], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 1 kHz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(5, it) }
+                    FusedSliderRow(
+                        label = "2 kHz", value = r.roomCorrDb[6], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 2 kHz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(6, it) }
+                    FusedSliderRow(
+                        label = "4 kHz", value = r.roomCorrDb[7], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 4 kHz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(7, it) }
+                    FusedSliderRow(
+                        label = "8 kHz", value = r.roomCorrDb[8], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 8 kHz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(8, it) }
+                    FusedSliderRow(
+                        label = "16 kHz", value = r.roomCorrDb[9], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 16 kHz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(9, it) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpecInfoButtonSmall(spec = FusedControlSpecs.salaSweep)
+                        Text(
+                            sweepSummary,
+                            color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OperatorCard(
+                    title = "VOLTERRA·Ω",
+                    subtitle = "Corrector de transductor",
+                    neutral = controls.transducer.isNeutral(),
+                    modifier = Modifier.weight(1f),
+                    abActive = "volterra" in abNeutralOps,
+                    onAbToggle = {
+                        toggleOperatorAb("volterra") { c ->
+                            c.copy(transducer = c.transducer.copy(correction = 0.0f, temporalAmount = 0.0f))
+                        }
+                    }
+                ) {
+                    val t = controls.transducer
+                    FusedSliderRow(
+                        label = "Corrección", value = t.correction, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Corrección 0..1",
+                        spec = FusedControlSpecs.volterraCorrection,
+                    ) { update(controls.copy(transducer = t.copy(correction = it))) }
+                    FusedSliderRow(
+                        label = "Dinámica temporal", value = t.temporalAmount, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Dinámica espacial temporal 0..1",
+                        spec = FusedControlSpecs.volterraTemporal,
+                    ) { update(controls.copy(transducer = t.copy(temporalAmount = it))) }
+                    FusedSwitchRow(
+                        label = "Sensado Back-EMF", checked = t.emfEnabled,
+                        spec = FusedControlSpecs.volterraEmf,
+                    ) { update(controls.copy(transducer = t.copy(emfEnabled = it))) }
+                }
+            }
+
+            // ── SECCIÓN COMPARTIDO ─────────────────────────────────────────
+            // Cadena fusionada, EQ, dinámica y cerebro: suena igual con
+            // audífonos que con bocinas.
+            RouteSectionHeader(RouteSection.COMPARTIDO)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OperatorCard(
+                    title = "ORBE·Ω — COMPARTIDO",
+                    subtitle = "Espacial · cadena común",
                     neutral = controls.spatial.isNeutral(),
                     modifier = Modifier.weight(1f),
                     abActive = "orbe" in abNeutralOps,
@@ -335,12 +688,6 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                         spec = FusedControlSpecs.orbeAmount,
                     ) { update(controls.copy(spatial = s.copy(amount = it))) }
                     FusedSliderRow(
-                        label = "Azimut (°)", value = s.azimuthDeg, range = -180f..180f,
-                        format = { "%.0f°".format(it) },
-                        hint = "Azimut −180..180°",
-                        spec = FusedControlSpecs.orbeAzimuth,
-                    ) { update(controls.copy(spatial = s.copy(azimuthDeg = it))) }
-                    FusedSliderRow(
                         label = "Distancia (m)", value = s.distanceM, range = 0.15f..2.0f,
                         format = { "%.2f m".format(it) },
                         hint = "Distancia 0.15..2.0 m",
@@ -352,34 +699,47 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                         hint = "Ancho 0..2 (1 = neutro)",
                         spec = FusedControlSpecs.orbeWidth,
                     ) { update(controls.copy(spatial = s.copy(width = it))) }
+                    // FUSIÓN (botón Fusión · Genezi, §3.5.1): la opción
+                    // existe siempre junto a Audífonos/Bocinas; elegirla
+                    // sin DAC USB y sin override manual explícito cae a
+                    // SPEAKERS (fail-closed, nunca a FUSIÓN). La Fase 2
+                    // reubicará este selector a la sección "Sistemas 2.0+".
                     FusedOptionRow(
                         label = "Modo",
                         options = FusedSpatialMode.entries.map { it.label },
                         selected = s.mode.ordinal,
                         spec = FusedControlSpecs.outputMode,
                     ) {
-                        update(controls.copy(spatial = s.copy(mode = FusedSpatialMode.entries[it])))
+                        val requested = FusedSpatialMode.entries[it]
+                        val resolved = RouteBDeviceGate.resolveFusionMode(
+                            requested, usbDacPresent, fusionOverride)
+                        update(controls.copy(spatial = s.copy(mode = resolved)))
                     }
-                    FusedSliderRow(
-                        label = "Apertura WFS", value = s.wfsSpread, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Apertura WFS 0..1 (0 = apagado)",
-                        spec = FusedControlSpecs.orbeWfs,
-                    ) { update(controls.copy(spatial = s.copy(wfsSpread = it))) }
-                    FusedSliderRow(
-                        label = "Wet HRTF", value = s.hrtfWet, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Wet HRTF 0..1",
-                        spec = FusedControlSpecs.orbeHrtfWet,
-                    ) { update(controls.copy(spatial = s.copy(hrtfWet = it))) }
-                    FusedSwitchRow(
-                        label = "Seguimiento de cabeza (SO(3))", checked = s.headTracking,
-                        spec = FusedControlSpecs.orbeHeadTracking,
-                    ) { update(controls.copy(spatial = s.copy(headTracking = it))) }
-                    FusedSwitchRow(
-                        label = "Cancelación de diafonía (altavoces)", checked = s.xtcEnabled,
-                        spec = FusedControlSpecs.orbeXtc,
-                    ) { update(controls.copy(spatial = s.copy(xtcEnabled = it))) }
+                    if (!RouteBDeviceGate.fusionAllowed(usbDacPresent, fusionOverride)) {
+                        Text(
+                            "FUSIÓN requiere DAC USB conectado (o el override manual de abajo).",
+                            color = TextMuted, fontSize = 11.sp,
+                        )
+                    }
+                    // Override manual explícito de FUSIÓN (§3.5.1): solo
+                    // visible sin DAC USB. Persistido en SpatialAudioPrefs;
+                    // al apagarlo con FUSIÓN activa, el modo cae a SPEAKERS.
+                    if (!usbDacPresent) {
+                        FusedSwitchRow(
+                            label = "FUSIÓN sin DAC USB (override manual)",
+                            checked = fusionOverride,
+                        ) { checked ->
+                            fusionOverride = checked
+                            SpatialAudioPrefs.save(
+                                context,
+                                SpatialAudioPrefs.load(context)
+                                    .copy(fusionOverride = checked)
+                            )
+                            if (!checked && controls.spatial.mode == FusedSpatialMode.GENEZI) {
+                                update(controls.copy(spatial = controls.spatial.copy(mode = FusedSpatialMode.SPEAKERS)))
+                            }
+                        }
+                    }
                     FusedSwitchRow(
                         label = "Upmixer HOA", checked = s.upmixEnabled,
                         spec = FusedControlSpecs.orbeUpmix,
@@ -388,28 +748,8 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                         label = "Inmersividad upmix", value = s.upmixImmersivity, range = 0f..2f,
                         format = { "%.2f".format(it) },
                         hint = "Inmersividad 0..2",
-                        spec = FusedControlSpecs.orbeUpmix,
+                        spec = FusedControlSpecs.orbeUpmixImmersivity,
                     ) { update(controls.copy(spatial = s.copy(upmixImmersivity = it))) }
-                    FusedSliderRow(
-                        label = "Parallax (head-tracking)", value = s.parallaxAmount, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Parallax 0..1 (1 = el tracker mueve el sonido)",
-                        spec = FusedControlSpecs.orbeParallax,
-                    ) { update(controls.copy(spatial = s.copy(parallaxAmount = it))) }
-                    Text(
-                        "Radio de cabeza: ${"%.4f".format(s.headRadiusM)} m (foto medida · default KEMAR 0.0875 m)",
-                        color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SpecInfoButtonSmall(spec = FusedControlSpecs.orbeMeasureHead)
-                        FusedActionButton(label = "MEDIR CABEZA", enabled = true, modifier = Modifier.weight(1f)) {
-                        onOpenHeadMeasure()
-                    }
-                    }
                 }
                 OperatorCard(
                     title = "HOLOS·Ω",
@@ -418,8 +758,11 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                     modifier = Modifier.weight(1f),
                     abActive = "holos" in abNeutralOps,
                     onAbToggle = {
+                        // Fase 2 UI: el neutro de HOLOS incluye omniAmount
+                        // (isNeutral() de FieldControls lo exige); diffuse
+                        // no forma parte del neutro y no se toca.
                         toggleOperatorAb("holos") { c ->
-                            c.copy(field = c.field.copy(amount = 0.0f, phiAmount = 0.0f))
+                            c.copy(field = c.field.copy(amount = 0.0f, phiAmount = 0.0f, omniAmount = 0.0f))
                         }
                     }
                 ) {
@@ -486,106 +829,24 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                         hint = "RT60 0.05..1.5 s",
                         spec = FusedControlSpecs.holosRt60,
                     ) { update(controls.copy(field = f.copy(roomRt60 = it))) }
+                    // Fase 2 UI: controles nuevos (§C.1 del mapa). Viajan
+                    // por fieldOmniAmount / fieldDiffuse del JNI fusionado.
+                    FusedSliderRow(
+                        label = "OmniField", value = f.omniAmount, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "OmniField 0..1 (1 = campo pleno)",
+                        spec = FusedControlSpecs.holosOmni,
+                    ) { update(controls.copy(field = f.copy(omniAmount = it))) }
+                    FusedSliderRow(
+                        label = "Difusión", value = f.diffuse, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Difusión 0..1 (0.85 ATREVIDA 502)",
+                        spec = FusedControlSpecs.holosDiffuse,
+                    ) { update(controls.copy(field = f.copy(diffuse = it))) }
                 }
             }
 
-            // ── Fila 2: SALA VIVA + VOLTERRA·Ω ───────────────────────────
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OperatorCard(
-                    title = "SALA VIVA",
-                    subtitle = "Oyente + sala",
-                    neutral = controls.listenerRoom.isNeutral(),
-                    modifier = Modifier.weight(1f),
-                    abActive = "sala" in abNeutralOps,
-                    onAbToggle = {
-                        toggleOperatorAb("sala") { c ->
-                            c.copy(listenerRoom = c.listenerRoom.copy(
-                                roomWet = 0.0f, hearingProfile = FusedHearingProfile.FLAT,
-                                signatureRoom = 0, roomCorrDb = List(10) { 0.0f },
-                            ))
-                        }
-                    }
-                ) {
-                    val r = controls.listenerRoom
-                    FusedSliderRow(
-                        label = "RT60 (s)", value = r.rt60Sec, range = 0.05f..1.5f,
-                        format = { "%.2f s".format(it) },
-                        hint = "RT60 0.05..1.5 s",
-                        spec = FusedControlSpecs.salaRoom,
-                    ) { update(controls.copy(listenerRoom = r.copy(rt60Sec = it))) }
-                    FusedSliderRow(
-                        label = "Tamaño de sala (m)", value = r.roomSizeM, range = 2f..12f,
-                        format = { "%.1f m".format(it) },
-                        hint = "Tamaño 2..12 m",
-                        spec = FusedControlSpecs.salaRoom,
-                    ) { update(controls.copy(listenerRoom = r.copy(roomSizeM = it))) }
-                    FusedSliderRow(
-                        label = "Wet RIR", value = r.roomWet, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Wet RIR 0..1",
-                        spec = FusedControlSpecs.salaRoom,
-                    ) { update(controls.copy(listenerRoom = r.copy(roomWet = it))) }
-                    FusedOptionRow(
-                        label = "Perfil auditivo",
-                        options = FusedHearingProfile.entries.map { it.label },
-                        selected = r.hearingProfile.ordinal,
-                        spec = FusedControlSpecs.salaHearing,
-                    ) {
-                        update(controls.copy(listenerRoom = r.copy(hearingProfile = FusedHearingProfile.entries[it])))
-                    }
-                    Text(
-                        "Corrección de sala (10 bandas, solo corte −12..0 dB): sin control " +
-                            "en esta pantalla — el JNI fusionado no tiene slot para ella.",
-                        color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SpecInfoButtonSmall(spec = FusedControlSpecs.salaSweep)
-                        Text(
-                            sweepSummary,
-                            color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace
-                        )
-                    }
-                }
-                OperatorCard(
-                    title = "VOLTERRA·Ω",
-                    subtitle = "Corrector de transductor",
-                    neutral = controls.transducer.isNeutral(),
-                    modifier = Modifier.weight(1f),
-                    abActive = "volterra" in abNeutralOps,
-                    onAbToggle = {
-                        toggleOperatorAb("volterra") { c ->
-                            c.copy(transducer = c.transducer.copy(correction = 0.0f, temporalAmount = 0.0f))
-                        }
-                    }
-                ) {
-                    val t = controls.transducer
-                    FusedSliderRow(
-                        label = "Corrección", value = t.correction, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Corrección 0..1",
-                        spec = FusedControlSpecs.volterraCorrection,
-                    ) { update(controls.copy(transducer = t.copy(correction = it))) }
-                    FusedSliderRow(
-                        label = "Dinámica temporal", value = t.temporalAmount, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Dinámica espacial temporal 0..1",
-                        spec = FusedControlSpecs.volterraTemporal,
-                    ) { update(controls.copy(transducer = t.copy(temporalAmount = it))) }
-                    FusedSwitchRow(
-                        label = "Sensado Back-EMF", checked = t.emfEnabled,
-                        spec = FusedControlSpecs.volterraEmf,
-                    ) { update(controls.copy(transducer = t.copy(emfEnabled = it))) }
-                }
-            }
-
-            // ── Fila 3: ARMONÍA + PULSO ──────────────────────────────────
+            // ── ARMONÍA + PULSO (compartido) ───────────────────────────────
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -671,46 +932,93 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                         hint = "Pegada 0..1",
                         spec = FusedControlSpecs.dynPunch,
                     ) { update(controls.copy(dynamics = d.copy(punch = it))) }
-                    FusedSliderRow(
-                        label = "Ancho M/S", value = d.width, range = 0f..2f,
-                        format = { "%.2f".format(it) },
-                        hint = "Ancho 0..2 (1 = neutro)",
-                        spec = FusedControlSpecs.dynWidth,
-                    ) { update(controls.copy(dynamics = d.copy(width = it))) }
+                    // F3b — Las 3 filas siguientes mapean a campos DEL
+                    // CEREBRO (dynamics.width → spatialWidth,
+                    // compThresholdDb → compressor, exciter →
+                    // harmonicGain). En AUTO el cerebro es el único
+                    // escritor: NO son sliders — muestran el valor VIVO
+                    // aplicado (BrainAppliedState, último SEND aceptado
+                    // por el daemon; "—" si aún no hay dispatch). En
+                    // MANUAL el panel es el único escritor y vuelven a
+                    // ser sliders. Las demás filas (pegada, seguridad,
+                    // ratio, voz) no solapan con el cerebro y siguen
+                    // siendo del panel en ambos modos.
+                    if (isBrainAuto) {
+                        FusedReadOnlyRow(
+                            label = "Ancho M/S · spatialWidth",
+                            valueText = brainApplied?.get("spatialWidth")
+                                ?.let { "%.2f".format(it) } ?: "—",
+                            hint = "AUTO · lo manda el cerebro (vivo aplicado)"
+                        )
+                    } else {
+                        FusedSliderRow(
+                            label = "Ancho M/S", value = d.width, range = 0f..2f,
+                            format = { "%.2f".format(it) },
+                            hint = "Ancho 0..2 (1 = neutro)",
+                            spec = FusedControlSpecs.dynWidth,
+                        ) { update(controls.copy(dynamics = d.copy(width = it))) }
+                    }
                     FusedSliderRow(
                         label = "Seguridad (limitador)", value = d.safety, range = 0f..1f,
                         format = { "%.2f".format(it) },
                         hint = "Seguridad 0..1 (1 = activo)",
                         spec = FusedControlSpecs.dynSafety,
                     ) { update(controls.copy(dynamics = d.copy(safety = it))) }
-                    FusedSliderRow(
-                        label = "Umbral compresor (dB)", value = d.compThresholdDb, range = CanonicalRanges.compressorThresholdDb,
-                        format = { "%.0f dB".format(it) },
-                        hint = "Umbral −60..0 dB",
-                        spec = FusedControlSpecs.dynComp,
-                    ) { update(controls.copy(dynamics = d.copy(compThresholdDb = it))) }
+                    if (isBrainAuto) {
+                        FusedReadOnlyRow(
+                            label = "Compresor · compressor",
+                            valueText = brainApplied?.get("compressor")
+                                ?.let { "%.2f".format(it) } ?: "—",
+                            hint = "AUTO · lo manda el cerebro (amount 0..1, no dB)"
+                        )
+                    } else {
+                        FusedSliderRow(
+                            label = "Umbral compresor (dB)", value = d.compThresholdDb, range = CanonicalRanges.compressorThresholdDb,
+                            format = { "%.0f dB".format(it) },
+                            hint = "Umbral −60..0 dB",
+                            spec = FusedControlSpecs.dynComp,
+                        ) { update(controls.copy(dynamics = d.copy(compThresholdDb = it))) }
+                    }
                     FusedSliderRow(
                         label = "Ratio compresor", value = d.compRatio, range = CanonicalRanges.compressorRatio,
                         format = { "%.1f:1".format(it) },
                         hint = "Ratio 1..20 (1 = sin compresión)",
                         spec = FusedControlSpecs.dynComp,
                     ) { update(controls.copy(dynamics = d.copy(compRatio = it))) }
-                    FusedSliderRow(
-                        label = "Exciter", value = d.exciter, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Exciter 0..1",
-                        spec = FusedControlSpecs.dynExciter,
-                    ) { update(controls.copy(dynamics = d.copy(exciter = it))) }
+                    if (isBrainAuto) {
+                        FusedReadOnlyRow(
+                            label = "Exciter · harmonicGain",
+                            valueText = brainApplied?.get("harmonicGain")
+                                ?.let { "%.2f".format(it) } ?: "—",
+                            hint = "AUTO · lo manda el cerebro (ganancia armónica)"
+                        )
+                    } else {
+                        FusedSliderRow(
+                            label = "Exciter", value = d.exciter, range = 0f..1f,
+                            format = { "%.2f".format(it) },
+                            hint = "Exciter 0..1",
+                            spec = FusedControlSpecs.dynExciter,
+                        ) { update(controls.copy(dynamics = d.copy(exciter = it))) }
+                    }
                     FusedSliderRow(
                         label = "Voz / prosodia", value = d.voice, range = 0f..1f,
                         format = { "%.2f".format(it) },
                         hint = "Voz 0..1",
                         spec = FusedControlSpecs.dynVoice,
                     ) { update(controls.copy(dynamics = d.copy(voice = it))) }
+                    // Fase 2 UI: control nuevo (§C.1 del mapa). Viaja por
+                    // dynUpmix del JNI fusionado; el A/B de PULSO ya lo
+                    // pone a 0. Nivel SIN DEFINIR en el mapa.
+                    FusedSliderRow(
+                        label = "Inmersividad upmix (dinámica)", value = d.upmixImmersivity, range = 0f..2f,
+                        format = { "%.2f".format(it) },
+                        hint = "Inmersividad dinámica 0..2 (0 = apagado)",
+                        spec = FusedControlSpecs.dynUpmixImmersivity,
+                    ) { update(controls.copy(dynamics = d.copy(upmixImmersivity = it))) }
                 }
             }
 
-            // ── Fila 4: NEURO·Ω a lo ancho ───────────────────────────────
+// ── Fila 4: NEURO·Ω a lo ancho ───────────────────────────────
             OperatorCard(
                 title = "NEURO·Ω",
                 subtitle = "Cerebro neural · observa y gobierna, no procesa la señal",
@@ -738,6 +1046,27 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                     hint = "Adaptación 0..1 (en MANUAL se fuerza a 0)",
                     spec = FusedControlSpecs.brainAdaptation,
                 ) { update(controls.copy(brain = b.copy(adaptation = it))) }
+                HorizontalDivider(color = ObsidianEdge)
+                // F3b — Valores del cerebro EN VIVO (los 7 campos). Fuente:
+                // BrainAppliedState (último SEND aceptado por el daemon).
+                // En AUTO son los valores APLICADOS (el cerebro manda); en
+                // MANUAL son el ÚLTIMO aplicado — el cerebro observa y la
+                // decisión se muestra, pero no actúa (el panel manda los 3
+                // que tiene; los otros 4 conservan su último valor).
+                // "—" = el cerebro aún no ha despachado en esta sesión.
+                Text(
+                    if (isBrainAuto) "VALORES DEL CEREBRO · APLICADOS (EN VIVO)"
+                    else "VALORES DEL CEREBRO · ÚLTIMO APLICADO (observa, no actúa)",
+                    color = AuroraCyan, fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp, letterSpacing = 0.8.sp
+                )
+                BrainFieldRow("Compresor", brainApplied?.get("compressor")?.let { "%.2f".format(it) })
+                BrainFieldRow("Reducción exciter", brainApplied?.get("exciterRed")?.let { "%.2f".format(it) })
+                BrainFieldRow("Corte de agudos", brainApplied?.get("highCut")?.let { "%.0f Hz".format(it) })
+                BrainFieldRow("Ancho espacial", brainApplied?.get("spatialWidth")?.let { "%.2f".format(it) })
+                BrainFieldRow("Sonoridad objetivo", brainApplied?.get("loudnessTarget")?.let { "%.1f LUFS".format(it) })
+                BrainFieldRow("Ganancia armónica", brainApplied?.get("harmonicGain")?.let { "%.2f".format(it) })
+                BrainFieldRow("AntiDolby", brainApplied?.get("antiDolby")?.let { "%.2f".format(it) })
                 HorizontalDivider(color = ObsidianEdge)
                 Text(
                     "PERFIL NEURO (SOLO LECTURA — lo manda el perfil activo)",
@@ -924,6 +1253,51 @@ private fun FusedSliderRow(
         // Fase 2: la explicación visible junto al control (antes solo vivía
         // detrás del botón ⓘ). La ficha no se reescribe: se muestra spec.what.
         if (spec != null) SpecInline(spec = spec)
+        // Reorganización UI Fase 2: etiqueta llana (sección + para qué /
+        // cuándo + nivel) junto al control; SIN DEFINIR se muestra como tal.
+        PlainLabelBlock(spec = spec)
+    }
+}
+
+/** Fila de solo lectura: etiqueta + valor vivo, sin slider. F3b: en AUTO
+ * los 3 controles de PULSO que solapan con el cerebro muestran aquí el
+ * valor VIVO aplicado (BrainAppliedState); el usuario no puede moverlos. */
+@Composable
+private fun FusedReadOnlyRow(
+    label: String,
+    valueText: String,
+    hint: String,
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(
+                valueText, color = AuroraCyan, fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold
+            )
+        }
+        Text(hint, color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+    }
+}
+
+/** Fila de valor del cerebro en la tarjeta NEURO·Ω (F3b): etiqueta + valor
+ * aplicado, o "—" si el cerebro aún no ha despachado en esta sesión. */
+@Composable
+private fun BrainFieldRow(label: String, valueText: String?) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+        Text(
+            valueText ?: "—", color = AuroraCyan, fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold
+        )
     }
 }
 
@@ -958,6 +1332,8 @@ private fun FusedSwitchRow(
     }
     // Fase 2: explicación visible junto al interruptor (ver FusedSliderRow).
     if (spec != null) SpecInline(spec = spec)
+    // Reorganización UI Fase 2: etiqueta llana (ver FusedSliderRow).
+    PlainLabelBlock(spec = spec)
 }
 
 /** Fila de opciones excluyentes (modo, curva, perfil, preset, modo cerebro). */
@@ -976,6 +1352,8 @@ private fun FusedOptionRow(
         }
         // Fase 2: explicación visible junto a las opciones (ver FusedSliderRow).
         if (spec != null) SpecInline(spec = spec)
+        // Reorganización UI Fase 2: etiqueta llana (ver FusedSliderRow).
+        PlainLabelBlock(spec = spec)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)

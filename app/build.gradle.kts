@@ -135,6 +135,15 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Robolectric (v2.5.510, FGS del Organismo): sin esto AGP no
+        // genera test_config.properties y Robolectric corre SIN el
+        // Manifest fusionado ni recursos: el PackageManager sale vacío
+        // (getServiceInfo → NameNotFoundException, sin permisos
+        // declarados) y el SDK cae al FALLBACK_SDK_VERSION (API 16),
+        // donde startForeground(id, Notification, int) (API 29+) no
+        // existe → NoSuchMethodError. Con el flag, Robolectric lee el
+        // Manifest real (servicio microphone, permiso) y el targetSdk 35.
+        unitTests.isIncludeAndroidResources = true
     }
 
     // LINT — EXCEPCIÓN DOCUMENTADA, NO SILENCIO (v2.5.471, Repair 5):
@@ -220,6 +229,16 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
+
+    // T8/510 — WorkManager: flush + sondeo de perfil en fondo cuando la
+    // app está cerrada (OrganismFlushWorker). Versión 2.9.0: estable
+    // conocida, compatible con el stack fijado del proyecto (AGP 8.5.2,
+    // compileSdk 35, Kotlin 2.4.21). El proyecto NO tiene catálogo de
+    // versiones (no hay gradle/libs.versions.toml); la línea actual de
+    // WorkManager es 2.12.0 (sep 2026) — subir a ella es decisión aparte,
+    // no parte de T8. Solo se usa work-runtime-ktx (CoroutineWorker);
+    // sin work-testing (no hay tests de worker en este frente).
+    implementation("androidx.work:work-runtime-ktx:2.9.0")
 
     // OmniRoute (2026-11-14, v2.5.443): cliente HTTP del gateway LLM gratis
     // (endpoint OpenAI-compatible). OkHttp por su streaming SSE limpio.

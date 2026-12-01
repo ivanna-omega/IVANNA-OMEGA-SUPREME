@@ -61,6 +61,10 @@ void FusedChain::prepare(double sampleRate) noexcept {
 void FusedChain::setControls(const FusedControls& c) noexcept {
     FusedControls nc = c;
     nc.clamp();
+    // S12/510: un push explícito nuevo supersede cualquier rampa en curso
+    // (gana el último: el motor termina en el objetivo más reciente, nunca
+    // queda a medias en valores intermedios).
+    cancelParamRamp();
     // ── TRONIDOS 493 — fundido de modo (2026-11-22) ─────────────────────
     // Un cambio de modo o de enganche de TΩ no se aplica de golpe: aplicar
     // SPEAKERS con la FIFO de TΩ vacía dejaba 2 bloques de 0 exacto, y
@@ -115,6 +119,221 @@ void FusedChain::distributeControls() noexcept {
     dynamics_.setControls(userControls_.dynamics);
 }
 
+// Sala firma (slot JNI 62): solo hilo de control (ver fused_chain.hpp).
+// No toca userControls_: el JNI ya puso el id ahí vía setControls /
+// setControlsRamped; esto solo aplica el banco HRTF al id vigente.
+bool FusedChain::applySignatureRoom(int id) noexcept {
+    return spatial_.setSignatureRoom(id);
+}
+
+// ── S12/510 — FUNDIDO DE APLICACIÓN POR HOP (SLEW) ───────────────────────
+// Interpolación lineal de UN campo continuo entre extremos clampados.
+// t ∈ [0, 1]; con t == 1 el resultado es EXACTAMENTE `b` (sin deriva).
+static float lerpParam(float a, float b, double t) noexcept {
+    if (t >= 1.0) return b;
+    if (t <= 0.0) return a;
+    return static_cast<float>(static_cast<double>(a) +
+                              (static_cast<double>(b) - static_cast<double>(a)) * t);
+}
+
+// Interpola TODOS los campos continuos de FusedControls; los discretos
+// (modo, curva, presets, bools) se copian de `from` y cambian con el snap
+// final a `to` (nunca a medias). El clamp() final aplica por paso las
+// mismas puertas fail-closed que setControls (puerta HRTF, MANUAL→
+// adaptation 0): la rampa nunca deja la cadena en un estado que un push
+// directo no pudiera dejar.
+static FusedControls lerpControls(const FusedControls& from,
+                                  const FusedControls& to, double t) noexcept {
+    FusedControls out = from;
+    out.spatial.amount = lerpParam(from.spatial.amount, to.spatial.amount, t);
+    out.spatial.azimuthDeg = lerpParam(from.spatial.azimuthDeg, to.spatial.azimuthDeg, t);
+    out.spatial.distanceM = lerpParam(from.spatial.distanceM, to.spatial.distanceM, t);
+    out.spatial.width = lerpParam(from.spatial.width, to.spatial.width, t);
+    out.spatial.wfsSpread = lerpParam(from.spatial.wfsSpread, to.spatial.wfsSpread, t);
+    out.spatial.hrtfWet = lerpParam(from.spatial.hrtfWet, to.spatial.hrtfWet, t);
+    out.spatial.upmixImmersivity =
+        lerpParam(from.spatial.upmixImmersivity, to.spatial.upmixImmersivity, t);
+    out.spatial.parallaxAmount =
+        lerpParam(from.spatial.parallaxAmount, to.spatial.parallaxAmount, t);
+    out.field.amount = lerpParam(from.field.amount, to.field.amount, t);
+    out.field.phiAmount = lerpParam(from.field.phiAmount, to.field.phiAmount, t);
+    out.field.pumping = lerpParam(from.field.pumping, to.field.pumping, t);
+    out.field.coherence = lerpParam(from.field.coherence, to.field.coherence, t);
+    out.field.harmonics = lerpParam(from.field.harmonics, to.field.harmonics, t);
+    out.field.gamma = lerpParam(from.field.gamma, to.field.gamma, t);
+    out.field.warmth = lerpParam(from.field.warmth, to.field.warmth, t);
+    out.field.dynamics = lerpParam(from.field.dynamics, to.field.dynamics, t);
+    out.field.roomRt60 = lerpParam(from.field.roomRt60, to.field.roomRt60, t);
+    out.field.omniAmount = lerpParam(from.field.omniAmount, to.field.omniAmount, t);
+    out.field.diffuse = lerpParam(from.field.diffuse, to.field.diffuse, t);
+    out.listenerRoom.rt60Sec = lerpParam(from.listenerRoom.rt60Sec, to.listenerRoom.rt60Sec, t);
+    out.listenerRoom.roomSizeM =
+        lerpParam(from.listenerRoom.roomSizeM, to.listenerRoom.roomSizeM, t);
+    out.listenerRoom.roomWet = lerpParam(from.listenerRoom.roomWet, to.listenerRoom.roomWet, t);
+    for (int i = 0; i < 10; ++i) {
+        out.listenerRoom.roomCorrDb[i] =
+            lerpParam(from.listenerRoom.roomCorrDb[i], to.listenerRoom.roomCorrDb[i], t);
+    }
+    out.transducer.correction =
+        lerpParam(from.transducer.correction, to.transducer.correction, t);
+    out.transducer.temporalAmount =
+        lerpParam(from.transducer.temporalAmount, to.transducer.temporalAmount, t);
+    out.tonal.trimDb = lerpParam(from.tonal.trimDb, to.tonal.trimDb, t);
+    out.tonal.lowDb = lerpParam(from.tonal.lowDb, to.tonal.lowDb, t);
+    out.tonal.midDb = lerpParam(from.tonal.midDb, to.tonal.midDb, t);
+    out.tonal.highDb = lerpParam(from.tonal.highDb, to.tonal.highDb, t);
+    out.tonal.presenceDb = lerpParam(from.tonal.presenceDb, to.tonal.presenceDb, t);
+    out.tonal.amount = lerpParam(from.tonal.amount, to.tonal.amount, t);
+    out.dynamics.punch = lerpParam(from.dynamics.punch, to.dynamics.punch, t);
+    out.dynamics.width = lerpParam(from.dynamics.width, to.dynamics.width, t);
+    out.dynamics.safety = lerpParam(from.dynamics.safety, to.dynamics.safety, t);
+    out.dynamics.compThresholdDb =
+        lerpParam(from.dynamics.compThresholdDb, to.dynamics.compThresholdDb, t);
+    out.dynamics.compRatio = lerpParam(from.dynamics.compRatio, to.dynamics.compRatio, t);
+    out.dynamics.exciter = lerpParam(from.dynamics.exciter, to.dynamics.exciter, t);
+    out.dynamics.voice = lerpParam(from.dynamics.voice, to.dynamics.voice, t);
+    out.dynamics.upmixImmersivity =
+        lerpParam(from.dynamics.upmixImmersivity, to.dynamics.upmixImmersivity, t);
+    out.brain.adaptation = lerpParam(from.brain.adaptation, to.brain.adaptation, t);
+    out.conservation.amount =
+        lerpParam(from.conservation.amount, to.conservation.amount, t);
+    out.conservation.energyCap =
+        lerpParam(from.conservation.energyCap, to.conservation.energyCap, t);
+    out.conservation.phaseCoherence =
+        lerpParam(from.conservation.phaseCoherence, to.conservation.phaseCoherence, t);
+    out.conservation.inertia =
+        lerpParam(from.conservation.inertia, to.conservation.inertia, t);
+    out.clamp();
+    return out;
+}
+
+int FusedChain::rampHopsFor(const FusedControls& from, const FusedControls& to) noexcept {
+    // Regla conservadora §S12: ≤0.5 dB por hop sobre los parámetros en dB.
+    float maxDbDelta = 0.0f;
+    const float dbDeltas[] = {
+        std::fabs(to.tonal.trimDb - from.tonal.trimDb),
+        std::fabs(to.tonal.lowDb - from.tonal.lowDb),
+        std::fabs(to.tonal.midDb - from.tonal.midDb),
+        std::fabs(to.tonal.highDb - from.tonal.highDb),
+        std::fabs(to.tonal.presenceDb - from.tonal.presenceDb),
+        std::fabs(to.dynamics.compThresholdDb - from.dynamics.compThresholdDb),
+    };
+    for (float d : dbDeltas) maxDbDelta = std::max(maxDbDelta, d);
+    for (int i = 0; i < 10; ++i) {
+        maxDbDelta = std::max(
+            maxDbDelta,
+            std::fabs(to.listenerRoom.roomCorrDb[i] - from.listenerRoom.roomCorrDb[i]));
+    }
+    if (maxDbDelta > 0.0f) {
+        const int hops = static_cast<int>(
+            std::ceil(static_cast<double>(maxDbDelta) / kParamRampMaxDbPerHop));
+        return std::clamp(hops, 1, kParamRampMaxHops);
+    }
+    // Sin cambio en dB: si algo continuo cambió, el precedente Volterra
+    // (~18 ms); si nada cambió, no hace falta rampa.
+    FusedControls probe = lerpControls(from, to, 1.0);
+    const bool anyChange =
+        probe.spatial.amount != from.spatial.amount ||
+        probe.spatial.azimuthDeg != from.spatial.azimuthDeg ||
+        probe.spatial.distanceM != from.spatial.distanceM ||
+        probe.spatial.width != from.spatial.width ||
+        probe.spatial.wfsSpread != from.spatial.wfsSpread ||
+        probe.spatial.hrtfWet != from.spatial.hrtfWet ||
+        probe.spatial.upmixImmersivity != from.spatial.upmixImmersivity ||
+        probe.spatial.parallaxAmount != from.spatial.parallaxAmount ||
+        probe.field.amount != from.field.amount ||
+        probe.field.phiAmount != from.field.phiAmount ||
+        probe.field.pumping != from.field.pumping ||
+        probe.field.coherence != from.field.coherence ||
+        probe.field.harmonics != from.field.harmonics ||
+        probe.field.gamma != from.field.gamma ||
+        probe.field.warmth != from.field.warmth ||
+        probe.field.dynamics != from.field.dynamics ||
+        probe.field.roomRt60 != from.field.roomRt60 ||
+        probe.field.omniAmount != from.field.omniAmount ||
+        probe.field.diffuse != from.field.diffuse ||
+        probe.listenerRoom.rt60Sec != from.listenerRoom.rt60Sec ||
+        probe.listenerRoom.roomSizeM != from.listenerRoom.roomSizeM ||
+        probe.listenerRoom.roomWet != from.listenerRoom.roomWet ||
+        probe.transducer.correction != from.transducer.correction ||
+        probe.transducer.temporalAmount != from.transducer.temporalAmount ||
+        probe.tonal.amount != from.tonal.amount ||
+        probe.dynamics.punch != from.dynamics.punch ||
+        probe.dynamics.width != from.dynamics.width ||
+        probe.dynamics.safety != from.dynamics.safety ||
+        probe.dynamics.compRatio != from.dynamics.compRatio ||
+        probe.dynamics.exciter != from.dynamics.exciter ||
+        probe.dynamics.voice != from.dynamics.voice ||
+        probe.dynamics.upmixImmersivity != from.dynamics.upmixImmersivity ||
+        probe.brain.adaptation != from.brain.adaptation ||
+        probe.conservation.amount != from.conservation.amount ||
+        probe.conservation.energyCap != from.conservation.energyCap ||
+        probe.conservation.phaseCoherence != from.conservation.phaseCoherence ||
+        probe.conservation.inertia != from.conservation.inertia;
+    // Los campos discretos (modo, curva, presets, bools) cambian con el
+    // snap final; si SOLO cambió uno de ellos, la rampa no tiene nada que
+    // interpolar — se aplica de inmediato (hops 0).
+    return anyChange ? kParamRampDefaultHops : 0;
+}
+
+void FusedChain::setControlsRamped(const FusedControls& target, int hops) noexcept {
+    FusedControls nc = target;
+    nc.clamp();
+    // Longitud 0 (o negativa) = comportamiento anterior exacto: aplicación
+    // inmediata, sin fundido. Es el camino de sliders / re-push.
+    if (hops <= 0) {
+        setControls(nc);
+        return;
+    }
+    // Un cambio de modo o de enganche de TΩ NO se rampea: lo cubre el
+    // fundido de modo existente (misma condición que setControls).
+    const bool oldTOmega = tOmegaActive();
+    const OmegaOutputMode oldMode = userControls_.spatial.mode;
+    const bool newTOmega = volumetricEnabled_.load(std::memory_order_relaxed) &&
+                           !nc.isNeutral() &&
+                           ivanna::omega_output_is_speakers_like(nc.spatial.mode);
+    const bool eitherEngaged = !nc.isNeutral() || !userControls_.isNeutral();
+    if ((oldTOmega != newTOmega || oldMode != nc.spatial.mode) && eitherEngaged) {
+        setControls(nc);
+        return;
+    }
+    // Nunca apilar una rampa sobre un fundido de modo en curso: el
+    // pendiente del fundido reescribe userControls_ en ganancia 0 y la
+    // rampa quedaría con `from`/`to` obsoletos.
+    if (modeFadePhase_ != ModeFadePhase::DONE) {
+        setControls(nc);
+        return;
+    }
+    // Re-base: `from` es el valor interpolado VIGENTE (si había una rampa
+    // en curso, la nueva es monótona desde donde el motor está de verdad).
+    paramRampFrom_ = userControls_;
+    paramRampTo_ = nc;
+    paramRampTotalHops_ = std::clamp(hops, 1, kParamRampMaxHops);
+    paramRampHopsDone_ = 0;
+    paramRampHopPos_ = 0;
+}
+
+void FusedChain::cancelParamRamp() noexcept {
+    paramRampTotalHops_ = 0;
+    paramRampHopsDone_ = 0;
+    paramRampHopPos_ = 0;
+}
+
+void FusedChain::advanceParamRampHop() noexcept {
+    if (paramRampTotalHops_ <= 0) return;
+    ++paramRampHopsDone_;
+    if (paramRampHopsDone_ >= paramRampTotalHops_) {
+        // Snap final EXACTO al objetivo (incluye los campos discretos):
+        // sin deriva float, sin quedar a medias.
+        userControls_ = paramRampTo_;
+        cancelParamRamp();
+        return;
+    }
+    const double t = static_cast<double>(paramRampHopsDone_) /
+                     static_cast<double>(paramRampTotalHops_);
+    userControls_ = lerpControls(paramRampFrom_, paramRampTo_, t);
+}
+
 void FusedChain::setNeutral() noexcept {
     userControls_.setNeutral();
     setControls(userControls_);
@@ -164,6 +383,7 @@ void FusedChain::reset() noexcept {
     modeFadePhase_ = ModeFadePhase::DONE;
     modeFadeGain_ = 1.0;
     modeFadePendingValid_ = false;
+    cancelParamRamp();  // S12/510: sin rampa pendiente tras reset()
     d10DisableFadePending_ = false;  // 6.4: sin fundido de D10 pendiente
     d10EnabledSeen_ = d10Engine_.isEnabled();  // 6.4: re-sincronizar
     opWet_[0] = brain_.isNeutral() ? 0.0 : 1.0;
@@ -316,6 +536,10 @@ void FusedChain::applyModeFadePending() noexcept {
         modeFadePhase_ = ModeFadePhase::IN;
         return;
     }
+    // S12/510: el pendiente reescribe userControls_ en ganancia 0; una
+    // rampa en curso quedaría con `from`/`to` obsoletos (nunca a medias:
+    // el motor termina en el pendiente, no en un intermedio de rampa).
+    cancelParamRamp();
     userControls_ = modeFadePending_;
     modeFadePendingValid_ = false;
     distributeControls();
@@ -703,10 +927,30 @@ FusedChain::totalConservationCertificate(
 }
 
 // P8: compilar es puro (no depende del flag); aplicar exige flag ON.
+// La tabla nominal depende del MODO vigente de la cadena (2026-12-01,
+// tabla GENEZI): compilar y aplicar usan la tabla del modo actual, así
+// el trim de CompileResult y el trim aplicado coinciden. La compilación
+// es independiente del modo en el sentido de que los amounts no
+// cambian; el trim SÍ: cada modo tiene su descomposición LOO medida y
+// su trim. Sin tabla medida para un modo, el default HEADPHONES sería
+// un 0.0 dB falso — por eso la selección es explícita y solo GENEZI
+// tiene tabla propia (SPEAKERS sigue con la default, sin medición
+// propia: estado previo, no se toca).
+namespace {
+experience_compiler::NominalTable nominalTableForMode(
+    ivanna::OmegaOutputMode mode) noexcept {
+    return mode == ivanna::OmegaOutputMode::GENEZI
+               ? experience_compiler::NominalTable::kGenezi
+               : experience_compiler::NominalTable::kDefault;
+}
+}  // namespace
+
 experience_compiler::CompileResult FusedChain::compileExperience(
     const experience_compiler::ExperienceVector& target,
     const experience_compiler::ReachableRegion& region) const noexcept {
-    return experience_compiler::compile(target, region);
+    return experience_compiler::compileForTable(
+        target, region,
+        nominalTableForMode(userControls_.spatial.mode));
 }
 
 bool FusedChain::applyCompiledExperience(
@@ -716,6 +960,12 @@ bool FusedChain::applyCompiledExperience(
     }
     if (!compiled.ok) return false;
     FusedControls nc = userControls_;
+    // (Retirado 2026-12-01, integración auditoría): el BLOQUEO DE TRIM P8
+    // EN FUSIÓN (GENEZI) era interino — "hasta que exista la tabla nominal
+    // GENEZI medida" (FUSION-BOTON.md §3.4/§3.5). La tabla ya existe (P8,
+    // +14.652 dB, neto 0.000 dB), así que el trim se aplica en GENEZI con
+    // su tabla. El trim 0 interino queda retirado; este comentario registra
+    // el retiro, no se borra sin rastro.
     nc.spatial.amount =
         static_cast<float>(compiled.amounts[0]);  // ORBE
     nc.field.amount = static_cast<float>(compiled.amounts[1]);  // HOLOS
@@ -732,14 +982,116 @@ bool FusedChain::applyCompiledExperience(
     nc.dynamics.punch = static_cast<float>(compiled.amounts[5]);  // PULSO
     nc.brain.adaptation =
         static_cast<float>(compiled.amounts[6]);  // NEURO
+    // El trim maestro se recomputa sobre los 7 aplicados con la tabla
+    // nominal del MODO vigente (GENEZI o default HEADPHONES, 2026-12-01):
+    // el trim que cierra 0.0 dB depende del modo. Es el punto donde el
+    // trim GENEZI queda DESBLOQUEADO: antes, la tabla única HEADPHONES
+    // (+19.482 dB) se aplicaba también en GENEZI y vendía un 0.0 dB
+    // falso (medido +2.060 dB de neto). El prototipo Fusión lo bloqueó
+    // con trim 0 interino; con la tabla GENEZI medida (+14.652 dB) el
+    // trim vuelve a aplicarse, ahora con el valor correcto.
+    const experience_compiler::NominalTable table =
+        nominalTableForMode(userControls_.spatial.mode);
     double appliedGain = 0.0;
     for (std::size_t o = 0; o < experience_compiler::kNumOperators; ++o) {
-        appliedGain += experience_compiler::nominalGainDbPerUnit(o) *
+        appliedGain += experience_compiler::nominalGainDbPerUnit(o, table) *
                        compiled.amounts[o];
     }
+    // El trim nominal se aplica en ambos modos con la tabla del modo
+    // vigente (GENEZI +14.652 dB, HEADPHONES +19.482 dB). Sin bloqueo.
     nc.tonal.trimDb = static_cast<float>(-appliedGain);
     setControls(nc);  // clamp + fundido de modo + reparto existentes.
     return true;
+}
+
+// P8.4 — llamador real: la cadena cruza el adaptador con los eventos
+// de producción (intención nueva / cambio de sesión). Ver header.
+std::uint64_t FusedChain::experienceTrackToken(
+    std::int32_t sessionId, std::uint64_t sessionGen) noexcept {
+    // (gen << 32) | id: el gen distingue rotaciones por pista con el
+    // mismo ID (Qobuz reabre el player reutilizándolo) y el ID
+    // distingue sesiones con el mismo gen tras un reinicio del daemon.
+    return ((sessionGen & 0xFFFFFFFFULL) << 32) |
+           static_cast<std::uint64_t>(static_cast<std::uint32_t>(sessionId));
+}
+
+void FusedChain::setExperienceRegion(
+    const experience_compiler::ReachableRegion& region) noexcept {
+    experienceRegion_ = region;
+}
+
+bool FusedChain::evaluateAndApplyExperience(
+    const experience_compiler::ExperienceVector& target,
+    std::uint64_t trackId, bool trackChanged) noexcept {
+    namespace ec = experience_compiler;
+    const ec::AdapterDecision decision = ec::evaluate(
+        target, experienceRegion_, trackId, trackChanged,
+        experienceAdapterState_, ec::AdapterConfig{});
+    if (decision == ec::AdapterDecision::kRecompileAndApply) {
+        // Compilar es determinista: devuelve lo mismo que evaluó
+        // evaluate(). Con rate-limit solo si ya había algo aplicado
+        // (la primera aplicación no tiene referencia).
+        ec::CompileResult candidate = compileExperience(target, experienceRegion_);
+        if (!candidate.ok) {
+            // evaluate() ya lo habría rechazado; defensa en profundidad:
+            // sin aplicar, pero el token de pista sí avanza.
+            experienceAdapterState_ =
+                ec::noteTrackChange(experienceAdapterState_, trackId);
+            return false;
+        }
+        ec::CompileResult toApply = candidate;
+        if (experienceAdapterState_.hasApplied) {
+            toApply = ec::rateLimitedResult(
+                candidate, experienceAdapterState_.lastApplied.amounts,
+                ec::AdapterConfig{}.maxDeltaPerRecompile);
+        }
+        if (!applyCompiledExperience(toApply)) {
+            // Flag OFF (o compilado no-ok): nada aplicado; el token de
+            // pista sí avanza para no dejar el estado rancio.
+            experienceAdapterState_ =
+                ec::noteTrackChange(experienceAdapterState_, trackId);
+            return false;
+        }
+        experienceAdapterState_ = ec::recordApplied(
+            experienceAdapterState_, toApply, trackId, 0 /* solo telemetría */);
+        return true;
+    }
+    // kKeep o kDeferToNextTrack: sin aplicar. Con cambio de pista el
+    // llamador DEBE persistir noteTrackChange (contrato del adaptador
+    // punto 4): si no, reappliedInCurrentTrack quedaría rancio y la
+    // pista siguiente diferiría lo que ya podía aplicar.
+    if (trackChanged) {
+        experienceAdapterState_ =
+            ec::noteTrackChange(experienceAdapterState_, trackId);
+    }
+    return false;
+}
+
+bool FusedChain::setExperienceTarget(
+    const experience_compiler::ExperienceVector& target) noexcept {
+    if (!target.isValid()) return false;  // NaN / fuera de [0,1]: no se guarda
+    experienceTarget_ = target;
+    hasExperienceTarget_ = true;
+    return evaluateAndApplyExperience(
+        target, experienceAdapterState_.lastTrackId, false);
+}
+
+bool FusedChain::noteExperienceSessionChange(std::uint64_t trackId) noexcept {
+    if (!hasExperienceTarget_) {
+        // Sin objetivo no hay nada que re-evaluar, pero el token sí
+        // avanza: la próxima intención declarada parte del token vigente.
+        experienceAdapterState_ = experience_compiler::noteTrackChange(
+            experienceAdapterState_, trackId);
+        return false;
+    }
+    // El cambio lo decide el TOKEN, no la llamada: repetir el aviso con
+    // el mismo token no es un cambio de pista (sin esto, un watchdog
+    // que re-notificara aplicaría lo diferido sin que nada cambiara).
+    const bool trackChanged =
+        !experienceAdapterState_.hasTrackId ||
+        trackId != experienceAdapterState_.lastTrackId;
+    return evaluateAndApplyExperience(experienceTarget_, trackId,
+                                      trackChanged);
 }
 
 // P9: delegación pura al simulador con la geometría por defecto. Ningún
@@ -1056,7 +1408,22 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
             fadeRemain = static_cast<int>(std::ceil(remain));
             if (fadeRemain < 1) fadeRemain = 1;
         }
-        const int chunk = std::min({remaining, kFusedMaxBlockFrames, fadeRemain});
+        int chunk = std::min({remaining, kFusedMaxBlockFrames, fadeRemain});
+        // ── S12/510 — fundido de aplicación por hop (slew) ─────────────
+        // Mientras la rampa está activa, el chunk se parte en fronteras de
+        // hop (128 muestras): cada sub-chunk corre con UN paso de la
+        // interpolación, y el paso se aplica ANTES de que nada lea los
+        // controles de este sub-chunk (apex/TΩ/puertas/pushEffectiveControls).
+        // Sin rampa, chunk queda como antes (coste cero, sin cambio de
+        // comportamiento). El primer hop usa t = 1/N y el hop N usa el
+        // objetivo exacto (snap final en advanceParamRampHop).
+        if (paramRampTotalHops_ > 0) {
+            // max(1, …): defensa del invariante hopPos_ ∈ [0,127] — un
+            // chunk de 0 muestras colgaría el bucle (remaining no avanza).
+            chunk = std::min(chunk,
+                             std::max(1, kParamRampHopSamples - paramRampHopPos_));
+            if (paramRampHopPos_ == 0) advanceParamRampHop();
+        }
         double* l = left + offset;
         double* r = right + offset;
 
@@ -1459,6 +1826,14 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
                 holosReseedDone_ = false;
                 field_.clearHolosReseedRequest();
             }
+        }
+
+        // S12/510: avance de la posición dentro del hop vigente (solo
+        // mientras la rampa sigue activa; al completarse en el avance de
+        // arriba, hopPos_ ya está a 0 y no hay nada que acumular).
+        if (paramRampTotalHops_ > 0) {
+            paramRampHopPos_ += chunk;
+            if (paramRampHopPos_ >= kParamRampHopSamples) paramRampHopPos_ = 0;
         }
 
         offset += chunk;

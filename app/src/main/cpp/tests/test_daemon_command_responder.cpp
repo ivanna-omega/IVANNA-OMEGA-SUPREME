@@ -23,6 +23,7 @@
 // El socket de prueba usa nombre único por PID para no chocar bajo ctest -j.
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -403,6 +404,68 @@ int main() {
         }
     }
 
+    // ── HALLAZGO-05 (513). Deadline total por conexión ──────────────────
+    // El RCVTIMEO de 150 ms solo cubre la espera SIN datos: un cliente que
+    // gotea 1 byte cada 100 ms retenía el único hilo de accept hasta 16 KiB
+    // y el GET_STATUS de la app quedaba en el backlog. Con deadline de
+    // 1000 ms, el goteo se corta a ~1 s y el siguiente cliente es servido.
+    // Sin el fix, el GET_STATUS (B) no recibe respuesta antes de su
+    // timeout de 3000 ms (el goteo dura 4 s) y el check falla.
+    {
+        const std::string sockName =
+            "ivanna_test_drip_" + std::to_string(static_cast<long long>(::getpid()));
+        const int listenFd = makeAbstractListener(sockName);
+        check(listenFd >= 0, "HALLAZGO-05: socket abstracto de prueba bindeado");
+        if (listenFd >= 0) {
+            CommandPlaneState st;
+            st.sessionId.store(329, std::memory_order_relaxed);
+            st.sessionGen.store(8, std::memory_order_relaxed);
+            st.verdict.store(IVANNA_VERDICT_LOADED, std::memory_order_relaxed);
+            st.startMs.store(1000, std::memory_order_relaxed);
+            std::atomic<bool> running{true};
+            std::thread server(serveCommandSocket, listenFd, std::ref(st),
+                               std::cref(running), false);
+            // Cliente A: conecta, envía "{" y gotea 1 byte cada 100 ms
+            // durante 4 s (sin completar jamás el JSON).
+            std::thread dripper([&sockName]() {
+                const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+                if (fd < 0) return;
+                struct sockaddr_un addr{};
+                addr.sun_family = AF_UNIX;
+                const socklen_t len = static_cast<socklen_t>(
+                    offsetof(struct sockaddr_un, sun_path) + 1 + sockName.size());
+                addr.sun_path[0] = '\0';
+                std::memcpy(addr.sun_path + 1, sockName.data(), sockName.size());
+                if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), len) != 0) {
+                    ::close(fd);
+                    return;
+                }
+                (void)::send(fd, "{", 1, MSG_NOSIGNAL);
+                for (int i = 0; i < 40; ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    if (::send(fd, " ", 1, MSG_NOSIGNAL) <= 0) break;
+                }
+                ::close(fd);
+            });
+            // Cliente B: GET_STATUS completo mientras A gotea. Con deadline
+            // responde a ~1 s; sin él, esperaría a que A terminara (4 s).
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            const auto t0 = std::chrono::steady_clock::now();
+            const std::string rb = exchangeOnce(sockName, "{\"action\":\"GET_STATUS\"}");
+            const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - t0).count();
+            check(contains(rb, "\"ok\":true") &&
+                  contains(rb, "\"discovered_session_id\":329"),
+                  "HALLAZGO-05: GET_STATUS responde mientras otro cliente gotea");
+            check(elapsedMs < 2500,
+                  "HALLAZGO-05: GET_STATUS con goteo responde en <2500 ms");
+            dripper.join();
+            running.store(false);
+            server.join();
+            ::close(listenFd);
+        }
+    }
+
     // ── v2.5.472 (Fase 2, ítem E). parallaxAmount escala la pose de Ruta B ──
     // Sin parallax guardada la pose pasa íntegra (default 1.0). Guardada
     // por SET_PERCEPTUAL_STATE (la trae buildFusedPerceptualFields desde
@@ -572,6 +635,50 @@ int main() {
         check(takePendingPerceptual(st, taken) && std::isnan(taken.consvAmount) &&
               taken.orbeAmount == 0.5f,
               "v17: SET_PERCEPTUAL_STATE parcial no trae consv_* (NaN) y sí orbeAmount");
+
+        // SET_PERCEPTUAL_STATE con campos fusionados (ABI v18, F-6): los 12
+        // fused_* viajan por el canal fusionado (las pone la app en
+        // buildFusedPerceptualFields), se stashean y se aplican al snapshot
+        // con clamp. Valores fuera de rango se clampan (trimDb 30 -> 24;
+        // roomSizeM 99 -> 12; hearingProfile 5 -> 2; tonalCurve -1 -> 0).
+        const std::string fx = handleCommand(
+            "{\"action\":\"SET_PERCEPTUAL_STATE\",\"azimuthDeg\":-45,"
+            "\"fieldPumping\":0.25,\"fieldCoherence\":0.6,\"roomSizeM\":99,"
+            "\"hearingProfile\":5,\"tonalCurve\":-1,\"trimDb\":30,"
+            "\"loudnessComp\":0,\"dynSafety\":0.5,\"dynVoice\":0.75,"
+            "\"transducerCorrection\":0.4,\"hrtfWet\":0.3}", st);
+        check(contains(fx, "\"ok\":true"), "v18: SET_PERCEPTUAL_STATE fused_* -> ok:true");
+        check(takePendingPerceptual(st, taken) && taken.fusedAzimuthDeg == -45.f &&
+              taken.fusedFieldPumping == 0.25f && taken.fusedFieldCoherence == 0.6f &&
+              taken.fusedRoomSizeM == 99.f && taken.fusedHearingProfile == 5.f &&
+              taken.fusedTonalCurve == -1.f && taken.fusedTrimDb == 30.f &&
+              taken.fusedLoudnessComp == 0.f && taken.fusedDynSafety == 0.5f &&
+              taken.fusedDynVoice == 0.75f && taken.fusedTransducerCorrection == 0.4f &&
+              taken.fusedHrtfWet == 0.3f,
+              "v18: SET_PERCEPTUAL_STATE stashea los 12 fused_*");
+        snap = OmegaDspSnapshot::makeDefault();
+        applyPendingPerceptual(snap, taken);
+        check(std::fabs(snap.fused_azimuth_deg - (-45.f)) < 1e-6f &&
+              std::fabs(snap.fused_field_pumping - 0.25f) < 1e-6f &&
+              std::fabs(snap.fused_field_coherence - 0.6f) < 1e-6f &&
+              std::fabs(snap.fused_room_size_m - 12.f) < 1e-6f &&
+              snap.fused_hearing_profile == 2 &&
+              snap.fused_tonal_curve == 0 &&
+              std::fabs(snap.fused_trim_db - 24.f) < 1e-6f &&
+              snap.fused_loudness_comp == 0u &&
+              std::fabs(snap.fused_dyn_safety - 0.5f) < 1e-6f &&
+              std::fabs(snap.fused_dyn_voice - 0.75f) < 1e-6f &&
+              std::fabs(snap.fused_transducer_correction - 0.4f) < 1e-6f &&
+              std::fabs(snap.fused_hrtf_wet - 0.3f) < 1e-6f,
+              "v18: SET_PERCEPTUAL_STATE aplica fused_* con clamp (trim 24, sala 12, perfil 2, curva 0)");
+        // Merge parcial: un SET_PERCEPTUAL_STATE sin fused_* conserva los
+        // valores vigentes (no los resetea a NaN/default).
+        const std::string fx2 = handleCommand(
+            "{\"action\":\"SET_PERCEPTUAL_STATE\",\"orbeAmount\":0.5}", st);
+        check(contains(fx2, "\"ok\":true"), "v18: SET_PERCEPTUAL_STATE parcial -> ok:true");
+        check(takePendingPerceptual(st, taken) && std::isnan(taken.fusedTrimDb) &&
+              std::isnan(taken.fusedRoomSizeM) && taken.orbeAmount == 0.5f,
+              "v18: SET_PERCEPTUAL_STATE parcial no trae fused_* (NaN) y sí orbeAmount");
 
         // SET_REALITY_RECONSTRUCTION: flag + intensidad (slot p.intensity).
         const std::string rr = handleCommand(
@@ -745,6 +852,19 @@ int main() {
                   contains(h, "\"consumer\":null") && contains(h, "\"bus_open\":false") &&
                   contains(h, "\"healthy\":false"),
                   "v16: GET_HEALTH en host -> gen 0, consumer null, bus_open false, healthy false");
+        }
+
+        // HALLAZGO-01 (513): GET_HEALTH lee la generación y el bus del
+        // ESTADO que espeja el bucle principal (bus local), no del
+        // singleton controlBus() (que el daemon v2 no abre: antes, con el
+        // estado en 42, generation era 0 y healthy siempre false).
+        {
+            CommandPlaneState st5b;
+            st5b.snapshotGeneration.store(42, std::memory_order_relaxed);
+            st5b.busWriterOpen.store(true, std::memory_order_relaxed);
+            const std::string hb = handleCommand("{\"action\":\"GET_HEALTH\"}", st5b);
+            check(contains(hb, "\"generation\":42") && contains(hb, "\"bus_open\":true"),
+                  "HALLAZGO-01: GET_HEALTH con estado espejado -> gen 42, bus_open true");
         }
 
         // Texto SET_PRESET:<nombre> (MagiskBridge.setPreset): forma del

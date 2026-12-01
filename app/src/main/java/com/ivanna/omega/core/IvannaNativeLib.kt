@@ -77,6 +77,25 @@ object IvannaNativeLib {
     external fun nativeResetClipCount()
 
     // ═══════════════════════════════════════════════════════════════════════
+    //  P8.4 — Compilador de Experiencia: llamador real (2026-11-30)
+    // ═══════════════════════════════════════════════════════════════════════
+    // La cadena (FusedChain) es el llamador: guarda el objetivo E vigente
+    // y el estado del adaptador. Sin objetivo declarado no aplica nada.
+    // nativeSetExperienceTarget: declara una intención E nueva (7
+    // componentes + 7 incertidumbres en [0,1], ambas obligatorias: con
+    // incertidumbre media > 0.80 el modo seguro la guarda sin aplicar).
+    // Hoy SIN llamador Kotlin (la UI/P8.5 la alimentará tras la prueba
+    // ciega); existe para que ese llamador tenga ABI estable.
+    // nativeNoteExperienceSessionChange: cambio de sesión/pista
+    // confirmado por el daemon; la llama el watchdog de
+    // IvannaGlobalEffectManager en cada sesión fresca y viva.
+    // nativeGetExperienceStatus: [hasTarget, hasApplied,
+    // reappliedInCurrentTrack, amounts 0..6, trimDb] (solo lectura).
+    external fun nativeSetExperienceTarget(e: FloatArray, uncertainty: FloatArray): Boolean
+    external fun nativeNoteExperienceSessionChange(sessionId: Int, sessionGen: Long)
+    external fun nativeGetExperienceStatus(): FloatArray
+
+    // ═══════════════════════════════════════════════════════════════════════
     //  PDEngine: NHO + BiquadEnvelopeBank + CueBasedSpatial
     // ═══════════════════════════════════════════════════════════════════════
     external fun nativeInitPILSTM()
@@ -230,6 +249,17 @@ object IvannaNativeLib {
     // FloatArray[8]: [activeRoute,rms,peak,voiceProtect,
     // compAmount,excReduction,spatialWidth,adaptiveActive]
     external fun nativeGetUnifiedPipelineStatus(): FloatArray?
+
+    // BUG #2 (513): Applied CON motivo — reemplaza el falso "Applied: N%"
+    // (nativeGetAdaptiveTelemetry()[9] es un contador, no un porcentaje, y
+    // en Ruta B es 0 por construcción). FloatArray[10]:
+    // [0] appliedCount, [1] reasonCode (0 aplicando, 1 ADE sin arrancar,
+    // 2 sin estados publicados, 3 Ruta A sin consumir, 4 Ruta B sin
+    // consumidor, 5 sin ruta), [2] rms, [3] peak, [4] rmsSource (0 ?, 1 A,
+    // 2 B, 3 captura), [5] rmsAgeMs (-1 sin dato), [6] fusedActiveOps 0..7,
+    // [7] fusedTotalBlocks, [8] routeALastProcessAgeMs (-1 nunca),
+    // [9] publishedEver.
+    external fun nativeGetAppliedStatus(): FloatArray?
 
     // FloatArray[4]: [orbe, holos, phi, volterra] — amounts 0..1
     // (volterra 1.0/0.0: no tiene amount, solo on/off). Telemetría en vivo
@@ -741,9 +771,10 @@ object IvannaNativeLib {
         abrWaveVLatencyMs: Float, fnirsHbO: Float
     ): Boolean
     /** Ingiere UN frame del MICRÓFONO DEL TELÉFONO (v2.5.449, sin root,
-     *  sin hardware extra). erbFrame: FloatArray[74] con el layout de
+     *  sin hardware extra). erbFrame: FloatArray[76] con el layout de
      *  nativeSensorLatestFrame — mag[0..23], err[24..47], coh[48..71],
-     *  level[72], valid[73] (1/0). El mapeo 24 ERB -> 8 Greenwood y la
+     *  level[72], valid[73] (1/0), referenceFresh[74] (1/0),
+     *  referenceLevelDb[75] (v2.5.510, S1). El mapeo 24 ERB -> 8 Greenwood y la
      *  validación viven en C++ (micErbToNeuroFrame). Devuelve true si el
      *  frame se aceptó y se aprendió. Solo lo llama NeuroMicDriver. */
     external fun nativeNeuroLoopIngestMic(
@@ -768,15 +799,17 @@ object IvannaNativeLib {
     external fun nativeSensorSetBassTrimDb(bassTrimDb: Float): Boolean
     /** Preset vigente del sensor (0..3, ver nativeSensorSetEliteTarget). */
     external fun nativeSensorTargetKind(): Int
-    /** Último frame: FloatArray[74] = mag[0..23], err[24..47], coh[48..71],
-     *  level[72], valid[73] (1/0). */
+    /** Último frame: FloatArray[76] = mag[0..23], err[24..47], coh[48..71],
+     *  level[72], valid[73] (1/0), referenceFresh[74] (1/0),
+     *  referenceLevelDb[75] (v2.5.510, S1). */
     external fun nativeSensorLatestFrame(): FloatArray
     /** Contador de frames publicados por el sensor. */
     external fun nativeSensorFrameIndex(): Long
     /** Ingiere UN snapshot versionado del sensor por el CANAL LATERAL
      *  (v2.5.506). Lo llama SOLO el consumidor dedicado
      *  (SensorSnapshotConsumer, hilo propio, nunca el hilo de audio).
-     *  erbFrame74: layout de nativeSensorLatestFrame. timestampUs:
+     *  erbFrame: layout de nativeSensorLatestFrame (FloatArray[76] desde
+     *  v2.5.510, S1; el nativo lee los primeros 74). timestampUs:
      *  CLOCK_MONOTONIC (µs). sequence: frame_index del sensor.
      *  sourceId: 1 = Ruta A. Construye el snapshot, lo publica
      *  (latest wins), lo valida (versión/fuente/frescura/rangos) y lo
@@ -881,6 +914,9 @@ object IvannaNativeLib {
 
     /** Amplitud (lineal) de la componente a `freqHz` en samples[0..count) — detección síncrona nativa (RoomProbe). */
     external fun nativeRoomLockIn(samples: FloatArray, count: Int, sampleRate: Int, freqHz: Float): Float
+
+    /** Puerta de la ráfaga (RoomProbe::burstGate, Bug #6/513): 0=se oyó, 1=micrófono en silencio, 2=fondo ruidoso (música), 3=ráfaga débil. */
+    external fun nativeRoomBurstGate(maxLevel: Float, noise1k: Float): Int
 
     /** Diseña la corrección a partir de 27 niveles (dB) y 27 SNR (dB). Devuelve 10 ganancias, o vacío si no hay referencia fiable. */
     external fun nativeRoomDesign(levelsDb: FloatArray, snrDb: FloatArray, sampleRate: Int): FloatArray

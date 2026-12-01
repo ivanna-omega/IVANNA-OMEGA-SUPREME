@@ -72,7 +72,14 @@ fun WifiSensingAutoStart(content: @Composable () -> Unit) {
     // EFECTO EN EL SONIDO al Wi-Fi: cuando pide re-medición, la sala se vuelve
     // a medir (RoomProbe real) y la corrección aplicada cambia el sonido.
     // Nada de DSP directo por radio: el Wi-Fi solo dispara la medición.
-    val roomLauncher = rememberRoomMeasureLauncher()
+    // Bug #6 residual (513, H7): la auto-medicion corria sin
+    // onPausePlayback y el banner promete "(pausa la música)": con música
+    // sonando la puerta de 12 dB falla como NoisyBackground. Se pausa vía
+    // la instancia activa del BridgePlayer (nulo = sin reproductor propio:
+    // no-op; la medición informa el motivo en vez de fallar muda).
+    val roomLauncher = rememberRoomMeasureLauncher(onPausePlayback = {
+        runCatching { com.ivanna.omega.audio.IvannaBridgePlayer.activeInstance?.pause() }
+    })
     val paramStore = remember(context) { ParameterStore(context) }
     var wifiSource by remember { mutableStateOf(WifiSensingUniversalAdapter.Source.NONE) }
     var sourceReady by remember { mutableStateOf(false) }
@@ -95,7 +102,7 @@ fun WifiSensingAutoStart(content: @Composable () -> Unit) {
             val scene = update.sceneFeatures
             signalSummary = when (scene.level) {
                 UniversalWifiSensingAdapter.DataLevel.NO_WIFI -> "Sin señal Wi-Fi nueva"
-                UniversalWifiSensingAdapter.DataLevel.WIFI_METADATA_ONLY -> "RSSI · cambio=${scene.movementIndicator?.let { "%.2f".format(it) } ?: "sin referencia"} · confianza=${"%.0f".format(scene.confidence * 100)}%"
+                UniversalWifiSensingAdapter.DataLevel.WIFI_METADATA_ONLY -> "RSSI · cambio=${scene.movementIndicator?.let { "%.2f".format(it) } ?: "sin referencia"} · confianza=${"%.0f".format(scene.confidence * 100)}% (tope RSSI 55%, sin CSI)"
                 UniversalWifiSensingAdapter.DataLevel.CSI_VERIFIED -> "CSI verificado · proveedor CSI activo"
             }
             // Adaptador universal: qué fuente entrega este equipo/router y qué

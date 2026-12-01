@@ -15,6 +15,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import com.ivanna.omega.ui.ControlHelpText
+import com.ivanna.omega.ui.FusedControlSpecs
+import com.ivanna.omega.ui.PlainLabelBlock
 import com.ivanna.omega.ui.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,10 +46,14 @@ import kotlinx.coroutines.delay
  * elegida no es el default, la carga (el wake del motor carga rir_0101).
  *
  * Esta es la tarjeta que IvannaControlPanel coloca en el panel CONTROL.
- * La tarjeta v3 mueve SOLO Ruta A en vivo: la Ruta B suena con los
- * mismos defaults compilados (np483_defaults.hpp) hasta la extensión
- * ABI del snapshot. La tarjeta lo dice en pantalla; ningún control
- * finge más de lo que hace.
+ * F-7 (matriz root/sin-root, 2026-11-30): distinguir v1 de v3. Los 17
+ * controles v1 (Ω, np_*) SÍ llegan a Ruta B: viajan por
+ * SET_PERCEPTUAL_STATE (NewPhysicsStore.pushToDaemon) y el efecto los
+ * aplica (g_np_*). Solo los ÓRGANOS v3 de esta tarjeta — las 5 etapas
+ * sub-graves, roomTailMix, klippelH3Mix y el selector RIR — mueven SOLO
+ * Ruta A en vivo: en Ruta B suenan con sus defaults compilados
+ * (np483_defaults.hpp) hasta la extensión ABI del snapshot para v3.
+ * La tarjeta lo dice en pantalla; ningún control finge más de lo que hace.
  */
 @Composable
 fun NewPhysicsCardsColumn(modifier: Modifier = Modifier) {
@@ -161,7 +167,7 @@ fun NewPhysicsV3ControlCard(
                 color = MaterialTheme.colorScheme.primary
             )
             Text(
-                text = "Ruta B suena con estos mismos defaults (compilados); los sliders v3 mueven solo Ruta A hasta la extensión ABI del snapshot.",
+                text = "Solo los órganos v3 de esta tarjeta (sub-graves, cola RIR, mezcla H3, selector RIR) mueven Ruta A en vivo; los 17 controles v1 (Ω) sí llegan a Ruta B. En Ruta B los órganos v3 usan sus defaults compilados.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -193,18 +199,22 @@ fun NewPhysicsV3ControlCard(
                         onCheckedChange = { on -> setStage(i, st.copy(active = on)) }
                     )
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.v3StageSwitch)
                 V3Slider(
                     "Frecuencia", st.freqHz.toFloat(), 15f..120f, "%.1f Hz",
                     helpLabel = "sub-graves etapa frecuencia"
                 ) { setStage(i, st.copy(freqHz = it.toDouble())) }
+                PlainLabelBlock(spec = FusedControlSpecs.v3StageFreq)
                 V3Slider("Q", st.q.toFloat(), 0.3f..18f, "%.1f",
                     helpLabel = "sub-graves etapa q") {
                     setStage(i, st.copy(q = it.toDouble()))
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.v3StageQ)
                 V3Slider("Ganancia", st.gainDb.toFloat(), -12f..6f, "%+.1f dB",
                     helpLabel = "sub-graves etapa ganancia") {
                     setStage(i, st.copy(gainDb = it.toDouble()))
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.v3StageGain)
             }
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -213,6 +223,7 @@ fun NewPhysicsV3ControlCard(
             V3Slider(
                 "Mezcla de cola", state.roomTailMix, 0f..1f, "%.2f"
             ) { apply(state.copy(roomTailMix = it)) }
+            PlainLabelBlock(spec = FusedControlSpecs.v3TailMix)
             val currentIdx = rirs.indexOfFirst { it.file == state.roomRirFile }
                 .takeIf { it >= 0 } ?: 0
             val current = rirs.getOrNull(currentIdx)
@@ -255,6 +266,7 @@ fun NewPhysicsV3ControlCard(
                 onClick = { selectRir("rir_0101.wav") },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Restablecer rir_0101 (sala de Esse)") }
+            PlainLabelBlock(spec = FusedControlSpecs.v3RirSelector)
             Spacer(modifier = Modifier.height(8.dp))
 
             // ── (c) Klippel H3 + térmica ──────────────────────────────────
@@ -262,6 +274,7 @@ fun NewPhysicsV3ControlCard(
             V3Slider("Mezcla H3", state.klippelH3Mix, 0f..1f, "%.2f") {
                 apply(state.copy(klippelH3Mix = it))
             }
+            PlainLabelBlock(spec = FusedControlSpecs.v3H3Mix)
             Text(
                 text = "Bobina L ${"%.1f".format(telemetryV3.coilTempL)} °C · " +
                     "R ${"%.1f".format(telemetryV3.coilTempR)} °C · " +

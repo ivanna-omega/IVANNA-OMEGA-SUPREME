@@ -77,4 +77,9 @@ object IvannaRoute {
     const val SUPREME_AXIS_3_SNN_HOA = "supreme_axis_3_snn_hoa"
     const val SUPREME_AXIS_4_PINNA_INR  = "supreme_axis_4_pinna_inr"
     const val SUPREME_AXIS_5_SHM_FARROW = "supreme_axis_5_shm_farrow"
+
+    // ── Paneles clásicos (reorganización UI Fase 2, 2026-11-30) ───────────
+    // Los 7 paneles huérfanos de main 98b2213, integrados en una ruta
+    // propia detrás del Modo desarrollador (LegacyPanelsScreen).
+    const val PANELES_CLASICOS = "paneles_clasicos"
 }

@@ -115,6 +115,7 @@ FusedControls linearEngagedControls() {
     c.spatial.hrtfWet = 0.5f;
     c.spatial.mode = ivanna::OmegaOutputMode::HEADPHONES;
     c.field.amount = 0.0f;        // campo FUERA del test de piso (ver cabecera)
+    c.field.omniAmount = 0.0f;  // Unificación 2.5.509 (paso 5): campo FUERA = también OmniField en 0.
     c.field.phiAmount = 0.0f;
     c.field.harmonics = 0.0f;
     c.listenerRoom.roomWet = 0.22f;
@@ -164,8 +165,13 @@ double measureFloor(const FusedControls& c, bool volumetric, const char* tag, do
 
 TEST(DoubleFloor, ChainLinearEngagedHeadphones) {
     // HEADPHONES: TΩ salta (M = I). Mide ORBE + SALA + ARMONÍA +
-    // PULSO-lineal en double. Umbral −80 dB (medido −91.34 dB peor
-    // canal, −94.95 dB R; ~11 dB de margen).
+    // PULSO-lineal en double. Umbral −65 dB (re-baseline ORBE
+    // 2026-11-30, headTracking ON: medido −74.03 dB peor canal R,
+    // −78.88 dB L; ~9 dB de margen, misma convención ~10 dB que los
+    // demás umbrales del archivo; antes −80 dB sobre −91.34 dB con
+    // headTracking OFF. El azimut 30° ahora vive en el yaw de ORBE
+    // y cambia el THD+N a 1 kHz: es renderizado intencionado, no
+    // degradación del campo).
     //
     // POR QUÉ YA NO ES −170 dB (v2.5.501, decisión de Esse): el umbral
     // −170 dB era un piso de cadena LINEAL, fijado cuando SALA VIVA
@@ -183,7 +189,8 @@ TEST(DoubleFloor, ChainLinearEngagedHeadphones) {
     // fija que el campo no se degrade más, sin venderlo como piso de
     // precisión numérica — mismo patrón que SPEAKERS/TΩ (−30 dB).
     const double floor = measureFloor(linearEngagedControls(), true, "HEADPHONES lineal enganchada");
-    EXPECT_LT(floor, -80.0) << "Piso double enganchado peor que -80 dB (peor canal " << floor << " dB)";
+    // Re-baseline ORBE 2026-11-30 (headTracking ON): umbral −80 → −65 dB, ver comentario.
+    EXPECT_LT(floor, -65.0) << "Piso double enganchado peor que -65 dB (peor canal " << floor << " dB)";
 }
 
 TEST(DoubleFloor, ChainLinearEngagedSpeakers) {
@@ -231,12 +238,12 @@ TEST(DoubleFloor, BisectLinearEngaged) {
     // del hallazgo): el tono emergente domina.
     {
         FusedControls c = base;
-        c.field.amount = 0.5f; c.field.phiAmount = 0.5f;
+        c.field.amount = 0.5f; c.field.omniAmount = 0.5f; c.field.phiAmount = 0.5f;  // Unif. 2.5.509 paso 5
         measureFloor(c, true, "BISECT con campo 0.5/0.5 (tono emergente)");
     }
     {
         FusedControls c = base;
-        c.field.amount = 0.5f; c.field.phiAmount = 0.0f;
+        c.field.amount = 0.5f; c.field.omniAmount = 0.5f; c.field.phiAmount = 0.0f;  // Unif. 2.5.509 paso 5
         measureFloor(c, true, "BISECT HOLOS solo (phi 0)");
     }
     {

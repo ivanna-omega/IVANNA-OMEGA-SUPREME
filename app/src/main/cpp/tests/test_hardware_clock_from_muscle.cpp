@@ -166,3 +166,16 @@ TEST(HardwareClockFromMuscle, FrozenMuscleDoesNotValidate) {
     EXPECT_FALSE(tracker.observe(s1).valid);
     EXPECT_FALSE(tracker.observe(s2).valid);
 }
+
+TEST(HardwareClockFromMuscle, RejectsFramesWithoutTimestamp) {
+    // 513-BUG5, forma exacta del bug: frames_written avanza (el músculo
+    // escribe frames) pero clock_write_ns sigue en 0 (publishMuscle no lo
+    // estampaba) y no hay par mmap. Posición sin timestamp no es un reloj:
+    // no se publica nada, nunca una tasa inventada.
+    HardwareClockSample out{};
+    EXPECT_FALSE(buildHardwareClockSample(makeMuscle(48000, 0, 0, 0, 777), 2297, 7, out));
+    // Con el par write-timing completo (timestamp + frames) sí se publica.
+    EXPECT_TRUE(buildHardwareClockSample(makeMuscle(48000, 0, 0, 1'700'000'000'000LL, 777), 2297, 7, out));
+    EXPECT_EQ(out.hardwareTimestampNs, 1'700'000'000'000ULL);
+    EXPECT_EQ(out.presentedFrames, 777ULL);
+}

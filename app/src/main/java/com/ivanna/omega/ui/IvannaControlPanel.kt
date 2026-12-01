@@ -343,8 +343,12 @@ fun IvannaControlPanel(
     organismState: com.ivanna.omega.organism.OrganismController.State =
         com.ivanna.omega.organism.OrganismController.State(),
     onOrganismToggle: (Boolean) -> Unit = {},
-    onOrganismSaveToken: (String) -> Unit = {},
+    onOrganismSaveToken: (String) -> Boolean = { false },
     onOrganismClearQueue: () -> Unit = {},
+    // C21/510: diagnóstico de un toque del token (desde la tarjeta).
+    onOrganismDiagnoseToken: () -> Unit = {},
+    // C22/510: borrado explícito del perfil estable (maestro en OFF).
+    onOrganismDeleteStableProfile: () -> Unit = {},
     initialPunchAmount: Float = 0f,
     initialCrossfeed: Float = 0f,
     // ORBE — Binaural Esférico de Campo Cercano (v2.5.363). ACTIVO por defecto en v2.5.369 (amount 1.0).
@@ -445,6 +449,13 @@ fun IvannaControlPanel(
     voiceProtectionEnabled: Boolean = true,
     onVoiceProtectionChange: (Boolean) -> Unit = {},
     routeState: PipelineState = PipelineState(),
+    // F4b (v2.5.512, Lote 6) — Selector de ruta AUTO / Ruta A / Ruta B.
+    // Lo hoistea ControlTabScreen desde RouteSelector.state; el panel
+    // solo lo dibuja junto al EngineStatusCard (métricas).
+    routeSelection: com.ivanna.omega.audio.RouteSelection = com.ivanna.omega.audio.RouteSelection.AUTO,
+    routeLifecycle: com.ivanna.omega.audio.RouteLifecycle = com.ivanna.omega.audio.RouteLifecycle.OFF,
+    routeDetail: String = "",
+    onSelectRoute: (com.ivanna.omega.audio.RouteSelection) -> Unit = {},
     // Phase Oracle — intensidad global de coherencia de fase (0=off, 1=max)
     initialPhaseOracleIntensity: Float = 0.72f,
     onPhaseOracleChange: (Float) -> Unit = {},
@@ -1016,6 +1027,16 @@ fun IvannaControlPanel(
             volterraActive = volterraEnabled
         )
 
+        // ── F4b (v2.5.512, Lote 6) · SELECTOR DE RUTA ─────────────────────
+        // Justo encima del panel ENGINE: una activa = la otra desactivada
+        // por completo; el panel de métricas sigue funcionando siempre.
+        RouteSelectorCard(
+            selection = routeSelection,
+            lifecycle = routeLifecycle,
+            detail = routeDetail,
+            onSelectRoute = onSelectRoute
+        )
+
         EngineStatusCard(metrics = metrics)
 
         // ── v2.5.506 · ORGANISMO ───────────────────────────────────────────
@@ -1025,7 +1046,9 @@ fun IvannaControlPanel(
             state = organismState,
             onToggle = onOrganismToggle,
             onSaveToken = onOrganismSaveToken,
-            onClearQueue = onOrganismClearQueue
+            onClearQueue = onOrganismClearQueue,
+            onDiagnoseToken = onOrganismDiagnoseToken,
+            onDeleteStableProfile = onOrganismDeleteStableProfile
         )
 
         // ── v2.5.483 · FÍSICA NUEVA v3 ─────────────────────────────────────
@@ -1100,6 +1123,7 @@ fun IvannaControlPanel(
                 })
             }
             Spacer(modifier = Modifier.height(8.dp))
+            PlainLabelBlock(spec = FusedControlSpecs.outputMode)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1112,10 +1136,12 @@ fun IvannaControlPanel(
                 })
             }
         }
+            PlainLabelBlock(spec = FusedControlSpecs.systemCapture)
 
         // C3 · Volumen maestro (dB, un solo sitio).
         GlassCard(title = "VOLUMEN MAESTRO", accent = AmberSignal, subtitle = "Un solo sitio para el volumen", rightSlot = { SpecInfoButton(spec = FusedControlSpecs.masterVolume) }) {
             AuroraSlider("MASTER", masterDb, -24f..12f, unit = "dB") { masterDb = it; onMasterChange(it) }
+            PlainLabelBlock(spec = FusedControlSpecs.masterVolume)
         }
 
         // C8 · Indicadores fusionados, solo lectura (tap → FUSIÓN, donde se
@@ -1149,13 +1175,24 @@ fun IvannaControlPanel(
         SectionLabel("CADENA DSP", MagistralGold)
 
         GlassCard(title = "DSP CORE", accent = AuroraCyan, subtitle = "EQ · Exciter · Widener · Gain") {
+            // LEGACY (Fase 2 UI, mapa §B.2): EQ, Exciter, Trim y Stereo
+            // Width duplican FUSIÓN (canónica). Se mantienen por
+            // compatibilidad; no se borran.
+            LegacyBanner("FUSIÓN · ARMONÍA / PULSO (FusedOperatorsScreen)")
             AuroraSlider("EXCITER", exciter, 0f..1f, unit = "×", spec = FusedControlSpecs.dynExciter, showSpecInline = true) { exciter = it; onExciterChange(it) }
+            PlainLabelBlock(spec = FusedControlSpecs.dynExciter)
             AuroraSlider("GRAVES", tonalLow, CanonicalRanges.eqBandDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalLow = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
+            PlainLabelBlock(spec = FusedControlSpecs.tonalEq)
             AuroraSlider("MEDIOS", tonalMid, CanonicalRanges.eqBandDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalMid = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
+            PlainLabelBlock(spec = FusedControlSpecs.tonalEq)
             AuroraSlider("AGUDOS", tonalHigh, CanonicalRanges.eqBandDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalHigh = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
+            PlainLabelBlock(spec = FusedControlSpecs.tonalEq)
             AuroraSlider("PRESENCIA", tonalPresence, CanonicalRanges.eqPresenceDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalPresence = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
+            PlainLabelBlock(spec = FusedControlSpecs.tonalEq)
             AuroraSlider("TRIM · CIERRE LUFS", tonalTrim, -6f..6f, unit = "dB", spec = FusedControlSpecs.tonalTrim, showSpecInline = true) { tonalTrim = it; onTonalTrimChange(it) }
+            PlainLabelBlock(spec = FusedControlSpecs.tonalTrim)
             AuroraSlider("STEREO WIDTH", width, 0f..1.5f, unit = "γ", spec = FusedControlSpecs.dynWidth) { width = it; onWidthChange(it) }
+            PlainLabelBlock(spec = FusedControlSpecs.dynWidth)
             // MEZCLA CAPTURA (v2.5.412): cuánto del procesado se reinyecta
             // frente al original de Tidal, que suena al 100% (no hay API
             // pública para silenciarlo). En captura los efectos SÍ corren;
@@ -1169,6 +1206,7 @@ fun IvannaControlPanel(
                 captureMix = it
                 com.ivanna.omega.audio.PlaybackCaptureService.setCaptureMixGain(context, it)
             }
+            PlainLabelBlock(spec = FusedControlSpecs.captureMix)
             if (captureMix > 0.50f) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -1179,6 +1217,7 @@ fun IvannaControlPanel(
         }
 
         GlassCard(title = "COMPRESOR", accent = AmberSignal, subtitle = "g_comp · dinámica lock-free") {
+            LegacyBanner("FUSIÓN · PULSO · Umbral / Ratio (FusedOperatorsScreen)")
             // Compresor en dB canónicos (−60…0 dB, ratio 1…20): el valor
             // guardado (dB fusionado) no cambia, solo el rango del control.
             // El alpha/beta normalizado legacy se deriva en el llamador.
@@ -1186,10 +1225,12 @@ fun IvannaControlPanel(
                 displayValue = { "%.1f dB".format(it) }) {
                 compThresholdDb = it; onCompThresholdChange(it)
             }
+            PlainLabelBlock(spec = FusedControlSpecs.dynComp)
             AuroraSlider("RATIO", compRatioValue, CanonicalRanges.compressorRatio, spec = FusedControlSpecs.dynComp, showSpecInline = true,
                 displayValue = { "%.1f:1".format(it) }) {
                 compRatioValue = it; onCompRatioChange(it)
             }
+            PlainLabelBlock(spec = FusedControlSpecs.dynComp)
         }
 
         SectionLabel("ESPACIAL Y NEUROMÓRFICO", MagistralGold)
@@ -1214,6 +1255,7 @@ fun IvannaControlPanel(
                 "Cruce 80–120 Hz y coherencia: valores del perfil de transductor (Genezi), no un slider (§2.2).",
                 style = MaterialTheme.typography.labelSmall, color = TextMuted
             )
+            PlainLabelBlock(spec = FusedControlSpecs.auxField)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1246,6 +1288,7 @@ fun IvannaControlPanel(
             }
         ) {
             if (roomBusy) {
+            PlainLabelBlock(spec = FusedControlSpecs.salaCorrection)
                 LinearProgressIndicator(progress = { roomProgress }, modifier = Modifier.fillMaxWidth())
             }
             if (roomGains != null && !roomBusy) {

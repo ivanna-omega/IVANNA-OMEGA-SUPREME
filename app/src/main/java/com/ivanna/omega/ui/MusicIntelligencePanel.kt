@@ -68,6 +68,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                         MusicIntelligenceWorker.setSceneReconstructionEnabled(it)
                     }
                 )
+                PlainLabelBlock(spec = FusedControlSpecs.miScene)
             }
 
             Spacer(Modifier.height(10.dp))
@@ -161,6 +162,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     )
                 }
             }
+            PlainLabelBlock(spec = FusedControlSpecs.miStyle)
 
             Spacer(Modifier.height(10.dp))
 
@@ -274,6 +276,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     checked = snap.useStatDereverb,
                     onCheckedChange = { MusicIntelligenceWorker.setUseStatDereverb(it) }
                 )
+                PlainLabelBlock(spec = FusedControlSpecs.miDereverb)
 
                 // Switch 2: Physical Early Reflections (6 Image Sources) vs Legacy Taps
                 EngineToggleRow(
@@ -283,6 +286,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     checked = snap.usePhysicalEr,
                     onCheckedChange = { MusicIntelligenceWorker.setUsePhysicalEr(it) }
                 )
+                PlainLabelBlock(spec = FusedControlSpecs.miEarlyRefl)
 
                 // Switch 3: Chebyshev T2+T3 Shaper vs SoftClip Padé Legacy
                 EngineToggleRow(
@@ -292,6 +296,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     checked = snap.shaperMode == 1,
                     onCheckedChange = { MusicIntelligenceWorker.setShaperMode(if (it) 1 else 0) }
                 )
+                PlainLabelBlock(spec = FusedControlSpecs.miShaper)
 
                 // Switch 4: Auto-Apply WFS / Harmonic Gain
                 EngineToggleRow(
@@ -303,6 +308,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                         MusicIntelligenceWorker.autoApply = it
                     }
                 )
+                PlainLabelBlock(spec = FusedControlSpecs.miWfsCouple)
 
                 Spacer(Modifier.height(6.dp))
 
@@ -336,6 +342,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     valueRange = 0f..1f,
                     colors = SliderDefaults.colors(thumbColor = gold, activeTrackColor = gold)
                 )
+                PlainLabelBlock(spec = FusedControlSpecs.miWarmth)
 
                 // Slider de Techo de Supresión de Cola Difusa (maxInvGain M4)
                 Text(
@@ -351,6 +358,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     valueRange = 0.10f..0.45f,
                     colors = SliderDefaults.colors(thumbColor = emerald, activeTrackColor = emerald)
                 )
+                PlainLabelBlock(spec = FusedControlSpecs.miCeilingGain)
 
                 // Slider de Techo de Proyección Espacial 3D (maxProjWet M4)
                 Text(
@@ -366,6 +374,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     valueRange = 0.08f..0.40f,
                     colors = SliderDefaults.colors(thumbColor = cyan, activeTrackColor = cyan)
                 )
+                PlainLabelBlock(spec = FusedControlSpecs.miCeilingWet)
             }
         }
     }

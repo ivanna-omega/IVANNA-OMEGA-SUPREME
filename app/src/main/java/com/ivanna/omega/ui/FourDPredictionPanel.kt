@@ -134,6 +134,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                         if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetEnabled(on)
                     }
                 )
+            PlainLabelBlock(spec = FusedControlSpecs.wfs4dOn)
             }
 
             Spacer(Modifier.height(10.dp))
@@ -191,6 +192,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetLeadMs(it)
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.wfs4dLead)
 
             // Profundidad
             Text("Profundidad de modulación", color = TextPrimary, fontSize = 11.sp)
@@ -203,6 +205,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetDepth(it)
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.wfs4dDepth)
 
             // Arco narrativo (escala de segundos): subida, hueco de tensión e impacto del drop.
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -231,6 +234,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     )
                 }
             }
+            PlainLabelBlock(spec = FusedControlSpecs.wfs4dArc)
             Text("Profundidad del arco", color = TextPrimary, fontSize = 11.sp)
             Slider(
                 value = arcDepth, valueRange = 0f..1f,
@@ -241,6 +245,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetArcDepth(it)
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.wfs4dArcDepth)
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(checked = haptics, onCheckedChange = {
@@ -251,6 +256,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                 Spacer(Modifier.width(8.dp))
                 Text("Háptica multibanda predictiva", color = TextPrimary, fontSize = 12.sp)
             }
+            PlainLabelBlock(spec = FusedControlSpecs.fdHaptics)
             Text("Escala háptica", color = TextPrimary, fontSize = 11.sp)
             Slider(
                 value = hapticScale, valueRange = 0f..0.85f,
@@ -260,6 +266,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetHapticScale(it)
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.fdHapticScale)
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(checked = crosstalk, onCheckedChange = {
@@ -271,6 +278,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                 Spacer(Modifier.width(8.dp))
                 Text("Cancelación transaural (solo bocinas externas declaradas)", color = TextPrimary, fontSize = 12.sp)
             }
+            PlainLabelBlock(spec = FusedControlSpecs.fdCrosstalk)
 
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -307,6 +315,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetOutputLatencyMs(it)
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.fdLatency)
             Text("Calibración dosímetro: %.0f dB SPL a fondo de escala".format(dosCal), color = TextPrimary, fontSize = 11.sp)
             Slider(
                 value = dosCal, valueRange = 70f..145f,
@@ -316,6 +325,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetDosimeterCalibration(it)
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.fdDosimeter)
         }
     }
 }

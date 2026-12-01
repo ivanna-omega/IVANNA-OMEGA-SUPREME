@@ -301,6 +301,26 @@ object RouteBDeviceGate {
         return output
     }
 
+    /**
+     * Gate del botón FUSIÓN (FUSION-BOTON.md §3.5.1). Puro.
+     *
+     * FUSIÓN (modo GENEZI) solo se habilita con DAC USB presente (lo que
+     * decide [hasUsbDac]) o con override manual explícito de Esse
+     * (persistido en SpatialAudioPrefs.fusionOverride). Sin ambos,
+     * fail-closed a SPEAKERS, nunca a FUSIÓN. HEADPHONES y SPEAKERS no
+     * se tocan: el gate solo veta GENEZI.
+     */
+    fun fusionAllowed(hasUsbDac: Boolean, fusionOverride: Boolean): Boolean =
+        hasUsbDac || fusionOverride
+
+    fun resolveFusionMode(
+        requested: FusedSpatialMode,
+        hasUsbDac: Boolean,
+        fusionOverride: Boolean
+    ): FusedSpatialMode =
+        if (requested == FusedSpatialMode.GENEZI && !fusionAllowed(hasUsbDac, fusionOverride))
+            FusedSpatialMode.SPEAKERS else requested
+
     /** Montos efectivos para Ruta B: usuario en audífonos, neutro en bocinas. */
     fun gate(user: RouteBBinauralAmounts, deviceTypes: IntArray): RouteBBinauralAmounts =
         gate(user, deviceTypes, UsbDacTarget.SPEAKERS)

@@ -29,7 +29,9 @@
 #include "include/omega_effect_beacon.h"   // señal real "el efecto procesa" para la app (Ruta A/B)
 #include "include/omega_effect_no_effect.h" // v2.5.470: re-arme del auto-enable tras DISABLE espurio
 #include "include/audio_callback_clock.hpp" // reloj de cadencia software; nunca referencia de fase DAC
+#include "daemon/hal/ivanna_hal_stage.hpp" // 514-T05: publicador del músculo (Ruta B, noteBlock por bloque)
 #include "include/effect_sample_rate.hpp"   // EVOL-LIVEPATH: tasa del FusionCore desde el reloj de callback medido (SET_CONFIG no llega)
+#include "include/omega_effect_creation_block.hpp" // F1 (v2.5.512): passthrough del bloque de creación del FusionEngine
 #include "include/audio_hardware_clock.hpp" // estimador de frecuencia desde posiciones reales del driver
 #include "include/audio_hardware_clock_bridge.hpp" // IPC HAL -> callback; productor del HAL real
 #include "supreme/SupremeTransitionEnvelope.hpp"
@@ -342,8 +344,8 @@ struct omega_effect_context_t {
     // 1.0 = xrun real del HAL) y bloques sobre 0.80 (umbral cpuShed).
     // Se exponen por omega_effect_get_cpu_stats() (extern "C", al final del
     // archivo, mismo patrón que omega_test_*). NO van al snapshot SHM: la
-    // ABI v17 tiene sizeof fijo 808 (static_assert) y añadir campos rompería
-    // la app; la visibilidad en vivo por snapshot es propuesta ABI v18
+    // ABI v18 tiene sizeof fijo 856 (static_assert) y añadir campos rompería
+    // la app; la visibilidad en vivo por snapshot es propuesta ABI v19
     // (ver docs/REFINE_P6P7_MEDICION_VIVO.md). calloc => 0.
     uint64_t cpuBlockCount;
     uint64_t cpuUsedNsTotal;
@@ -438,6 +440,15 @@ struct omega_effect_context_t {
     ivanna::audio::CallbackClockMonitor* callbackClock; // solo diagnóstico de cadencia del callback
     ivanna::audio::HardwareClockReader* hardwareClockReader; // snapshot publicado por HAL/PCM
     ivanna::audio::HardwareClockTracker* hardwareClockTracker; // estima frecuencia física; no altera PCM
+    // 514-T05 (músculo mudo): IvannaHalStage no tenía llamador en
+    // producción (solo tests; la .so del HAL no existe). El efecto es el
+    // único proceso de producción que corre por bloque de audio: publica
+    // el par write-timing en el SHM de fusión con noteBlock() (medición
+    // pura, sin buffers: nunca toca el audio). Sin él el daemon veía
+    // muscle_health=0 (veredicto NO_CLOCK) y el snapshot de reloj HAL no
+    // existía (hardware_rate_millihz=0 en vivo).
+    ivanna::hal::IvannaHalStage* halStage = nullptr;
+    uint64_t halStageOpenAttemptMs = 0; // último intento de abrir el SHM (reintento 1 s)
 };
 
 // Bus LOCAL exclusivo de TELEMETRÍA de Ruta B. No comparte archivo ni
@@ -536,6 +547,12 @@ static inline bool omega_output_is_genezi(const ivanna::OmegaDspSnapshot& s) noe
 // audioserver); la app tiene las suyas en new_physics_controls_bridge.cpp.
 extern std::atomic<float>   g_np_amount;
 extern std::atomic<float>   g_np_lgn_mix;
+// F-6 (ABI v18): wet HRTF — el sync de la cadena fusionada
+// (syncFusedControlsFromAtomics) reescribe spatial.hrtfWet cada bloque
+// desde este atomic, así que el monto va por aquí, no por setFusedControls
+// (mismo patrón que la Ruta A por JNI, ivanna_omega_jni.cpp:3515).
+// Definición en hrtf_globals_effect.cpp (target omega_effect).
+extern std::atomic<float>   g_hrtf_wet_dry;
 extern std::atomic<float>   g_np_bs_damp;
 extern std::atomic<float>   g_np_torso_mix;
 extern std::atomic<float>   g_np_head_radius_m;
@@ -758,6 +775,40 @@ static inline void omega_apply_snapshot(IvannaFusionEngine* fc,
                                   std::clamp(s.consv_energy_cap, 0.f, 1.f),
                                   std::clamp(s.consv_phase_coherence, 0.f, 1.f),
                                   std::clamp(s.consv_inertia, 0.f, 0.99f));
+    }
+    // CAMPOS FUSIONADOS — ABI v18 (F-6, 2026-11-30): los 12 controles que
+    // no tenían campo en el snapshot llegan ahora por fused_* y se aplican
+    // a la FusedChain de Ruta B por el mismo camino que Ruta A
+    // (setFusedControls, con clamp). syncFusedControlsFromAtomics() los
+    // preserva entre bloques porque NO los gobierna ningún atomic: parte
+    // de los controles actuales y solo reescribe los campos con atomic.
+    // Excepciones preexistentes (no de este fix): tonal.curve lo fuerza a
+    // 0 el sync si EvoEQ está apagado (m_evoEqEnabled false, default) y
+    // transducer.correction lo fuerza a 0 si Volterra está apagado
+    // (m_volterraEnabled); el snapshot sigue llevando el valor del usuario
+    // y se aplica en cuanto el interruptor correspondiente se enciende.
+    // hrtfWet NO va por setFusedControls (el sync lo reescribe cada bloque
+    // desde g_hrtf_wet_dry): va por el atomic, tras setHrtfEnabled().
+    if (std::isfinite(s.fused_azimuth_deg) && std::isfinite(s.fused_field_pumping) &&
+        std::isfinite(s.fused_field_coherence) && std::isfinite(s.fused_room_size_m) &&
+        std::isfinite(s.fused_trim_db) && std::isfinite(s.fused_dyn_safety) &&
+        std::isfinite(s.fused_dyn_voice) && std::isfinite(s.fused_transducer_correction) &&
+        std::isfinite(s.fused_hrtf_wet)) {
+        auto c = fc->fusedControls();
+        c.spatial.azimuthDeg = std::clamp(s.fused_azimuth_deg, -180.f, 180.f);
+        c.field.pumping = std::clamp(s.fused_field_pumping, 0.f, 1.f);
+        c.field.coherence = std::clamp(s.fused_field_coherence, 0.f, 1.f);
+        c.listenerRoom.roomSizeM = std::clamp(s.fused_room_size_m, 2.f, 12.f);
+        c.listenerRoom.hearingProfile = std::clamp(s.fused_hearing_profile, 0, 2);
+        c.tonal.curve = std::clamp(s.fused_tonal_curve, 0, 2);
+        c.tonal.trimDb = std::clamp(s.fused_trim_db, -24.f, 24.f);
+        c.tonal.loudnessComp = s.fused_loudness_comp != 0u;
+        c.dynamics.safety = std::clamp(s.fused_dyn_safety, 0.f, 1.f);
+        c.dynamics.voice = std::clamp(s.fused_dyn_voice, 0.f, 1.f);
+        c.transducer.correction = std::clamp(s.fused_transducer_correction, 0.f, 1.f);
+        fc->setFusedControls(c);
+        g_hrtf_wet_dry.store(std::clamp(s.fused_hrtf_wet, 0.f, 1.f),
+                             std::memory_order_relaxed);
     }
     // Spatial width: si HOA, WFS, ORBE u HOLOS están activos, el ensanchador M/S se
     // neutraliza para no alterar la física del frente de onda ni introducir
@@ -1305,6 +1356,7 @@ enum class PassthroughReason : int {
     kFusionCoreNull,
     kBypassBeginBlockFail,
     kRtBuffersNull,
+    kFusionCoreCreated,  // F1 (v2.5.512): bloque de creación exitosa -> passthrough puro
     kCount,
 };
 inline void logPassthroughThrottled(PassthroughReason reason, const char* /*msg*/) {
@@ -1479,6 +1531,39 @@ static int32_t omega_process(effect_handle_t self,
     // publica el conteo sin tocar el audio: el asrcd ya puede medir la
     // deriva de reloj aunque el resampler int16 no corra aquí.
     ivanna_asrc_bridge::reportFrames((int64_t)frames);
+    // FIX 514-T05 (músculo mudo, T05 BEACON): el músculo (IvannaHalStage)
+    // no tenía llamador en producción: nadie publicaba el par write-timing
+    // en el SHM de fusión, el daemon veía muscle_health=0 (veredicto
+    // NO_CLOCK, servo_updates=0) y el snapshot de reloj HAL no existía
+    // (hardware_rate_millihz=0 en vivo). El efecto es el único proceso de
+    // producción que corre por bloque de audio: publica aquí, en CADA
+    // bloque entregado (también en passthrough: el músculo mide el stream,
+    // no el DSP). noteBlock() es medición pura (sin buffers, sin motor,
+    // sin engage): nunca toca el audio. Apertura perezosa con reintento
+    // espaciado 1 s (mismo patrón que ctrlBusOpenAttemptMs): sin daemon
+    // aún, passthrough silencioso; open() es sin O_CREAT (el músculo
+    // nunca crea el SHM). Coste por bloque: ~2 memcpy del SHM (1 KB) +
+    // un clock_gettime vDSO; la apertura es un intento por segundo.
+    if (ctx->halStage) {
+        struct timespec halTs{};
+        ::clock_gettime(CLOCK_MONOTONIC, &halTs);
+        const uint64_t halNowMs = static_cast<uint64_t>(halTs.tv_sec) * 1000ull +
+                                  static_cast<uint64_t>(halTs.tv_nsec) / 1000000ull;
+        if (!ctx->halStage->isShmOpen() &&
+            halNowMs - ctx->halStageOpenAttemptMs >= 1000ull) {
+            ctx->halStageOpenAttemptMs = halNowMs;
+            (void)ctx->halStage->open();
+        }
+        if (ctx->halStage->isShmOpen()) {
+            const uint32_t muscleSr = (ctx->lastConfiguredSr >= 8000u &&
+                                       ctx->lastConfiguredSr <= 768000u)
+                                          ? ctx->lastConfiguredSr : 48000u;
+            const uint32_t muscleChMask = ctx->config.inputCfg.channels & 0x3FFFFu;
+            const uint32_t muscleChannels =
+                muscleChMask ? static_cast<uint32_t>(__builtin_popcount(muscleChMask)) : 2u;
+            ctx->halStage->noteBlock(frames, muscleSr, muscleChannels);
+        }
+    }
     // v2.5.380 — passthrough garantizado: este retorno temprano NO copiaba
     // input→output y callaba el hilo de salida; un efecto que no procesa
     // jamás debe silenciar el audio.
@@ -1572,6 +1657,8 @@ static int32_t omega_process(effect_handle_t self,
     // alocaciones con `new` plano -> std::terminate). Si la creación falla
     // aquí, el efecto queda en passthrough y audioserver sigue vivo.
     IvannaFusionEngine* fc = ctx->fusionCore;
+    const bool hadEngineBefore = (fc != nullptr);  // F1: el engine ya existía antes de este bloque
+    bool createdThisBlock = false;  // F1 (v2.5.512): creado con éxito EN ESTE bloque
     if (!fc && !ctx->fusionCoreInitAttempted) {
         // EVOL-LIVEPATH (2026-11-26): la tasa del núcleo ya no es solo
         // lastConfiguredSr. En este HAL SET_CONFIG jamás llega, así que
@@ -1605,6 +1692,7 @@ static int32_t omega_process(effect_handle_t self,
         if (fc) {
             fc->initSpatial(coreSr, 4096);
             ctx->fusionCore = fc;
+            createdThisBlock = true;  // F1: este bloque es passthrough puro, sin DSP
             // FALLO 5 (VOLTERRA·Ω, Ruta B): el .ivk1 que cargó el motor
             // legacy en EFFECT_CMD_INIT se aplica ahora al transductor
             // fusionado (una sola vez; el paquete ya está validado, así
@@ -1636,6 +1724,32 @@ static int32_t omega_process(effect_handle_t self,
     if (!fc) {
         logPassthroughThrottled(PassthroughReason::kFusionCoreNull,
                                 "fusionCore NULO (motor no inicializado)");
+        if (outBuf->raw != inBuf->raw) {
+            memmove(outBuf->raw, inBuf->raw, (size_t)frames * frameBytes);
+        }
+        return 0;
+    }
+
+    // ── F1 (v2.5.512) — passthrough del bloque de creación ─────────────────
+    // El bloque que crea el FusionEngine NO recibe DSP del motor recién
+    // creado: pagaba construcción + procesado y llegaba tarde a
+    // AudioFlinger (xrun -> tronido al enganchar). Passthrough PURO
+    // (condición del consejo): sin DSP en este bloque, sin pre-carga que
+    // toque DSP/mezcla/efectos; el procesado empieza en el siguiente
+    // bloque, con el engine ya listo. La entrada al DSP de ese primer
+    // bloque procesado ya está suavizada por la rampa existente de
+    // masterBypassEnv + el fade de frescura del snapshot (sin rampas
+    // nuevas). La construcción sigue siendo lazy, nothrow, un solo
+    // intento, NUNCA en omega_create_effect ni en dlopen (anti-bootloop).
+    // Referencia PCM — DECISIÓN R1, OPCIÓN B: PCM post-ASRC. El puente
+    // ASRC ya corrió a la entrada de omega_process() in-place sobre inBuf
+    // (PCM16 estéreo; para FLOAT no toca el audio), así que esta copia
+    // inBuf->outBuf preserva la corrección de reloj sin DSP.
+    if (ivanna::shouldPassthroughCreationBlock(ivanna::creationBlockDisposition(
+            hadEngineBefore, createdThisBlock, fc == nullptr,
+            ctx->fusionCoreInitAttempted))) {
+        logPassthroughThrottled(PassthroughReason::kFusionCoreCreated,
+                                "FusionEngine creado EN ESTE bloque -> passthrough puro (F1)");
         if (outBuf->raw != inBuf->raw) {
             memmove(outBuf->raw, inBuf->raw, (size_t)frames * frameBytes);
         }
@@ -3376,6 +3490,7 @@ static int32_t omega_create_effect(const effect_uuid_t *uuid, int32_t sessionId,
     ctx->callbackClock = new (std::nothrow) ivanna::audio::CallbackClockMonitor();
     ctx->hardwareClockReader = new (std::nothrow) ivanna::audio::HardwareClockReader();
     ctx->hardwareClockTracker = new (std::nothrow) ivanna::audio::HardwareClockTracker();
+    ctx->halStage = new (std::nothrow) ivanna::hal::IvannaHalStage();  // 514-T05: el SHM se abre lazy en omega_process
     if (ctx->hardwareClockReader) {
         // Keep the reader object if the HAL file does not exist yet. SET_CONFIG
         // retries mapping off the realtime path after the HAL has opened its stream.
@@ -3567,6 +3682,10 @@ static int32_t omega_release_effect(effect_handle_t handle) {
         if (ctx->hardwareClockTracker) {
             delete ctx->hardwareClockTracker;
             ctx->hardwareClockTracker = nullptr;
+        }
+        if (ctx->halStage) {  // 514-T05
+            delete ctx->halStage;
+            ctx->halStage = nullptr;
         }
         if (ctx->adaptive) {
             ctx->adaptive->stop();

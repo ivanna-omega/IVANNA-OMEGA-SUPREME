@@ -57,7 +57,7 @@ struct SpatialControls {
     OmegaOutputMode mode = OmegaOutputMode::HEADPHONES;  // audífonos / bocinas (Genezi).
     float wfsSpread = 0.0f;         // apertura WFS 0..1 (0 = WFS apagado).
     float hrtfWet = 1.0f;           // wet HRTF 0..1.
-    bool headTracking = false;      // seguimiento de cabeza (yaw). v2.5.471: la pose la alimenta IvannaHeadTracker (sensor → feedRotationVector en Ruta A, SET_HEAD_POSE en Ruta B); el default se mantiene en false (opt-in) porque activarlo sin pose medida cambia el THD+N activo (ver test ThdAtEngaged).
+    bool headTracking = true;       // seguimiento de cabeza (yaw). v2.5.471: la pose la alimenta IvannaHeadTracker (sensor → feedRotationVector en Ruta A, SET_HEAD_POSE en Ruta B). Default true desde v2.5.513 (fix ORBE): el head-tracking es función anunciada y en false no suena en instalación limpia. Nota: el comentario anterior lo justificaba por THD+N (ver test ThdAtEngaged), pero ese test no ejercita el flag — no hay medición del delta THD+N del flag en el repo; si se mide un coste, que se cite el test que lo mide.
     bool xtcEnabled = false;        // cancelación de diafonía (altavoces).
     bool upmixEnabled = false;      // upmixer HOA (off por defecto).
     float upmixImmersivity = 1.25f; // inmersividad del upmixer 0..2.
@@ -143,6 +143,18 @@ struct FieldControls {
     // en SPEAKERS, FusedField apaga el render binaural GreenKernel y
     // la cola rir_ (diffuse=0). Default HEADPHONES (fail-closed).
     OmegaOutputMode mode = OmegaOutputMode::HEADPHONES;
+    // Unificación espacial 2.5.509 (paso 5): OmniField y la cola difusa
+    // tienen DUEÑO ÚNICO — estos dos campos de FieldControls. Antes
+    // OmniField tomaba el amount de HOLOS (op.amount = controls_.amount)
+    // y diffuse era un 0.85f fijo en fused_field.cpp; dos fuentes para lo
+    // mismo. Defaults = valores vivos: omniAmount 1.0 (BOOT COMPLETO 473
+    // + cadena fusionada) y diffuse 0.85 (ATREVIDA 502). El atómico
+    // g_omni_amount conserva su default 0.0 SOLO como estado pre-push
+    // fail-closed; el valor vivo es el de aquí. NOTA DE COMPORTAMIENTO:
+    // al bajar HOLOS por debajo de 1.0, OmniField ya NO baja con él
+    // (antes sí, porque lo seguía); pendiente de escucha en vivo.
+    float omniAmount = 1.0f;  // OmniField amount 0..1 (1 = campo pleno).
+    float diffuse = 0.85f;    // cola difusa HOLOS 0..1 (0.85 ATREVIDA 502).
 
     void clamp() noexcept {
         amount = clampf(amount, 0.0f, 1.0f);
@@ -155,13 +167,15 @@ struct FieldControls {
         warmth = clampf(warmth, 0.0f, 1.0f);
         dynamics = clampf(dynamics, 0.0f, 1.0f);
         roomRt60 = clampf(roomRt60, 0.05f, 1.5f);
+        omniAmount = clampf(omniAmount, 0.0f, 1.0f);
+        diffuse = clampf(diffuse, 0.0f, 1.0f);
         // GENEZI (evol-holos, 2026-11-26) es modo válido: NO se reescribe
         // a HEADPHONES (ver SpatialControls::clamp).
         if (mode != OmegaOutputMode::HEADPHONES && mode != OmegaOutputMode::SPEAKERS &&
             mode != OmegaOutputMode::GENEZI)
             mode = OmegaOutputMode::HEADPHONES;
     }
-    bool isNeutral() const noexcept { return amount <= 0.0f && phiAmount <= 0.0f; }
+    bool isNeutral() const noexcept { return amount <= 0.0f && phiAmount <= 0.0f && omniAmount <= 0.0f; }
 };
 
 // ── 3. MODELO OYENTE+SALA ───────────────────────────────────────────────────
@@ -234,6 +248,12 @@ struct TonalControls {
     float lowDb = 0.0f;      // graves -12..+12 dB.
     float midDb = 0.0f;      // medios -12..+12 dB.
     float highDb = 0.0f;     // agudos -12..+12 dB.
+    // S3/510 — presencia 4-8 kHz -12..+12 dB. La v1.1 pone
+    // presence_4k_8k = +2.0 y el motor no tenía dónde recibirlo
+    // (sin campo en TonalControls ni slot JNI). Default 0.0 =
+    // idéntico a antes: se suma ENCIMA de highDb en las bandas
+    // 7-8 (4 kHz y 8 kHz) de FusedTonal::applyControls.
+    float presenceDb = 0.0f;  // presencia 4-8 kHz -12..+12 dB.
     bool loudnessComp = true;  // compensación de loudness (ISO 226).
     // P8 — CORONA D10 (2026-11-25): escalar tonal CONTINUO 0..1.
     // Default 1.0 = comportamiento actual, sin cambio. Escala las 10
@@ -248,12 +268,13 @@ struct TonalControls {
         lowDb = clampf(lowDb, -12.0f, 12.0f);
         midDb = clampf(midDb, -12.0f, 12.0f);
         highDb = clampf(highDb, -12.0f, 12.0f);
+        presenceDb = clampf(presenceDb, -12.0f, 12.0f);  // S3/510.
         amount = clampf(amount, 0.0f, 1.0f);
     }
     bool isNeutral() const noexcept {
         if (amount <= 0.0f) return true;  // P8: escalar 0 = neutro total.
         return curve == 0 && trimDb == 0.0f && lowDb == 0.0f &&
-               midDb == 0.0f && highDb == 0.0f;
+               midDb == 0.0f && highDb == 0.0f && presenceDb == 0.0f;
     }
 };
 
@@ -379,6 +400,7 @@ struct FusedControls {
         spatial.auxEnabled = false;  // PARCHE v2.6: sin coherencia AUX en neutro.
         field.amount = 0.0f;
         field.phiAmount = 0.0f;
+        field.omniAmount = 0.0f;  // Unificación 2.5.509 (paso 5): neutro apaga también OmniField.
         listenerRoom.roomWet = 0.0f;
         listenerRoom.hearingProfile = 0;
         listenerRoom.signatureRoom = 0;  // v2.5.472: sin sala firma en neutro.
@@ -390,6 +412,7 @@ struct FusedControls {
         tonal.lowDb = 0.0f;
         tonal.midDb = 0.0f;
         tonal.highDb = 0.0f;
+        tonal.presenceDb = 0.0f;  // S3/510: sin esto el neutro dejaba la presencia vieja.
         dynamics.punch = 0.0f;
         dynamics.width = 1.0f;
         dynamics.compRatio = 1.0f;

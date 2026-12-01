@@ -45,7 +45,7 @@ extern std::atomic<float> g_consv_amount;          // CONSERVACIÓN: 0 = bypass 
 extern std::atomic<float> g_consv_energy_cap;      // CONSERVACIÓN: techo de energía por banda (1 = sin techo)
 extern std::atomic<float> g_consv_phase_coherence; // CONSERVACIÓN: suavidad del cambio de ganancia
 extern std::atomic<float> g_consv_inertia;         // CONSERVACIÓN: continuidad temporal del estado de campo
-extern std::atomic<float> g_omni_amount;           // IVANNA: 0 = bypass bit-exacto (default en Ruta B hasta medir CPU en el G85)
+extern std::atomic<float> g_omni_amount;           // IVANNA (OmniField fusionado): lo escribe el puente JNI fusionado (FieldControls.omniAmount, default 1.0, unificación 2.5.509 paso 5); el 0.0 inicial es solo estado pre-push fail-closed, no el valor vivo.
 extern std::atomic<float> g_omni_scene_pull;
 extern std::atomic<float> g_omni_distance_m;
 extern std::atomic<bool>  g_omni_head_tracking;
@@ -244,6 +244,10 @@ void IvannaFusionEngine::syncFusedControlsFromAtomics() noexcept {
     c.tonal.lowDb = g_holos_eq_low.load(std::memory_order_relaxed);
     c.tonal.midDb = g_holos_eq_mid.load(std::memory_order_relaxed);
     c.tonal.highDb = g_holos_eq_high.load(std::memory_order_relaxed);
+    // S3/510: presencia 4-8 kHz — sin esta línea la Ruta B fusionada
+    // perdía presenceDb (el atomic g_holos_eq_presence solo lo leía el
+    // HolosOperator legacy). Mismo patrón que low/mid/high.
+    c.tonal.presenceDb = g_holos_eq_presence.load(std::memory_order_relaxed);
     // PARCHE v2.6 (punto 10): sincronizar los flags vivos que antes no
     // llegaban a la cadena fusionada. Cada uno es una puerta de una sola
     // vía: si el flag está en "off", el campo fusionado se apaga; si está
@@ -330,6 +334,19 @@ void IvannaFusionEngine::updateHeadPose(float yaw, float pitch, float roll) noex
     // IVANNA: mismo parallax de rotación (la pose llega por snapshot
     // head_yaw_rad → omega_apply_snapshot → updateHeadPose; sin pose, yaw=0).
     m_omni.setHeadPose(yaw);
+    // Fix ORBE (v2.5.513, Ruta B): alimentar TAMBIÉN la cadena fusionada.
+    // Antes la pose solo llegaba a estas 4 instancias legacy (camino
+    // process(), rollback) y FusedSpatial nunca la veía: trackerFusion_
+    // era 0 permanente y el parallax efectivo en processStereo() era 0
+    // aunque el flag estuviera en true. Único llamador vivo de
+    // updateHeadPose: omega_apply_snapshot() (omega_effect.cpp).
+    // CUIDADO — doble escala de parallax: el yaw/pitch del snapshot YA
+    // vienen escalados por parallaxAmount en el daemon (responder,
+    // headPoseParallaxScale, default 1.0). Por eso syncFusedControlsFromAtomics()
+    // NO debe sincronizar parallaxAmount en Ruta B: con el default 1.0 del
+    // struct la escala efectiva es daemon×1.0 = correcta; si algún día se
+    // sincroniza, un parallax de 0.5 se aplicaría dos veces (0.25 efectivo).
+    fusedChain_.spatial().feedHeadPose(yaw, pitch, roll);
 }
 
 void IvannaFusionEngine::setGoldenEarMode(bool enable) {

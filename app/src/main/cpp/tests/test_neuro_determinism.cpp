@@ -35,6 +35,12 @@
 #include "../IvannaAudioClassifier.hpp"
 #include "../anti_dolby.h"
 
+#include "ivanna_test_seed.hpp"
+
+// C10: semilla global — imprime `seed=…` al inicio del log.
+namespace { [[maybe_unused]] const bool kIvannaSeedLogged =
+    [] { ivanna::test::PrintIvannaTestSeed(); return true; }(); }  // namespace
+
 using namespace ivanna::fused;
 
 namespace {
@@ -66,7 +72,7 @@ Signal generateSignal() {
     Signal s;
     s.l.resize(kN);
     s.r.resize(kN);
-    XorShift rng(0x12345678ULL);
+    XorShift rng(ivanna::test::IvannaTestSeedFor(1));
     for (size_t i = 0; i < kN; ++i) {
         const double t = static_cast<double>(i) / kFs;
         const double sine = 0.251189 * std::sin(kTwoPi * 1000.0 * t);  // -12 dBFS
@@ -97,6 +103,9 @@ FusedControls engagedControls() {
     c.spatial.distanceM = 1.0f;
     c.spatial.hrtfWet = 0.5f;
     c.field.amount = 0.5f;
+    c.field.omniAmount = 0.5f;  // Unificación 2.5.509 (paso 5): OmniField ya NO sigue a HOLOS —
+    // su amount es propio; el helper fija el valor explícito para
+    // preservar la configuración medida (antes lo ponía field.amount).
     c.field.phiAmount = 0.5f;
     c.listenerRoom.roomWet = 0.22f;
     c.transducer.correction = 1.0f;

@@ -86,6 +86,18 @@ TEST(FusedSpatial, NeutralIsBitExact) {
     ASSERT_TRUE(nl.valid && nr.valid);
     EXPECT_TRUE(nl.bitExact) << "residuo L: " << nl.residualDb << " dB";
     EXPECT_TRUE(nr.bitExact) << "residuo R: " << nr.residualDb << " dB";
+
+    // (c) Fix ORBE (v2.5.513): con headTracking=true (nuevo default) la
+    // puerta NO cierra hrtfWet: la HRTF es la escena binaural (el pitch
+    // del tracker se oye por ella, ver PitchAudibleViaHrtfStage).
+    SpatialControls ct;
+    ct.amount = 0.0f;
+    ct.hrtfWet = 1.0f;
+    ct.mode = OmegaOutputMode::HEADPHONES;
+    EXPECT_TRUE(ct.headTracking);  // default true desde el fix ORBE
+    ct.clamp();
+    EXPECT_FLOAT_EQ(ct.hrtfWet, 1.0f);
+    EXPECT_FALSE(ct.isNeutral());
 }
 
 TEST(FusedSpatial, NeutralGainUnity) {
@@ -592,9 +604,13 @@ TEST(FusedSpatial, WfsStageGoldenWithPoincareOff) {
 // amount = 0: el operador es neutro y el bypass es bit-exacto.
 TEST(FusedSpatial, HrtfGateWhenOrbeOff) {
     // (a) El clamp cierra la puerta: hrtfWet 1.0 -> 0.0 y neutro.
+    // Fix ORBE (v2.5.513): el default de headTracking es true, así que la
+    // puerta solo se prueba con el flag explícitamente en false (sin
+    // tracking no hay escena HRTF que preservar).
     SpatialControls c;
     c.amount = 0.0f;
     c.hrtfWet = 1.0f;  // como lo deja el slider al apagar ORBE
+    c.headTracking = false;
     c.mode = OmegaOutputMode::HEADPHONES;
     c.clamp();
     EXPECT_FLOAT_EQ(c.hrtfWet, 0.0f);

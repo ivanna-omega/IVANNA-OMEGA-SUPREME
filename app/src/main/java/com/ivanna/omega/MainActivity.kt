@@ -272,6 +272,51 @@ class MainActivity : ComponentActivity() {
         setContent { com.ivanna.omega.ui.AcousticConsentGate { OmegaApp() } }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // P0/511 — re-asegurar el foreground service del Organismo en cada
+        // vuelta a primer plano. El arranque en Application.onCreate
+        // (PersistedStateRestorer) puede ser denegado por Android 12+ si
+        // el proceso nace en segundo plano (BOOT_COMPLETED) y nada lo
+        // reintentaba: la app quedaba en CEM con el mic silenciado
+        // (verificado por SSH 2026-11-29 13:02: startForegroundCount=0,
+        // infoAllowStartForeground DENIED, cola vacía). El «reintento en
+        // la próxima apertura» del comentario de OrganismForegroundService
+        // no existía: MainActivity no tenía gancho. OrganismController.
+        // start() es idempotente y re-asegura el servicio ANTES de su
+        // early-return de scope != null; en primer plano el inicio está
+        // permitido. Respeta el interruptor maestro (OFF = no arranca) y
+        // re-programa el trabajo T8. Síncrono a propósito: el inicio del
+        // FGS debe pedirse mientras la app está en primer plano.
+        runCatching {
+            com.ivanna.omega.organism.OrganismController.start(applicationContext)
+        }.onFailure {
+            android.util.Log.w("IVANNA.Organism", "No se pudo re-asegurar el organismo en onResume", it)
+        }
+        // F5a (v2.5.512, Lote 7) — re-armar el ciclo de re-attach de Ruta B
+        // en cada vuelta a primer plano, junto al re-aseguro del Organismo
+        // (mismo gancho que la 511): el ancla del ciclo es el FGS del
+        // Organismo (mismo proceso); si el proceso volvió con el executor
+        // del watchdog muerto o sin arrancar, rearmWatchdog() lo recrea y
+        // encola un pase inmediato (sin esperar al próximo tick de 3 s).
+        // Respaldo degradado: si el interruptor maestro del Organismo está
+        // apagado no hay FGS que ancle el proceso y el re-enganche queda en
+        // manos del trabajo periódico de WorkManager (15 min, sin garantía
+        // en segundo plano; ver RouteBReattachWorker). El worker es no-op
+        // cuando el Organismo está ON, así que programarlo aquí no duplica
+        // el ciclo. La puerta del selector (Ruta A) la consulta cada camino
+        // del ciclo: el re-arme nunca re-acopla con Ruta A seleccionada.
+        runCatching {
+            val app = application as com.ivanna.omega.core.IVANNAApplication
+            app.globalEffectManager.rearmWatchdog()
+            if (!com.ivanna.omega.organism.OrganismController.isEnabled(applicationContext)) {
+                com.ivanna.omega.audio.RouteBReattachScheduler.schedule(applicationContext)
+            }
+        }.onFailure {
+            android.util.Log.w("IVANNA.RouteB", "No se pudo re-armar el watchdog de Ruta B en onResume", it)
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         // FIX (HRTF «Renderer no inicializado» tras girar la pantalla): onDestroy también corre en
@@ -335,6 +380,15 @@ fun OmegaApp() {
     val dsp = remember { mutableStateOf(DSPStatePrefs.load(appContext)) }
     LaunchedEffect(Unit) {
         // Re-aplicar al DSP nativo/daemon lo que se acaba de restaurar.
+        // F6 (v2.5.512, Lote 8): pushToNative() deduplica por snapshot +
+        // epoch — en (re)creación de la Activity (rotación, cambio de
+        // configuración) este empuje se SUPRIME si el estado no cambió;
+        // en proceso nuevo el primer empuje siempre pasa (statics a cero).
+        // onResume NO re-empuja (solo Organismo + re-arme F5) y onStart no
+        // existe en MainActivity: este LaunchedEffect era el único
+        // re-empuje por recreación de la Activity; los otros dos
+        // LaunchedEffect(Unit) del Dashboard re-aplican el perfil y pasan
+        // por el mismo dedup dentro de pushToNative().
         runCatching { dsp.value.pushToNative() }
         runCatching {
             com.ivanna.omega.ui.SupremeAxesPrefs.applyToNative(
@@ -344,6 +398,36 @@ fun OmegaApp() {
         snapshotFlow { dsp.value }.collectLatest { state ->
             delay(400)  // debounce: los sliders emiten decenas de valores/seg
             runCatching { DSPStatePrefs.save(appContext, state) }
+        }
+    }
+    // T1/510 (H5) — cableado de la VUELTA que la especificación omitió:
+    // OrganismController no tiene DSPState, así que MainActivity registra
+    // aquí cómo aplicar un IvannaAudioProfile al motor. La vía es la
+    // misma que usa la UI (ProfileManagerBridge.applyProfile → applyToDsp:
+    // DSPState + pushToNative + FusedControls + daemon). Se registra en
+    // OmegaApp porque es el dueño de `dsp` (el controlador arranca en
+    // PersistedStateRestorer, antes de componer; si un sondeo llega antes
+    // de este registro, el install falla cerrado y se reintenta en el
+    // próximo ciclo). El puente y el `dsp` capturados son estables en
+    // toda la vida de la app; el registro sobrevive a stop()/start().
+    // DISCREPANCIA (código vivo manda): ProfileManagerBridge.applyProfile
+    // devuelve Unit, no Boolean; el Boolean se deriva del read-back
+    // getCurrentProfileId() == profile.id (applyToDsp solo fija el id
+    // vigente si aplicó de verdad). Y ProfileManager solo leía res/raw:
+    // loadProfiles() ahora fusiona también el override de filesDir
+    // (saveOverride), sin lo cual applyToDsp("muselink-live") devolvería
+    // false siempre.
+    val profileBridge = remember { ProfileManagerBridge(appContext) }
+    DisposableEffect(profileBridge) {
+        com.ivanna.omega.organism.OrganismController.onApplyProfile = { profile ->
+            profileBridge.applyProfile(profile.id, dsp.value) { dsp.value = it }
+            profileBridge.getCurrentProfileId() == profile.id
+        }
+        com.ivanna.omega.organism.OrganismController.onReadAppliedProfileId =
+            { profileBridge.getCurrentProfileId() }
+        onDispose {
+            com.ivanna.omega.organism.OrganismController.onApplyProfile = null
+            com.ivanna.omega.organism.OrganismController.onReadAppliedProfileId = null
         }
     }
     // v2.5.448: IvannaTheme (Aurora Obsidiana) envuelve TODA la app. Antes
@@ -362,6 +446,11 @@ fun OmegaApp() {
         com.ivanna.omega.ui.AppUpdateHost()
         var captureRequested by remember { mutableStateOf(false) }
         val captureActive by PlaybackCaptureService.isCapturing.collectAsState()
+        // F4b (v2.5.512, Lote 6) — Selector de ruta AUTO / Ruta A / Ruta B.
+        // El estado se hoistea aquí (RouteSelector.state) y baja a CONTROL
+        // por MainScaffold; el arranque de captura se enlaza al selector
+        // para que Ruta A pueda pedir el consentimiento de MediaProjection.
+        val routeSelectorState by com.ivanna.omega.audio.RouteSelector.state.collectAsState()
         val projectionManager = context.getSystemService(MediaProjectionManager::class.java)
         val projectionLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.StartActivityForResult()
@@ -407,6 +496,19 @@ fun OmegaApp() {
                     micForCaptureLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                 }
             }
+        }
+        // F4b — el selector pide arrancar la captura al aplicar Ruta A
+        // (tras liberar Ruta B); sin este enlace, Ruta A expiraría en
+        // ERROR capture_not_started. Se desenlaza al salir la composición.
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            com.ivanna.omega.audio.RouteSelector.bindCaptureStart(startCapture)
+            onDispose { com.ivanna.omega.audio.RouteSelector.unbindCaptureStart() }
+        }
+        // F4b — el detalle del selector no se queda rancio si la captura
+        // cambia por el botón viejo (onToggleCapture): refresca solo las
+        // lecturas observadas, sin cambiar selección ni ciclo de vida.
+        androidx.compose.runtime.LaunchedEffect(captureActive) {
+            com.ivanna.omega.audio.RouteSelector.refreshObservation(context)
         }
 
         val adaptiveBackend = remember { AdaptiveBackend(context) }
@@ -535,9 +637,26 @@ fun OmegaApp() {
                     onToggleCapture = {
                         if (captureActive) {
                             context.stopService(android.content.Intent(context, com.ivanna.omega.audio.PlaybackCaptureService::class.java))
+                        } else if (!com.ivanna.omega.audio.RouteSelector.canStartCapture()) {
+                            // F4b — con Ruta B seleccionada la captura está
+                            // desactivada por el selector: el botón viejo no
+                            // puede romper la exclusividad. Cambiar a AUTO
+                            // o Ruta A para reactivarla.
+                            android.widget.Toast.makeText(
+                                context,
+                                "Ruta B activa: la captura está desactivada por el selector. Cambia a AUTO o Ruta A.",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
                         } else startCapture()
                     },
                     onPausePlayback = { bridgePlayer.pause() },
+                    // F4b — selector de ruta junto al panel de métricas.
+                    routeSelection = routeSelectorState.selection,
+                    routeLifecycle = routeSelectorState.lifecycle,
+                    routeDetail = routeSelectorState.detail,
+                    onSelectRoute = { selection ->
+                        com.ivanna.omega.audio.RouteSelector.select(context, selection)
+                    },
                     metrics      = com.ivanna.omega.audio.OmegaMetrics.shared.collectAsState().value,
                     adaptiveMode = com.ivanna.omega.audio.AdaptiveMode.valueOf(audioStateMs.adaptiveMode.name),
                     onAdaptiveModeChange = { uiMode ->
@@ -823,6 +942,14 @@ fun OmegaApp() {
                                     onBack = { nav.popBackStack() },
                                     voiceMgr = voiceProtectionManager
                                 )
+                }
+            }
+            // ── PANELES CLÁSICOS (LEGACY) ───────────────────────────────────
+            // Reorganización UI Fase 2: los 7 paneles huérfanos de main
+            // 98b2213 con montaje propio, detrás del Modo desarrollador.
+            composable(IvannaRoute.PANELES_CLASICOS) {
+                DevGate(nav) {
+                    com.ivanna.omega.ui.LegacyPanelsScreen(onBack = { nav.popBackStack() })
                 }
             }
             // ── ESTADO DE MOTORES ─────────────────────────────────────────

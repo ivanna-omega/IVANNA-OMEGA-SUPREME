@@ -19,12 +19,16 @@
 //      passthrough.
 //   6. Kill switch del músculo (pal_asrc.off, CON la c) fuerza passthrough.
 //   7. Safe-mode tras 3 lecturas malas del SHM, latched (no se recupera
-//      en caliente aunque el SHM vuelva).
+//      en caliente aunque el SHM vuelva). Bug #4: el latch ya no es mudo —
+//      safeModeReason() dice qué lo latchó ("shm-lectura-fallo").
 //   8. Los xruns se cuentan con noteXrun() y se publican.
 #include <gtest/gtest.h>
 
 #include "daemon/hal/ivanna_hal_stage.hpp"
 #include "include/ivanna_fusion_state.h"
+// 514-T05: extremo a extremo músculo -> daemon -> tracker del efecto.
+#include "../daemon/hardware_clock_from_muscle.hpp"
+#include "../include/audio_hardware_clock.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -178,6 +182,8 @@ TEST(IvannaHalStage, NoShmProcessDoesNotCrash) {
     stage.processBlock(l.data(), r.data(), 128, 48000);
     EXPECT_TRUE(stage.isPassthrough());
     EXPECT_FALSE(stage.isSafeMode());
+    // Bug #4: sin safe-mode, el motivo es "none".
+    EXPECT_STREQ(stage.safeModeReason(), "none");
 }
 
 TEST(IvannaHalStage, PublishesMuscleBlockAndPassesThroughOnBypass) {
@@ -202,6 +208,20 @@ TEST(IvannaHalStage, PublishesMuscleBlockAndPassesThroughOnBypass) {
     EXPECT_GT(cur.frames_passthrough, 0u);
     EXPECT_GE(cur.dsp_us_avg, 0.0f);
     EXPECT_EQ(cur.asrc_bypass, 1u);  // el cerebro lo publicó en bypass
+    // 513-BUG5: par write-timing completo — el timestamp de escritura se
+    // estampa con los frames (antes clock_write_ns quedaba en 0 y el
+    // daemon no podía construir ninguna muestra de reloj). El par mmap
+    // sigue en 0: aquí no hay HWSYNC del kernel y no se inventa uno.
+    EXPECT_GT(cur.clock_write_ns, 0);
+    EXPECT_EQ(cur.clock_mmap_ns, 0);
+    EXPECT_EQ(cur.clock_mmap_frames, 0u);
+    const int64_t firstWriteNs = cur.clock_write_ns;
+    const uint32_t firstWritten = cur.frames_written;
+    stage.processBlock(l.data(), r.data(), 128, 48000);
+    ASSERT_TRUE(ivanna_fusion_read(shm.mem, &cur));
+    EXPECT_EQ(cur.frames_written, firstWritten + 128u);  // posición avanza
+    EXPECT_GE(cur.clock_write_ns, firstWriteNs);          // reloj monotónico, nunca atrás
+    EXPECT_GT(cur.clock_write_ns, 0);
 }
 
 TEST(IvannaHalStage, EngageGateNeedsFreshBrainLoadedAndAsrcEnabled) {
@@ -269,6 +289,8 @@ TEST(IvannaHalStage, SafeModeAfterThreeBadReadsIsLatched) {
         stage.processBlock(l.data(), r.data(), 128, 48000);
     EXPECT_TRUE(stage.isSafeMode());
     EXPECT_TRUE(stage.isPassthrough());
+    // Bug #4: el safe-mode ya no es mudo — dice que lo latchó la lectura.
+    EXPECT_STREQ(stage.safeModeReason(), "shm-lectura-fallo");
     // Restaurar el SHM: el safe-mode NO se recupera en caliente.
     IvannaFusionState good = bad;
     good.magic = IVANNA_FUSION_MAGIC;
@@ -277,6 +299,8 @@ TEST(IvannaHalStage, SafeModeAfterThreeBadReadsIsLatched) {
     stage.processBlock(l.data(), r.data(), 128, 48000);
     EXPECT_TRUE(stage.isSafeMode());
     EXPECT_TRUE(stage.isPassthrough());
+    // El motivo persiste con el latch (hasta reiniciar el proceso).
+    EXPECT_STREQ(stage.safeModeReason(), "shm-lectura-fallo");
 }
 
 TEST(IvannaHalStage, XrunsAreCountedAndPublished) {
@@ -293,4 +317,147 @@ TEST(IvannaHalStage, XrunsAreCountedAndPublished) {
     IvannaFusionState cur{};
     ASSERT_TRUE(ivanna_fusion_read(shm.mem, &cur));
     EXPECT_EQ(cur.xrun_count, 2u);
+}
+
+// 514-T05 — noteBlock: publicación del músculo SIN audio (el llamador
+// de producción es el efecto, que no tiene buffers L/R que pasarle a la
+// etapa). Estampa el par write-timing + salud del músculo, sin tocar
+// dsp_us_avg, xrun_count, coherence ni el par mmap (el efecto no los
+// mide; no se inventan).
+TEST(IvannaHalStage, NoteBlockPublishesWriteTimingWithoutAudioBuffers) {
+    TestShm shm;
+    ASSERT_NE(shm.mem, nullptr);
+    ivanna::hal::IvannaHalStage stage;
+    ASSERT_TRUE(stage.open(shm.path.c_str(), "/tmp/no_existe_kill_switch"));
+    // Tiempo simulado exacto (costura nowNsOverride): 3 bloques de 480.
+    const uint64_t t0 = 1'700'000'000'000ULL;
+    for (int i = 0; i < 3; ++i)
+        stage.noteBlock(480, 48000, 2, t0 + static_cast<uint64_t>(i) * 10'000'000ULL);
+    EXPECT_EQ(stage.framesWritten(), 1440u);
+    IvannaFusionState cur{};
+    ASSERT_TRUE(ivanna_fusion_read(shm.mem, &cur));
+    EXPECT_EQ(cur.muscle_health, 1u);
+    EXPECT_EQ(cur.stream_rate_hz, 48000u);
+    EXPECT_EQ(cur.stream_channels, 2u);
+    EXPECT_EQ(cur.frames_written, 1440u);
+    EXPECT_EQ(cur.clock_write_ns, static_cast<int64_t>(t0 + 20'000'000ULL));
+    EXPECT_EQ(cur.muscle_timestamp_ms, (t0 + 20'000'000ULL) / 1'000'000ULL);
+    EXPECT_EQ(cur.frames_passthrough, 1440u);
+    EXPECT_EQ(cur.clock_mmap_ns, 0);       // sin HWSYNC: no se inventa
+    EXPECT_EQ(cur.clock_mmap_frames, 0u);
+    EXPECT_FLOAT_EQ(cur.dsp_us_avg, 0.0f);  // el efecto no mide DSP
+    EXPECT_FLOAT_EQ(cur.coherence, 0.0f);   // el efecto no mide coherencia
+    EXPECT_EQ(cur.asrc_bypass, 1u);         // campo del cerebro, intacto
+}
+
+TEST(IvannaHalStage, NoteBlockWithoutShmDoesNotCrash) {
+    ivanna::hal::IvannaHalStage stage;  // sin open(): nada que publicar
+    stage.noteBlock(480, 48000);
+    EXPECT_FALSE(stage.isSafeMode());
+    EXPECT_EQ(stage.framesWritten(), 480u);  // el contador avanza igual
+    stage.noteBlock(0, 48000);              // 0 frames: no-op
+    stage.noteBlock(-5, 48000);             // negativo: no-op
+    EXPECT_EQ(stage.framesWritten(), 480u);
+}
+
+// 514-T05: si el daemon aún no inicializó el SHM (magic distinto), el
+// efecto NO publica y NO latcha safe-mode: en cuanto el daemon escribe
+// el magic, el siguiente bloque publica. (En vivo el daemon arranca
+// antes que el efecto, pero el orden de arranque no se asume.)
+TEST(IvannaHalStage, NoteBlockWaitsForDaemonMagic) {
+    TestShm shm;
+    ASSERT_NE(shm.mem, nullptr);
+    IvannaFusionState uninit{};
+    uninit.magic = 0;  // SHM creado pero sin inicializar por el daemon
+    ivanna_fusion_write(shm.mem, &uninit);
+    ivanna::hal::IvannaHalStage stage;
+    ASSERT_TRUE(stage.open(shm.path.c_str(), "/tmp/no_existe_kill_switch"));
+    const uint64_t t0 = 1'700'000'000'000ULL;
+    for (int i = 0; i < 5; ++i)
+        stage.noteBlock(480, 48000, 2, t0 + static_cast<uint64_t>(i) * 10'000'000ULL);
+    EXPECT_FALSE(stage.isSafeMode());
+    IvannaFusionState cur{};
+    ASSERT_TRUE(ivanna_fusion_read(shm.mem, &cur));
+    EXPECT_EQ(cur.muscle_health, 0u);
+    EXPECT_EQ(cur.clock_write_ns, 0);
+    // El daemon inicializa el magic: el siguiente bloque ya publica.
+    IvannaFusionState good{};
+    good.magic = IVANNA_FUSION_MAGIC;
+    good.version = IVANNA_FUSION_VERSION;
+    good.verdict = IVANNA_VERDICT_BYPASS;
+    good.ratio = 1.0f;
+    good.asrc_bypass = 1;
+    ivanna_fusion_write(shm.mem, &good);
+    stage.noteBlock(480, 48000, 2, t0 + 50'000'000ULL);
+    ASSERT_TRUE(ivanna_fusion_read(shm.mem, &cur));
+    EXPECT_EQ(cur.muscle_health, 1u);
+    EXPECT_GT(cur.clock_write_ns, 0);
+}
+
+TEST(IvannaHalStage, NoteBlockSafeModeAfterThreeBadReadsIsLatched) {
+    TestShm shm;
+    ASSERT_NE(shm.mem, nullptr);
+    ivanna::hal::IvannaHalStage stage;
+    ASSERT_TRUE(stage.open(shm.path.c_str(), "/tmp/no_existe_kill_switch"));
+    // Escritor a mitad (sequence impar): 3 publicaciones malas -> latch.
+    __atomic_store_n(&shm.mem->sequence, 1u, __ATOMIC_RELEASE);
+    const uint64_t t0 = 1'700'000'000'000ULL;
+    for (int i = 0; i < 3; ++i)
+        stage.noteBlock(480, 48000, 2, t0 + static_cast<uint64_t>(i) * 10'000'000ULL);
+    EXPECT_TRUE(stage.isSafeMode());
+    EXPECT_STREQ(stage.safeModeReason(), "shm-publicacion-fallo");
+    // Restaurar el SHM: el latch NO se recupera en caliente (igual que
+    // processBlock), pero la telemetría vuelve a fluir si la lectura
+    // es consistente (el safe-mode fuerza passthrough de audio, no
+    // silencio de telemetría).
+    __atomic_store_n(&shm.mem->sequence, 2u, __ATOMIC_RELEASE);
+    stage.noteBlock(480, 48000, 2, t0 + 30'000'000ULL);
+    EXPECT_TRUE(stage.isSafeMode());
+    EXPECT_STREQ(stage.safeModeReason(), "shm-publicacion-fallo");
+    IvannaFusionState cur{};
+    ASSERT_TRUE(ivanna_fusion_read(shm.mem, &cur));
+    EXPECT_EQ(cur.muscle_health, 1u);
+}
+
+// 514-T05 — extremo a extremo (host, tiempo simulado): el músculo
+// publicado por noteBlock alimenta buildHardwareClockSample (daemon) y
+// el tracker del efecto mide 48000 Hz con deriva 0. ANTES (defecto en
+// vivo): sin publicador, el SHM tenía clock_write_ns=0 y
+// buildHardwareClockSample devolvía false (sin muestra, sin tracker,
+// hardware_rate_millihz=0). 200 bloques de 480 frames a 10 ms exactos.
+TEST(IvannaHalStage, NoteBlockFeedsHardwareClockEndToEnd) {
+    TestShm shm;
+    ASSERT_NE(shm.mem, nullptr);
+    // Estado inicial (el defecto en vivo): SHM válido pero sin músculo.
+    IvannaFusionState initial{};
+    ASSERT_TRUE(ivanna_fusion_read(shm.mem, &initial));
+    ivanna::audio::HardwareClockSample noSample{};
+    EXPECT_FALSE(ivanna::daemon::buildHardwareClockSample(initial, 2297, 7, noSample));
+
+    ivanna::hal::IvannaHalStage stage;
+    ASSERT_TRUE(stage.open(shm.path.c_str(), "/tmp/no_existe_kill_switch"));
+    const int64_t t0 = 1'700'000'000'000LL;
+    for (int i = 0; i < 100; ++i)
+        stage.noteBlock(480, 48000, 2, static_cast<uint64_t>(t0 + i * 10'000'000LL));
+    IvannaFusionState cur1{};
+    ASSERT_TRUE(ivanna_fusion_read(shm.mem, &cur1));
+    EXPECT_EQ(cur1.frames_written, 48000u);
+    EXPECT_EQ(cur1.clock_write_ns, t0 + 99 * 10'000'000LL);
+    ivanna::audio::HardwareClockSample s1{};
+    ASSERT_TRUE(ivanna::daemon::buildHardwareClockSample(cur1, 2297, 7, s1));
+    ivanna::audio::HardwareClockTracker tracker;
+    EXPECT_FALSE(tracker.observe(s1).valid);  // primera muestra: ancla
+    for (int i = 100; i < 200; ++i)
+        stage.noteBlock(480, 48000, 2, static_cast<uint64_t>(t0 + i * 10'000'000LL));
+    IvannaFusionState cur2{};
+    ASSERT_TRUE(ivanna_fusion_read(shm.mem, &cur2));
+    EXPECT_EQ(cur2.frames_written, 96000u);
+    ivanna::audio::HardwareClockSample s2{};
+    ASSERT_TRUE(ivanna::daemon::buildHardwareClockSample(cur2, 2297, 7, s2));
+    const auto st2 = tracker.observe(s2);
+    ASSERT_TRUE(st2.valid);
+    EXPECT_NEAR(st2.measuredSampleRateHz, 48000.0, 0.001);
+    EXPECT_NEAR(st2.driftPpm, 0.0, 0.001);
+    EXPECT_EQ(st2.frameDelta, 48000ULL);
+    EXPECT_EQ(st2.elapsedNs, 1'000'000'000ULL);
 }

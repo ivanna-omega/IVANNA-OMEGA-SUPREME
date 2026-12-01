@@ -96,6 +96,7 @@
 #include "fused/perceptual_conservation.hpp"  // 8. Árbitro de campo (2026-11-21)
 #include "fused/total_conservation/total_conservation.hpp"  // P7 (CORONA, cableado 2026-11-24)
 #include "fused/experience_compiler/experience_compiler.hpp"  // P8 (CORONA, cableado 2026-11-24)
+#include "fused/experience_compiler/experience_adapter.hpp"  // P8.4: el llamador vive aquí (2026-11-30)
 #include "fused/living_room/living_room.hpp"  // P9 (CORONA, cableado 2026-11-24, solo modelo/datos)
 #include "fused/unified_field_kernel.hpp"  // TΩ: kernel 2×2 64-bit (F1/472)
 #include "fused/tenth_dimension_action.hpp"  // CORONA D10 (2026-11-25): kernel LTI + árbitro
@@ -164,6 +165,63 @@ public:
     void prepare(double sampleRate) noexcept;
     void setControls(const FusedControls& c) noexcept;
     FusedControls controls() const noexcept { return userControls_; }
+
+    // ── S12/510 — FUNDIDO DE APLICACIÓN POR HOP (SLEW) ───────────────────
+    // El perfil descargado NO entra en escalón: setControlsRamped()
+    // interpola cada parámetro continuo (EQ por banda, trim, amounts de
+    // los operadores, compresor…) desde el valor vigente hasta el objetivo
+    // en N hops de 128 muestras, ejecutada por el hilo de audio como parte
+    // de su trabajo por hop existente (process() parte los chunks en
+    // fronteras de hop mientras la rampa está activa; en régimen el coste
+    // es cero y el comportamiento es bit-idéntico al anterior).
+    //   · hops <= 0 → comportamiento anterior exacto (setControls
+    //     inmediato, sin fundido). F3c (v2.5.512): los sliders y los
+    //     perfiles ya NO usan este camino — van por setControlsRamped
+    //     con 15–30 hops (40–80 ms, FusedRampPolicy); hops <= 0 queda
+    //     como fallback (sin cambio que interpolar) y re-push.
+    //   · hops > 0 → ese número de hops (acotado a kParamRampMaxHops).
+    //   · La rampa es MONÓTONA por campo (lerp lineal entre extremos
+    //     clampados) y ACOTADA: como mucho kParamRampMaxHops hops; al
+    //     completarse, userControls_ ES el objetivo bit-exacto (snap
+    //     final, sin deriva float). Los campos discretos (modo, curva,
+    //     presets, bools) NO se interpolan: cambian con el snap final.
+    //   · Un setControls() nuevo, setNeutral() o reset() CANCELAN la
+    //     rampa y aplican de inmediato (gana el último: el motor termina
+    //     en el objetivo más reciente, nunca queda a medias). Una rampa
+    //     re-programada re-basa `from` en el valor interpolado vigente.
+    //   · Un cambio de modo o de enganche de TΩ NO se rampea: delega en
+    //     setControls() y lo cubre el fundido de modo existente (OUT 256
+    //     / IN 512 muestras). Tampoco se programa rampa con un fundido
+    //     de modo en curso.
+    //   · HILO: igual que setControls — la programa el hilo de control
+    //     (JNI) y la ejecuta el hilo de audio; miembros planos, sin lock
+    //     nuevo (misma convención que userControls_).
+    //   · Telemetría S13: paramRampActive()/paramRampRemainingHops() son
+    //     el punto de enganche para la puerta A/B «sin clip durante la
+    //     ventana de aplicación» — el Organismo debe muestrear
+    //     levelMaxDbfs mientras la rampa está activa, no solo después.
+    //     PENDIENTE DE MEDICIÓN FÍSICA: levelMaxDbfs + escucha de Esse
+    //     en la primera aplicación real de la v1.1 (no medida aquí).
+    // Reutiliza el patrón de slew de la casa (fundido de modo en muestras,
+    // kModeFadeOutSamples/kModeFadeInSamples; precedente Volterra ~18 ms).
+    static constexpr int kParamRampHopSamples = 128;  // hop del motor
+    static constexpr float kParamRampMaxDbPerHop = 0.5f;  // tope conservador (§S12)
+    static constexpr int kParamRampMaxHops = 32;   // ~85 ms @ 48 kHz
+    static constexpr int kParamRampDefaultHops = 7;  // ~18 ms @ 48 kHz
+    void setControlsRamped(const FusedControls& target, int hops) noexcept;
+    // Hops que pide la regla conservadora §S12 para ir de `from` a `to`:
+    // ceil(máx |Δ| en dB / 0.5) sobre trim/EQ por banda/umbral del
+    // compresor/corrección de sala; 0 si no hay cambio; kParamRampDefaultHops
+    // (~18 ms) si solo cambian parámetros sin unidad dB (amounts…); tope
+    // kParamRampMaxHops. La v1.1 (+2/−2 dB por banda, trim −4 dB, umbral del
+    // compresor −12 → −24 dB) pide 24: el umbral domina el cálculo.
+    static int rampHopsFor(const FusedControls& from,
+                           const FusedControls& to) noexcept;
+    // Telemetría S13 (solo lectura, sin locks).
+    bool paramRampActive() const noexcept { return paramRampTotalHops_ > 0; }
+    int paramRampRemainingHops() const noexcept {
+        return paramRampTotalHops_ > 0 ? (paramRampTotalHops_ - paramRampHopsDone_) : 0;
+    }
     void setNeutral() noexcept;
     bool isNeutral() const noexcept { return userControls_.isNeutral(); }
     void reset() noexcept;
@@ -223,6 +281,18 @@ public:
 
     FusedChainStats stats() const noexcept { return stats_; }
     FusedTelemetry telemetry() const noexcept { return telemetry_; }
+    // ── BUG #2 release 513 (FÉLIX) ─────────────────────────────────────────
+    // Operadores activos en el ÚLTIMO bloque procesado (telemetry_.active,
+    // lo fija process() en cada bloque). Es la respuesta de la cadena a
+    // "¿se está aplicando algo?": con controles enganchados es > 0 cuando
+    // process() corre. Antes nadie lo leía fuera de tests: la UI mostraba
+    // el contador ADE (Ruta A) como si fuera la cadena. Solo lectura.
+    int appliedOperatorCount() const noexcept {
+        int n = 0;
+        for (int i = 0; i < kNumOperators; ++i)
+            n += telemetry_.active[static_cast<std::size_t>(i)] ? 1 : 0;
+        return n;
+    }
     void resetStats() noexcept;
 
     // Acceso directo a los operadores (telemetría / tests).
@@ -230,6 +300,16 @@ public:
     FusedSpatial& spatial() noexcept { return spatial_; }
     FusedField& field() noexcept { return field_; }
     FusedListenerRoom& listenerRoom() noexcept { return listenerRoom_; }
+
+    // ── Sala firma (slot JNI 62, ListenerRoomControls::signatureRoom) ──
+    // Aplica el id al HRTF de ORBE (FusedSpatial::setSignatureRoom).
+    // HILO: solo hilo de control (JNI, tras setControls/setControlsRamped).
+    // NUNCA desde process(): el .sofa se parsea en el hilo que llama.
+    // No toca userControls_ (el JNI ya puso el id ahí); solo el banco
+    // HRTF. La rampa NO lo interpola (discreto): el JNI lo aplica en el
+    // push, no en el snap final. No-op si el id ya es el vigente; false
+    // sin tocar nada si el id es inválido o el .sofa no carga.
+    bool applySignatureRoom(int id) noexcept;
     FusedTransducer& transducer() noexcept { return transducer_; }
     FusedTonal& tonal() noexcept { return tonal_; }
     FusedDynamics& dynamics() noexcept { return dynamics_; }
@@ -302,6 +382,12 @@ public:
     // mapeo nominal —, NEURO→brain.adaptation) y el trim maestro
     // RECOMPUTADO sobre los 7 aplicados en tonal.trimDb, así la
     // ganancia neta nominal de lo aplicado es 0.0 dB (Regla de Oro).
+    // El trim usa la tabla nominal del MODO vigente (2026-12-01):
+    // HEADPHONES +19.482 dB, GENEZI +14.652 dB (tablas medidas por
+    // separado; la de HEADPHONES NO cierra en GENEZI, medido +2.060 dB
+    // de neto). En GENEZI el trim YA NO está bloqueado: el bloqueo
+    // interino (trim 0) del prototipo Fusión queda retirado al existir
+    // la tabla GENEZI medida.
     // Mientras P8 esté habilitado, tonal.trimDb es el trim del
     // compilador (toma posesión del trim del usuario). En modo MANUAL
     // del cerebro, el clamp existente fuerza adaptation a 0 y el amount
@@ -317,6 +403,63 @@ public:
         const experience_compiler::ReachableRegion& region) const noexcept;
     bool applyCompiledExperience(
         const experience_compiler::CompileResult& compiled) noexcept;
+
+    // P8.4 — LLAMADOR REAL (2026-11-30, rama feature/p8-caller-nominal).
+    // La cadena ES el llamador del adaptador: guarda el estado mínimo
+    // (AdapterState) y el objetivo E vigente, y los cruza con los dos
+    // eventos que existen en producción:
+    //   · setExperienceTarget(E): una intención E nueva declarada por el
+    //     llamador (hoy solo por JNI; la UI/P8.5 la alimentará después).
+    //     Evalúa con el adaptador y aplica si toca (la PRIMERA aplicación
+    //     aplica de inmediato, diseño §6 paso 3; un cambio justificado
+    //     mid-track se DIFERA y queda pendiente para el próximo cambio
+    //     de sesión). Devuelve true si aplicó ahora. Un objetivo
+    //     inválido (NaN / fuera de [0,1]) NO se guarda y devuelve false.
+    //     Un objetivo válido pero incierto (incertidumbre media > 0.80)
+    //     SÍ se guarda y devuelve false (modo seguro: kKeep).
+    //   · noteExperienceSessionChange(trackId): el cambio de sesión/pista
+    //     confirmado (el daemon lo publica por GET_STATUS y la app lo
+    //     notifica por JNI desde el watchdog de IvannaGlobalEffectManager;
+    //     ver experienceTrackToken()). El cambio lo decide el TOKEN:
+    //     repetir el aviso con el mismo token no es un cambio de pista.
+    //     Re-evalúa el objetivo vigente con trackChanged=true: aplica lo
+    //     diferido si sigue justificado y, si no, avanza el token
+    //     (noteTrackChange obligatorio aunque la decisión sea kKeep).
+    //     Sin objetivo declarado es solo bookkeeping del token.
+    //     Devuelve true si aplicó ahora.
+    //   · experienceTrackToken(sessionId, sessionGen): token opaco de
+    //     pista a partir del par del daemon. El gen delata la rotación
+    //     por pista aunque el ID se reutilice (Qobuz reabre el player
+    //     con el mismo ID); el ID distingue sesiones con el mismo gen
+    //     tras un reinicio del daemon.
+    // Reglas del adaptador (diseño §4/§6, sin tocar): distancia en E
+    // > 0.20, |Δamount| ≤ 0.20 por operador, Δ mínimo 0.01,
+    // incertidumbre media > 0.80 → modo seguro, máximo 1 re-aplicación
+    // por pista, trim recomputado sobre lo aplicado (neta 0.0 dB dura),
+    // inalcanzable declarado con su punto más cercano, nunca forzado.
+    // Sin entrada de movimiento ni de nivel (regla provisional §7).
+    // NADA audible sin ABX + decisión de Esse: sin objetivo declarado
+    // (el estado inicial) el llamador no aplica nada y la cadena es
+    // bit-idéntica a antes.
+    static std::uint64_t experienceTrackToken(
+        std::int32_t sessionId, std::uint64_t sessionGen) noexcept;
+    void setExperienceRegion(
+        const experience_compiler::ReachableRegion& region) noexcept;
+    bool setExperienceTarget(
+        const experience_compiler::ExperienceVector& target) noexcept;
+    bool noteExperienceSessionChange(std::uint64_t trackId) noexcept;
+    bool hasExperienceTarget() const noexcept {
+        return hasExperienceTarget_;
+    }
+    experience_compiler::ExperienceVector experienceTarget() const noexcept {
+        return experienceTarget_;
+    }
+    experience_compiler::AdapterState experienceAdapterState() const noexcept {
+        return experienceAdapterState_;
+    }
+    experience_compiler::CompileResult experienceLastApplied() const noexcept {
+        return experienceAdapterState_.lastApplied;
+    }
 
     // P9 Sala Viva: el simulador es MODELO/DATOS para el gemelo, NO un
     // efecto activo. Estos métodos delegan en las funciones puras del
@@ -393,6 +536,13 @@ private:
     // operadores, fuerza un frame TΩ en la siguiente muestra si TΩ se
     // engancha) y pasa el fundido a IN. Se llama al llegar la ganancia a 0.
     void applyModeFadePending() noexcept;
+    // ── S12/510 — fundido de aplicación por hop (slew) ───────────────────
+    // Cancela la rampa (sin tocar userControls_: el motor se queda en el
+    // valor interpolado vigente hasta que el llamador fije el nuevo).
+    void cancelParamRamp() noexcept;
+    // Avanza UN hop de la rampa: userControls_ = lerp(from, to, done/total);
+    // al llegar al total, snap exacto a `to` y desactiva la rampa.
+    void advanceParamRampHop() noexcept;
     // Reparte userControls_ a los 7 operadores (cuerpo de setControls sin
     // la detección de cambio de modo; lo usan setControls y el pendiente).
     void distributeControls() noexcept;
@@ -492,6 +642,15 @@ private:
     double modeFadeGain_ = 1.0;              // ganancia de salida del fundido de modo
     FusedControls modeFadePending_;          // controles nuevos en espera (cambio de modo)
     bool modeFadePendingValid_ = false;      // true = hay un pendiente por aplicar
+    // ── S12/510 — fundido de aplicación por hop (slew) ───────────────────
+    // Estado de la rampa (solo hilo de audio lo avanza; lo programa el hilo
+    // de control con setControlsRamped — misma convención que userControls_).
+    // totalHops_ == 0 significa SIN rampa (régimen: coste cero en process()).
+    FusedControls paramRampFrom_;  // valor vigente al programar (o al re-basar)
+    FusedControls paramRampTo_;    // objetivo (ya clampado)
+    int paramRampTotalHops_ = 0;
+    int paramRampHopsDone_ = 0;
+    int paramRampHopPos_ = 0;  // muestras consumidas del hop vigente (0..127)
     // 6.4 (refinamiento 2026-11-26) — fundido al apagar el D10 en caliente.
     // d10EnabledSeen_ recuerda el último valor visto de D10 (process() lo
     // compara para detectar el apagado; default true = default de D10Config).
@@ -552,6 +711,23 @@ private:
     // solo abre la puerta, no inventa una experiencia. Con OFF, apply
     // es no-op.
     std::atomic<bool> experienceCompilerEnabled_{true};
+    // ── CORONA P8.4 — estado del llamador (2026-11-30) ────────────────
+    // El adaptador es puro + estado explícito: la cadena guarda ese
+    // estado y el objetivo E vigente. Sin objetivo declarado
+    // (hasExperienceTarget_ == false) el llamador no aplica nada.
+    // nowMs de recordApplied() es 0: lastDecisionTimeMs es SOLO
+    // telemetría (§3.4) y ninguna regla de la v1 lo usa; la cadena no
+    // inventa un reloj para él.
+    experience_compiler::AdapterState experienceAdapterState_{};
+    experience_compiler::ExperienceVector experienceTarget_{};
+    bool hasExperienceTarget_ = false;
+    experience_compiler::ReachableRegion experienceRegion_{};
+    // Evalúa el objetivo vigente con el adaptador y aplica según la
+    // decisión; persiste recordApplied()/noteTrackChange() según el
+    // contrato del adaptador. Devuelve true si aplicó ahora.
+    bool evaluateAndApplyExperience(
+        const experience_compiler::ExperienceVector& target,
+        std::uint64_t trackId, bool trackChanged) noexcept;
     void prepareVolumetric() noexcept;
     void resetVolumetric() noexcept;
     // LEGACY (F1/472): la matriz volumétrica WOLA ya no se llama —

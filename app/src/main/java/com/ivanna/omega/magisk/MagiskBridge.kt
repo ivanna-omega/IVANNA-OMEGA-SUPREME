@@ -1,15 +1,12 @@
 package com.ivanna.omega.magisk
 
-import android.content.Context
-import android.media.AudioManager
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.util.Log
+import com.ivanna.omega.audio.AudioRouteManager
 import com.ivanna.omega.audio.RouteBDeviceGate
 import com.ivanna.omega.audio.RouteBOutput
-import com.ivanna.omega.audio.UsbDacTarget
 import com.ivanna.omega.core.IVANNAApplication
-import com.ivanna.omega.ui.SpatialAudioPrefs
 import java.io.File
 
 /**
@@ -188,24 +185,14 @@ val isDaemonRunning: Boolean
         // para bocinas/DAC antes de salir al daemon. El chequeo substring
         // va ANTES de tocar AudioManager (HELLO/GET_STATUS no pagan nada).
         val effectiveCommand = if (command.contains("SET_PERCEPTUAL_STATE") || command.contains("SEND_PERCEPTUAL_STATE")) {
-            // 0037 (fix compilación 2026-11-17): misma cadena runCatching/as?
-            // que rompía OmegaEngineBridge.kt — el compilador de CI no infiere
-            // R. Forma explícita, misma semántica (false ante cualquier fallo).
-            // FASE 2: el selector de DAC USB decide si el DAC alimenta
-            // audífonos o los bafles del Genezi (default bocinas, fail-closed).
-            val usbDacTarget = runCatching {
-                SpatialAudioPrefs.load(IVANNAApplication.instance).usbDacTarget
-            }.getOrDefault(UsbDacTarget.SPEAKERS)
-            // v2.5.483: tercer modo GENEZI (DAC USB → Genezi): el
-            // holograma pasa, lo general queda en neutro.
-            val output = try {
-                val audioManager = IVANNAApplication.instance
-                    .getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                if (audioManager == null) RouteBOutput.SPEAKERS
-                else RouteBDeviceGate.routeBOutput(audioManager, usbDacTarget)
-            } catch (_: Exception) {
-                RouteBOutput.SPEAKERS
-            }
+            // Unificación 2.5.509 (paso 2): la puerta ya NO se evalúa aquí.
+            // El modo sale del estado PUBLICADO (AudioRouteManager.
+            // routeBStateFlow), evaluado una sola vez por cambio de
+            // dispositivo; en frío se evalúa una vez y se publica.
+            // Sin AudioManager dentro de sendCommand.
+            val output = runCatching {
+                AudioRouteManager.routeBState(IVANNAApplication.instance).output
+            }.getOrNull() ?: RouteBOutput.SPEAKERS
             RouteBDeviceGate.gatePerceptualCommandJson(command, output)
         } else {
             command
@@ -223,9 +210,39 @@ val isDaemonRunning: Boolean
                     write("\n".toByteArray(Charsets.UTF_8))
                     flush()
                 }
+                // Hallazgo app 513 (H10): una sola read() de 1024 B no
+                // garantiza el mensaje completo en un socket de stream; un
+                // JSON partido (GET_CLOCK_TELEMETRY ~710 B) fallaba el
+                // parseo del relay. Se lee hasta '}' balanceado o EOF
+                // (tope 8 KiB), igual que OmegaEngineBridge.exchange().
                 val buf = ByteArray(1024)
-                val n = runCatching { sock.inputStream.read(buf) }.getOrDefault(-1)
-                return if (n > 0) String(buf, 0, n, Charsets.UTF_8).trim() else "ACK"
+                val sb = StringBuilder()
+                var depth = 0
+                var started = false
+                var inStr = false
+                var esc = false
+                while (sb.length < 8192) {
+                    val n = runCatching { sock.inputStream.read(buf) }.getOrDefault(-1)
+                    if (n <= 0) break
+                    var done = false
+                    for (i in 0 until n) {
+                        val c = buf[i].toInt().toChar()
+                        sb.append(c)
+                        if (inStr) {
+                            if (esc) esc = false
+                            else if (c == '\\') esc = true
+                            else if (c == '"') inStr = false
+                            continue
+                        }
+                        when (c) {
+                            '"' -> inStr = true
+                            '{' -> { depth++; started = true }
+                            '}' -> if (started && --depth == 0) { done = true; break }
+                        }
+                    }
+                    if (done) break
+                }
+                return if (sb.isNotEmpty()) sb.toString().trim() else "ACK"
             }
         }.onFailure { logDaemonOfflineThrottled("abstract socket send failed: ${it.message}") }
 

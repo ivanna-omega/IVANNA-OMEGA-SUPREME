@@ -71,7 +71,7 @@ data class SpatialProfileParams(
     val orbeSpread: Float = 1.0f,
     val orbeProximityDb: Float = 3.0f,
     val orbeDiffuse: Float = 0.5f,
-    val orbeHeadTracking: Boolean = false,
+    val orbeHeadTracking: Boolean = true,
     val orbeAzimuthDeg: Float = 0.0f,
     val orbeWidth: Float = 1.0f,
     val orbeHeadRadiusM: Float = 0.0875f
@@ -79,8 +79,14 @@ data class SpatialProfileParams(
 
 @Serializable
 data class FieldProfileParams(
-    val holosAmount: Float = 0.5f,
-    val holosHarmonics: Float = 0.0f,
+    // Unificación 2.5.509 (paso 1): defaults ATREVIDA (1.0 / 0.002), igual
+    // que IvannaFieldProfileParams (ProfilesLoader). Antes 0.5 / 0.0:
+    // dos dataclasses de perfil con distinto default de holos, y los
+    // perfiles integrados que no especifican holosAmount explícito
+    // tomaban 0.5 aquí y 1.0 allá. CONSECUENCIA: los perfiles integrados
+    // sin holosAmount explícito pasan de HOLOS 0.5 a 1.0.
+    val holosAmount: Float = 1.0f,
+    val holosHarmonics: Float = 0.002f,
     val holosWarmth: Float = 0.0f,
     val holosDynamics: Float = 1.0f,
     val holosGamma: Float = 1.0f,
@@ -226,6 +232,27 @@ class ProfileManager(private val context: Context, private val audioEngine: Audi
             
             profiles = container.audioProfiles.associateBy { it.id }
             metadata = container.metadata
+
+            // T1/510 — el override de filesDir (saveOverride) también
+            // alimenta el mapa. DISCREPANCIA CON LA ESPECIFICACIÓN §3.2
+            // paso 3: la VUELTA asume que tras saveOverride() el manager
+            // ve `muselink-live`, pero este método solo leía res/raw, así
+            // que applyToDsp("muselink-live") devolvía false siempre y la
+            // VUELTA no podía aplicar nada (el read-back lo detectaba y
+            // el diario quedaba PENDING en bucle). El override gana por
+            // id; si no hay override (o no parsea), el mapa queda como
+            // antes (res/raw). Los perfiles que ya estaban inicializados
+            // en otro manager no se ven afectados (el mapa es por
+            // instancia); la vía T1 instala con el puente de MainActivity,
+            // cuyo manager se inicializa en el primer apply, tras el
+            // saveOverride.
+            runCatching { ProfilesLoader.load(context) }.getOrNull()?.forEach { ivanna ->
+                runCatching {
+                    profiles = profiles + (ivanna.id to ivanna.toAudioProfile())
+                }.onFailure {
+                    Log.w(TAG, "override: no se pudo convertir ${ivanna.id}: ${it.message}")
+                }
+            }
             
             Log.i(TAG, "✓ Cargados ${profiles.size} perfiles de audio")
             profiles.forEach { (id, profile) ->
@@ -237,6 +264,124 @@ class ProfileManager(private val context: Context, private val audioEngine: Audi
             false
         }
     }
+
+    /**
+     * T1/510 — IvannaAudioProfile (schema de ProfilesLoader) →
+     * AudioProfile (schema legacy de este manager). Mapeo 1:1 por
+     * bloques, sin valores inventados: cada campo viaja con su mismo
+     * nombre y tipo. La usa [loadProfiles] para fusionar el override de
+     * filesDir (la VUELTA instala `muselink-live` ahí).
+     */
+    private fun IvannaAudioProfile.toAudioProfile(): AudioProfile = AudioProfile(
+        id = id,
+        name = name,
+        description = description,
+        category = category,
+        priority = priority,
+        audioEngine = AudioEngineParams(
+            gain = audioEngine.gain,
+            exciterAmount = audioEngine.exciterAmount,
+            eqGain = audioEngine.eqGain,
+            widthAmount = audioEngine.widthAmount,
+            bypass = audioEngine.bypass,
+            eqLowDb = audioEngine.eqLowDb,
+            eqMidDb = audioEngine.eqMidDb,
+            eqHighDb = audioEngine.eqHighDb,
+            eqPresenceDb = audioEngine.eqPresenceDb
+        ),
+        antiDolby = AntiDolbyParams(
+            speechThreshold = antiDolby.speechThreshold,
+            bassThreshold = antiDolby.bassThreshold,
+            eqBoost2k4k = antiDolby.eqBoost2k4k,
+            exciterLowOnly = antiDolby.exciterLowOnly,
+            widenerMultiplier = antiDolby.widenerMultiplier
+        ),
+        neuromorphic = NeuromorphicParams(
+            harmonicGain = neuromorphic.harmonicGain,
+            lateralInhibition = neuromorphic.lateralInhibition,
+            ohcCompression = neuromorphic.ohcCompression,
+            masterGainDb = neuromorphic.masterGainDb,
+            cochlearBandwidth = neuromorphic.cochlearBandwidth
+        ),
+        route = RouteParams(
+            bassBoostDb = route.bassBoostDb,
+            dialogBoostDb = route.dialogBoostDb,
+            widenerMult = route.widenerMult
+        ),
+        tags = tags,
+        recommendedFor = recommendedFor,
+        spatial = SpatialProfileParams(
+            orbeAmount = spatial.orbeAmount,
+            orbeDistanceM = spatial.orbeDistanceM,
+            orbeSpread = spatial.orbeSpread,
+            orbeProximityDb = spatial.orbeProximityDb,
+            orbeDiffuse = spatial.orbeDiffuse,
+            orbeHeadTracking = spatial.orbeHeadTracking,
+            orbeAzimuthDeg = spatial.orbeAzimuthDeg,
+            orbeWidth = spatial.orbeWidth,
+            orbeHeadRadiusM = spatial.orbeHeadRadiusM
+        ),
+        field = FieldProfileParams(
+            holosAmount = field.holosAmount,
+            holosHarmonics = field.holosHarmonics,
+            holosWarmth = field.holosWarmth,
+            holosDynamics = field.holosDynamics,
+            holosGamma = field.holosGamma,
+            holosCoherence = field.holosCoherence,
+            holosRoomRt60 = field.holosRoomRt60,
+            phiAmount = field.phiAmount,
+            phiPreset = field.phiPreset
+        ),
+        volterra = VolterraProfileParams(
+            correction = volterra.correction,
+            temporalAmount = volterra.temporalAmount,
+            emfEnabled = volterra.emfEnabled
+        ),
+        sala = SalaProfileParams(
+            rt60Sec = sala.rt60Sec,
+            roomSizeM = sala.roomSizeM,
+            roomWet = sala.roomWet,
+            hearingProfile = sala.hearingProfile,
+            roomCorrDb = sala.roomCorrDb
+        ),
+        tonal = TonalProfileParams(
+            curve = tonal.curve,
+            trimDb = tonal.trimDb,
+            lowDb = tonal.lowDb,
+            midDb = tonal.midDb,
+            highDb = tonal.highDb,
+            presenceDb = tonal.presenceDb,
+            loudnessComp = tonal.loudnessComp
+        ),
+        dynamics = DynamicsProfileParams(
+            punch = dynamics.punch,
+            width = dynamics.width,
+            safety = dynamics.safety,
+            compThresholdDb = dynamics.compThresholdDb,
+            compRatio = dynamics.compRatio,
+            exciter = dynamics.exciter,
+            voice = dynamics.voice
+        ),
+        brain = BrainProfileParams(
+            mode = brain.mode,
+            adaptation = brain.adaptation
+        ),
+        output = OutputOverrides(
+            headphones = OutputOverrideParams(
+                masterGainDb = output.headphones.masterGainDb,
+                tonalTrimDb = output.headphones.tonalTrimDb,
+                phiPreset = output.headphones.phiPreset
+            ),
+            genezi = OutputOverrideParams(
+                masterGainDb = output.genezi.masterGainDb,
+                tonalTrimDb = output.genezi.tonalTrimDb,
+                phiPreset = output.genezi.phiPreset
+            )
+        ),
+        referenceTrack = referenceTrack,
+        targetLufsDeltaDb = targetLufsDeltaDb,
+        lufsToleranceDb = lufsToleranceDb
+    )
 
     /**
      * Aplica un perfil al AudioEngine (por ID)
@@ -425,9 +570,12 @@ class ProfileManager(private val context: Context, private val audioEngine: Audi
             // v2.5.473 (§3.3/§3.6): override por salida. La puerta de bocinas
             // la decide el modo fusionado vigente (SPEAKERS = Genezi por DAC
             // USB); el JSON es uno solo, solo 3 campos cambian por salida.
+            // FUSIÓN (GENEZI) es el mismo transductor (Genezi por DAC USB):
+            // usa el override genezi, no el de audífonos.
             val fusedStore = ParameterStore(context)
             val currentFused = runCatching { fusedStore.loadFusedControls() }.getOrNull()
-            val isGenezi = currentFused?.spatial?.mode == FusedSpatialMode.SPEAKERS
+            val isGenezi = currentFused?.spatial?.mode == FusedSpatialMode.SPEAKERS ||
+                currentFused?.spatial?.mode == FusedSpatialMode.GENEZI
             val ov = if (isGenezi) profile.output.genezi else profile.output.headphones
             val masterGainSafe = (ov.masterGainDb ?: profile.neuromorphic.masterGainDb).safe(0f, -18f, 18f)
             val trimSafe = (ov.tonalTrimDb ?: profile.tonal.trimDb ?: 0f).safe(0f, -6f, 6f)

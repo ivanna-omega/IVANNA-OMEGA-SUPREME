@@ -23,6 +23,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ivanna.omega.audio.ActiveRoute
+import com.ivanna.omega.audio.LevelsSource
+import com.ivanna.omega.audio.MetricFreshness
 import com.ivanna.omega.audio.OmegaMetrics
 import com.ivanna.omega.ui.theme.AmberSignal
 import com.ivanna.omega.ui.theme.AuroraCyan
@@ -34,6 +37,68 @@ import com.ivanna.omega.ui.theme.ObsidianSoft
 import com.ivanna.omega.ui.theme.PhosphorGreen
 import com.ivanna.omega.ui.theme.TextPrimary
 import com.ivanna.omega.ui.theme.TextSecondary
+
+/**
+ * F4a (v2.5.512) — etiqueta de ruta activa para el panel ENGINE.
+ * Ruta B solo con beacon válido (PROCESSING = procesando bloques,
+ * ENABLED_IDLE = insertado, en espera); un efecto registrado pero mudo
+ * jamás se anuncia como Ruta B.
+ */
+private fun routeLabel(metrics: OmegaMetrics): String = when (metrics.activeRoute) {
+    ActiveRoute.UNKNOWN -> "—"
+    ActiveRoute.NONE -> "Ninguna"
+    ActiveRoute.ROUTE_A -> "A · motor/captura"
+    ActiveRoute.ROUTE_B -> if (metrics.routeBProcessing) "B · procesando" else "B · en espera"
+    ActiveRoute.BOTH -> "A + B (solapadas)"
+}
+
+private fun routeColor(metrics: OmegaMetrics): Color = when (metrics.activeRoute) {
+    ActiveRoute.ROUTE_B -> PhosphorGreen
+    ActiveRoute.ROUTE_A -> AuroraCyan
+    ActiveRoute.BOTH -> AmberSignal
+    else -> TextSecondary
+}
+
+/**
+ * F4a — línea de niveles con fuente y frescura. FRESH muestra el valor
+ * real con su fuente; STALE muestra los últimos conocidos como
+ * desactualizados, con su edad; UNAVAILABLE dice "sin datos" (nunca 0).
+ * La latencia NO se incluye aquí: no hay fuente de latencia del daemon
+ * (GET_STATUS no la trae) y no se finge.
+ */
+private fun levelsLine(metrics: OmegaMetrics): String {
+    val source = when (metrics.levelsSource) {
+        LevelsSource.ROUTE_B -> "Ruta B · efecto"
+        LevelsSource.ROUTE_A -> "Ruta A · motor/captura"
+        LevelsSource.NONE -> null
+    }
+    return when (metrics.levelsFreshness) {
+        MetricFreshness.FRESH -> {
+            val rms = metrics.rmsLevel
+            val peak = metrics.peakLevel
+            "Niveles: RMS %.3f · Peak %.3f (%s)".format(rms, peak, source ?: "—")
+        }
+        MetricFreshness.STALE -> {
+            val ageS = (metrics.levelsAgeMs ?: 0L) / 1000L
+            "Niveles desactualizados · hace ${ageS}s (últimos: RMS %.3f · Peak %.3f, %s)".format(
+                metrics.rmsLevel, metrics.peakLevel, source ?: "—"
+            )
+        }
+        MetricFreshness.UNAVAILABLE -> "Niveles: sin datos (sin fuente viva)"
+    }
+}
+
+/** F4a — estado de sesión del daemon (GET_STATUS) cuando Ruta B confirma. */
+private fun daemonLine(metrics: OmegaMetrics): String {
+    val evidence = when (metrics.routeBEvidenceFreshness) {
+        MetricFreshness.FRESH -> "evidencia hace ${((metrics.routeBEvidenceAgeMs ?: 0L) / 1000L)}s"
+        MetricFreshness.STALE -> "evidencia desactualizada · hace ${((metrics.routeBEvidenceAgeMs ?: 0L) / 1000L)}s"
+        MetricFreshness.UNAVAILABLE -> "sin evidencia del daemon"
+    }
+    val session = metrics.daemonSessionPackage.takeIf { it.isNotBlank() } ?: "—"
+    return "Daemon: gen ${metrics.daemonSnapshotGeneration} · frames ${metrics.daemonProcessedFrames} · " +
+        "${metrics.daemonStatus} · sesión $session · $evidence"
+}
 
 @Composable
 fun EngineStatusCard(
@@ -59,6 +124,26 @@ fun EngineStatusCard(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             StatusLine("DSP", if (metrics.dspActive) "ACTIVE" else "STANDBY", if (metrics.dspActive) PhosphorGreen else AmberSignal)
             Text(if (metrics.activeCodec != "—") "${metrics.activeCodec} · ${metrics.sampleRate / 1000}kHz" else "${metrics.sampleRate / 1000}kHz", style = MaterialTheme.typography.labelLarge, color = AuroraCyan)
+        }
+        // F4a (v2.5.512) — ruta activa inequívoca + fuente y frescura de
+        // los niveles. La Ruta B solo se anuncia cuando el beacon la
+        // confirma (RouteArbiter/DSPBridge.effectState), nunca por mero
+        // registro del efecto. Los niveles NUNCA se fingen: sin fuente son
+        // "sin datos", congelados son "desactualizados · hace Xs".
+        DividerGlow()
+        Text("RUTA ACTIVA", style = MaterialTheme.typography.labelMedium, color = NeonMagenta, fontWeight = FontWeight.Bold)
+        StatusLine("RUTA", routeLabel(metrics), routeColor(metrics))
+        Text(
+            levelsLine(metrics),
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+        if (metrics.routeBConfirmed) {
+            Text(
+                daemonLine(metrics),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(if (metrics.jitterMs > 0.05f) "Latency: %.1fms (±%.1fms)".format(metrics.latencyMs, metrics.jitterMs) else "Latency: %.1fms".format(metrics.latencyMs), style = MaterialTheme.typography.labelMedium, color = TextSecondary)

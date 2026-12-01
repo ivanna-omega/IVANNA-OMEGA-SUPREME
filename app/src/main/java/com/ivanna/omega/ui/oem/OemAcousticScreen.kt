@@ -1,4 +1,7 @@
 package com.ivanna.omega.ui.oem
+
+import com.ivanna.omega.ui.FusedControlSpecs
+import com.ivanna.omega.ui.PlainLabelBlock
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 
 import androidx.compose.foundation.*
@@ -103,11 +106,15 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                 Text("CONTROLES DE SALA", color = TextMuted, fontSize = 8.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
+                // LEGACY (Fase 2 UI, mapa §B.2): Nivel / Tamaño duplican
+                // FUSIÓN · SALA VIVA; Difusión ahora también vive en HOLOS.
+                com.ivanna.omega.ui.LegacyBanner("FUSIÓN · SALA VIVA / HOLOS (FusedOperatorsScreen)")
                 OemSliderRow("Nivel de sala", roomWet, 0f, 1f, "${"%.0f".format(roomWet*100)}%") {
                     roomWet = it
                     runCatching { IvannaNativeLib.nativeSetSpatialWet(it) }
                     runCatching { com.ivanna.omega.ui.SpatialAudioPrefs.save(appContext, savedRoom.copy(rirWet = it)) }
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.oemRoomWet)
                 OemSliderRow("Tamaño", roomSize, 0f, 1f, "${"%.0f".format(roomSize*100)}%") {
                     roomSize = it
                     // v2.5.476 — Tamaño cableado: RT60 [0.1, 1.5] s (puerta
@@ -118,10 +125,14 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                     }
                     runCatching { com.ivanna.omega.ui.SpatialAudioPrefs.save(appContext, savedRoom.copy(rirRt60 = 0.1f + it * 1.4f)) }
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.oemRoomSize)
                 OemSliderRow("Difusión", diffusion, 0f, 1f, "${"%.0f".format(diffusion*100)}%") {
                     diffusion = it
                     // v2.5.476 — Difusión cableada: orbe_diffuse [0,1] a
                     // Ruta A (nativo) + Ruta B (daemon, SET_PERCEPTUAL_STATE).
+                    // Unificación 2.5.509 (paso 3): el SET es el payload
+                    // COMPLETO fusionado + orbeDiffuse (sin slot fused),
+                    // armado por el constructor único.
                     runCatching {
                         val ctx = appContext
                         val store = com.ivanna.omega.core.ParameterStore(ctx)
@@ -129,13 +140,18 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                             store.getOrbeAmount(), store.getOrbeDistanceM(),
                             store.getOrbeSpread(), store.getOrbeProximityDb(),
                             it, store.isOrbeHeadTrackingEnabled())
+                        val fields = com.ivanna.omega.audio.FusedControlsBridge
+                            .buildFusedPerceptualFields(store.loadFusedControls())
+                            .toMutableMap().apply { put("orbeDiffuse", it) }
                         com.ivanna.omega.magisk.OmegaEngineBridge.sendCommand(
-                            org.json.JSONObject().apply {
-                                put("action", "SET_PERCEPTUAL_STATE")
-                                put("orbeDiffuse", it.toDouble())
-                            })
+                            com.ivanna.omega.magisk.PerceptualStatePayload.buildSet(
+                                fields,
+                                com.ivanna.omega.audio.AudioRouteManager.routeBStateFlow.value.output
+                            )
+                        )
                     }
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.oemDiffuse)
             }
 
             // SAF info card — explicar que NO es reverb simple
