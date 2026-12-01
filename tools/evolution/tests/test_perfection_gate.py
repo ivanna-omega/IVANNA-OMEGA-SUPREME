@@ -171,8 +171,11 @@ class TestPerfectionGateThresholds(unittest.TestCase):
         # (+95). Medido por la propia Puerta en el PR #24 (run 46740504196,
         # head 397bdaf) y en main 9df6fe3 (run 46711734079): CTest 1943/1943,
         # 0 fallos.
-        self.assertEqual(gate.THRESHOLDS["ctest_expected_total"], 1943)
-        self.assertEqual(gate.THRESHOLDS["ctest_expected_passed"], 1943)
+        # 2026-12-01 (518/fix31, PR #25): la suite crece de 1943 a 1991
+        # (+48). Medido por la propia Puerta en el PR #25 (head 5fecd3d):
+        # 1991 en total.
+        self.assertEqual(gate.THRESHOLDS["ctest_expected_total"], 1991)
+        self.assertEqual(gate.THRESHOLDS["ctest_expected_passed"], 1991)
         self.assertEqual(gate.THRESHOLDS["sofa_expected_total"], 694)
         self.assertTrue(gate.THRESHOLDS_VERSION)
 
