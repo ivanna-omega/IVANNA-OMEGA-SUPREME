@@ -52,6 +52,12 @@ target_link_libraries(ivanna_asrc_tests PRIVATE ivanna_asrc)
 add_executable(test_route_b_asrc_bridge ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_route_b_asrc_bridge.cpp)
 target_link_libraries(test_route_b_asrc_bridge PRIVATE ivanna_asrc)
 
+# Telemetría viva 518 (asrc_telemetry.shm + detector de enganche +
+# diagnose clasificado del canal de frames).
+add_executable(test_asrc_telemetry_518 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_asrc_telemetry_518.cpp)
+target_link_libraries(test_asrc_telemetry_518 PRIVATE ivanna_asrc)
+
 enable_testing()
 add_test(NAME asrc_suite COMMAND ivanna_asrc_tests)
 add_test(NAME route_b_asrc_bridge COMMAND test_route_b_asrc_bridge)
+add_test(NAME asrc_telemetry_518 COMMAND test_asrc_telemetry_518)

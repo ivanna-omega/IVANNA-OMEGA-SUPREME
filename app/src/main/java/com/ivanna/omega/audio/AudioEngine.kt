@@ -38,6 +38,30 @@ data class AsrcSoftwareTelemetry(
 )
 
 /**
+ * Telemetría VIVA del ASRC del daemon (518, asrc_telemetry.shm, JNI directo).
+ * Es el lazo que sí actúa sobre el audio: el puente del efecto + ivanna_asrcd.
+ * framesState: 0=ok 1=ausente 2=inválido 3=viejo (sin música o efecto parado).
+ * bridgeAppliedRatio es el ratio que el puente APLICA al PCM: si es 1.0 con
+ * locked=true, el resampler no está actuando. valid=false = "no disponible".
+ * La pantalla que lo muestra la cablea el coordinador de telemetría (G-47).
+ */
+data class DaemonAsrcTelemetry(
+    val valid: Boolean = false,
+    val locked: Boolean = false,
+    val driftPpm: Float = 0f,
+    val ratio: Float = 1f,
+    val bridgeAppliedRatio: Float = 1f,
+    val servoSamples: Int = 0,
+    val framesAgeMs: Long = -1L,
+    val framesState: Int = 3,
+    val killDaemon: Boolean = false,
+    val killBridge: Boolean = false,
+    val servoUpdates: Long = 0L,
+    val bridgeUnderflow: Int = 0,
+    val bridgeFallbacks: Int = 0
+)
+
+/**
  * Write-stage ASRC PAL (v5): el actuador real en la ruta de audio viva.
  * La .so interpuesta en el HAL (/vendor/bin/hw/android.hardware.audio.service_64)
  * reescribe /data/vendor/ivanna_audio/pal_asrc_stage.txt cada 5 s; el daemon
@@ -264,6 +288,44 @@ class AudioEngine {
         }
 
         @JvmStatic private external fun nativeGetAsrcStateJni(): FloatArray?
+
+        /**
+         * Telemetría VIVA del ASRC del daemon (518). Lectura JNI directa de
+         * asrc_telemetry.shm; valid=false si el canal no existe todavía
+         * (daemon sin arrancar o módulo sin la 518). Sin relevo por el
+         * daemon todavía: el respondedor no emite estos campos (el relevo
+         * es seguimiento del coordinador de telemetría; el archivo lo lee
+         * también el daemon mismo, así que el relevo es trivial cuando se
+         * quiera). Se reporta "no disponible", nunca un valor simulado.
+         */
+        fun getDaemonAsrcTelemetryStatic(): DaemonAsrcTelemetry {
+            if (!libLoaded) return DaemonAsrcTelemetry()
+            return runCatching {
+                val v = nativeGetDaemonAsrcTelemetryJni()
+                    ?: return@runCatching DaemonAsrcTelemetry()
+                if (v.size < 13 || v[0] < 0.5f) return@runCatching DaemonAsrcTelemetry()
+                DaemonAsrcTelemetry(
+                    valid = true,
+                    locked = v[1] >= 0.5f,
+                    driftPpm = v[2],
+                    ratio = v[3],
+                    bridgeAppliedRatio = v[4],
+                    servoSamples = v[5].toInt(),
+                    framesAgeMs = v[6].toLong(),
+                    framesState = v[7].toInt(),
+                    killDaemon = v[8] >= 0.5f,
+                    killBridge = v[9] >= 0.5f,
+                    servoUpdates = v[10].toLong(),
+                    bridgeUnderflow = v[11].toInt(),
+                    bridgeFallbacks = v[12].toInt()
+                )
+            }.getOrElse {
+                Log.w(TAG, "Daemon ASRC telemetry unavailable: $it")
+                DaemonAsrcTelemetry()
+            }
+        }
+
+        @JvmStatic private external fun nativeGetDaemonAsrcTelemetryJni(): FloatArray?
     }
 
     private var audioRecord: AudioRecord? = null
