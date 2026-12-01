@@ -16,15 +16,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.audio.HiResAudioManager
 import com.ivanna.omega.ui.theme.AmberSignal
 import com.ivanna.omega.ui.theme.AuroraCyan
 import com.ivanna.omega.ui.theme.MagistralGoldHi
-import com.ivanna.omega.ui.theme.MagistralMuted
 import com.ivanna.omega.ui.theme.MagistralSerif
 import com.ivanna.omega.ui.theme.MagistralText
 import com.ivanna.omega.ui.theme.MagistralVoid
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaType
 
 /**
  * Panel Audio Hi-Res: selectores DESPLEGABLES de sample rate y profundidad.
@@ -103,15 +103,15 @@ fun HiResAudioScreen(onBack: () -> Unit = {}) {
         ) {
             Text(
                 "AUDIO HI-RES", color = MagistralGoldHi, fontFamily = MagistralSerif,
-                fontWeight = FontWeight.Bold, fontSize = 20.sp
+                fontWeight = FontWeight.Bold, style = IvannaType.SectionTitle
             )
             SpecInfoButton(hiResSpec)
         }
         Text(
             "El contrato acepta hasta 384 kHz / 32-bit con tasas nativas 48 · 96 · 192 · 384 sin remuestreo.",
-            color = MagistralMuted, fontSize = 12.sp
+            color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel
         )
-        Text("Ruta activa: " + routeName + " — max real: " + khzLabel(routeMax) + " kHz", color = MagistralMuted)
+        Text("Ruta activa: " + routeName + " — max real: " + khzLabel(routeMax) + " kHz", color = IvannaDesignSystem.colors.textSecondary)
 
         HiResDropdown(
             label = "Sample rate",
@@ -166,7 +166,7 @@ fun HiResAudioScreen(onBack: () -> Unit = {}) {
                 }
                 Text(
                     "Pista de salida a la tasa del DAC USB (máx. 192 kHz). Solo DAC USB; sin DAC, sigue a 48 kHz.",
-                    color = MagistralMuted
+                    color = IvannaDesignSystem.colors.textSecondary
                 )
             }
             Switch(
@@ -189,7 +189,7 @@ fun HiResAudioScreen(onBack: () -> Unit = {}) {
             "Seleccionado: " + khzLabel(rate) + " kHz / " + depth + " bits",
             color = MagistralText, fontWeight = FontWeight.Bold
         )
-        if (status.isNotEmpty()) Text(status, color = MagistralMuted)
+        if (status.isNotEmpty()) Text(status, color = IvannaDesignSystem.colors.textSecondary)
         if (rate > routeMax) {
             Text(
                 "La ruta actual limita a " + khzLabel(routeMax) + " kHz: la seleccion queda guardada y solo tendra efecto audible con una ruta que la soporte (USB-DAC).",
@@ -199,7 +199,7 @@ fun HiResAudioScreen(onBack: () -> Unit = {}) {
         Text(
             "384 kHz/32-bit bit-perfect solo por USB-DAC (via directa). Bluetooth limitado por el codec A2DP; bocina/cable pasan por el mixer de Android. " +
                 "La captura por software (Ruta A, sin Magisk) procesa a 48 kHz fijos; el selector gobierna el daemon/ruta de sistema.",
-            color = MagistralMuted
+            color = IvannaDesignSystem.colors.textSecondary
         )
     }
 }
@@ -214,7 +214,7 @@ private fun HiResDropdown(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, color = MagistralMuted)
+        Text(label, color = IvannaDesignSystem.colors.textSecondary)
         Box {
             OutlinedButton(
                 onClick = { expanded = true },
