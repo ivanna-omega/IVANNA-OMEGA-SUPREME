@@ -114,34 +114,55 @@ inline constexpr std::size_t kComponentToOperator[kNumComponents] = {
 // coeficientes son EFECTIVOS en el punto all-1.0 (el modelo P8 es
 // lineal y la cadena no lo es); en otros amounts son aproximados,
 // igual que la tabla HEADPHONES.
+// RE-DERIVACIÓN 2026-12-01 (fix31-shard3, CI del PR #25, shard-3-slow-a):
+// la tabla HEADPHONES de 518-V1 (+6.689 dB) NO cierra 1 kHz en la cadena
+// con F1: con trim +6.689 dB el neto medido a 1 kHz es −1.703 dB (media
+// L/R; −1.791/−1.615) en P1P4Ablation.CompiledTrimClosesOnly1kHz Y en
+// D10Corona.MatchedLufsInvariantAcross7Operators (mismo número, dos
+// tests). La hipótesis F5 ("absorción ~0 con trims nuevos") quedó
+// REFUTADA por medición: el trim es solo ~50% efectivo (pendiente
+// 0.5026 dB/dB: +6.689 dB de trim dan +3.362 dB netos; absorción
+// 3.327 dB), porque el trim pasa por el compresor PULSO 2:1 ANTES del
+// techo — la misma pendiente que la bisección D5 en GENEZI (0.5025).
+// Re-medición HEADPHONES completa (CI, mismo método P1P4 — tono 1 kHz
+// −3 dBFS, trim 0, 2º segundo, convención all7−sin-op; reproducida
+// idéntica en RUN-p1p4-b2/b3): ALL7 −5.065 dB; marginales ORBE −3.414,
+// HOLOS −0.039, SALA −0.035, VOLTERRA +0.000, ARMONÍA −0.000,
+// PULSO −0.293, NEURO −2.037; suma −5.818, interacción +0.752; NEURO
+// efectivo −1.285 (LOO + interacción; el vínculo P8 cierra con brecha
+// −0.014 dB contra el nominal viejo −1.271, dentro de ±0.05).
+// El trim que cierra neto 0.0 dB es +10.077 dB (−5.065/0.5026); la
+// absorción en ese punto es 5.012 dB y se carga a PULSO, mismo
+// precedente que HEADPHONES viejo (−5.308) y GENEZI (−2.829): PULSO
+// efectivo −5.305 dB. La suma queda en −10.078 dB, trim +10.078 dB
+// (bajo el cap +12 dB). Predicción: neto a 1 kHz +0.000 dB; el pico
+// de salida queda en −3.01 dBFS (tono −3 dBFS + neto 0), lejos del
+// techo −0.1 dBFS: el limitador no muerde en este punto. La tabla
+// vieja (+6.689) queda SUPERADA: describía la cadena con el AGC de
+// NEURO sin makeup (pérdida −11.15 dB) y sin absorción medida.
 inline constexpr double kNominalGainDb[kNumOperators] = {
-    -6.281,   // ORBE     (marginal −6.281 con headTracking ON y pose viva:
-              //           el camino con pose pierde ~6.30 dB a 1 kHz
-              //           respecto al run sin-ORBE neutro en espacial)
-    +0.057,   // HOLOS    (leave-one-out; el campo es ~neutro en ganancia
-              //           tras la conservación de centroide de OmniField)
-    -0.044,   // SALA VIVA (leave-one-out)
+    -3.414,   // ORBE     (marginal −3.414 medido en CI 2026-12-01 con
+              //           headTracking ON; era −6.281 en la cadena vieja:
+              //           con F1 la señal llega ~9 dB más caliente al
+              //           compresor PULSO y la compresión diferencial
+              //           entre el run ALL7 y el run sin-ORBE mueve el
+              //           marginal +2.867 dB)
+    -0.039,   // HOLOS    (leave-one-out medido; era +0.057)
+    -0.035,   // SALA VIVA (leave-one-out medido; era −0.044)
     +0.000,   // VOLTERRA (idéntico a la base: ganancia 0.000 dB)
-    +0.858,   // ARMONÍA  (leave-one-out)
-    -0.008,   // PULSO    (518-V1: era −5.308 = −0.008 ganancia − 5.300
-              //           absorción del trim, medida en la cadena vieja
-              //           con el trim grande (+19.482 dB). Con los trims
-              //           nuevos (+6.689 dB) la absorción es ~0 — la
-              //           absorción escala con el trim; sin re-medición
-              //           de HEADPHONES se usa el marginal standalone.
-              //           Dirección conservadora: si quedara absorción,
-              //           el trim infra-compensa (queda queda, seguro);
-              //           sobre-compensar recortaría. PENDIENTE:
-              //           re-medir la tabla HEADPHONES completa.)
-    -1.271,   // NEURO    (518-V1: era −8.764 = LOO −11.162 + interacción
-              //           +2.398. El marginal NEURO es EL MISMO en los
-              //           dos modos (nota 2026-12-01) y el makeup del AGC
-              //           lo cambió en +7.493 dB (medido en GENEZI:
-              //           −11.162 → −3.669): −8.764 + 7.493 = −1.271.
-              //           La interacción HEADPHONES (+2.398, cadena
-              //           vieja) se conserva por falta de re-medición;
-              //           la suma queda en −6.689 dB, trim +6.689 dB.
-              //           PENDIENTE: re-medir la tabla HEADPHONES.)
+    +0.000,   // ARMONÍA  (leave-one-out medido −0.000; era +0.858 en la
+              //           cadena vieja — la curva Harman ancla ~0 dB a
+              //           1 kHz y el compresor PULSO, que ahora engancha,
+              //           absorbe el resto; mecanismo exacto sin atribuir,
+              //           ver p1p4_golden_rule.md §8)
+    -5.305,   // PULSO    (−0.293 ganancia LOO − 5.012 absorción del trim
+              //           en el punto de operación (trim +10.077 dB,
+              //           pendiente 0.5026 dB/dB); era −0.008 en 518-V1
+              //           por la hipótesis de absorción ~0, refutada)
+    -1.285,   // NEURO    (−2.037 leave-one-out + 0.752 de interacción
+              //           = −1.285 medido; era −1.271 = −8.764 + 7.493
+              //           por delta GENEZI sin re-medición HEADPHONES;
+              //           la suma queda en −10.078 dB, trim +10.078 dB)
 };
 
 // Tabla GENEZI (ver el comentario largo de arriba): coeficientes

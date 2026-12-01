@@ -1012,8 +1012,8 @@ bool FusedChain::applyCompiledExperience(
                        compiled.amounts[o];
     }
     // El trim nominal se aplica en ambos modos con la tabla del modo
-    // vigente (GENEZI +5.149 dB, HEADPHONES +6.689 dB, re-derivados en
-    // 518-V1). Sin bloqueo.
+    // vigente (GENEZI +5.149 dB, HEADPHONES +10.078 dB, re-derivados
+    // en 518-V1 y fix31-shard3). Sin bloqueo.
     // 518-V1 (F5): CAP DE SEGURIDAD del trim. El trim viejo (+14.652 dB
     // GENEZI / +19.482 dB HEADPHONES) recortaba el 29.7% de las muestras
     // de un tono a −3 dBFS con la cadena vieja (y el 53.6% con la cadena
@@ -1021,7 +1021,7 @@ bool FusedChain::applyCompiledExperience(
     // pico por encima del techo es degradación garantizada, así que el
     // trim aplicado nunca pasa de +12 dB: por encima, la tabla está
     // obsoleta y hay que re-medirla, no recortar. El cap solo muerde si
-    // la tabla está mal (los trims correctos son +5.149 / +6.689 dB);
+    // la tabla está mal (los trims correctos son +5.149 / +10.078 dB);
     // si muerde, el resultado es infra-compensar (queda queda, seguro),
     // nunca recortar. El trim del usuario (slider) no se toca: este cap
     // es solo para el trim COMPILADO por P8.
