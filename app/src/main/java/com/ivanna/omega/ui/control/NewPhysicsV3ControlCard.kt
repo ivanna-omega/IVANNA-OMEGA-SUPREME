@@ -200,19 +200,24 @@ fun NewPhysicsV3ControlCard(
                         onCheckedChange = { on -> setStage(i, st.copy(active = on)) }
                     )
                 }
+
+                // Señalización magistral: etiqueta llana del interruptor de etapa (rinde 5 veces).
                 PlainLabelBlock(spec = FusedControlSpecs.v3StageSwitch)
                 V3Slider(
                     "Frecuencia", st.freqHz.toFloat(), 15f..120f, "%.1f Hz",
-                    helpLabel = "sub-graves etapa frecuencia"
+                    helpLabel = "sub-graves etapa frecuencia",
+                    spec = FusedControlSpecs.v3StageFreq
                 ) { setStage(i, st.copy(freqHz = it.toDouble())) }
                 PlainLabelBlock(spec = FusedControlSpecs.v3StageFreq)
                 V3Slider("Q", st.q.toFloat(), 0.3f..18f, "%.1f",
-                    helpLabel = "sub-graves etapa q") {
+                    helpLabel = "sub-graves etapa q",
+                    spec = FusedControlSpecs.v3StageQ) {
                     setStage(i, st.copy(q = it.toDouble()))
                 }
                 PlainLabelBlock(spec = FusedControlSpecs.v3StageQ)
                 V3Slider("Ganancia", st.gainDb.toFloat(), -12f..6f, "%+.1f dB",
-                    helpLabel = "sub-graves etapa ganancia") {
+                    helpLabel = "sub-graves etapa ganancia",
+                    spec = FusedControlSpecs.v3StageGain) {
                     setStage(i, st.copy(gainDb = it.toDouble()))
                 }
                 PlainLabelBlock(spec = FusedControlSpecs.v3StageGain)
@@ -222,7 +227,8 @@ fun NewPhysicsV3ControlCard(
             // ── (b) Cola de sala UPOLA ────────────────────────────────────
             Text(text = "Cola de sala (RIR real)", style = MaterialTheme.typography.labelLarge)
             V3Slider(
-                "Mezcla de cola", state.roomTailMix, 0f..1f, "%.2f"
+                "Mezcla de cola", state.roomTailMix, 0f..1f, "%.2f",
+                spec = FusedControlSpecs.v3TailMix
             ) { apply(state.copy(roomTailMix = it)) }
             PlainLabelBlock(spec = FusedControlSpecs.v3TailMix)
             val currentIdx = rirs.indexOfFirst { it.file == state.roomRirFile }
@@ -272,7 +278,7 @@ fun NewPhysicsV3ControlCard(
 
             // ── (c) Klippel H3 + térmica ──────────────────────────────────
             Text(text = "Klippel H3 + térmica de bobina", style = MaterialTheme.typography.labelLarge)
-            V3Slider("Mezcla H3", state.klippelH3Mix, 0f..1f, "%.2f") {
+            V3Slider("Mezcla H3", state.klippelH3Mix, 0f..1f, "%.2f", spec = FusedControlSpecs.v3H3Mix) {
                 apply(state.copy(klippelH3Mix = it))
             }
             PlainLabelBlock(spec = FusedControlSpecs.v3H3Mix)
