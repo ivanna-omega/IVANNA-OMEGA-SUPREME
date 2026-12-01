@@ -2,6 +2,7 @@ package com.ivanna.omega.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,9 +21,7 @@ import androidx.compose.material3.ButtonDefaults
 // directo de Material3 en este paquete. Se usa el wrapper compartido
 // `Slider` de SafmusComposeSlider.kt (mismo paquete, sin import), que
 // sanea los valores con SafmusUniversalKernel.sanitizeControlValue.
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,11 +31,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.core.FourDRouteB
 import com.ivanna.omega.core.Ivanna4DNative
 import com.ivanna.omega.core.IvannaNativeLib
@@ -46,7 +44,11 @@ import com.ivanna.omega.ui.theme.AuroraCyan
 import com.ivanna.omega.ui.theme.GlassOutline
 import com.ivanna.omega.ui.theme.ObsidianSoft
 import com.ivanna.omega.ui.theme.ObsidianVoid
-import com.ivanna.omega.ui.theme.TextMuted
+import com.ivanna.omega.ui.theme.IvannaComponents
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaPressScale
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaTick
+import com.ivanna.omega.ui.theme.IvannaType
 import java.util.Locale
 
 /**
@@ -120,15 +122,15 @@ fun WfsCalibrationPanel() {
         // ── Cabecera ───────────────────────────────────────────────────
         Text(
             "WFS · CALIBRACIÓN DE SALA",
-            color = AuroraCyan, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp
+            color = AuroraCyan, fontWeight = FontWeight.ExtraBold, style = IvannaType.SectionTitle
         )
         Text(
             "Indica dónde está tu cabeza y hacia dónde miras respecto al conjunto virtual de siete altavoces. Funciona sin root: la geometría se aplica en el motor de la app. WFS solo ofrece el resultado esperado cuando la salida y el sistema de altavoces son compatibles; no convierte unos audífonos estéreo en un arreglo WFS físico.",
-            color = TextMuted, fontSize = 13.sp
+            color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.BodySmall
         )
         Text(
             if (nativeReady) "Motor en proceso: LISTO (sin root)" else "Motor en proceso: cargando…",
-            color = if (nativeReady) AuroraCyan else TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold
+            color = if (nativeReady) AuroraCyan else IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold
         )
 
         WfsCard("1 · Posición izquierda / derecha", "Oyente X: ${fmt(lx)} m de 0 a 3,5 m") {
@@ -186,25 +188,19 @@ fun WfsCalibrationPanel() {
                         applyFourDInProcess(store, fdOn, fdDepth, fdLead, fdArc, fdArcDepth)
                         FourDRouteB.push(ctx, store)
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.Black,
-                        checkedTrackColor = AuroraCyan,
-                        uncheckedThumbColor = TextMuted,
-                        uncheckedTrackColor = ObsidianSoft
-                    )
+                    colors = IvannaComponents.switchColors()
                 )
-                Text(if (fdOn) "4D activo" else "4D apagado: no altera el audio", color = Color.White, fontWeight = FontWeight.Bold)
+                Text(if (fdOn) "4D activo" else "4D apagado: no altera el audio", color = IvannaDesignSystem.colors.textPrimary, fontWeight = FontWeight.Bold)
             }
             PlainLabelBlock(spec = FusedControlSpecs.wfs4dOn)
-            Text("Profundidad 4D: ${fmt(fdDepth)}", color = Color.White, fontSize = 14.sp)
+            Text("Profundidad 4D: ${fmt(fdDepth)}", color = IvannaDesignSystem.colors.textPrimary, style = IvannaType.Body)
             WfsSlider(fdDepth, 0f..1f, {
                 fdDepth = it
                 store.set4dDepth(it)
                 applyFourDInProcess(store, fdOn, fdDepth, fdLead, fdArc, fdArcDepth)
                 FourDRouteB.push(ctx, store)
-            }, null)
-            PlainLabelBlock(spec = FusedControlSpecs.wfs4dDepth)
-            Text("Antelación (lead): ${String.format(Locale.getDefault(), "%.1f", fdLead)} ms", color = Color.White, fontSize = 14.sp)
+            }, null, spec = FusedControlSpecs.wfs4dDepth)
+            Text("Antelación (lead): ${String.format(Locale.getDefault(), "%.1f", fdLead)} ms", color = IvannaDesignSystem.colors.textPrimary, style = IvannaType.Body)
             WfsSlider(fdLead, 5f..10f, {
                 fdLead = it
                 store.set4dLeadMs(it)
@@ -222,17 +218,12 @@ fun WfsCalibrationPanel() {
                         applyFourDInProcess(store, fdOn, fdDepth, fdLead, fdArc, fdArcDepth)
                         FourDRouteB.push(ctx, store)
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.Black,
-                        checkedTrackColor = AuroraCyan,
-                        uncheckedThumbColor = TextMuted,
-                        uncheckedTrackColor = ObsidianSoft
-                    )
+                    colors = IvannaComponents.switchColors()
                 )
-                Text("Arco narrativo", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Arco narrativo", color = IvannaDesignSystem.colors.textPrimary, fontWeight = FontWeight.Bold)
             }
             PlainLabelBlock(spec = FusedControlSpecs.wfs4dArc)
-            Text("Profundidad del arco: ${fmt(fdArcDepth)}", color = Color.White, fontSize = 14.sp)
+            Text("Profundidad del arco: ${fmt(fdArcDepth)}", color = IvannaDesignSystem.colors.textPrimary, style = IvannaType.Body)
             WfsSlider(fdArcDepth, 0f..1f, {
                 fdArcDepth = it
                 store.set4dArcDepth(it)
@@ -244,12 +235,12 @@ fun WfsCalibrationPanel() {
         }
 
         WfsCard("Estado de aplicación", null) {
-            Text(status, color = Color.White, fontSize = 14.sp)
+            Text(status, color = IvannaDesignSystem.colors.textPrimary, style = IvannaType.Body)
         }
 
         Text(
             "Recomendaciones: en audífonos, usa el modo binaural/HRTF en lugar de WFS físico; en estéreo por AUX o DAC USB-C, elige la salida estéreo normal salvo que conectes un arreglo multicanal real. Para una sala 7.1, confirma primero el número de canales que acepta tu receptor. Haz los ajustes a volumen moderado y cambia una variable por vez.",
-            color = TextMuted, fontSize = 12.sp
+            color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel
         )
         Spacer(Modifier.height(16.dp))
     }
@@ -287,8 +278,8 @@ private fun WfsCard(title: String, value: String?, content: @Composable () -> Un
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(title, color = AuroraCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        if (value != null) Text(value, color = Color.White, fontSize = 14.sp)
+        Text(title, color = AuroraCyan, fontWeight = FontWeight.Bold, style = IvannaType.CardTitle)
+        if (value != null) Text(value, color = IvannaDesignSystem.colors.textPrimary, style = IvannaType.Body)
         content()
     }
 }
@@ -308,11 +299,7 @@ private fun WfsSlider(
             onValueChangeFinished = onValueChangeFinished,
             valueRange = range,
             modifier = Modifier.fillMaxWidth(),
-            colors = SliderDefaults.colors(
-                thumbColor = AuroraCyan,
-                activeTrackColor = AuroraCyan,
-                inactiveTrackColor = GlassOutline
-            )
+            colors = IvannaComponents.safmusSliderColors()
         )
         // Señalización magistral: etiqueta llana bajo el control.
         PlainLabelBlock(spec = spec)
@@ -321,16 +308,24 @@ private fun WfsSlider(
 
 @Composable
 private fun WfsHelp(text: String) {
-    Text(text, color = TextMuted, fontSize = 12.sp)
+    Text(text, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel)
 }
 
 @Composable
 private fun WfsButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    val pressSource = remember { MutableInteractionSource() }
+    val pressed = IvannaMotion.rememberIvannaPressed(pressSource)
+    val pressScale = IvannaMotion.rememberPressScale(pressed)
     Button(
-        onClick = onClick,
-        modifier = modifier,
-        colors = ButtonDefaults.buttonColors(containerColor = AuroraCyan, contentColor = Color.Black)
+        onClick = {
+            haptic.ivannaTick()
+            onClick()
+        },
+        interactionSource = pressSource,
+        modifier = modifier.ivannaPressScale(pressScale),
+        colors = ButtonDefaults.buttonColors(containerColor = AuroraCyan, contentColor = IvannaDesignSystem.colors.onAccent)
     ) {
-        Text(label, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text(label, fontWeight = FontWeight.Bold, style = IvannaType.Body)
     }
 }
