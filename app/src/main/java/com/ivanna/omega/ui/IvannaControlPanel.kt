@@ -63,6 +63,7 @@ import com.ivanna.omega.ui.control.NewPhysicsCardsColumn
 import com.ivanna.omega.ui.theme.*
 import kotlin.math.log10
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -234,14 +235,7 @@ private fun MagistralSwitch(
         onCheckedChange = onCheckedChange,
         enabled = enabled,
         modifier = modifier,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = MagistralVoid,
-            checkedTrackColor = MagistralGold,
-            checkedBorderColor = MagistralGold,
-            uncheckedThumbColor = MagistralMuted,
-            uncheckedTrackColor = Color.Transparent,
-            uncheckedBorderColor = MagistralLineStrong
-        )
+        colors = IvannaComponents.switchColors()
     )
 }
 
@@ -469,6 +463,10 @@ fun IvannaControlPanel(
     scrollable: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    // T1: colores del sistema magistral (textSecondary Neutral400 #ADA096,
+    // 7.62:1 PASS; el gris apagado legacy NO se usa para texto) + hápticos.
+    val ivannaColors = IvannaDesignSystem.colors
+    val haptics = LocalHapticFeedback.current
     // FIX (build): 'context' y 'savedState' estaban duplicados — una copia
     // quedó pegada DENTRO del lambda por defecto de onAntiDolbyChange (línea
     // 87-90), donde LocalContext.current/remember son ilegales por no ser
@@ -1076,7 +1074,7 @@ fun IvannaControlPanel(
             Text(
                 "Referencia: «Fly Like an Eagle» — Steve Miller Band (1976). Neto 0.0 dB.",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextMuted
+                color = ivannaColors.textSecondary
             )
             Spacer(modifier = Modifier.height(8.dp))
             Button(onClick = { onOpenProfiles() }) { Text("CAMBIAR PERFIL") }
@@ -1088,7 +1086,7 @@ fun IvannaControlPanel(
             Text(
                 "ARCHIVO IVANNA OMEGA",
                 style = MaterialTheme.typography.labelMedium,
-                color = TextMuted
+                color = ivannaColors.textSecondary
             )
             if (omegaFileLabel.isNotBlank()) {
                 Text(
@@ -1159,7 +1157,7 @@ fun IvannaControlPanel(
                     if (initialFusedVolterra) "ON" else "OFF"
                 ),
                 style = MaterialTheme.typography.labelMedium,
-                color = TextMuted
+                color = ivannaColors.textSecondary
             )
         }
 
@@ -1258,7 +1256,7 @@ fun IvannaControlPanel(
             PlainLabelBlock(spec = FusedControlSpecs.auxField)
             Text(
                 "Cruce 80–120 Hz y coherencia: valores del perfil de transductor (Genezi), no un slider (§2.2).",
-                style = MaterialTheme.typography.labelSmall, color = TextMuted
+                style = MaterialTheme.typography.labelSmall, color = ivannaColors.textSecondary
             )
             PlainLabelBlock(spec = FusedControlSpecs.auxField)
             Row(
@@ -1332,7 +1330,17 @@ fun IvannaControlPanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SpecInfoButtonSmall(spec = FusedControlSpecs.salaSweep)
-            OutlinedButton(enabled = !roomBusy && !sweepBusy, onClick = onGeneziSweep) {
+            // (T1) El botón SÍ graba: onGeneziSweep = startSweep
+            // (ControlTabScreen) → GeneziSweepRecorder.run: reproduce los
+            // dos barridos ESS al Genezi y guarda la grabación en Download.
+            // Texto verificado, no renombrado.
+            OutlinedButton(
+                enabled = !roomBusy && !sweepBusy,
+                onClick = {
+                    with(IvannaMotion) { haptics.ivannaTick() }
+                    onGeneziSweep()
+                },
+            ) {
                 Text("GRABAR BARRIDO GENEZI")
             }
             }
@@ -1348,7 +1356,7 @@ fun IvannaControlPanel(
         Text(
             "IVANNA-OMEGA-SUPREME · GORE TNS / LUPP-OR9 © 2026",
             style = MaterialTheme.typography.labelSmall,
-            color = TextMuted,
+            color = ivannaColors.accentGoldMuted,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
