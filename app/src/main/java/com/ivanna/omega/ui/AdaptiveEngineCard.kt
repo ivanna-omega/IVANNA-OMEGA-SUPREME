@@ -107,9 +107,10 @@ fun AdaptiveEngineStatusCard(
     telemetry: AdaptiveTelemetrySnapshot,
     modifier: Modifier = Modifier
 ) {
+    val colors = IvannaDesignSystem.colors
     GlassCard(
         title = "IVANNA ADAPTIVE ENGINE",
-        accent = if (telemetry.running) PhosphorGreen else TextMuted,
+        accent = if (telemetry.running) PhosphorGreen else colors.textSecondary,
         subtitle = "Motor de decisión en tiempo real",
         rightSlot = { AdaptiveStatusPill(online = telemetry.running) }
     ) {
@@ -138,11 +139,11 @@ fun AdaptiveEngineStatusCard(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
                 "Gain reduction: %.1f dB".format(telemetry.gainReductionDb),
-                style = MaterialTheme.typography.labelSmall, color = TextMuted
+                style = MaterialTheme.typography.labelSmall, color = colors.textSecondary
             )
             Text(
                 "Blocks aplicados: ${telemetry.appliedCount}",
-                style = MaterialTheme.typography.labelSmall, color = TextMuted
+                style = MaterialTheme.typography.labelSmall, color = colors.textSecondary
             )
         }
     }
@@ -161,7 +162,7 @@ private fun AdaptiveStatusPill(online: Boolean) {
         ),
         label = "pulseAlpha"
     )
-    val accent = if (online) PhosphorGreen else TextMuted
+    val accent = if (online) PhosphorGreen else IvannaDesignSystem.colors.textSecondary
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             modifier = Modifier
@@ -177,7 +178,11 @@ private fun AdaptiveStatusPill(online: Boolean) {
 @Composable
 private fun AdaptiveLevelMeter(label: String, value: Float, accent: Color, modifier: Modifier = Modifier) {
     val clamped = value.coerceIn(0f, 1.2f) / 1.2f
-    val animatedFraction by animateFloatAsState(targetValue = clamped, label = "levelMeter_$label")
+    val animatedFraction by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = IvannaMotion.Spring.standard(),
+        label = "levelMeter_$label"
+    )
     Column(modifier) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
@@ -204,6 +209,25 @@ private fun AdaptiveLevelMeter(label: String, value: Float, accent: Color, modif
 
 // ── Tarjeta de controles (Fase 3) ────────────────────────────────────────────
 
+/**
+ * LEGACY — RETIRADO (T5) — NO BORRAR: el archivo se conserva porque
+ * [AdaptiveEngineStatusCard] (telemetría) SÍ se monta en Laboratorio.
+ *
+ * Esta tarjeta es un duplicado exacto de controles ya montados inline en
+ * [AdaptiveEngineScreen] (ruta `adaptive`, pantalla viva):
+ *   - Adaptive Mode (ModeChip) → FlagToggle por AdaptiveMode en
+ *     AdaptiveEngineScreen ("Modo adaptativo").
+ *   - Intensity (AuroraSlider 0..100, spec adaptiveIntensity) → el mismo
+ *     control con el mismo spec en AdaptiveEngineScreen (rango 0..1 con
+ *     display en %).
+ *   - Spatial Control (AuroraSlider 0..150, spec adaptiveCardSpatial) →
+ *     AuroraSlider "Ancho estéreo" en AdaptiveEngineScreen.
+ *   - Voice Protection (ToggleSwitch) → ToggleSwitch + VoiceProtectionManager
+ *     en AdaptiveEngineScreen ("Protección de voz").
+ * Por eso no se monta en Laboratorio: montar la misma perilla dos veces es
+ * el duplicado que la auditoría visual pedía retirar. Se conserva el código
+ * (nunca se borra sin documentar) por si el coordinador decide reutilizarlo.
+ */
 @Composable
 fun AdaptiveControlsCard(
     mode: AdaptiveMode,
@@ -216,6 +240,7 @@ fun AdaptiveControlsCard(
     onVoiceProtectionChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = IvannaDesignSystem.colors
     GlassCard(
         title = "ADAPTIVE CONTROLS",
         accent = AuroraCyan,
@@ -268,7 +293,7 @@ fun AdaptiveControlsCard(
                 Text("Voice Protection", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 Text(
                     "Real — VoiceProtectionController.enabled",
-                    style = MaterialTheme.typography.labelSmall, color = TextMuted
+                    style = MaterialTheme.typography.labelSmall, color = colors.textSecondary
                 )
             }
             ToggleSwitch(checked = voiceProtectionEnabled, onCheckedChange = onVoiceProtectionChange, accent = PhosphorGreen)
