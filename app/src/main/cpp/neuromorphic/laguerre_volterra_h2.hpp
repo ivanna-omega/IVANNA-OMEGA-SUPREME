@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// laguerre_volterra_h2.hpp — Física 4: Volterra Laguerre H2 (P=6, α=0.92).
+// laguerre_volterra_h2.hpp — Física 4: Volterra Laguerre H2 (P=6, α=0.9983).
 // Resuelve la sintonía a 68.5 Hz (14.6 ms) del Genezi en tiempo real con solo
-// 6 filtros IIR de Laguerre (α = 0.92 → ~25 ms) y una matriz simétrica de 6×6 (21 coeficientes activos, ~35 MAC/muestra). Paquete
+// 6 filtros IIR de Laguerre (α = 0.9983 → τ = 12.5 ms) y una matriz simétrica de 6×6 (21 coeficientes activos, ~35 MAC/muestra). Paquete
 // FISICA_NUEVA_CONSOLIDADA (Esse, 2026-11-18). Header-only, RT-safe.
 //
 // §18-2 (v2.5.517) — ESTA CLASE NO ES RUTA DE PRODUCCIÓN. La ruta de
@@ -38,8 +38,12 @@
 namespace ivanna::newphys {
 
 // Kernel Volterra H2 ortogonalizado en base de Laguerre de orden P=6.
-// A 48 kHz con polo alpha=0.92, el horizonte de memoria es > 25 ms (cubre 1.7 ciclos
-// completos del bass-reflex 68.5 Hz del Sony Genezi MHC-PZ1D con ~35 MAC/muestra).
+// A 48 kHz con polo alpha=0.9983 (τ = 12.5 ms por polo), el banco de 6
+// secciones cubre un horizonte de ~140 ms (la sección de orden 5 concentra
+// el 95 % de su energía en 140 ms; el periodo del bass-reflex 68.5 Hz es
+// 14.6 ms, así que cubre ~9.6 ciclos) con ~35 MAC/muestra. El valor viejo
+// (α=0.92 → "~25 ms") era falso bajo su propia fórmula: 0.92 da τ=0.25 ms
+// (§18-3, v2.5.517).
 class LaguerreVolterraH2 {
 public:
     static constexpr int kOrder = 6;
@@ -164,8 +168,13 @@ private:
     }
 
     float sampleRate_ = 48000.0f;
-    float alpha_ = 0.92f;
-    float sqrtOneMinusA2_ = 0.3919f;
+    // Defaults coherentes con prepare() a 48 kHz (τ = 12.5 ms): las mismas
+    // expresiones que prepare(), así un objeto sin prepare() arranca con el
+    // polo real bit-idéntico (no una aproximación). El 0.92 viejo (τ = 0.25 ms)
+    // era un default muerto y engañoso (§18-3): prepare() siempre lo
+    // sobrescribía, pero un objeto sin prepare() corría con otro banco.
+    float alpha_ = static_cast<float>(std::exp(-1.0 / (0.0125 * 48000.0)));
+    float sqrtOneMinusA2_ = std::sqrt(std::max(1e-6f, 1.0f - alpha_ * alpha_));
     float lpCoef_ = 0.18f;
     bool hasKernel_ = false;
 

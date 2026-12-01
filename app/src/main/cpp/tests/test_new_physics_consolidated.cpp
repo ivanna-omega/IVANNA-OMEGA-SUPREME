@@ -625,4 +625,29 @@ TEST(NewPhysicsConsolidated, LevelLawCalibrationPoint517) {
               s100 / l100);
 }
 
+// 14 ── §18-3 (v2.5.517): defaults del polo Laguerre ya no mienten ──────────
+// Antes: alpha_=0.92f (τ = 0.25 ms) aunque prepare() usa 0.9983 (τ = 12.5 ms).
+// Ahora el default ES prepare() a 48 kHz: mismo comportamiento con y sin
+// prepare() (la única diferencia residual es lpCoef_ 0.18 vs 0.1784).
+TEST(NewPhysicsConsolidated, LaguerreDefaultsMatchPrepare48k517) {
+    LaguerreVolterraH2 fresh;  // sin prepare(): defaults
+    LaguerreVolterraH2 prepared;
+    prepared.prepare(48000.0f);
+    float tri[21] = {};
+    tri[0] = 0.02f;
+    ASSERT_TRUE(fresh.loadCoefficients(tri, tri));
+    ASSERT_TRUE(prepared.loadCoefficients(tri, tri));
+    auto L1 = makeTone(48000, 68.5, 0.5);
+    auto R1 = makeTone(48000, 68.5, 0.5);
+    auto L2 = L1, R2 = R1;
+    const float pFresh = fresh.processBlock(L1.data(), R1.data(), 48000, 1.0f, 85.0f);
+    const float pPrep = prepared.processBlock(L2.data(), R2.data(), 48000, 1.0f, 85.0f);
+    EXPECT_GT(pFresh, 1e-4f) << "el kernel actúa también sin prepare()";
+    EXPECT_NEAR(pFresh, pPrep, 1e-3);
+    double maxDiff = 0.0;
+    for (int i = 0; i < 48000; ++i)
+        maxDiff = std::max(maxDiff, static_cast<double>(std::abs(L1[i] - L2[i])));
+    EXPECT_LT(maxDiff, 2e-3);
+}
+
 } // namespace
