@@ -77,13 +77,39 @@ public:
         measuredFHi_ = std::clamp(fHiHz, 2000.0, 22000.0);
     }
 
-    // Defaults físicos por clase de equipo (cuando aún no se midió H_b)
+    // Defaults físicos por clase de equipo (cuando aún no se midió H_b).
+    // ── κ VERIFICADO (Frente B 517, FISICA-NUEVA-MATEMATICA.md §3, M3) ──
+    // κ(f) = x/d es el cociente cruzado/directo de la planta acústica
+    // 2×2 (Genezi a 2.60 m entre sí, escucha a 3.00 m, a = 0.0875 m):
+    //   κ(f) = (r_d/r_x)·S_x(f)·e^{−jkΔr},  r_d = 3.2358 m, r_x = 3.3053 m,
+    //   Δt = 0.2028 ms, S_x(f) = (1+0.35jf/1800)/(1+jf/1800) (hShadow).
+    // El escalar κ de esta tabla es el límite LF (S_x → 1): κ = r_d/r_x.
+    // Valores verificados por M3: |κ| = 0.948 @ 500 Hz, 0.872 @ 1 kHz,
+    // 0.703 @ 2 kHz, 0.509 @ 4 kHz. El valor viejo (0.30, E4) era una
+    // estimación geométrica SIN medir (H-XTC-1): el operador S corregía
+    // solo una fracción del crosstalk físico. La dependencia en frecuencia
+    // ya vive en el motor (new_physics_engine.hpp: gPlant =
+    // κ·hShadow·e^{−jωτ}); aquí solo se corrige el escalar LF.
+    // Sweet spot verificado (P2, Kirkeby–Nelson β=1e-3, residual ≤ −20 dB):
+    // 59.2 cm @ 500 Hz, 48.9 cm @ 1 kHz, 8.7 cm @ 2 kHz, 11.8 cm @ 4 kHz.
+    // P2 está BLOQUEADA por hardware (exige micrófonos binaurales).
+    // Solo E4 (Genezi) cambia: las demás clases no tienen geometría
+    // verificada en M3 y conservan sus estimaciones.
+    // CONSECUENCIA (verdad primero): D_max(κ) = −20·log10(κ) pasa de
+    // 10.46 dB a 0.18 dB en E4, así que el tope maxBoostDb del operador S
+    // (min(boostCapDb, D_max)) pasa a mandar con 0.18 dB — la inversa de
+    // Tikhonov queda mucho más amortiguada que con κ=0.30. Eso es lo que
+    // dice la física verificada (la separación nativa de la planta a
+    // 500 Hz es ~0.45 dB porque la cabeza es casi transparente); si el
+    // operador S debe corregir más que eso, el tope D_max como cap del
+    // boost es una decisión de DISEÑO a revisar por el consejo, no un
+    // número verificado. No se toca aquí.
     static void classDefaults(EquipmentClass eq, double& kappa, double& fLo, double& fHi) noexcept {
         switch (eq) {
             case EquipmentClass::HEADPHONES_E1:    kappa = 0.00; fLo = 20.0;  fHi = 20000.0; break;
             case EquipmentClass::PHONE_SPEAKER_E2: kappa = 0.70; fLo = 350.0; fHi = 14000.0; break;
             case EquipmentClass::BT_SPEAKER_E3:    kappa = 0.45; fLo = 90.0;  fHi = 16000.0; break;
-            case EquipmentClass::HOME_STEREO_E4:   kappa = 0.30; fLo = 50.0;  fHi = 18500.0; break;
+            case EquipmentClass::HOME_STEREO_E4:   kappa = 0.979; fLo = 50.0;  fHi = 18500.0; break;
             case EquipmentClass::CAR_E6:           kappa = 0.35; fLo = 50.0;  fHi = 16000.0; break;
             case EquipmentClass::PA_CLUB_E7:       kappa = 0.20; fLo = 35.0;  fHi = 17500.0; break;
             case EquipmentClass::STADIUM_E8:       kappa = 0.20; fLo = 28.0;  fHi = 17000.0; break;

@@ -518,8 +518,22 @@ private:
         // (omega_sigma_operator.hpp:88-89), no 0.15/0.10.
         // [V5] kSpanDegTable: ángulos SUPUESTOS (no medidos); solo fijan
         // tauXtalk. Si se miden los spans reales, se actualiza la tabla.
-        static constexpr double kKappaTable[7]   = {0.00, 0.70, 0.45, 0.30, 0.35, 0.20, 0.20};
-        static constexpr double kSpanDegTable[7] = {0.0,  6.0,  14.0, 28.0, 22.0, 35.0, 40.0};
+        // EXCEPCIÓN E4 (Frente B 517): el span 23.43° YA está verificado
+        // (M3: atan(1.30/3.00); Genezi a 2.60 m, escucha a 3.00 m) y da
+        // tauXtalk = 0.2057 ms (Woodworth; Δt geométrico 0.2028 ms).
+        // ── κ VERIFICADO (Frente B 517, FISICA-NUEVA-MATEMATICA.md §3) ──
+        // κ E4 = 0.979 = r_d/r_x (3.2358/3.3053 m), límite LF de la κ(f)
+        // física κ(f) = (r_d/r_x)·S_x(f)·e^{−jkΔr} (M3: |κ| = 0.948 @
+        // 500 Hz, 0.872 @ 1 kHz, 0.703 @ 2 kHz, 0.509 @ 4 kHz). El 0.30
+        // viejo era una estimación sin medir (H-XTC-1). La dependencia en
+        // frecuencia ya la aporta gPlant abajo (κ·hShadow·e^{−jωτ}).
+        // CONSECUENCIA: con κ=0.979, D_max = 0.18 dB y maxBoostDb queda
+        // topado a 0.18 dB (antes mandaba boostCapDb = 3 dB): la inversa
+        // de Tikhonov se amortigua más. Ver el comentario largo en
+        // omega_sigma_operator.hpp::classDefaults — el tope D_max como
+        // cap del boost es diseño a revisar, no número verificado.
+        static constexpr double kKappaTable[7]   = {0.00, 0.70, 0.45, 0.979, 0.35, 0.20, 0.20};
+        static constexpr double kSpanDegTable[7] = {0.0,  6.0,  14.0, 23.43, 22.0, 35.0, 40.0};
         const int eqIdx = std::clamp(static_cast<int>(controls_.eqClass), 0, 6);
         const double kappa    = kKappaTable[eqIdx];
         const double xtalkMix = static_cast<double>(controls_.crosstalkCompMix);

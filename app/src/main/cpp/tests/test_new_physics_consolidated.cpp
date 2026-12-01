@@ -158,6 +158,49 @@ TEST(NewPhysicsConsolidated, OmegaDmaxAndBandRule) {
     EXPECT_NEAR(out.bands[10].gainDb, 2.0, 1e-9);
 }
 
+// 4b ── κ físico E4 verificado (Frente B 517, FISICA-NUEVA-MATEMATICA.md §3, M3)
+// κ E4 = r_d/r_x = 3.2358/3.3053 = 0.979 (límite LF de la κ(f) física;
+// |κ| = 0.948 @ 500 Hz, 0.872 @ 1 kHz, 0.703 @ 2 kHz, 0.509 @ 4 kHz).
+// El 0.30 viejo era una estimación sin medir (H-XTC-1). Solo E4 cambia.
+TEST(NewPhysicsConsolidated, OmegaSigmaKappaE4Verified) {
+    double kappa = 0.0, fLo = 0.0, fHi = 0.0;
+    OmegaSigmaOperator::classDefaults(EquipmentClass::HOME_STEREO_E4,
+                                      kappa, fLo, fHi);
+    EXPECT_NEAR(kappa, 0.979, 1e-9);
+    EXPECT_DOUBLE_EQ(fLo, 50.0);
+    EXPECT_DOUBLE_EQ(fHi, 18500.0);
+
+    OmegaSigmaOperator op;
+    NewPhysicsControls c;
+    c.eqClass = EquipmentClass::HOME_STEREO_E4;  // Sony Genezi
+    const auto out = op.compute(c);
+    // D_max(0.979) = −20·log10(0.979) ≈ 0.18 dB (era 10.46 dB con 0.30).
+    EXPECT_NEAR(out.dMaxDb, -20.0 * std::log10(0.979), 1e-9);
+    EXPECT_NEAR(out.dMaxDb, 0.184, 0.01);
+
+    // Las demás clases NO cambian (sin geometría verificada en M3).
+    double k2 = 0.0;
+    OmegaSigmaOperator::classDefaults(EquipmentClass::PHONE_SPEAKER_E2,
+                                      k2, fLo, fHi);
+    EXPECT_NEAR(k2, 0.70, 1e-9);
+    OmegaSigmaOperator::classDefaults(EquipmentClass::HEADPHONES_E1,
+                                      k2, fLo, fHi);
+    EXPECT_NEAR(k2, 0.00, 1e-9);
+
+    // El motor publica el mismo techo en telemetría (tras compilar).
+    NewPhysicsEngine eng;
+    eng.prepare(48000.0f);
+    NewPhysicsControls ce;
+    ce.amount = 1.0f;
+    ce.eqClass = EquipmentClass::HOME_STEREO_E4;
+    eng.setControls(ce);
+    auto L = makeTone(2048, 440.0, 0.5);
+    auto R = makeTone(2048, 440.0, 0.5);
+    eng.process(L.data(), R.data(), 2048);
+    EXPECT_NEAR(eng.telemetry().crosstalkCeilingDb,
+                -20.0 * std::log10(0.979), 1e-4);
+}
+
 // 5 ── Motor completo con NaN/Inf + conmutación ──────────────────────────────
 TEST(NewPhysicsConsolidated, FullEngineNanInfAndSwitching) {
     NewPhysicsEngine eng;
@@ -522,6 +565,42 @@ TEST(NewPhysicsConsolidated, WakeV3DefaultsAndCpu) {
     EXPECT_LT(eng.telemetry().cpuUsPerHop, 6670.0f);
     EXPECT_TRUE(allFinite(L));
     EXPECT_TRUE(allFinite(R));
+}
+
+// 12 ── §18-1 (v2.5.517): thermalGain continua en la rodilla 115 °C ──────────
+// Antes: salto de 1.17685 a 1.00000 (−1.41 dB) en dTv=90, con clamp 1.18
+// inalcanzable. Ahora: pico exacto 1.17685, derating desde el pico.
+TEST(NewPhysicsConsolidated, ThermalGainContinuousAtKnee517) {
+    using E = NewPhysicsEngine;
+    // Pico exacto en la rodilla (25 + 90 = 115 °C).
+    EXPECT_NEAR(E::thermalGain(90.0), 1.17685, 1e-6);
+    // Continuidad fina a ambos lados de la rodilla: sin salto.
+    EXPECT_LT(std::abs(E::thermalGain(90.0) - E::thermalGain(89.9)), 0.001);
+    EXPECT_LT(std::abs(E::thermalGain(90.1) - E::thermalGain(90.0)), 0.005);
+    EXPECT_LT(std::abs(E::thermalGain(90.0) - E::thermalGain(89.99)), 1e-4);
+    // Barrido fino 80..100 °C de dTv: el salto máximo entre muestras
+    // consecutivas (0.01 °C) es la pendiente del derating, no un salto.
+    double maxStep = 0.0, prev = E::thermalGain(80.0);
+    for (double d = 80.01; d <= 100.0; d += 0.01) {
+        const double g = E::thermalGain(d);
+        maxStep = std::max(maxStep, std::abs(g - prev));
+        prev = g;
+    }
+    EXPECT_LT(maxStep, 0.001);
+    // Monótona creciente hasta la rodilla, decreciente después.
+    EXPECT_LT(E::thermalGain(0.0), E::thermalGain(45.0));
+    EXPECT_LT(E::thermalGain(45.0), E::thermalGain(89.0));
+    EXPECT_GT(E::thermalGain(90.0), E::thermalGain(100.0));
+    EXPECT_GT(E::thermalGain(100.0), E::thermalGain(120.0));
+    // El clamp 1.18 ya no existe: el máximo en [0, 90] es el pico exacto.
+    double mx = 0.0;
+    for (double d = 0.0; d <= 90.0; d += 0.01) mx = std::max(mx, static_cast<double>(E::thermalGain(d)));
+    EXPECT_NEAR(mx, 1.17685, 1e-4);
+    // Suelo de protección 0.35 y ganancia unidad en frío.
+    EXPECT_FLOAT_EQ(E::thermalGain(0.0), 1.0f);
+    EXPECT_FLOAT_EQ(E::thermalGain(300.0), 0.35f);
+    // Derating con la pendiente documentada: 135 °C -> pico - 0.5.
+    EXPECT_NEAR(E::thermalGain(110.0), 1.17685 - 0.5, 1e-6);
 }
 
 } // namespace
