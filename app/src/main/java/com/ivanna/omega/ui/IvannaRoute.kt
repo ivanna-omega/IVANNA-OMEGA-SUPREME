@@ -70,6 +70,18 @@ object IvannaRoute {
     const val SALUD_SISTEMA     = "salud_sistema"
     const val APRENDE           = "aprende"
 
+    // ── Organización UI MAGISTRAL (2026-11-30) — Home = Sonido ───────────
+    // Tres tabs (SONIDO / MÚSICA / SISTEMA); FUSIÓN es la cadena de Home, no
+    // un tab. CONTROL clásico conserva su panel entero en CONTROL_CLASICO
+    // (no se borra nada); sus controles diarios viven en Home Nivel 1.
+    // PANELES_CLASICOS NO se define aquí: es de feature/ui-rutas-senalizadas
+    // (coordinador de integración); definirla dos veces colisionaría.
+    const val HOME_SONIDO = "home_sonido"
+    const val HOME_BUSCAR = "home_buscar"
+    const val CONTROL_CLASICO = "control_clasico"
+    const val SETUP_CALIBRACION = "setup_calibracion"
+    const val LABORATORIO = "laboratorio"
+
     // ── 5 Ejes de Supremacía Cuántico-Neuromórfica (Prompt Maestro 2026) ─────
     const val SUPREME_AXES_HUB       = "supreme_axes_hub"
     const val SUPREME_AXIS_1_LATTICE = "supreme_axis_1_lattice"
