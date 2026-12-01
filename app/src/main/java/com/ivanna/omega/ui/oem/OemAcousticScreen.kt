@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ivanna.omega.core.IvannaNativeLib
 import com.ivanna.omega.ui.theme.*
+import com.ivanna.omega.ui.FusedControlSpecs
+import com.ivanna.omega.ui.PlainLabelBlock
 
 @Composable
 fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
@@ -109,13 +111,12 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                 // LEGACY (Fase 2 UI, mapa §B.2): Nivel / Tamaño duplican
                 // FUSIÓN · SALA VIVA; Difusión ahora también vive en HOLOS.
                 com.ivanna.omega.ui.LegacyBanner("FUSIÓN · SALA VIVA / HOLOS (FusedOperatorsScreen)")
-                OemSliderRow("Nivel de sala", roomWet, 0f, 1f, "${"%.0f".format(roomWet*100)}%") {
+                OemSliderRow("Nivel de sala", roomWet, 0f, 1f, "${"%.0f".format(roomWet*100)}%", spec = FusedControlSpecs.oemRoomWet) {
                     roomWet = it
                     runCatching { IvannaNativeLib.nativeSetSpatialWet(it) }
                     runCatching { com.ivanna.omega.ui.SpatialAudioPrefs.save(appContext, savedRoom.copy(rirWet = it)) }
                 }
-                PlainLabelBlock(spec = FusedControlSpecs.oemRoomWet)
-                OemSliderRow("Tamaño", roomSize, 0f, 1f, "${"%.0f".format(roomSize*100)}%") {
+                OemSliderRow("Tamaño", roomSize, 0f, 1f, "${"%.0f".format(roomSize*100)}%", spec = FusedControlSpecs.oemRoomSize) {
                     roomSize = it
                     // v2.5.476 — Tamaño cableado: RT60 [0.1, 1.5] s (puerta
                     // SAFMUS) a la sala RIR, app nativa + daemon (Ruta B).
@@ -125,8 +126,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                     }
                     runCatching { com.ivanna.omega.ui.SpatialAudioPrefs.save(appContext, savedRoom.copy(rirRt60 = 0.1f + it * 1.4f)) }
                 }
-                PlainLabelBlock(spec = FusedControlSpecs.oemRoomSize)
-                OemSliderRow("Difusión", diffusion, 0f, 1f, "${"%.0f".format(diffusion*100)}%") {
+                OemSliderRow("Difusión", diffusion, 0f, 1f, "${"%.0f".format(diffusion*100)}%", spec = FusedControlSpecs.oemDiffuse) {
                     diffusion = it
                     // v2.5.476 — Difusión cableada: orbe_diffuse [0,1] a
                     // Ruta A (nativo) + Ruta B (daemon, SET_PERCEPTUAL_STATE).

@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ivanna.omega.ui.CanonicalRanges
 import com.ivanna.omega.ui.theme.*
+import com.ivanna.omega.ui.FusedControlSpecs
+import com.ivanna.omega.ui.PlainLabelBlock
 import kotlin.math.*
 
 @Composable
@@ -131,7 +133,7 @@ fun OemSpatialScreen(
                 com.ivanna.omega.ui.LegacyBanner("FUSIÓN · ORBE (FusedOperatorsScreen)")
 
                 var width by remember { mutableFloatStateOf(state.spatialWidth.coerceIn(0f, 2f)) }
-                OemSliderRow("Anchura espacial", width, 0f, 2f, "${"%.2f".format(width)}×") {
+                OemSliderRow("Anchura espacial", width, 0f, 2f, "${"%.2f".format(width)}×", spec = FusedControlSpecs.oemSpatialWidth) {
                     width = it; onSetWidth(it)
                 }
                 PlainLabelBlock(spec = FusedControlSpecs.oemWidth)
@@ -144,7 +146,7 @@ fun OemSpatialScreen(
                     var angle by remember {
                         mutableFloatStateOf(readSavedAngleDeg(ctx))
                     }
-                    OemSliderRow("Ángulo (°)", angle, CanonicalRanges.binauralAzimuthDeg.start, CanonicalRanges.binauralAzimuthDeg.endInclusive, "${"%.0f".format(angle)}°") {
+                    OemSliderRow("Ángulo (°)", angle, CanonicalRanges.binauralAzimuthDeg.start, CanonicalRanges.binauralAzimuthDeg.endInclusive, "${"%.0f".format(angle)}°", spec = FusedControlSpecs.oemSpatialAngle) {
                         angle = it; onSetAngle(it)
                     }
                 PlainLabelBlock(spec = FusedControlSpecs.oemAngle)
