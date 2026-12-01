@@ -1,5 +1,10 @@
 package com.ivanna.omega.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,15 +16,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.audio.MusicIntelligenceWorker
 import java.util.Locale
 import com.ivanna.omega.ui.theme.*
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaTick
 
 @Composable
 fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
@@ -27,11 +33,12 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
     val snap by MusicIntelligenceWorker.state.collectAsState()
     var autoApply by remember { mutableStateOf(MusicIntelligenceWorker.autoApply) }
     var showAdvancedLab by remember { mutableStateOf(true) }
+    val haptic = LocalHapticFeedback.current
 
-    val cyan = AuroraCyan
-    val emerald = PhosphorGreen
-    val gold = AmberSignal
-    val coral = CoralWarn
+    val cyan = IvannaDesignSystem.colors.live
+    val emerald = IvannaDesignSystem.colors.success
+    val gold = IvannaDesignSystem.colors.accentGold
+    val coral = IvannaDesignSystem.colors.danger
     val bgCard = ObsidianRaised
     val bgSub = ObsidianInset
 
@@ -54,12 +61,12 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                         "ATLAS-ESCENA 12D · SINGULARIDAD ACÚSTICA",
                         color = cyan,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 13.sp
+                        style = IvannaType.BodySmall
                     )
                     Text(
                         "Inferencia Bayesiana 12 Estilos · Lebart/Habets · Woodworth ITD · Chebyshev T2/T3",
                         color = TextSecondary,
-                        fontSize = 10.sp
+                        style = IvannaType.MicroLabel
                     )
                 }
                 Switch(
@@ -94,15 +101,15 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = activeLabel,
-                            color = if (snap.gate > 0.05f) emerald else TextMuted,
+                            color = if (snap.gate > 0.05f) emerald else IvannaDesignSystem.colors.textSecondary,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
+                            style = IvannaType.CardTitle
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (snap.manualStyle >= 0) "[MANUAL]" else "[AUTO BAYESIANO]",
                             color = if (snap.manualStyle >= 0) gold else cyan,
-                            fontSize = 10.sp,
+                            style = IvannaType.Telemetry,
                             fontFamily = FontFamily.Monospace
                         )
                     }
@@ -117,15 +124,15 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                             snap.qScore
                         ),
                         color = TextPrimary,
-                        fontSize = 11.sp,
+                        style = IvannaType.Telemetry,
                         fontFamily = FontFamily.Monospace
                     )
                 }
                 TextButton(
-                    onClick = { MusicIntelligenceWorker.triggerSoftReset() },
+                    onClick = { haptic.ivannaTick(); MusicIntelligenceWorker.triggerSoftReset() },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
-                    Text("RE-IDENTIFICAR", color = cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("RE-IDENTIFICAR", color = cyan, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -135,7 +142,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
             Text(
                 "ARQUETIPO DE ESCENA (AUTO BAYESIANO O SELECCIÓN DIRECTA)",
                 color = TextSecondary,
-                fontSize = 10.sp,
+                style = IvannaType.MicroLabel,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(6.dp))
@@ -173,7 +180,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
             Text(
                 "PARTICIÓN ESPECTRAL COMPLEMENTARIA DEL ATLAS (5 BANDAS + VECTOR 12D)",
                 color = TextSecondary,
-                fontSize = 10.sp,
+                style = IvannaType.MicroLabel,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(6.dp))
@@ -201,7 +208,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                         snap.onsetRegularity, snap.lraProxy12, snap.sideMid
                     ),
                     color = TextSecondary,
-                    fontSize = 10.sp,
+                    style = IvannaType.Telemetry,
                     fontFamily = FontFamily.Monospace
                 )
             }
@@ -262,15 +269,19 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                 Text(
                     "CONMUTADORES A/B DE MOTORES FÍSICOS Y CALIBRACIÓN",
                     color = cyan,
-                    fontSize = 10.sp,
+                    style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold
                 )
-                TextButton(onClick = { showAdvancedLab = !showAdvancedLab }) {
-                    Text(if (showAdvancedLab) "OCULTAR" else "MOSTRAR", color = cyan, fontSize = 10.sp)
+                TextButton(onClick = { haptic.ivannaTick(); showAdvancedLab = !showAdvancedLab }) {
+                    Text(if (showAdvancedLab) "OCULTAR" else "MOSTRAR", color = cyan, style = IvannaType.MicroLabel)
                 }
             }
 
-            if (showAdvancedLab) {
+            AnimatedVisibility(
+                visible = showAdvancedLab,
+                enter = fadeIn(animationSpec = IvannaMotion.Tween.medium()) + expandVertically(animationSpec = IvannaMotion.Spring.standard()),
+                exit = fadeOut(animationSpec = IvannaMotion.Tween.small()) + shrinkVertically(animationSpec = IvannaMotion.Spring.standard())
+            ) {
                 // Switch 1: Lebart/Habets Statistical Dereverb vs WPE Legacy
                 EngineToggleRow(
                     title = "De-Reverberación Estadística (Lebart/Habets M5)",
@@ -332,14 +343,14 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                             String.format(Locale.US, "Balance Armónico Manual: %.0f%% Par T2 / %.0f%% Impar T3",
                                 snap.userWarmth * 100f, (1f - snap.userWarmth) * 100f),
                         color = TextPrimary,
-                        fontSize = 11.sp
+                        style = IvannaType.MicroLabel
                     )
                     if (snap.userWarmth >= 0f) {
                         TextButton(
                             onClick = { MusicIntelligenceWorker.setUserWarmthOverride(-1f) },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                         ) {
-                            Text("AUTO", color = cyan, fontSize = 10.sp)
+                            Text("AUTO", color = cyan, style = IvannaType.MicroLabel)
                         }
                     }
                 }
@@ -347,7 +358,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     value = if (snap.userWarmth >= 0f) snap.userWarmth else snap.warmth,
                     onValueChange = { MusicIntelligenceWorker.setUserWarmthOverride(it) },
                     valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(thumbColor = gold, activeTrackColor = gold)
+                    colors = IvannaComponents.safmusSliderColors()
                 )
             // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.miWarmth)
@@ -356,7 +367,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                 Text(
                     String.format(Locale.US, "Techo de Limpieza de Sala (maxInvGain): %.0f%%", snap.maxInvGain * 100f),
                     color = TextPrimary,
-                    fontSize = 11.sp
+                    style = IvannaType.MicroLabel
                 )
                 Slider(
                     value = snap.maxInvGain,
@@ -373,7 +384,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                 Text(
                     String.format(Locale.US, "Techo de Proyección de Sala 3D (maxProjWet): %.0f%%", snap.maxProjWet * 100f),
                     color = TextPrimary,
-                    fontSize = 11.sp
+                    style = IvannaType.MicroLabel
                 )
                 Slider(
                     value = snap.maxProjWet,
@@ -415,12 +426,12 @@ private fun StyleChip(
             text = label,
             color = if (selected) accent else TextPrimary,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            fontSize = 11.sp
+            style = IvannaType.MicroLabel
         )
         Text(
             text = String.format(Locale.US, "%.0f%%", prob * 100f),
             color = if (selected) accent else TextSecondary,
-            fontSize = 9.sp,
+            style = IvannaType.Telemetry,
             fontFamily = FontFamily.Monospace
         )
     }
@@ -440,12 +451,12 @@ private fun BandPill(
             .padding(vertical = 5.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(name, color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+        Text(name, color = TextSecondary, style = IvannaType.MicroLabel, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(2.dp))
         Text(
             String.format(Locale.US, "%.0f%%", (ratio * 100f).coerceIn(0f, 100f)),
             color = color,
-            fontSize = 11.sp,
+            style = IvannaType.Telemetry,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace
         )
@@ -455,11 +466,11 @@ private fun BandPill(
 @Composable
 private fun MetricCell(label: String, value: String, color: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = TextSecondary, fontSize = 9.sp)
+        Text(label, color = TextSecondary, style = IvannaType.MicroLabel)
         Text(
             value,
             color = color,
-            fontSize = 11.sp,
+            style = IvannaType.Telemetry,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace
         )
@@ -483,8 +494,8 @@ private fun EngineToggleRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(title, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, color = TextSecondary, fontSize = 9.sp)
+                Text(title, color = TextPrimary, style = IvannaType.MicroLabel, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, color = TextSecondary, style = IvannaType.MicroLabel)
             }
             Switch(checked = checked, onCheckedChange = onCheckedChange)
         }
