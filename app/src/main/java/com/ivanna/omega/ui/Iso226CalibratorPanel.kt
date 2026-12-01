@@ -165,6 +165,8 @@ fun Iso226CalibratorPanel(
                 )
             }
         }
+        // Señalización magistral: etiqueta llana del interruptor NAEL.
+        PlainLabelBlock(spec = FusedControlSpecs.iso226Nael)
 
         // VÍA ALTERNATIVA (Fase 2 UI, mapa §B.2): herramienta de
         // calibración por phon (motor NAEL nativo); el interruptor de uso
@@ -198,6 +200,8 @@ fun Iso226CalibratorPanel(
                 "Volumen real en tus audífonos al escuchar",
                 color = textMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
             )
+            // Señalización magistral: etiqueta llana del nivel de escucha.
+            PlainLabelBlock(spec = FusedControlSpecs.iso226Phon)
         }
             PlainLabelBlock(spec = FusedControlSpecs.isoListenPhon)
 
@@ -228,6 +232,8 @@ fun Iso226CalibratorPanel(
                 "Nivel de masterización (80 Phon = estudio, 85 Phon = broadcast)",
                 color = textMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
             )
+            // Señalización magistral: etiqueta llana del nivel de referencia.
+            PlainLabelBlock(spec = FusedControlSpecs.iso226Phon)
         }
             PlainLabelBlock(spec = FusedControlSpecs.isoRefPhon)
 

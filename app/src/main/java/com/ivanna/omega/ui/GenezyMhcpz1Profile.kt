@@ -105,6 +105,8 @@ fun GenezyMhcpz1ProfileCard(modifier: Modifier = Modifier) {
             })
             PlainLabelBlock(spec = FusedControlSpecs.genezyProfile)
         }
+        // Señalización magistral: etiqueta llana del perfil Genezi.
+        PlainLabelBlock(spec = FusedControlSpecs.genezyProfile)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Extensión lateral de satélites L/R", color = TextPrimary, fontSize = 12.sp)
             Switch(checked = lateralExtension, onCheckedChange = {
@@ -113,6 +115,8 @@ fun GenezyMhcpz1ProfileCard(modifier: Modifier = Modifier) {
             })
             PlainLabelBlock(spec = FusedControlSpecs.genezyLateral)
         }
+        // Señalización magistral: etiqueta llana de la extensión lateral.
+        PlainLabelBlock(spec = FusedControlSpecs.genezyLateral)
         Text("Frontales: 2 bocinas + 2 tweeters por lado · 8 Ω declarados", color = TextSecondary, fontSize = 11.sp)
         Text("Satélites laterales L/R: 24 Ω declarados por lado", color = TextSecondary, fontSize = 11.sp)
         Text("Graves: 1×15″ + 2×4″ · 6 Ω declarados para el conjunto", color = TextSecondary, fontSize = 11.sp)

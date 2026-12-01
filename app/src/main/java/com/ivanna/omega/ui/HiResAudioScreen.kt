@@ -115,6 +115,7 @@ fun HiResAudioScreen(onBack: () -> Unit = {}) {
 
         HiResDropdown(
             label = "Sample rate",
+            spec = FusedControlSpecs.hiresFormat,
             valueText = khzLabel(rate) + " kHz",
             options = HiResAudioManager.VALID_RATES.map { it to (khzLabel(it) + " kHz" + if (it <= routeMax) "" else "  (requiere USB-DAC)") },
             onSelect = { r ->
@@ -125,6 +126,7 @@ fun HiResAudioScreen(onBack: () -> Unit = {}) {
         )
         HiResDropdown(
             label = "Profundidad",
+            spec = FusedControlSpecs.hiresFormat,
             valueText = depth.toString() + " bits",
             options = HiResAudioManager.VALID_DEPTHS.map { it to (it.toString() + " bits") },
             onSelect = { d ->
@@ -180,6 +182,8 @@ fun HiResAudioScreen(onBack: () -> Unit = {}) {
             )
             PlainLabelBlock(spec = FusedControlSpecs.hiresReinject)
         }
+        // Señalización magistral: etiqueta llana del interruptor.
+        PlainLabelBlock(spec = FusedControlSpecs.hiresReinject)
 
         Text(
             "Seleccionado: " + khzLabel(rate) + " kHz / " + depth + " bits",
@@ -205,6 +209,7 @@ private fun HiResDropdown(
     label: String,
     valueText: String,
     options: List<Pair<Int, String>>,
+    spec: SpecInfo? = null, // Señalización magistral: etiqueta llana
     onSelect: (Int) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -225,6 +230,8 @@ private fun HiResDropdown(
                 }
             }
         }
+        // Señalización magistral: etiqueta llana del desplegable.
+        PlainLabelBlock(spec = spec)
     }
 }
 

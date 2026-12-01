@@ -81,6 +81,8 @@ fun SpeakerLayoutPanel(modifier: Modifier = Modifier) {
             })
             PlainLabelBlock(spec = FusedControlSpecs.spkLineOut)
         }
+        // Señalización magistral: etiqueta llana del interruptor DAC.
+        PlainLabelBlock(spec = FusedControlSpecs.speakerDacLineOut)
         Text("Moto G85 → DAC USB-C → VIDEO/SAT AUDIO IN L/R del Sony MHC-PZ1D. Son dos canales. " +
             "El manual indica 2 frontales + 2 satélites que duplican el sonido frontal + subwoofer. " +
             "SOUND FIELD selecciona 2CH STEREO o 2CH SURR; SUBWOOFER es un botón físico. " +
@@ -117,6 +119,8 @@ fun SpeakerLayoutPanel(modifier: Modifier = Modifier) {
             Switch(checked = subwoofer, onCheckedChange = { subwoofer = it })
             PlainLabelBlock(spec = FusedControlSpecs.spkSubwoofer)
         }
+        // Señalización magistral: etiqueta llana del subwoofer.
+        PlainLabelBlock(spec = FusedControlSpecs.speakerSubwoofer)
         Text(
             "Ancho resultante ×%.2f%s".format(
                 factor,
