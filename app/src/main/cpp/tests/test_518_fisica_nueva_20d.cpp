@@ -9,9 +9,18 @@
 //  D3) Sonda diffuse del núcleo HOLOS: ILD con diffuse 0 vs 0.85 en
 //      HOLOS_CORE_SOLO (¿el sideDirect colapsa el ILD del núcleo?).
 //  D4) Residuo @100 Hz (H2/H3/H4/H5): ¿qué genera la distorsión de graves?
+//  D5) Barrido de trim en el PUNTO COMPILADO (roomWet=1.0, punch=1.0,
+//      vía del compilador real): efectividad del trim, absorción de
+//      PULSO y CAP DE PICO del trim aplicado (+5.149 dB, tabla 518-V1):
+//      tono 1 kHz −3 dBFS y música-like a pico −3 dBFS no deben tocar
+//      el techo (±0.9885531) — 0 muestras en la ventana de medida.
+//      El conteo se da en corrida completa Y en ventana (último 1 s)
+//      para distinguir un transitorio de enganche de un recorte en
+//      régimen: lo que veta es la ventana.
 // Solo 2.0+ (GENEZI). NO lee el snapshot (ABI v18 colisionada).
 // Mide e imprime; solo falla por NaN/Inf.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -302,7 +311,28 @@ TEST(Measure518d, TrimSweepCompiledPoint) {
     std::vector<double> inL(n), inR(n);
     fillToneD(inL, 1000.0, 0.7071);
     fillToneD(inR, 1000.0, 0.7071);
-    for (double trim : {0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0}) {
+    // Ventana de medida: último 1 s (régimen); la corrida completa
+    // incluye el 1 s de asentamiento (enganche/RIR/compresor).
+    auto winCeil = [&](const RunOut& o) {
+        long hits = 0;
+        double pk = 0.0;
+        for (std::size_t i = n - kWin; i < n; ++i) {
+            pk = std::max({pk, std::fabs(o.l[i]), std::fabs(o.r[i])});
+            if (std::fabs(o.l[i]) >= kCeil || std::fabs(o.r[i]) >= kCeil) ++hits;
+        }
+        return std::pair<long, double>(hits, pk);
+    };
+    // Desglose por segundo: ¿los hits viven en el asentamiento (s1)
+    // o en régimen (s2/s3)? La ventana de medida es s3.
+    auto perSecCeil = [&](const RunOut& o) {
+        long h[3] = {0, 0, 0};
+        for (std::size_t i = 0; i < n; ++i) {
+            if (std::fabs(o.l[i]) >= kCeil || std::fabs(o.r[i]) >= kCeil)
+                ++h[i / 48000];
+        }
+        return std::array<long, 3>{h[0], h[1], h[2]};
+    };
+    for (double trim : {0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.149, 6.0}) {
         FusedControls c = base;
         c.tonal.trimDb = static_cast<float>(trim);
         FusedChain chain;
@@ -314,8 +344,50 @@ TEST(Measure518d, TrimSweepCompiledPoint) {
         std::vector<float> lf(kWin);
         for (std::size_t i = 0; i < kWin; ++i) lf[i] = static_cast<float>(o.l[n - kWin + i]);
         const Thdn t = thdn(lf.data(), static_cast<int>(kWin), kFs, 1000.0);
-        std::printf("[trim-comp] %+5.2f dB -> neto %+6.3f dB | THD+N %7.2f dB | techoHits %ld\n",
-                    trim, g, t.thdnDb, o.ceilHits);
+        const auto w = winCeil(o);
+        const auto ps = perSecCeil(o);
+        std::printf("[trim-comp] %+5.3f dB -> neto %+6.3f dB | THD+N %7.2f dB | "
+                    "pico %.4f (ventana %.4f) | techoHits %ld (ventana %ld, s1/s2/s3 %ld/%ld/%ld)\n",
+                    trim, g, t.thdnDb, o.peak, w.second, o.ceilHits, w.first,
+                    ps[0], ps[1], ps[2]);
+        // Cap de pico del trim APLICADO (+5.149 dB, tabla 518-V1): en
+        // régimen (ventana) el tono no debe tocar el techo. Los hits
+        // del 1er segundo son el transitorio de enganche (sobrepico
+        // ~+2.85 dB, presente también con trim 0): se imprimen arriba
+        // y quedan para los bloques 2–5, no vetan el trim.
+        if (trim == 5.149) {
+            EXPECT_EQ(w.first, 0)
+                << "el trim aplicado recorta en régimen (tono 1 kHz)";
+        }
+    }
+    // Música-like a pico −3 dBFS con el trim APLICADO (+5.149 dB):
+    // dLUFS (debe cerrar ~0), pico y techo (0 muestras en ventana).
+    {
+        std::vector<double> mL(n), mR(n);
+        fillMusicLike(mL, mR, 0.7071);
+        FusedControls c = base;  // trim compilado +5.149 dB
+        FusedChain chain;
+        chain.prepare(kFs);
+        chain.setControls(c);
+        RunOut o = runChain(chain, mL, mR);
+        EXPECT_TRUE(o.finite);
+        std::vector<float> lf(kWin), rf(kWin), li(kWin), ri(kWin);
+        for (std::size_t i = 0; i < kWin; ++i) {
+            lf[i] = static_cast<float>(o.l[n - kWin + i]);
+            rf[i] = static_cast<float>(o.r[n - kWin + i]);
+            li[i] = static_cast<float>(mL[n - kWin + i]);
+            ri[i] = static_cast<float>(mR[n - kWin + i]);
+        }
+        const double dLufs = lufsIntegrated(lf.data(), rf.data(), static_cast<int>(kWin)) -
+                             lufsIntegrated(li.data(), ri.data(), static_cast<int>(kWin));
+        const auto w = winCeil(o);
+        const auto ps = perSecCeil(o);
+        std::printf("[trim-comp] musica-like trim %+5.3f dB -> dLUFS %+6.3f dB | "
+                    "pico %.4f (ventana %.4f) | techoHits %ld (ventana %ld, s1/s2/s3 %ld/%ld/%ld)\n",
+                    static_cast<double>(base.tonal.trimDb), dLufs, o.peak, w.second,
+                    o.ceilHits, w.first, ps[0], ps[1], ps[2]);
+        EXPECT_EQ(w.first, 0)
+            << "el trim aplicado recorta en régimen (música-like)";
     }
 }
 

@@ -145,33 +145,41 @@ inline constexpr double kNominalGainDb[kNumOperators] = {
 };
 
 // Tabla GENEZI (ver el comentario largo de arriba): coeficientes
-// EFECTIVOS medidos en GENEZI, punto all-1.0. Suma −0.782 dB.
+// EFECTIVOS medidos en GENEZI, punto all-1.0. Suma −5.149 dB.
 // RE-DERIVACIÓN 518-V1 (2026-12-01, fixes F1/F2/F3/F4: makeup del AGC del
 // cerebro, puerta Genezi de OmniField, armónicos NHO 0.2→0.02, bypass
-// Green en bocinas; arnés test_518_fisica_nueva_20d, ronda D1, mismo
-// método que #1432 — tono 1 kHz −3 dBFS, trim 0, convención all7−sin-op):
-// ALL7 −0.782 dB (antes −11.754); marginales ORBE +0.000, HOLOS −0.668,
-// SALA +1.480, VOLTERRA +0.000, ARMONÍA +0.718, PULSO +0.000,
-// NEURO −3.669; suma −2.139, interacción +1.357; NEURO efectivo −2.312
-// (LOO + interacción, precedente de las re-derivaciones). El trim que
-// cierra neto 0.0 dB es +0.782 dB (bisección: +0.773 dB, ronda D2).
-// El trim viejo (+14.652 dB) recortaba el 29.7% de las muestras con la
-// cadena vieja y el 53.6% con la cadena corregida (el cerebro ya no
-// pierde 12 dB): queda PROHIBIDO por el cap de applyCompiledExperience.
+// de ganancias Green en bocinas; método P1P4 — tono 1 kHz −3 dBFS,
+// trim 0, convención all7−sin-op, PUNTO COMPILADO (roomWet=1.0,
+// punch=1.0, vía del compilador), medido por test_fusion_button
+// LooEnGeneziConTrimCompilado + ronda D5 del arnés 518):
+// ALL7 −2.575 dB (trim 0); marginales ORBE +0.001, HOLOS −0.001,
+// SALA −0.063, VOLTERRA +0.000, ARMONÍA +0.000, PULSO −0.254,
+// NEURO −2.034; suma −2.352, interacción −0.223; NEURO efectivo −2.257
+// (LOO + interacción, precedente de las re-derivaciones). PULSO
+// efectivo −2.829 = marginal −0.254 − absorción 2.575 dB: el trim es
+// solo ~50% efectivo en el punto compilado (pendiente 0.5025 dB/dB,
+// D5: trim +5.176 dB cierra neto 0) porque PULSO con punch=1.0
+// comprime ~2:1 y empuja hacia atrás. El trim que cierra neto 0 es
+// +5.149 dB (bisección D5: +5.176 dB). El trim viejo (+14.652 dB)
+// recortaba el 29.7% de las muestras con la cadena vieja y el 53.6%
+// con la cadena corregida: queda PROHIBIDO por el cap de
+// applyCompiledExperience (+12 dB).
+// NOTA: una primera versión de esta tabla usó el punto DEFAULTS
+// (roomWet=0.22, punch=0; trim +0.782 dB) — INCORRECTA para el
+// compilador, que siempre opera en el punto compilado (roomWet=1.0,
+// punch=1.0). El test LooEnGeneziConTrimCompilado la delató (neto
+// −2.182 dB con trim +0.782); la tabla correcta es esta.
 inline constexpr double kNominalGainDbGenezi[kNumOperators] = {
-    +0.000,   // ORBE     (marginal +0.000: con HRTF wet efectivo 0 y
-              //           Green a identidad en bocinas, ORBE no cuesta)
-    -0.668,   // HOLOS    (marginal −0.668 en GENEZI, sin OmniField)
-    +1.480,   // SALA VIVA (marginal +1.480: la RIR wet 0.22 SUMA)
+    +0.001,   // ORBE     (marginal +0.001, punto compilado)
+    -0.001,   // HOLOS    (marginal −0.001, punto compilado, sin OmniField)
+    -0.063,   // SALA VIVA (marginal −0.063, punto compilado)
     +0.000,   // VOLTERRA (idéntico a la base: ganancia 0.000 dB)
-    +0.718,   // ARMONÍA  (marginal +0.718 en GENEZI)
-    +0.000,   // PULSO    (marginal +0.000 a 1 kHz −3 dBFS, tono: sin
-              //           compresión a este nivel; la absorción del trim
-              //           medida en la cadena vieja (−2.898 dB) era con
-              //           el trim grande (+14.652); con el trim nuevo
-              //           (+0.782) es ~0 — verificado por bisección)
-    -2.312,   // NEURO    (−3.669 leave-one-out + 1.357 de interacción
-              //           = −2.312; el makeup del AGC quitó ~7.5 dB de
+    +0.000,   // ARMONÍA  (marginal +0.000, punto compilado; la curva
+              //           Harman no cuesta a 1 kHz con amount 1.0)
+    -2.829,   // PULSO    (−0.254 marginal − 2.575 absorción del trim
+              //           en el punto compilado, punch=1.0 ~2:1)
+    -2.257,   // NEURO    (−2.034 leave-one-out − 0.223 de interacción
+              //           = −2.257; el makeup del AGC quitó ~7.5 dB de
               //           la pérdida: quedan OHC/NHO/lateral)
 };
 

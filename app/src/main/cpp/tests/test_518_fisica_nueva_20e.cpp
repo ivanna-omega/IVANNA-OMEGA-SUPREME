@@ -142,6 +142,9 @@ TEST(Measure518e, ItdIldFusionControls) {
     c = cfgFusion(ivanna::OmegaOutputMode::GENEZI);
     c.field.amount = 0.0f; c.field.phiAmount = 0.0f; c.clamp();
     show("FUSION GENEZI OMNI_SOLO", c);
+    c = cfgFusion(ivanna::OmegaOutputMode::GENEZI);
+    c.field.dynamics = 0.0f; c.clamp();
+    show("FUSION GENEZI DYN0", c);
 }
 
 }  // namespace
