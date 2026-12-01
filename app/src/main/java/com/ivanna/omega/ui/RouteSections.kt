@@ -387,8 +387,8 @@ fun PlainLabelBlock(spec: SpecInfo?, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         SectionChip(plain.section)
-        Text("Para qué: ${s.purpose}", color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp)
-        Text("Cuándo: ${s.whenUse}", color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp)
+        Text("Para qué: ${s.purpose}", color = TextPrimary, fontSize = 10.sp, lineHeight = 14.sp)
+        Text("Cuándo: ${s.whenUse}", color = TextPrimary, fontSize = 10.sp, lineHeight = 14.sp)
         Text(
             if (plain.level != null) "Nivel recomendado: ${plain.level}"
             else "Nivel: por definir",
