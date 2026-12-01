@@ -126,8 +126,8 @@ fun WarpedLatticeAxisCard(
             )
         }
 
-        AuroraSlider(
         PlainLabelBlock(spec = FusedControlSpecs.axis1Lattice)
+        AuroraSlider(
             label = "COMPENSACIÓN NO-LINEAL Bl(x) (VOLTERRA INVERSO)",
             value = state.warpedLatticeBlDrive,
             range = 0f..1f,
@@ -229,8 +229,8 @@ fun TransharmonicCvnnAxisCard(
             )
         }
 
-        AuroraSlider(
         PlainLabelBlock(spec = FusedControlSpecs.axis2Cvnn)
+        AuroraSlider(
             label = "GANANCIA TRANSARMÓNICA COHERENTE EN FASE (k=2,3)",
             value = state.transharmonicHarmonicGain,
             range = 0f..1f,
@@ -323,8 +323,8 @@ fun SnnNmfHoaAxisCard(
             )
         }
 
-        AuroraSlider(
         PlainLabelBlock(spec = FusedControlSpecs.axis3Snn)
+        AuroraSlider(
             label = "INMERSIVIDAD BINAURAL ESFÉRICA HOA 4º ORDEN",
             value = state.snnHoaImmersivity,
             range = 0f..1f,
@@ -426,8 +426,8 @@ fun PinnaManifoldAxisCard(
             )
         }
 
-        AuroraSlider(
         PlainLabelBlock(spec = FusedControlSpecs.axis4Pinna)
+        AuroraSlider(
             label = "MEZCLA WET/DRY DEL FILTRO FIR PERSONALIZADO",
             value = state.pinnaManifoldWetMix,
             range = 0f..1f,
@@ -555,8 +555,8 @@ fun ShmFarrowArbitratorAxisCard(
             )
         }
 
-        AuroraSlider(
         PlainLabelBlock(spec = FusedControlSpecs.axis5Farrow)
+        AuroraSlider(
             label = "ALINEACIÓN DE FASE INTERAURAL MSO (FARROW 5º ORDEN)",
             value = state.msoItdNanoseconds,
             range = -50000f..50000f,

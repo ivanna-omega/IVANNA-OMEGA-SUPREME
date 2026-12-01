@@ -295,9 +295,9 @@ internal fun AdaptiveEngineScreen(
                     )
                 }
             }
+            PlainLabelBlock(spec = FusedControlSpecs.adaptMode)
             AuroraSlider(
                 label = "Intensidad",
-            PlainLabelBlock(spec = FusedControlSpecs.adaptMode)
                 value = audioState.adaptiveIntensity,
                 range = 0f..1f,
                 displayValue = { "%.0f%%".format(it * 100f) },
