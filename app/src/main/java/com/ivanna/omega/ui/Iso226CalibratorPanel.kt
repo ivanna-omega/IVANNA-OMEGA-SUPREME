@@ -155,6 +155,7 @@ fun Iso226CalibratorPanel(
                     }
                 }
             )
+            PlainLabelBlock(spec = FusedControlSpecs.isoNael)
             if (isCalibrated) {
                 Text(
                     "✓",
@@ -198,6 +199,7 @@ fun Iso226CalibratorPanel(
                 color = textMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
             )
         }
+            PlainLabelBlock(spec = FusedControlSpecs.isoListenPhon)
 
         // ── Slider: refPhon ────────────────────────────────────────────────────
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -227,6 +229,7 @@ fun Iso226CalibratorPanel(
                 color = textMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
             )
         }
+            PlainLabelBlock(spec = FusedControlSpecs.isoRefPhon)
 
         // ── Preview de la curva de compensación (10 bandas) ───────────────────
         Column(

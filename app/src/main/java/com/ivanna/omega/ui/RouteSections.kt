@@ -304,6 +304,19 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         wfs4dLead -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8): sin nivel recomendable en el código
         wfs4dArc -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8): sin nivel recomendable en el código
         wfs4dArcDepth -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8): sin nivel recomendable en el código
+
+        // ── Re-señalización A.9 (MI SALA / MI EQUIPO) ──
+        isoNael -> PlainLabel(COM, "ON")
+        isoListenPhon -> PlainLabel(COM, null) // SIN DEFINIR (§A.9): sin nivel recomendable en el código
+        isoRefPhon -> PlainLabel(COM, null) // SIN DEFINIR (§A.9): sin nivel recomendable en el código
+        spkLineOut -> PlainLabel(DOS, "ON con Genezi, OFF con audífonos")
+        spkMode -> PlainLabel(DOS, "Estéreo (2.0)")
+        spkSatellites -> PlainLabel(DOS, null) // SIN DEFINIR (§A.9): sin nivel recomendable en el código
+        spkSubwoofer -> PlainLabel(DOS, "ON con el Genezi")
+        genezyProfile -> PlainLabel(DOS, "ON con Genezi")
+        genezyLateral -> PlainLabel(DOS, "ON (default true)")
+        hiresReinject -> PlainLabel(COM, null) // SIN DEFINIR (§A.9): sin nivel recomendable en el código
+        hiresRateDepth -> PlainLabel(COM, null) // SIN DEFINIR (§A.9): sin nivel recomendable en el código
         else -> null
     }
 }

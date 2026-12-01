@@ -992,4 +992,88 @@ object FusedControlSpecs {
         whenAvoid = "No la subas sin escuchar: es un campo experimental."
     )
 
+    // ── Re-señalización A.9 (MI SALA / MI EQUIPO, 2026-11-30) ───────
+    // 5 SIN DEFINIR (§A.9: phon ×2, satélites, HiRes ×2) + 6 con nivel
+    // definido en el mapa (ON/OFF, Estéreo 2.0). El botón APLICAR y los
+    // botones de navegación (RIR·SAF·SOFA, GRABAR BARRIDO, AUDIO HI-RES,
+    // CAMBIAR SALIDA) quedan fuera. Los dos desplegables Hi-Res (frecuencia
+    // y profundidad) comparten una ficha: el mapa los cuenta como una fila.
+    val isoNael = SpecInfo(
+        title = "ISO 226 · NAEL",
+        what = "La compensación de sonoridad a volumen bajo (ISO 226 / NAEL).",
+        purpose = "Que a volumen bajo no se pierdan los graves ni los agudos.",
+        whenUse = "Siempre: es la compensación de escucha a bajo volumen.",
+        whenAvoid = "No la apagues para 'oír plano': a bajo volumen el oído no oye plano."
+    )
+    val isoListenPhon = SpecInfo(
+        title = "ISO 226 · Nivel de escucha (phon)",
+        what = "El nivel al que escuchas, en phon (40–85).",
+        purpose = "Decirle al calibrador lo fuerte que suena en tus oídos.",
+        whenUse = "Al calibrar, con el volumen que usas de verdad.",
+        whenAvoid = "No lo pongas al azar: es tu nivel real de escucha, no un gusto."
+    )
+    val isoRefPhon = SpecInfo(
+        title = "ISO 226 · Nivel de referencia (phon)",
+        what = "El nivel de referencia de la calibración, en phon (70–90).",
+        purpose = "Decir contra qué nivel se calcula la compensación.",
+        whenUse = "Al calibrar (80 phon = estudio, 85 phon = broadcast).",
+        whenAvoid = "No lo muevas sin saber qué es el nivel de referencia."
+    )
+    val spkLineOut = SpecInfo(
+        title = "Mi equipo · DAC → Genezi",
+        what = "Declarar que el DAC va por línea estéreo al Sony Genezi.",
+        purpose = "Decirle a IVANNA que la salida es el equipo estéreo, no audífonos.",
+        whenUse = "Con el DAC USB al Genezi.",
+        whenAvoid = "Con audífonos en el mismo DAC, apágalo: Android no distingue la carga."
+    )
+    val spkMode = SpecInfo(
+        title = "Mi equipo · Estéreo / Surround",
+        what = "Declarar si la disposición es Estéreo (2.0) o Surround.",
+        purpose = "Decirle al motor cuántas bocinas hay y cómo se reparten.",
+        whenUse = "Con el Genezi, Estéreo (2.0): 2 frontales + 2 satélites que duplican + sub.",
+        whenAvoid = "No elijas Surround con el Genezi: no hay 5 canales PCM discretos."
+    )
+    val spkSatellites = SpecInfo(
+        title = "Mi equipo · Bocinas sin subwoofer",
+        what = "Cuántas bocinas sin subwoofer se declaran (2–8).",
+        purpose = "Decirle al motor el conteo de bocinas.",
+        whenUse = "Solo en modo Surround.",
+        whenAvoid = "En Estéreo (2.0) no se toca: el conteo solo matiza el ancho, no crea canales."
+    )
+    val spkSubwoofer = SpecInfo(
+        title = "Mi equipo · Subwoofer",
+        what = "Declarar que el equipo tiene subwoofer activo.",
+        purpose = "Decirle al motor que hay sub.",
+        whenUse = "Si el equipo tiene sub activo.",
+        whenAvoid = "El switch solo lo declara: el sub es un botón físico del Genezi."
+    )
+    val genezyProfile = SpecInfo(
+        title = "Genezi · Perfil como referencia espacial",
+        what = "Usar el perfil físico del Genezi MHC-PZ1D como referencia espacial.",
+        purpose = "Aplicar el ajuste de anchura del Genezi (hasta +8%).",
+        whenUse = "Con el Genezi.",
+        whenAvoid = "Sin Genezi no hace nada: el perfil es de ese equipo."
+    )
+    val genezyLateral = SpecInfo(
+        title = "Genezi · Extensión lateral de satélites",
+        what = "La extensión lateral de satélites L/R del Genezi.",
+        purpose = "Abrir la anchura con los satélites laterales.",
+        whenUse = "Con el Genezi y el perfil activo.",
+        whenAvoid = "No la apagues sin comparar: es el default del perfil."
+    )
+    val hiresReinject = SpecInfo(
+        title = "Hi-Res · Reinyectar 192 kHz",
+        what = "Reinyectar la pista a 192 kHz (Ruta A).",
+        purpose = "Subir la pista de salida a la tasa del DAC USB.",
+        whenUse = "Solo con DAC USB que anuncie más de 48 kHz.",
+        whenAvoid = "No lo enciendas sin DAC: sin DAC sigue a 48 kHz; y no crea información nueva (la fuente llega a 48 kHz)."
+    )
+    val hiresRateDepth = SpecInfo(
+        title = "Hi-Res · Frecuencia y profundidad",
+        what = "Elegir la frecuencia de muestreo (16–384 kHz) y la profundidad (bits).",
+        purpose = "Decir a qué tasa y con cuántos bits sale el audio.",
+        whenUse = "Con USB-DAC para 384 kHz/32-bit bit-perfect; por Bluetooth manda el codec A2DP.",
+        whenAvoid = "No elijas 384 kHz esperando más calidad en la bocina: la captura por software procesa a 48 kHz fijos."
+    )
+
 }
