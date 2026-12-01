@@ -29,12 +29,12 @@ NDK): el build usa `-fvisibility=hidden`, así que el getter NO queda en
 `.dynsym` — igual que las `omega_test_*` existentes — y no es visible
 por `dlsym` desde fuera: solo sirve en proceso (código enlazado en la
 misma `.so`, o un test que compile el TU). La vía viva real sigue
-siendo ABI v18 o volcado a archivo (ver §2.3).
+siendo ABI v19 o volcado a archivo (ver §2.3).
 
 **No se tocó el snapshot SHM**: la ABI v17 tiene `sizeof == 808`
 (`static_assert` en `include/omega_control_bus.h`) y añadir campos la
 rompería (la app valida `version == 17`). La visibilidad en vivo por
-snapshot es una **propuesta ABI v18** (ver §4), no implementada aquí.
+snapshot es una **propuesta ABI v19** (ver §4), no implementada aquí.
 
 **Validación pendiente del código:** `omega_effect.cpp` está bloqueado
 para host (REPORT 0021) y solo compila con el NDK (target
@@ -95,7 +95,7 @@ verificado en la `.so` compilada con el NDK: ni el getter ni las
 `omega_test_*` aparecen en `.dynsym`). Para leerlos en vivo hace falta
 una de estas vías (en orden de preferencia):
 
-1. **ABI v18 (propuesta, §4):** publicar un resumen en el snapshot y
+1. **ABI v19 (propuesta, §4):** publicar un resumen en el snapshot y
    leerlo con el lector existente (app o `GET_STATUS`). Es la vía
    limpia; exige acuerdo app+efecto y bump de versión.
 2. **Volcado periódico a archivo** (sin tocar la ABI): un hilo no-RT
@@ -130,11 +130,15 @@ La medición está completa cuando se pueda escribir, con evidencia
    `over_budget_blocks` en 60 s de música (xruns reales del HAL).
 4. `effect_frames` creciendo + `raw_rms > 0` con música sonando.
 
-## 4. Propuesta ABI v18 (no implementada; decisión de Esse)
+## 4. Propuesta ABI v19 (no implementada; decisión de Esse)
+
+> 2026-11-30 (F-6): era v18; el número v18 lo ocupa ahora la extensión
+> de campos fusionados (fused_*, ABI v18), así que esta propuesta pasa a
+> v19. Mismo patrón que v11–v18.
 
 Añadir al **final** de `OmegaDspSnapshot` (antes de `crc32`, sin
-desplazar ningún offset existente, mismo patrón que v11–v17) y subir
-`OMEGA_CTRL_VERSION` a 18 + actualizar `isVersionValid()` y el lector
+desplazar ningún offset existente, mismo patrón que v11–v18) y subir
+`OMEGA_CTRL_VERSION` a 19 + actualizar `isVersionValid()` y el lector
 de la app en el mismo release:
 
 ```c
@@ -148,7 +152,7 @@ uint32_t cpu_shed;          // 1 = cpuShed activo
 `omega_effect.cpp` ya tiene los valores en el ctx (§1): publicarlos
 es copiar 5 campos a `pendingSnap` en el mismo bloque donde se escribe
 `effect_frames`. No hacerlo solo en el lado del efecto: con la versión
-en 18 y la app en 17, `isVersionValid()` rechazaría el snapshot entero.
+en 19 y la app en 18, `isVersionValid()` rechazaría el snapshot entero.
 
 ## 5. Cómo validar la compilación del código nuevo
 

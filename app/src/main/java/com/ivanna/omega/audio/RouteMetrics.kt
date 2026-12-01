@@ -33,7 +33,7 @@ package com.ivanna.omega.audio
  *
  * ── Corrección a la premisa del plan ───────────────────────────────────
  * El plan citaba "RMS @420 y peak @424 en el snapshot". Es FALSO contra
- * `omega_control_bus.h` (struct `OmegaDspSnapshot`, sizeof 808, ABI v17):
+ * `omega_control_bus.h` (struct `OmegaDspSnapshot`, sizeof 856, ABI v18):
  * raw_rms está en el offset 412 y raw_peak en 416 (verificado por conteo
  * de campos; el propio header lo confirma: "effect_frames sigue en 440,
  * raw_rms en 412"). En 420 vive `supreme_declipped_peaks` (uint32,

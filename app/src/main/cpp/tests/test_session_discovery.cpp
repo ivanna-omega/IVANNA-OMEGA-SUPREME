@@ -208,9 +208,9 @@ TEST(SessionDiscovery, SelectAgrupaRefsDeLaMismaSesion) {
     EXPECT_EQ(selectMusicSessionId(refs), 14177);  // cnt total 5 > 4
 }
 
-TEST(SessionDiscovery, SnapshotAbiV17ConservationAlFinalYOffsetsViejosIntactos) {
-    EXPECT_EQ(ivanna::OMEGA_CTRL_VERSION, 17u);
-    EXPECT_EQ(sizeof(OmegaDspSnapshot), 808u);
+TEST(SessionDiscovery, SnapshotAbiV18FusedAlFinalYOffsetsViejosIntactos) {
+    EXPECT_EQ(ivanna::OMEGA_CTRL_VERSION, 18u);
+    EXPECT_EQ(sizeof(OmegaDspSnapshot), 856u);
     // Campos nuevos AL FINAL, antes de crc32 (los offsets viejos NO cambian:
     // el od del teléfono en byte 448/420/40 sigue siendo válido).
     EXPECT_EQ(offsetof(OmegaDspSnapshot, discovered_session_id), 608u);
@@ -222,8 +222,9 @@ TEST(SessionDiscovery, SnapshotAbiV17ConservationAlFinalYOffsetsViejosIntactos) 
     // (748..764); crc32 se mueve a 764. v16 (486): los 5 campos
     // spsc/yamnet van DESPUÉS de raw_band_spread (764..784) + reserved_v16
     // @784; crc32 se mueve a 788. v17: los 4 campos consv_* van DESPUÉS
-    // de reserved_v16 (788..804); crc32 se mueve a 804. Los offsets
-    // viejos (440/412/416/32) NO cambian.
+    // de reserved_v16 (788..804); crc32 se mueve a 804. v18 (F-6): los
+    // 12 campos fused_* van DESPUÉS de consv_inertia (804..852); crc32
+    // se mueve a 852. Los offsets viejos (440/412/416/32) NO cambian.
     EXPECT_EQ(offsetof(OmegaDspSnapshot, fusion_active), 624u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, fusion_generation), 656u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, hyper_amount), 664u);
@@ -236,7 +237,7 @@ TEST(SessionDiscovery, SnapshotAbiV17ConservationAlFinalYOffsetsViejosIntactos) 
     EXPECT_EQ(offsetof(OmegaDspSnapshot, raw_band_mid), 752u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, raw_band_high), 756u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, raw_band_spread), 760u);
-    EXPECT_EQ(offsetof(OmegaDspSnapshot, crc32), 804u);
+    EXPECT_EQ(offsetof(OmegaDspSnapshot, crc32), 852u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, effect_frames), 440u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, raw_rms), 412u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, raw_peak), 416u);

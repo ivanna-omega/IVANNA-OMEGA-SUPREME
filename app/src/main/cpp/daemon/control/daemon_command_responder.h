@@ -1027,6 +1027,25 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         p.consvEnergyCap = num("consvEnergyCap");
         p.consvPhaseCoherence = num("consvPhaseCoherence");
         p.consvInertia = num("consvInertia");
+        // Campos fusionados (ABI v18, F-6, 2026-11-30): los 12 controles
+        // que no tenían campo en el snapshot. Claves camelCase, mismo
+        // patrón que orbeAmount/holosAmount (las pone la app en
+        // buildFusedPerceptualFields, FusedControls.kt). El clamp se hace
+        // al aplicar (perceptual_state.h), no aquí; ausente = NaN = se
+        // conserva el vigente. fused_azimuth_deg es el azimut de ORBE
+        // (distinto de np_az_deg, Física Nueva v1).
+        p.fusedAzimuthDeg = num("azimuthDeg");
+        p.fusedFieldPumping = num("fieldPumping");
+        p.fusedFieldCoherence = num("fieldCoherence");
+        p.fusedRoomSizeM = num("roomSizeM");
+        p.fusedHearingProfile = num("hearingProfile");
+        p.fusedTonalCurve = num("tonalCurve");
+        p.fusedTrimDb = num("trimDb");
+        p.fusedLoudnessComp = num("loudnessComp");
+        p.fusedDynSafety = num("dynSafety");
+        p.fusedDynVoice = num("dynVoice");
+        p.fusedTransducerCorrection = num("transducerCorrection");
+        p.fusedHrtfWet = num("hrtfWet");
         // FIX 1 (bofo Genezi, v2.5.465): modo de salida (0 = desconocido,
         // 1 = audífonos, 2 = bocinas/Genezi). Lo pone la app
         // (PersistedStateRestorer, RouteBDeviceGate + usbDacTarget);

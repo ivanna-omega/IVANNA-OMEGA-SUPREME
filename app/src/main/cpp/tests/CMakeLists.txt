@@ -510,15 +510,18 @@ set_tests_properties(test_route_b_neutral_snapshot PROPERTIES LABELS daemon)
 # compatibilidad de prefijo. Solo el header; mismo patrón standalone que
 # test_route_b_neutral_snapshot (su propio main(), sin gtest).
 # v2.5.486: ABI v16 reemplaza a v15 (spsc_ring_factor + yamnet_* añadidos; sizeof 768 -> 792).
-add_executable(test_abi_v17_conservation_snapshot test_abi_v17_conservation_snapshot.cpp)
-target_include_directories(test_abi_v17_conservation_snapshot PRIVATE
+# F-6 (2026-11-30): ABI v18 reemplaza a v17 (fused_* añadidos; sizeof 808 -> 856).
+# El test v17 queda en el árbol sin registrar, como el v16 cuando llegó v17:
+# es el registro histórico del contrato v17, no se borra.
+add_executable(test_abi_v18_fused_snapshot test_abi_v18_fused_snapshot.cpp)
+target_include_directories(test_abi_v18_fused_snapshot PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/..
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_compile_options(test_abi_v17_conservation_snapshot PRIVATE -Wall -Wextra)
-target_link_libraries(test_abi_v17_conservation_snapshot PRIVATE Threads::Threads)
-add_test(NAME test_abi_v17_conservation_snapshot COMMAND test_abi_v17_conservation_snapshot)
-set_tests_properties(test_abi_v17_conservation_snapshot PROPERTIES LABELS daemon)
+target_compile_options(test_abi_v18_fused_snapshot PRIVATE -Wall -Wextra)
+target_link_libraries(test_abi_v18_fused_snapshot PRIVATE Threads::Threads)
+add_test(NAME test_abi_v18_fused_snapshot COMMAND test_abi_v18_fused_snapshot)
+set_tests_properties(test_abi_v18_fused_snapshot PROPERTIES LABELS daemon)
 
 # Exoneración del ASRC del módulo: a ratio 1.0 es memcpy bit-exacto y a la
 # deriva real (+8.5 ppm) su FIR es plano hasta 20 kHz. Si el bofo fuera el

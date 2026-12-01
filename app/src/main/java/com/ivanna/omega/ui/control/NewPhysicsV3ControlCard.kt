@@ -46,10 +46,14 @@ import kotlinx.coroutines.delay
  * elegida no es el default, la carga (el wake del motor carga rir_0101).
  *
  * Esta es la tarjeta que IvannaControlPanel coloca en el panel CONTROL.
- * La tarjeta v3 mueve SOLO Ruta A en vivo: la Ruta B suena con los
- * mismos defaults compilados (np483_defaults.hpp) hasta la extensión
- * ABI del snapshot. La tarjeta lo dice en pantalla; ningún control
- * finge más de lo que hace.
+ * F-7 (matriz root/sin-root, 2026-11-30): distinguir v1 de v3. Los 17
+ * controles v1 (Ω, np_*) SÍ llegan a Ruta B: viajan por
+ * SET_PERCEPTUAL_STATE (NewPhysicsStore.pushToDaemon) y el efecto los
+ * aplica (g_np_*). Solo los ÓRGANOS v3 de esta tarjeta — las 5 etapas
+ * sub-graves, roomTailMix, klippelH3Mix y el selector RIR — mueven SOLO
+ * Ruta A en vivo: en Ruta B suenan con sus defaults compilados
+ * (np483_defaults.hpp) hasta la extensión ABI del snapshot para v3.
+ * La tarjeta lo dice en pantalla; ningún control finge más de lo que hace.
  */
 @Composable
 fun NewPhysicsCardsColumn(modifier: Modifier = Modifier) {
@@ -163,7 +167,7 @@ fun NewPhysicsV3ControlCard(
                 color = MaterialTheme.colorScheme.primary
             )
             Text(
-                text = "Ruta B suena con estos mismos defaults (compilados); los sliders v3 mueven solo Ruta A hasta la extensión ABI del snapshot.",
+                text = "Solo los órganos v3 de esta tarjeta (sub-graves, cola RIR, mezcla H3, selector RIR) mueven Ruta A en vivo; los 17 controles v1 (Ω) sí llegan a Ruta B. En Ruta B los órganos v3 usan sus defaults compilados.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

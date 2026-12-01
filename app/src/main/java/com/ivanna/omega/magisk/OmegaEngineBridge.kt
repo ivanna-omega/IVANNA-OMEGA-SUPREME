@@ -503,6 +503,90 @@ object OmegaEngineBridge {
     }
     fun disableRoom(): Boolean = setRoom(0f,0f)
 
+    /**
+     * F-5 (matriz root/sin-root, 2026-11-30): pegada (dynamics.punch,
+     * 0..1) hacia Ruta B. El responder ya lo soporta
+     * (daemon_command_responder.h: SET_PUNCH, clave "punchAmount"); solo
+     * existía el comentario de IvannaNativeLib.kt:627 ("Ruta B vía daemon
+     * (SET_PUNCH)") sin emisor real. El monto se codifica en ext_flags16
+     * bits 0..3 (omega_punch_encode) al aplicar en perceptual_state.h.
+     */
+    fun setPunch(amount: Float): Boolean {
+        val a = SafmusUniversalKernel.sanitizeControlValue(amount, 0f, 1f) ?: return false
+        return sendCommand(JSONObject().apply {
+            put("action", "SET_PUNCH")
+            put("punchAmount", a)
+        })
+    }
+
+    /**
+     * F-4 (matriz root/sin-root, 2026-11-30): modo del cerebro NEURO·Ω
+     * (brain.mode) hacia Ruta B. El responder ya lo soporta
+     * (daemon_command_responder.h: SET_NPE, clave "enabled" más
+     * lateralInhib/ohc/masterDb opcionales); ningún `.kt` construía esa
+     * acción. Mapeo: AUTO (adapta) = NPE encendido, MANUAL (observa, no
+     * actúa) = NPE apagado. La cantidad de adaptación ya viaja por
+     * SET_INTENSITY (brain.adaptation); aquí solo va el modo on/off.
+     */
+    fun setNpeEnabled(enabled: Boolean): Boolean =
+        sendCommand(JSONObject().apply {
+            put("action", "SET_NPE")
+            put("enabled", if (enabled) 1 else 0)
+        })
+
+    /**
+     * F-3 (matriz root/sin-root, 2026-11-30): dinámica espacial temporal
+     * (transducer.temporalAmount, 0..1) hacia Ruta B. El responder ya lo
+     * soporta (daemon_command_responder.h: SET_TEMPORAL_FIELD, claves
+     * "temporalAmount" / "temporalEnabled" / "temporalAuto"); ningún `.kt`
+     * construía esa acción. temporalEnabled sigue al monto (0 = apagado);
+     * temporalAuto no existe en FusedControls y se conserva el vigente
+     * (ausente = no tocar).
+     */
+    fun setTemporalField(amount: Float): Boolean {
+        val a = SafmusUniversalKernel.sanitizeControlValue(amount, 0f, 1f) ?: return false
+        return sendCommand(JSONObject().apply {
+            put("action", "SET_TEMPORAL_FIELD")
+            put("temporalAmount", a)
+            put("temporalEnabled", if (a > 0f) 1 else 0)
+        })
+    }
+
+    /**
+     * F-2 (matriz root/sin-root, 2026-11-30): flag XTC (cancelación de
+     * diafonía, altavoces) hacia Ruta B. El responder ya lo soporta
+     * (daemon_command_responder.h: SET_XTC / SET_CROSSTALK, claves
+     * "enabled" o "xtcEnabled"); ningún `.kt` construía esa acción. El
+     * XTC de Φ sí viajaba por hyperXtcEnabled en SET_PERCEPTUAL_STATE;
+     * este es el interruptor del CrosstalkCanceller (FusedSpatial).
+     */
+    fun setXtcEnabled(enabled: Boolean): Boolean =
+        sendCommand(JSONObject().apply {
+            put("action", "SET_XTC")
+            put("enabled", if (enabled) 1 else 0)
+        })
+
+    /**
+     * F-1 (matriz root/sin-root, 2026-11-30): corrección de sala medida
+     * (10 bandas, cut-only −12..0 dB) hacia Ruta B. El responder ya lo
+     * soporta (daemon_command_responder.h: SET_ROOM_CORRECTION, claves
+     * "roomCorrDb" o "db", 10 valores); ningún `.kt` construía esa acción,
+     * así que MEDIR SALA no sonaba en Ruta B. Fail-closed: tamaño distinto
+     * de 10 o valor no finito/invalidable = no se envía nada.
+     * La llama FusedControlsBridge.pushFusedToDaemon con la corrección
+     * efectiva (espejo o medida guardada, effectiveRoomCorrDb).
+     */
+    fun setRoomCorrection(roomCorrDb: List<Float>): Boolean {
+        if (roomCorrDb.size != 10) return false
+        val gains = roomCorrDb.map {
+            SafmusUniversalKernel.sanitizeControlValue(it, -12f, 0f) ?: return false
+        }
+        return sendCommand(JSONObject().apply {
+            put("action", "SET_ROOM_CORRECTION")
+            put("roomCorrDb", gains)
+        })
+    }
+
     /** Sala RIR que el motor asigna para un RT60 objetivo (lectura del dataset cargado, no el comando). */
     data class RoomAssignment(
         val idx: Int, val name: String, val nominalRt60S: Float,

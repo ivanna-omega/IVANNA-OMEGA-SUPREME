@@ -1138,28 +1138,23 @@ object FusedControlsBridge {
      *
      * Campos fusionados SIN equivalente en SET_PERCEPTUAL_STATE (no viajan
      * en este fix; necesitan su propia acción del daemon):
-     *  - spatial.azimuthDeg (no hay campo de azimut en el snapshot).
-     *  - field.pumping, field.coherence (sin campo HOLOS en el snapshot).
-     *  - listenerRoom.roomSizeM, hearingProfile (sin campo en el snapshot).
      *  - listenerRoom.roomCorrDb[10] (sin equivalente en
      *    SET_PERCEPTUAL_STATE: a Ruta A va por la firma JNI fusionada
-     *    (S3/510) y a Ruta B por SET_ROOM_CORRECTION, no por aquí).
+     *    (S3/510) y a Ruta B por SET_ROOM_CORRECTION (F-1), no por aquí).
      *  - transducer.emfEnabled (sin campo Back-EMF en el snapshot).
-     *  - transducer.correction: solo on/off via volterraEnabled (el monto
-     *    0..1 no viaja; no hay campo de corrección en el snapshot).
-     *  - tonal.curve, tonal.trimDb, tonal.loudnessComp (sin campo en el
-     *    snapshot; el trim es Matched-LUFS de Ruta A).
-     *  - dynamics.safety, dynamics.voice (sin campo en el snapshot).
      *  - dynamics.upmixImmersivity (comparte upmixingImmersivity con el
      *    espacial; se envía el valor espacial).
-     *  - spatial.hrtfWet (solo on/off: no hay monto wet en el snapshot;
-     *    además hrtfEnabled es SET_AUDIO_FEATURES, no SET_PERCEPTUAL_STATE).
      *  - spatial.wfsSpread/wfsEnabled (SET_WFS), transducer.temporalAmount
-     *    (SET_TEMPORAL_FIELD), dynamics.punch (SET_PUNCH),
+     *    (SET_TEMPORAL_FIELD, F-3), dynamics.punch (SET_PUNCH, F-5),
      *    dynamics.compRatio (SET_ADAPTIVE_STATE como compAmount),
-     *    brain.adaptation (SET_INTENSITY), brain.mode (SET_NPE),
-     *    spatial.xtcEnabled (SET_XTC; el XTC de Φ sí viaja por
+     *    brain.adaptation (SET_INTENSITY), brain.mode (SET_NPE, F-4),
+     *    spatial.xtcEnabled (SET_XTC, F-2; el XTC de Φ sí viaja por
      *    hyperXtcEnabled), listenerRoom.rt60Sec/roomWet (SET_ROOM_RT60).
+     *  - F-6 (ABI v18): spatial.azimuthDeg, field.pumping, field.coherence,
+     *    listenerRoom.roomSizeM, hearingProfile, tonal.curve, tonal.trimDb,
+     *    tonal.loudnessComp, dynamics.safety, dynamics.voice,
+     *    transducer.correction (monto), spatial.hrtfWet (monto) YA viajan
+     *    en este mapa como fused_* del snapshot (antes no tenían campo).
      *
      * Devuelve el mapa campo → valor (puro, sin Android) para poder
      * unit-testear el mapeo sin el socket.
@@ -1244,6 +1239,24 @@ object FusedControlsBridge {
             "consvEnergyCap" to twinConsvEnergyCap,
             "consvPhaseCoherence" to clamped.conservation.phaseCoherence,
             "consvInertia" to clamped.conservation.inertia,
+            // CAMPOS FUSIONADOS (ABI v18, F-6, 2026-11-30): los 12 controles
+            // que no tenían campo en el snapshot. El daemon los parsea en
+            // SET_PERCEPTUAL_STATE y los publica como fused_*; el efecto
+            // los aplica a la FusedChain de Ruta B (omega_apply_snapshot).
+            // Prioridad: trimDb (ganancia neta, compensador P8) y roomSizeM
+            // (sala 4.0×7.0 m de Esse).
+            "azimuthDeg" to clamped.spatial.azimuthDeg,
+            "fieldPumping" to clamped.field.pumping,
+            "fieldCoherence" to clamped.field.coherence,
+            "roomSizeM" to clamped.listenerRoom.roomSizeM,
+            "hearingProfile" to clamped.listenerRoom.hearingProfile.jni.toFloat(),
+            "tonalCurve" to clamped.tonal.curve.jni.toFloat(),
+            "trimDb" to clamped.tonal.trimDb,
+            "loudnessComp" to if (clamped.tonal.loudnessComp) 1f else 0f,
+            "dynSafety" to clamped.dynamics.safety,
+            "dynVoice" to clamped.dynamics.voice,
+            "transducerCorrection" to clamped.transducer.correction,
+            "hrtfWet" to clamped.spatial.hrtfWet,
         )
         // F3b (v2.5.512) — AUTORIDAD ÚNICA: en AUTO el cerebro es el único
         // escritor de sus 7 campos y el panel NO debe solaparlos en el
@@ -1273,6 +1286,77 @@ object FusedControlsBridge {
     }
 
     /**
+     * F-1–F-5 (matriz root/sin-root, 2026-11-30): campos fusionados que NO
+     * viajan en SET_PERCEPTUAL_STATE y tienen su propia acción del daemon
+     * (el responder ya las soporta). Se envían solo cuando el valor cambió
+     * respecto al último push: el push fusionado corre con debounce 120 ms
+     * y el daemon no deduplica estas acciones, así que sin este filtro
+     * cada tick re-enviaría los comandos. Fail-closed: si un envío falla
+     * se loguea y no se rompe nada (la Ruta A ya recibió los valores por
+     * JNI). Cada fix F-1–F-5 añade aquí su campo y su envío.
+     */
+    private data class RouteBExtraFields(
+        // F-1: corrección de sala medida (efectiva: espejo o medida guardada).
+        val roomCorrDb: List<Float>,
+        // F-2: flag XTC (cancelación de diafonía, altavoces).
+        val xtcEnabled: Boolean,
+        // F-3: dinámica espacial temporal (transductor, 0..1).
+        val temporalAmount: Float,
+        // F-4: modo del cerebro (AUTO = NPE on, MANUAL = NPE off).
+        val npeAuto: Boolean,
+        // F-5: pegada (dinámica, 0..1).
+        val punch: Float,
+    )
+
+    private var lastRouteBExtras: RouteBExtraFields? = null
+
+    private fun pushRouteBExtraFields(controls: FusedControls) {
+        val c = controls.clamp()
+        val extras = RouteBExtraFields(
+            roomCorrDb = effectiveRoomCorrDb(c),
+            xtcEnabled = c.spatial.xtcEnabled,
+            temporalAmount = c.transducer.temporalAmount,
+            npeAuto = c.brain.mode == FusedBrainMode.AUTO,
+            punch = c.dynamics.punch,
+        )
+        val prev = synchronized(rampLock) {
+            val p = lastRouteBExtras
+            lastRouteBExtras = extras
+            p
+        }
+        // F-1: SET_ROOM_CORRECTION (corrección de sala medida → Ruta B).
+        if (prev == null || prev.roomCorrDb != extras.roomCorrDb) {
+            if (!OmegaEngineBridge.setRoomCorrection(extras.roomCorrDb)) {
+                Log.w(TAG, "pushFusedToDaemon: SET_ROOM_CORRECTION no llegó al daemon")
+            }
+        }
+        // F-2: SET_XTC (flag XTC → Ruta B).
+        if (prev == null || prev.xtcEnabled != extras.xtcEnabled) {
+            if (!OmegaEngineBridge.setXtcEnabled(extras.xtcEnabled)) {
+                Log.w(TAG, "pushFusedToDaemon: SET_XTC no llegó al daemon")
+            }
+        }
+        // F-3: SET_TEMPORAL_FIELD (temporalAmount → Ruta B).
+        if (prev == null || prev.temporalAmount != extras.temporalAmount) {
+            if (!OmegaEngineBridge.setTemporalField(extras.temporalAmount)) {
+                Log.w(TAG, "pushFusedToDaemon: SET_TEMPORAL_FIELD no llegó al daemon")
+            }
+        }
+        // F-4: SET_NPE (modo del cerebro AUTO/MANUAL → Ruta B).
+        if (prev == null || prev.npeAuto != extras.npeAuto) {
+            if (!OmegaEngineBridge.setNpeEnabled(extras.npeAuto)) {
+                Log.w(TAG, "pushFusedToDaemon: SET_NPE no llegó al daemon")
+            }
+        }
+        // F-5: SET_PUNCH (pegada → Ruta B).
+        if (prev == null || prev.punch != extras.punch) {
+            if (!OmegaEngineBridge.setPunch(extras.punch)) {
+                Log.w(TAG, "pushFusedToDaemon: SET_PUNCH no llegó al daemon")
+            }
+        }
+    }
+
+    /**
      * Empuja los controles fusionados al daemon por SET_PERCEPTUAL_STATE
      * (mismo canal que los controles legacy). El daemon hace merge y
      * publica un snapshot nuevo; el efecto lo aplica vía
@@ -1294,6 +1378,9 @@ object FusedControlsBridge {
             )
             val ok = OmegaEngineBridge.sendCommand(json)
             if (!ok) Log.w(TAG, "pushFusedToDaemon: SET_PERCEPTUAL_STATE no llegó al daemon")
+            // F-1–F-5: campos fuera de SET_PERCEPTUAL_STATE, cada uno con
+            // su acción del daemon (solo si cambió desde el último push).
+            pushRouteBExtraFields(controls)
         } catch (t: Throwable) {
             Log.e(TAG, "pushFusedToDaemon falló", t)
         }

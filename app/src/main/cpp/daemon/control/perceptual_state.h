@@ -166,6 +166,24 @@ struct PendingPerceptual {
     float consvPhaseCoherence{kPerceptualAbsent};
     float consvInertia{kPerceptualAbsent};
 
+    // Campos fusionados (ABI v18, F-6, 2026-11-30): los 12 controles que
+    // no tenían campo en el snapshot. NaN = ausente (se conserva el
+    // vigente). El daemon los aplica al snapshot (fused_*) y el efecto
+    // los empuja a la FusedChain de Ruta B en omega_apply_snapshot.
+    // Rangos = FusedControls::clamp() (Kotlin) / fused_controls.hpp (C++).
+    float fusedAzimuthDeg{kPerceptualAbsent};
+    float fusedFieldPumping{kPerceptualAbsent};
+    float fusedFieldCoherence{kPerceptualAbsent};
+    float fusedRoomSizeM{kPerceptualAbsent};
+    float fusedHearingProfile{kPerceptualAbsent};
+    float fusedTonalCurve{kPerceptualAbsent};
+    float fusedTrimDb{kPerceptualAbsent};
+    float fusedLoudnessComp{kPerceptualAbsent};
+    float fusedDynSafety{kPerceptualAbsent};
+    float fusedDynVoice{kPerceptualAbsent};
+    float fusedTransducerCorrection{kPerceptualAbsent};
+    float fusedHrtfWet{kPerceptualAbsent};
+
     // Comandos adicionales enviados por OmegaEngineBridge / PersistedStateRestorer / DSPState
     // (Fallo 1: el respondedor los rechazaba como "unsupported"; aquí viven
     // los campos que el daemon aplica al snapshot en applyPendingPerceptual).
@@ -303,6 +321,12 @@ struct PendingPerceptual {
                !std::isnan(yamnetConfidence) ||
                !std::isnan(consvAmount) || !std::isnan(consvEnergyCap) ||
                !std::isnan(consvPhaseCoherence) || !std::isnan(consvInertia) ||
+               !std::isnan(fusedAzimuthDeg) || !std::isnan(fusedFieldPumping) ||
+               !std::isnan(fusedFieldCoherence) || !std::isnan(fusedRoomSizeM) ||
+               !std::isnan(fusedHearingProfile) || !std::isnan(fusedTonalCurve) ||
+               !std::isnan(fusedTrimDb) || !std::isnan(fusedLoudnessComp) ||
+               !std::isnan(fusedDynSafety) || !std::isnan(fusedDynVoice) ||
+               !std::isnan(fusedTransducerCorrection) || !std::isnan(fusedHrtfWet) ||
                !std::isnan(intensity) || !std::isnan(targetGain) ||
                !std::isnan(compAmount) || !std::isnan(excRed) ||
                !std::isnan(roomRt60S) || !std::isnan(roomWet) || !std::isnan(roomIdx) ||
@@ -417,6 +441,19 @@ struct PendingPerceptual {
         IVANNA_PERCEPTUAL_MERGE(consvEnergyCap);
         IVANNA_PERCEPTUAL_MERGE(consvPhaseCoherence);
         IVANNA_PERCEPTUAL_MERGE(consvInertia);
+        // ABI v18 (F-6, 2026-11-30): campos fusionados.
+        IVANNA_PERCEPTUAL_MERGE(fusedAzimuthDeg);
+        IVANNA_PERCEPTUAL_MERGE(fusedFieldPumping);
+        IVANNA_PERCEPTUAL_MERGE(fusedFieldCoherence);
+        IVANNA_PERCEPTUAL_MERGE(fusedRoomSizeM);
+        IVANNA_PERCEPTUAL_MERGE(fusedHearingProfile);
+        IVANNA_PERCEPTUAL_MERGE(fusedTonalCurve);
+        IVANNA_PERCEPTUAL_MERGE(fusedTrimDb);
+        IVANNA_PERCEPTUAL_MERGE(fusedLoudnessComp);
+        IVANNA_PERCEPTUAL_MERGE(fusedDynSafety);
+        IVANNA_PERCEPTUAL_MERGE(fusedDynVoice);
+        IVANNA_PERCEPTUAL_MERGE(fusedTransducerCorrection);
+        IVANNA_PERCEPTUAL_MERGE(fusedHrtfWet);
         IVANNA_PERCEPTUAL_MERGE(intensity);
         IVANNA_PERCEPTUAL_MERGE(targetGain);
         IVANNA_PERCEPTUAL_MERGE(compAmount);
@@ -712,6 +749,34 @@ inline void applyPendingPerceptual(ivanna::OmegaDspSnapshot& s,
         s.consv_phase_coherence = std::clamp(p.consvPhaseCoherence, 0.f, 1.f);
     if (!std::isnan(p.consvInertia))
         s.consv_inertia = std::clamp(p.consvInertia, 0.f, 0.99f);
+    // Campos fusionados (ABI v18, F-6): clamps de fused_controls.hpp /
+    // FusedControls::clamp(). trimDb admite ±24 dB (compensador maestro
+    // P8; la UI Kotlin lo acota a ±6 dB, el C++ a ±24 dB). Los enums van
+    // como int32 con clamp 0..2. loudnessComp es bool (0/1).
+    if (!std::isnan(p.fusedAzimuthDeg))
+        s.fused_azimuth_deg = std::clamp(p.fusedAzimuthDeg, -180.f, 180.f);
+    if (!std::isnan(p.fusedFieldPumping))
+        s.fused_field_pumping = std::clamp(p.fusedFieldPumping, 0.f, 1.f);
+    if (!std::isnan(p.fusedFieldCoherence))
+        s.fused_field_coherence = std::clamp(p.fusedFieldCoherence, 0.f, 1.f);
+    if (!std::isnan(p.fusedRoomSizeM))
+        s.fused_room_size_m = std::clamp(p.fusedRoomSizeM, 2.f, 12.f);
+    if (!std::isnan(p.fusedHearingProfile))
+        s.fused_hearing_profile = static_cast<int32_t>(std::clamp(p.fusedHearingProfile, 0.f, 2.f));
+    if (!std::isnan(p.fusedTonalCurve))
+        s.fused_tonal_curve = static_cast<int32_t>(std::clamp(p.fusedTonalCurve, 0.f, 2.f));
+    if (!std::isnan(p.fusedTrimDb))
+        s.fused_trim_db = std::clamp(p.fusedTrimDb, -24.f, 24.f);
+    if (!std::isnan(p.fusedLoudnessComp))
+        s.fused_loudness_comp = (p.fusedLoudnessComp >= 0.5f) ? 1u : 0u;
+    if (!std::isnan(p.fusedDynSafety))
+        s.fused_dyn_safety = std::clamp(p.fusedDynSafety, 0.f, 1.f);
+    if (!std::isnan(p.fusedDynVoice))
+        s.fused_dyn_voice = std::clamp(p.fusedDynVoice, 0.f, 1.f);
+    if (!std::isnan(p.fusedTransducerCorrection))
+        s.fused_transducer_correction = std::clamp(p.fusedTransducerCorrection, 0.f, 1.f);
+    if (!std::isnan(p.fusedHrtfWet))
+        s.fused_hrtf_wet = std::clamp(p.fusedHrtfWet, 0.f, 1.f);
 
     // ── Fallo 1: el resto del protocolo real de la app ─────────────────
     if (!std::isnan(p.intensity)) s.intensity = std::clamp(p.intensity, 0.f, 1.f);

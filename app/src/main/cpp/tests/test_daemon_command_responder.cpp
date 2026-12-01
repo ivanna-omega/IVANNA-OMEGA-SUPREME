@@ -636,6 +636,50 @@ int main() {
               taken.orbeAmount == 0.5f,
               "v17: SET_PERCEPTUAL_STATE parcial no trae consv_* (NaN) y sí orbeAmount");
 
+        // SET_PERCEPTUAL_STATE con campos fusionados (ABI v18, F-6): los 12
+        // fused_* viajan por el canal fusionado (las pone la app en
+        // buildFusedPerceptualFields), se stashean y se aplican al snapshot
+        // con clamp. Valores fuera de rango se clampan (trimDb 30 -> 24;
+        // roomSizeM 99 -> 12; hearingProfile 5 -> 2; tonalCurve -1 -> 0).
+        const std::string fx = handleCommand(
+            "{\"action\":\"SET_PERCEPTUAL_STATE\",\"azimuthDeg\":-45,"
+            "\"fieldPumping\":0.25,\"fieldCoherence\":0.6,\"roomSizeM\":99,"
+            "\"hearingProfile\":5,\"tonalCurve\":-1,\"trimDb\":30,"
+            "\"loudnessComp\":0,\"dynSafety\":0.5,\"dynVoice\":0.75,"
+            "\"transducerCorrection\":0.4,\"hrtfWet\":0.3}", st);
+        check(contains(fx, "\"ok\":true"), "v18: SET_PERCEPTUAL_STATE fused_* -> ok:true");
+        check(takePendingPerceptual(st, taken) && taken.fusedAzimuthDeg == -45.f &&
+              taken.fusedFieldPumping == 0.25f && taken.fusedFieldCoherence == 0.6f &&
+              taken.fusedRoomSizeM == 99.f && taken.fusedHearingProfile == 5.f &&
+              taken.fusedTonalCurve == -1.f && taken.fusedTrimDb == 30.f &&
+              taken.fusedLoudnessComp == 0.f && taken.fusedDynSafety == 0.5f &&
+              taken.fusedDynVoice == 0.75f && taken.fusedTransducerCorrection == 0.4f &&
+              taken.fusedHrtfWet == 0.3f,
+              "v18: SET_PERCEPTUAL_STATE stashea los 12 fused_*");
+        snap = OmegaDspSnapshot::makeDefault();
+        applyPendingPerceptual(snap, taken);
+        check(std::fabs(snap.fused_azimuth_deg - (-45.f)) < 1e-6f &&
+              std::fabs(snap.fused_field_pumping - 0.25f) < 1e-6f &&
+              std::fabs(snap.fused_field_coherence - 0.6f) < 1e-6f &&
+              std::fabs(snap.fused_room_size_m - 12.f) < 1e-6f &&
+              snap.fused_hearing_profile == 2 &&
+              snap.fused_tonal_curve == 0 &&
+              std::fabs(snap.fused_trim_db - 24.f) < 1e-6f &&
+              snap.fused_loudness_comp == 0u &&
+              std::fabs(snap.fused_dyn_safety - 0.5f) < 1e-6f &&
+              std::fabs(snap.fused_dyn_voice - 0.75f) < 1e-6f &&
+              std::fabs(snap.fused_transducer_correction - 0.4f) < 1e-6f &&
+              std::fabs(snap.fused_hrtf_wet - 0.3f) < 1e-6f,
+              "v18: SET_PERCEPTUAL_STATE aplica fused_* con clamp (trim 24, sala 12, perfil 2, curva 0)");
+        // Merge parcial: un SET_PERCEPTUAL_STATE sin fused_* conserva los
+        // valores vigentes (no los resetea a NaN/default).
+        const std::string fx2 = handleCommand(
+            "{\"action\":\"SET_PERCEPTUAL_STATE\",\"orbeAmount\":0.5}", st);
+        check(contains(fx2, "\"ok\":true"), "v18: SET_PERCEPTUAL_STATE parcial -> ok:true");
+        check(takePendingPerceptual(st, taken) && std::isnan(taken.fusedTrimDb) &&
+              std::isnan(taken.fusedRoomSizeM) && taken.orbeAmount == 0.5f,
+              "v18: SET_PERCEPTUAL_STATE parcial no trae fused_* (NaN) y sí orbeAmount");
+
         // SET_REALITY_RECONSTRUCTION: flag + intensidad (slot p.intensity).
         const std::string rr = handleCommand(
             "{\"action\":\"SET_REALITY_RECONSTRUCTION\",\"enabled\":1,\"intensity\":0.8}", st);
