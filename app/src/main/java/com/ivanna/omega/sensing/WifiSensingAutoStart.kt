@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +40,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import com.ivanna.omega.core.ParameterStore
+import com.ivanna.omega.fotoholo.FotoHoloCaller
+import com.ivanna.omega.fotoholo.FotoHoloSensingService
 import com.ivanna.omega.hardware.PermissionGate
 import com.ivanna.omega.hardware.PermissionState
 import com.ivanna.omega.ui.rememberRoomMeasureLauncher
@@ -86,47 +89,75 @@ fun WifiSensingAutoStart(content: @Composable () -> Unit) {
     var adaptationDecision by remember { mutableStateOf<WifiAcousticAdaptationPolicy.Decision?>(null) }
     var autoCountdown by remember { mutableStateOf<Int?>(null) }
     var autoDismissedUntilMs by remember { mutableStateOf(0L) }
-    val session = remember(context) {
-        WifiScanSession(context) { update ->
-            status = update.message
-            active = update.sessionRunning
-            observations = update.observations.size
-            if (update.observations.isNotEmpty()) {
-                // Al llegar las primeras redes reales, la ventana se
-                // despliega sola para mostrarlas; si el usuario la pliega,
-                // no se le vuelve a abrir encima mientras haya datos.
-                val wasEmpty = networkRows.isEmpty()
-                networkRows = update.observations.sortedByDescending { it.rssiDbm }.take(12)
-                if (wasEmpty) expanded = true
-            }
-            val scene = update.sceneFeatures
-            signalSummary = when (scene.level) {
-                UniversalWifiSensingAdapter.DataLevel.NO_WIFI -> "Sin señal Wi-Fi nueva"
-                UniversalWifiSensingAdapter.DataLevel.WIFI_METADATA_ONLY -> "RSSI · cambio=${scene.movementIndicator?.let { "%.2f".format(it) } ?: "sin referencia"} · confianza=${"%.0f".format(scene.confidence * 100)}% (tope RSSI 55%, sin CSI)"
-                UniversalWifiSensingAdapter.DataLevel.CSI_VERIFIED -> "CSI verificado · proveedor CSI activo"
-            }
-            // Adaptador universal: qué fuente entrega este equipo/router y qué
-            // decide la política sobre esta escena. La fuente se evalúa una
-            // vez por sesión (la capacidad del hardware no cambia en vivo).
-            if (!sourceReady) {
-                wifiSource = WifiSensingUniversalAdapter.selectSource(context)
-                sourceReady = true
-            }
-            val calibrationAvailable = paramStore.isRoomCorrectionEnabled()
-            val calibrationAgeMs = paramStore.getRoomCorrectionMeasuredAt()?.let { measuredAt ->
-                (System.currentTimeMillis() - measuredAt).takeIf { it >= 0L }
-            }
-            adaptationDecision = WifiSensingUniversalAdapter.evaluate(
-                update.sceneFeatures, calibrationAvailable, calibrationAgeMs
-            )
+    // Aplica una actualización de sondeo (de la sesión propia o del demonio)
+    // a los campos visibles de la franja. Una sola vía: la franja nunca
+    // muestra dos sesiones a la vez.
+    fun applyUpdate(update: WifiSurveyUpdate) {
+        status = update.message
+        active = update.sessionRunning
+        observations = update.observations.size
+        if (update.observations.isNotEmpty()) {
+            // Al llegar las primeras redes reales, la ventana se
+            // despliega sola para mostrarlas; si el usuario la pliega,
+            // no se le vuelve a abrir encima mientras haya datos.
+            val wasEmpty = networkRows.isEmpty()
+            networkRows = update.observations.sortedByDescending { it.rssiDbm }.take(12)
+            if (wasEmpty) expanded = true
         }
+        val scene = update.sceneFeatures
+        signalSummary = when (scene.level) {
+            UniversalWifiSensingAdapter.DataLevel.NO_WIFI -> "Sin señal Wi-Fi nueva"
+            UniversalWifiSensingAdapter.DataLevel.WIFI_METADATA_ONLY -> "RSSI · cambio=${scene.movementIndicator?.let { "%.2f".format(it) } ?: "sin referencia"} · confianza=${"%.0f".format(scene.confidence * 100)}% (tope RSSI 55%, sin CSI)"
+            UniversalWifiSensingAdapter.DataLevel.CSI_VERIFIED -> "CSI verificado · proveedor CSI activo"
+        }
+        // Adaptador universal: qué fuente entrega este equipo/router y qué
+        // decide la política sobre esta escena. La fuente se evalúa una
+        // vez por sesión (la capacidad del hardware no cambia en vivo).
+        if (!sourceReady) {
+            wifiSource = WifiSensingUniversalAdapter.selectSource(context)
+            sourceReady = true
+        }
+        val calibrationAvailable = paramStore.isRoomCorrectionEnabled()
+        val calibrationAgeMs = paramStore.getRoomCorrectionMeasuredAt()?.let { measuredAt ->
+            (System.currentTimeMillis() - measuredAt).takeIf { it >= 0L }
+        }
+        adaptationDecision = WifiSensingUniversalAdapter.evaluate(
+            update.sceneFeatures, calibrationAvailable, calibrationAgeMs
+        )
+    }
+    val session = remember(context) {
+        WifiScanSession(context) { update -> applyUpdate(update) }
+    }
+    // Modo espejo (518, Vía 2): si el demonio FotoHolo ya sostiene la
+    // sesión en segundo plano, la franja observa su flujo en vez de abrir
+    // una segunda sesión (dos sesiones duplicarían escaneos y pisarían el
+    // historial compartido de referencias RSSI).
+    val serviceUpdate by FotoHoloSensingService.state.collectAsState()
+    val mirrorActive = serviceUpdate?.sessionRunning == true
+    LaunchedEffect(serviceUpdate) {
+        val update = serviceUpdate ?: return@LaunchedEffect
+        applyUpdate(update)
+    }
+
+    // El llamador decide si el demonio toma el sensado; si no, la sesión
+    // propia en primer plano. Devuelve true si algo sostiene el sensado
+    // (demonio o sesión propia); false solo si nada pudo arrancar. La
+    // decisión se captura ANTES de pedir el arranque: startForegroundService
+    // es asíncrono y justo después isRunning aún es false, así que mirar
+    // isRunning después del pedido crearía una segunda sesión.
+    fun startSensingViaCallerOrOwn(): Boolean {
+        val demonioTakesOver = FotoHoloCaller.wouldStartDemonio(context)
+        FotoHoloCaller.onAppStarted(context)
+        if (FotoHoloSensingService.isRunning || demonioTakesOver) return true
+        val ok = session.start(consentGranted = true)
+        active = ok
+        return ok
     }
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted && optedIn && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            active = session.start(consentGranted = true)
-            if (!active) status = "Permiso concedido, pero el escaneo no pudo iniciarse. Comprueba Ubicación y Wi-Fi."
+            if (!startSensingViaCallerOrOwn()) status = "Permiso concedido, pero el escaneo no pudo iniciarse. Comprueba Ubicación y Wi-Fi."
         } else {
             active = false
             status = if (granted) "Permiso concedido; activa la medición Wi-Fi desde la aplicación."
@@ -137,6 +168,8 @@ fun WifiSensingAutoStart(content: @Composable () -> Unit) {
     DisposableEffect(lifecycleOwner, session, prefs) {
         fun syncAndStart() {
             optedIn = prefs.getBoolean("wifi_sensing_opt_in", false)
+            // Modo espejo (518): el demonio sostiene la sesión; no abrir otra.
+            if (FotoHoloSensingService.isRunning) return
             if (optedIn && !userStopped) {
                 val hasLocation = ContextCompat.checkSelfPermission(
                     context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -148,7 +181,7 @@ fun WifiSensingAutoStart(content: @Composable () -> Unit) {
                     status = "Solicitando el permiso de ubicación que Android exige para escanear Wi-Fi."
                     locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                 } else {
-                    active = session.start(consentGranted = true)
+                    startSensingViaCallerOrOwn()
                 }
             } else {
                 session.stop()
@@ -161,9 +194,15 @@ fun WifiSensingAutoStart(content: @Composable () -> Unit) {
             when (event) {
                 Lifecycle.Event.ON_RESUME -> syncAndStart()
                 Lifecycle.Event.ON_PAUSE -> {
-                    session.stop()
-                    active = false
-                    status = "Medición pausada al salir de primer plano."
+                    // Modo espejo (518): si el demonio sostiene la sesión,
+                    // salir de primer plano NO la para (ese es su trabajo).
+                    // Sin el guard, session.stop() limpiaría además el
+                    // historial compartido de referencias RSSI del demonio.
+                    if (!FotoHoloSensingService.isRunning) {
+                        session.stop()
+                        active = false
+                        status = "Medición pausada al salir de primer plano."
+                    }
                 }
                 else -> Unit
             }
@@ -181,8 +220,7 @@ fun WifiSensingAutoStart(content: @Composable () -> Unit) {
                     // en el mismo ciclo de vida; userStopped solo bloquea hasta esta acción.
                     userStopped = false
                     if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                        active = session.start(consentGranted = true)
-                        if (!active) status = "Consentimiento guardado; el sondeo no pudo iniciarse."
+                        if (!startSensingViaCallerOrOwn()) status = "Consentimiento guardado; el sondeo no pudo iniciarse."
                     }
                 } else {
                     session.stop()
@@ -195,7 +233,7 @@ fun WifiSensingAutoStart(content: @Composable () -> Unit) {
         onDispose {
             prefs.unregisterOnSharedPreferenceChangeListener(listener)
             lifecycleOwner.lifecycle.removeObserver(observer)
-            session.stop()
+            if (!FotoHoloSensingService.isRunning) session.stop()
         }
     }
 
@@ -251,8 +289,11 @@ fun WifiSensingAutoStart(content: @Composable () -> Unit) {
         ) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Text(
-                    if (active) "FotoHolo Wi-Fi · sesión en primer plano · $observations observaciones"
-                    else "FotoHolo Wi-Fi · inactiva",
+                    when {
+                        mirrorActive -> "FotoHolo Wi-Fi · demonio en segundo plano · $observations observaciones"
+                        active -> "FotoHolo Wi-Fi · sesión en primer plano · $observations observaciones"
+                        else -> "FotoHolo Wi-Fi · inactiva"
+                    },
                     style = MaterialTheme.typography.labelMedium
                 )
                 Text(status, style = MaterialTheme.typography.bodySmall)
@@ -379,6 +420,10 @@ fun WifiSensingAutoStart(content: @Composable () -> Unit) {
                         OutlinedButton(onClick = {
                             userStopped = true
                             prefs.edit().putBoolean("wifi_sensing_opt_in", false).apply()
+                            // Modo espejo (518): parar también el demonio
+                            // (primero él, para que su onDestroy cierre su
+                            // sesión antes de limpiar el historial propio).
+                            if (FotoHoloSensingService.isRunning) FotoHoloSensingService.stop(context)
                             session.stop()
                             active = false
                             status = "Consentimiento Wi-Fi revocado; medición detenida."
@@ -400,8 +445,7 @@ fun WifiSensingAutoStart(content: @Composable () -> Unit) {
                             prefs.edit().putBoolean("wifi_sensing_opt_in", true).apply()
                             optedIn = true
                             if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                                active = session.start(consentGranted = true)
-                                if (!active) status = "No se pudo iniciar. Comprueba Wi-Fi, Ubicación y permiso preciso."
+                                if (!startSensingViaCallerOrOwn()) status = "No se pudo iniciar. Comprueba Wi-Fi, Ubicación y permiso preciso."
                             }
                         }) {
                             Text("Activar escaneo Wi-Fi")
@@ -409,8 +453,7 @@ fun WifiSensingAutoStart(content: @Composable () -> Unit) {
                     } else {
                         OutlinedButton(onClick = {
                             userStopped = false
-                            active = session.start(consentGranted = true)
-                            if (!active) status = "No se pudo iniciar. Comprueba Wi-Fi, Ubicación y permiso preciso."
+                            if (!startSensingViaCallerOrOwn()) status = "No se pudo iniciar. Comprueba Wi-Fi, Ubicación y permiso preciso."
                         }) {
                             Text("Reintentar escaneo")
                         }

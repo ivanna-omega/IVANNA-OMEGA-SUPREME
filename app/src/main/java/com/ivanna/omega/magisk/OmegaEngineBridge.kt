@@ -46,6 +46,13 @@ object OmegaEngineBridge {
     // siempre refleja el estado real del socket.
     @Volatile private var keepaliveStarted = false
     @Volatile private var lastSupremeAxesPayload: JSONObject? = null
+    /**
+     * 518 (FotoHolo) — gancho de reconexión del daemon. Lo registra
+     * FotoHoloCaller.init; el puente (magisk) no importa fotoholo para no
+     * crear un ciclo de paquetes. Se invoca tras re-publicar DSPState y
+     * ejes supremos en la reconexión.
+     */
+    var onReconnect: (() -> Unit)? = null
     fun startKeepalive() {
         if (keepaliveStarted) return
         keepaliveStarted = true
@@ -74,6 +81,10 @@ object OmegaEngineBridge {
                         lastSupremeAxesPayload?.let { payload ->
                             runCatching { sendCommand(payload) }
                         }
+                        // 518 (FotoHolo): el daemon nuevo parte sin el estado
+                        // FotoHolo; el llamador lo republica y re-arranca el
+                        // sensado si toca (FotoHoloCaller.onDaemonReconnected).
+                        runCatching { onReconnect?.invoke() }
                     }
                     wasConnected = nowConnected
                     Thread.sleep(5000)
@@ -626,6 +637,46 @@ object OmegaEngineBridge {
         return if (best >= 0) parse(best) else null
     }
     fun getRoomStatus(): JSONObject? = requestCommand(JSONObject().apply { put("action","GET_ROOM_STATUS") })
+
+    /**
+     * 518 (FotoHolo) — read-back del último SET_FOTOHOLO_STATE aceptado por
+     * el daemon (GET_FOTOHOLO_STATUS, daemon_command_responder.h). Sin él,
+     * SET_FOTOHOLO_STATE era solo-escritura: la app no podía distinguir
+     * "el daemon tiene mi estado" de "el daemon reinició y lo perdió".
+     * null = daemon no disponible o demasiado viejo para el comando.
+     */
+    data class FotoHoloDaemonStatus(
+        val published: Boolean,
+        val enabled: Boolean,
+        val intensity: Float,
+        val generation: Long
+    )
+
+    fun getFotoHoloStatus(): FotoHoloDaemonStatus? {
+        val raw = requestCommand(JSONObject().apply { put("action", "GET_FOTOHOLO_STATUS") })
+            ?: return null
+        return parseFotoHoloStatus(raw)
+    }
+
+    /**
+     * Parseo puro de la respuesta GET_FOTOHOLO_STATUS (sin I/O). Extraído
+     * de getFotoHoloStatus para poder probarlo en host con JSON de ejemplo.
+     * Devuelve null si "ok" es false o si faltan las claves (daemon viejo:
+     * sin inventar).
+     */
+    internal fun parseFotoHoloStatus(json: JSONObject): FotoHoloDaemonStatus? {
+        if (!json.optBoolean("ok", false)) return null
+        if (!json.has("published") || !json.has("enabled") ||
+            !json.has("intensity") || !json.has("generation")) return null
+        val intensity = json.optDouble("intensity", Double.NaN).toFloat()
+        if (!intensity.isFinite()) return null
+        return FotoHoloDaemonStatus(
+            published = json.optBoolean("published", false),
+            enabled = json.optBoolean("enabled", false),
+            intensity = intensity.coerceIn(0f, 1f),
+            generation = json.optLong("generation", 0L)
+        )
+    }
     /**
      * FIX (botón TELEMETRY muerto): antes reutilizaba el canal persistente con
      * requestCommand(). Si ese canal se había quedado medio-abierto (daemon
