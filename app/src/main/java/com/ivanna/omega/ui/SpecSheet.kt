@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ivanna.omega.ui.theme.AuroraCyan
+import com.ivanna.omega.ui.theme.IvannaType
 import com.ivanna.omega.ui.theme.CoralWarn
 import com.ivanna.omega.ui.theme.MagistralGold
 import com.ivanna.omega.ui.theme.MagistralGoldHi
@@ -77,9 +78,9 @@ fun SpecInfoButton(spec: SpecInfo, modifier: Modifier = Modifier) {
     ) {
         Text(
             text = "i",
-            fontFamily = MagistralSerif,
-            fontWeight = FontWeight.Bold,
-            fontSize = 20.sp,
+            // T2: glifo serif 20sp → SectionTitle con serif (16sp;
+            // Display sería desproporcionado para un botón de 44 dp).
+            style = IvannaType.SectionTitle.copy(fontFamily = MagistralSerif, fontWeight = FontWeight.Bold),
             color = MagistralGoldHi
         )
     }
@@ -102,9 +103,7 @@ fun SpecInfoButtonSmall(spec: SpecInfo, modifier: Modifier = Modifier) {
     ) {
         Text(
             text = "i",
-            fontFamily = MagistralSerif,
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
+            style = IvannaType.BodySmall.copy(fontFamily = MagistralSerif, fontWeight = FontWeight.Bold),
             color = MagistralGoldHi
         )
     }
@@ -125,8 +124,7 @@ fun SpecInline(spec: SpecInfo, modifier: Modifier = Modifier) {
     Text(
         text = spec.what,
         color = MagistralMuted,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
+        style = IvannaType.MicroLabel,
         modifier = modifier.fillMaxWidth().padding(top = 2.dp)
     )
 }
@@ -140,9 +138,7 @@ fun SpecDialog(spec: SpecInfo, onDismiss: () -> Unit) {
         title = {
             Text(
                 text = spec.title,
-                fontFamily = MagistralSerif,
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
+                style = IvannaType.SectionTitle.copy(fontFamily = MagistralSerif, fontWeight = FontWeight.Bold),
                 color = MagistralGoldHi
             )
         },
@@ -174,15 +170,12 @@ private fun SpecPart(
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
             text = label,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 1.5.sp,
+            style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp),
             color = color
         )
         Text(
             text = text,
-            fontSize = 13.sp,
-            lineHeight = 19.sp,
+            style = IvannaType.BodySmall,
             color = MagistralText
         )
     }
@@ -210,24 +203,18 @@ fun CollapsibleScreenSpecCard(spec: SpecInfo, modifier: Modifier = Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "FICHA · ",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 2.sp,
+                style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.ExtraBold),
                 color = MagistralGold
             )
             Text(
                 text = spec.title.uppercase(),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 2.sp,
+                style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.ExtraBold),
                 color = MagistralMuted,
                 modifier = Modifier.weight(1f)
             )
             Text(
                 text = if (expanded) "OCULTAR ▲" else "LEER FICHA ▼",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.sp,
+                style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp),
                 color = AuroraCyan
             )
         }
@@ -252,16 +239,12 @@ fun ScreenSpecCard(spec: SpecInfo, modifier: Modifier = Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "FICHA · ",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 2.sp,
+                style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.ExtraBold),
                 color = MagistralGold
             )
             Text(
                 text = spec.title.uppercase(),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 2.sp,
+                style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.ExtraBold),
                 color = MagistralMuted
             )
         }
