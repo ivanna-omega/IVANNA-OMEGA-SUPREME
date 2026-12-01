@@ -102,6 +102,8 @@ fun WarpedLatticeAxisCard(
             )
         }
     ) {
+        // Señalización magistral: etiqueta llana del interruptor (rightSlot).
+        PlainLabelBlock(spec = FusedControlSpecs.axis1WarpedLattice)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -129,6 +131,7 @@ fun WarpedLatticeAxisCard(
         PlainLabelBlock(spec = FusedControlSpecs.axis1Lattice)
         AuroraSlider(
             label = "COMPENSACIÓN NO-LINEAL Bl(x) (VOLTERRA INVERSO)",
+            spec = FusedControlSpecs.axis1BlDrive,
             value = state.warpedLatticeBlDrive,
             range = 0f..1f,
             displayValue = { "%.0f %%".format(it * 100f) },
@@ -141,6 +144,7 @@ fun WarpedLatticeAxisCard(
 
         AuroraSlider(
             label = "FACTOR DE DEFORMACIÓN ALOPASO BARK λ",
+            spec = FusedControlSpecs.axis1Lambda,
             value = state.warpedLatticeLambda,
             range = 0.50f..0.85f,
             displayValue = { "λ = %.3f".format(it) },
@@ -171,6 +175,9 @@ fun WarpedLatticeAxisCard(
             )
         }
         PlainLabelBlock(spec = FusedControlSpecs.axis1Chirp)
+
+        // Señalización magistral: etiqueta llana del interruptor.
+        PlainLabelBlock(spec = FusedControlSpecs.axis1MicroChirp)
 
         if (onOpenDetail != null) {
             DetailRouteButton("ABRIR LABORATORIO EJE 1 (CELOSÍA DEFORMADA)", AuroraCyan, onOpenDetail)
@@ -205,6 +212,8 @@ fun TransharmonicCvnnAxisCard(
             )
         }
     ) {
+        // Señalización magistral: etiqueta llana del interruptor (rightSlot).
+        PlainLabelBlock(spec = FusedControlSpecs.axis2Transharmonic)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -232,6 +241,7 @@ fun TransharmonicCvnnAxisCard(
         PlainLabelBlock(spec = FusedControlSpecs.axis2Cvnn)
         AuroraSlider(
             label = "GANANCIA TRANSARMÓNICA COHERENTE EN FASE (k=2,3)",
+            spec = FusedControlSpecs.axis2CoherentGain,
             value = state.transharmonicHarmonicGain,
             range = 0f..1f,
             displayValue = { "%.0f %%".format(it * 100f) },
@@ -244,6 +254,7 @@ fun TransharmonicCvnnAxisCard(
 
         AuroraSlider(
             label = "CANCELACIÓN DESTRUCTIVA IMD (VOLTERRA 2º ORDEN)",
+            spec = FusedControlSpecs.axis2ImdCancel,
             value = state.transharmonicImdCancel,
             range = 0f..1f,
             displayValue = { "%.0f %%".format(it * 100f) },
@@ -256,6 +267,7 @@ fun TransharmonicCvnnAxisCard(
 
         AuroraSlider(
             label = "HISTÉRESIS MAGNÉTICA DE CINTA 2\" (JILES-ATHERTON RK2)",
+            spec = FusedControlSpecs.axis2TapeHysteresis,
             value = state.transharmonicAnalogTapeDrive,
             range = 0f..1f,
             displayValue = { if (telemetry.tapeMagnetization.isFinite()) "%.0f %% (M=%.3f)".format(it * 100f, telemetry.tapeMagnetization) else "%.0f %% (M=N/D)".format(it * 100f) },
@@ -299,6 +311,8 @@ fun SnnNmfHoaAxisCard(
             )
         }
     ) {
+        // Señalización magistral: etiqueta llana del interruptor (rightSlot).
+        PlainLabelBlock(spec = FusedControlSpecs.axis3SnnHoa)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -326,6 +340,7 @@ fun SnnNmfHoaAxisCard(
         PlainLabelBlock(spec = FusedControlSpecs.axis3Snn)
         AuroraSlider(
             label = "INMERSIVIDAD BINAURAL ESFÉRICA HOA 4º ORDEN",
+            spec = FusedControlSpecs.axis3HoaImmersivity,
             value = state.snnHoaImmersivity,
             range = 0f..1f,
             displayValue = { "%.0f %%".format(it * 100f) },
@@ -338,6 +353,7 @@ fun SnnNmfHoaAxisCard(
 
         AuroraSlider(
             label = "UMBRAL DE POTENCIAL DE MEMBRANA LIF SNN (V_th)",
+            spec = FusedControlSpecs.axis3Vth,
             value = state.snnSpikeThreshold,
             range = 0.15f..1.50f,
             displayValue = { "%.2f V".format(it) },
@@ -368,6 +384,9 @@ fun SnnNmfHoaAxisCard(
             )
         }
         PlainLabelBlock(spec = FusedControlSpecs.axis3Sched)
+
+        // Señalización magistral: etiqueta llana del interruptor.
+        PlainLabelBlock(spec = FusedControlSpecs.axis3SchedFifo)
 
         if (onOpenDetail != null) {
             DetailRouteButton("ABRIR LABORATORIO EJE 3 (SNN + NMF HOA 16CH)", PhosphorGreen, onOpenDetail)
@@ -402,6 +421,8 @@ fun PinnaManifoldAxisCard(
             )
         }
     ) {
+        // Señalización magistral: etiqueta llana del interruptor (rightSlot).
+        PlainLabelBlock(spec = FusedControlSpecs.axis4PinnaManifold)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -429,6 +450,7 @@ fun PinnaManifoldAxisCard(
         PlainLabelBlock(spec = FusedControlSpecs.axis4Pinna)
         AuroraSlider(
             label = "MEZCLA WET/DRY DEL FILTRO FIR PERSONALIZADO",
+            spec = FusedControlSpecs.axis4WetDry,
             value = state.pinnaManifoldWetMix,
             range = 0f..1f,
             displayValue = { "%.0f %%".format(it * 100f) },
@@ -441,6 +463,7 @@ fun PinnaManifoldAxisCard(
 
         AuroraSlider(
             label = "PROFUNDIDAD DE CONCHA CAVUM (z₀ LATENTE)",
+            spec = FusedControlSpecs.axis4Z0,
             value = state.pinnaConchaDepth,
             range = -1f..1f,
             displayValue = { "%+.2f".format(it) },
@@ -453,6 +476,7 @@ fun PinnaManifoldAxisCard(
 
         AuroraSlider(
             label = "CURVATURA DEL HÉLIX / ANTI-HÉLIX (z₁ LATENTE)",
+            spec = FusedControlSpecs.axis4Z1,
             value = state.pinnaHelixCurl,
             range = -1f..1f,
             displayValue = { "%+.2f".format(it) },
@@ -465,6 +489,7 @@ fun PinnaManifoldAxisCard(
 
         AuroraSlider(
             label = "ANCHO INTERAURAL CEFÁLICO (z₂ LATENTE)",
+            spec = FusedControlSpecs.axis4Z2,
             value = state.pinnaHeadWidth,
             range = -1f..1f,
             displayValue = { "%+.2f".format(it) },
@@ -531,6 +556,8 @@ fun ShmFarrowArbitratorAxisCard(
             )
         }
     ) {
+        // Señalización magistral: etiqueta llana del interruptor (rightSlot).
+        PlainLabelBlock(spec = FusedControlSpecs.axis5FarrowMso)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -558,6 +585,7 @@ fun ShmFarrowArbitratorAxisCard(
         PlainLabelBlock(spec = FusedControlSpecs.axis5Farrow)
         AuroraSlider(
             label = "ALINEACIÓN DE FASE INTERAURAL MSO (FARROW 5º ORDEN)",
+            spec = FusedControlSpecs.axis5ItdNs,
             value = state.msoItdNanoseconds,
             range = -50000f..50000f,
             displayValue = { "%+.0f ns (%.2f μs)".format(it, it / 1000f) },
@@ -588,6 +616,9 @@ fun ShmFarrowArbitratorAxisCard(
             )
         }
         PlainLabelBlock(spec = FusedControlSpecs.axis5Ebpf)
+
+        // Señalización magistral: etiqueta llana del interruptor.
+        PlainLabelBlock(spec = FusedControlSpecs.axis5EbpfBypass)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
