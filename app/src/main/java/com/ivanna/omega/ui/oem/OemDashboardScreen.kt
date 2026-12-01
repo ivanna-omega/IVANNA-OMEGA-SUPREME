@@ -12,7 +12,9 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -69,7 +71,7 @@ fun OemDashboardScreen(
 
             // ── Navigation cards ──────────────────────────────────────────────
             Spacer(Modifier.height(2.dp))
-            Text("MÓDULOS", color = TextMuted, fontSize = 9.sp,
+            Text("MÓDULOS", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                 fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
             Spacer(Modifier.height(4.dp))
 
@@ -152,11 +154,11 @@ private fun OemHeader(state: OemState, expertMode: Boolean, onToggleExpert: () -
     val engineColor by animateColorAsState(
         targetValue = when (state.engineState) {
             OemState.EngineState.ACTIVE     -> PhosphorGreen
-            OemState.EngineState.SUSPENDED  -> TextMuted
+            OemState.EngineState.SUSPENDED  -> IvannaDesignSystem.colors.textSecondary
             OemState.EngineState.POWER_SAVE -> AmberSignal
             OemState.EngineState.RECOVERY   -> CoralWarn
-            else                            -> TextMuted
-        }, animationSpec = tween(600), label = "engineColor"
+            else                            -> IvannaDesignSystem.colors.textSecondary
+        }, animationSpec = IvannaMotion.Spring.effects(), label = "engineColor"
     )
 
     Box(
@@ -168,7 +170,7 @@ private fun OemHeader(state: OemState, expertMode: Boolean, onToggleExpert: () -
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("IVANNA OMEGA SUPREME",
-                        color = AuroraCyan, fontSize = 12.sp,
+                        color = AuroraCyan, style = IvannaType.ControlLabel,
                         fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp)
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -181,7 +183,7 @@ private fun OemHeader(state: OemState, expertMode: Boolean, onToggleExpert: () -
                                 OemState.EngineState.RECOVERY   -> "Modo recuperación"
                                 else                            -> "Inicializando…"
                             },
-                            color = engineColor, fontSize = 11.sp, fontFamily = FontFamily.Monospace
+                            color = engineColor, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace
                         )
                     }
                 }
@@ -195,11 +197,11 @@ private fun OemHeader(state: OemState, expertMode: Boolean, onToggleExpert: () -
                     Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Tune, null, tint = if (expertMode) AmberSignal else TextMuted,
+                        Icon(Icons.Default.Tune, null, tint = if (expertMode) AmberSignal else IvannaDesignSystem.colors.textSecondary,
                             modifier = Modifier.size(13.dp))
                         Text(if (expertMode) "EXPERTO" else "USUARIO",
-                            color = if (expertMode) AmberSignal else TextMuted,
-                            fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                            color = if (expertMode) AmberSignal else IvannaDesignSystem.colors.textSecondary,
+                            style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
                     }
                 }
             }
@@ -210,7 +212,7 @@ private fun OemHeader(state: OemState, expertMode: Boolean, onToggleExpert: () -
 @Composable
 private fun EngineStateCard(state: OemState, modifier: Modifier) {
     OemCard(modifier) {
-        Text("MOTOR", color = TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+        Text("MOTOR", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp)
         Spacer(Modifier.height(4.dp))
         Text(
@@ -225,34 +227,34 @@ private fun EngineStateCard(state: OemState, modifier: Modifier) {
                 OemState.AudioBackend.NEON_ARM64  -> AuroraCyan
                 else                              -> AmberSignal
             },
-            fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace
+            style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace
         )
         Text(if (state.daemonAlive) "Daemon RT ✓" else "Sin daemon",
             color = if (state.daemonAlive) PhosphorGreen.copy(alpha = 0.8f) else AmberSignal,
-            fontSize = 9.sp)
+            style = IvannaType.MicroLabel)
     }
 }
 
 @Composable
 private fun BackendCard(state: OemState, modifier: Modifier) {
     OemCard(modifier) {
-        Text("RUTA DE AUDIO", color = TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+        Text("RUTA DE AUDIO", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp)
         Spacer(Modifier.height(4.dp))
         val routeName = when (state.activeRoute.toInt()) {
             1 -> "AURICULARES"; 2 -> "ALTAVOZ"; 3 -> "USB OTG"; 4 -> "BLUETOOTH"; else -> "DETECCIÓN…"
         }
-        Text(routeName, color = AuroraCyan, fontSize = 12.sp,
+        Text(routeName, color = AuroraCyan, style = IvannaType.ControlLabel,
             fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
         if (state.usbStreaming)
-            Text("USB Pro 384kHz/32bit", color = PhosphorGreen, fontSize = 9.sp)
+            Text("USB Pro 384kHz/32bit", color = PhosphorGreen, style = IvannaType.MicroLabel)
     }
 }
 
 @Composable
 private fun SignalMetersCard(state: OemState) {
     OemCard(Modifier.fillMaxWidth()) {
-        Text("SEÑAL EN VIVO", color = TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+        Text("SEÑAL EN VIVO", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -281,43 +283,53 @@ private fun SignalMetersCard(state: OemState) {
 
 @Composable
 private fun LatencyCard(state: OemState, onMeasure: () -> Unit, modifier: Modifier) {
+    val medirHaptics = LocalHapticFeedback.current
+    val medirSource = remember { MutableInteractionSource() }
+    val medirScale = IvannaMotion.rememberPressScale(IvannaMotion.rememberIvannaPressed(medirSource))
     OemCard(modifier) {
-        Text("LATENCIA DSP", color = TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+        Text("LATENCIA DSP", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp)
         Spacer(Modifier.height(4.dp))
         if (state.latencyUs > 0L) {
             Text("${"%.2f".format(state.latencyUs / 1000.0)} ms",
-                color = AuroraCyan, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
+                color = AuroraCyan, style = IvannaType.Body, fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.Monospace)
-            Text("${state.latencyUs} µs", color = TextMuted, fontSize = 8.sp)
+            Text("${state.latencyUs} µs", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
         } else {
-            Text("—", color = TextMuted, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
+            Text("—", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.Body, fontFamily = FontFamily.Monospace)
         }
         Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = onMeasure, modifier = Modifier.fillMaxWidth().height(28.dp),
+        OutlinedButton(onClick = { with(IvannaMotion) { medirHaptics.ivannaTick() }; onMeasure() },
+            modifier = with(IvannaMotion) { Modifier.fillMaxWidth().ivannaPressScale(medirScale) },
             contentPadding = PaddingValues(0.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = AuroraCyan),
-            border = BorderStroke(1.dp, AuroraCyan.copy(alpha = 0.5f))
-        ) { Text("MEDIR", fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp) }
+            colors = IvannaComponents.ghostButtonColors(),
+            border = BorderStroke(1.dp, IvannaDesignSystem.colors.accentGoldMuted.copy(alpha = 0.5f)),
+            interactionSource = medirSource
+        ) { Text("MEDIR", style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp) }
     }
 }
 
 @Composable
 private fun ClipCard(state: OemState, onReset: () -> Unit, modifier: Modifier) {
+    val resetHaptics = LocalHapticFeedback.current
+    val resetSource = remember { MutableInteractionSource() }
+    val resetScale = IvannaMotion.rememberPressScale(IvannaMotion.rememberIvannaPressed(resetSource))
     OemCard(modifier) {
-        Text("CLIPPING", color = TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+        Text("CLIPPING", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp)
         Spacer(Modifier.height(4.dp))
         Text("${state.clipCount}",
             color = if (state.clipCount > 0) CoralWarn else PhosphorGreen,
-            fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
-        Text("eventos totales", color = TextMuted, fontSize = 8.sp)
+            style = IvannaType.Body, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
+        Text("eventos totales", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
         Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = onReset, modifier = Modifier.fillMaxWidth().height(28.dp),
+        OutlinedButton(onClick = { with(IvannaMotion) { resetHaptics.ivannaTick() }; onReset() },
+            modifier = with(IvannaMotion) { Modifier.fillMaxWidth().ivannaPressScale(resetScale) },
             contentPadding = PaddingValues(0.dp),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralWarn),
-            border = BorderStroke(1.dp, CoralWarn.copy(alpha = 0.5f))
-        ) { Text("RESET", fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp) }
+            border = BorderStroke(1.dp, CoralWarn.copy(alpha = 0.5f)),
+            interactionSource = resetSource
+        ) { Text("RESET", style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp) }
     }
 }
 
@@ -338,19 +350,19 @@ private fun NavModuleCard(title: String, subtitle: String, icon: ImageVector, co
                 Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp,
+                Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, style = IvannaType.MicroLabel,
                     letterSpacing = 0.4.sp)
-                Text(subtitle, color = TextMuted, fontSize = 9.sp, lineHeight = 13.sp)
+                Text(subtitle, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, lineHeight = 13.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(Modifier.size(6.dp).clip(CircleShape)
-                        .background(if (indicatorOk) color else TextMuted))
-                    Text(indicator, color = if (indicatorOk) color else TextMuted,
-                        fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                        .background(if (indicatorOk) color else IvannaDesignSystem.colors.textSecondary))
+                    Text(indicator, color = if (indicatorOk) color else IvannaDesignSystem.colors.textSecondary,
+                        style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
                 }
-                Icon(Icons.Default.ChevronRight, null, tint = TextMuted.copy(alpha = 0.5f),
+                Icon(Icons.Default.ChevronRight, null, tint = IvannaDesignSystem.colors.textSecondary.copy(alpha = 0.5f),
                     modifier = Modifier.size(16.dp))
             }
         }
@@ -371,7 +383,7 @@ fun OemCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -
 private fun MiniMeter(label: String, value: Float, color: Color, modifier: Modifier,
     label2: String? = null) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = TextMuted, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(3.dp))
         Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
             .background(ObsidianEdge)) {
@@ -379,7 +391,7 @@ private fun MiniMeter(label: String, value: Float, color: Color, modifier: Modif
                 .clip(RoundedCornerShape(2.dp)).background(color))
         }
         Spacer(Modifier.height(2.dp))
-        Text(label2 ?: "${"%.3f".format(value)}", color = color, fontSize = 7.sp,
+        Text(label2 ?: "${"%.3f".format(value)}", color = color, style = IvannaType.Telemetry,
             fontFamily = FontFamily.Monospace)
     }
 }
@@ -389,8 +401,8 @@ private fun DspChiplet(label: String, active: Boolean, color: Color) {
     Box(Modifier.clip(RoundedCornerShape(3.dp))
         .background(if (active) color.copy(alpha = 0.18f) else ObsidianEdge)
         .padding(horizontal = 5.dp, vertical = 2.dp)) {
-        Text(label, color = if (active) color else TextMuted,
-            fontSize = 7.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = if (active) color else IvannaDesignSystem.colors.textSecondary,
+            style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
     }
 }
 
