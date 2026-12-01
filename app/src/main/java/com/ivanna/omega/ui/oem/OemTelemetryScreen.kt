@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -35,6 +36,7 @@ fun OemTelemetryScreen(
     onMeasureLatency: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     var exportMsg by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -52,15 +54,15 @@ fun OemTelemetryScreen(
             }
             Column(Modifier.weight(1f)) {
                 Text("TELEMETRÍA OEM", color = AmberSignal,
-                    fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, letterSpacing = 1.5.sp)
+                    fontWeight = FontWeight.ExtraBold, style = IvannaType.ControlLabel, letterSpacing = 1.5.sp)
                 Text("Diagnóstico · FastRPC · HAL · Threads",
-                    color = TextMuted, fontSize = 9.sp)
+                    color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
             }
             Surface(
                 shape = RoundedCornerShape(4.dp),
                 color = AmberSignal.copy(alpha = 0.15f)
             ) {
-                Text("EXPERTO", color = AmberSignal, fontSize = 8.sp,
+                Text("EXPERTO", color = AmberSignal, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
             }
@@ -73,7 +75,7 @@ fun OemTelemetryScreen(
 
             // FastRPC / HAL / Backend
             OemCard(Modifier.fillMaxWidth()) {
-                Text("BACKEND · HAL · FastRPC", color = TextMuted, fontSize = 8.sp,
+                Text("BACKEND · HAL · FastRPC", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
                 TelRow("Backend activo", when (state.backend) {
@@ -89,14 +91,14 @@ fun OemTelemetryScreen(
                 TelRow("Daemon ivanna_omega", if (state.daemonAlive) "Corriendo · SHM activa" else "Caído", if (state.daemonAlive) PhosphorGreen else CoralWarn)
                 TelRow("Lib nativa", if (state.nativeLoaded) "libivanna_omega_native.so ✓" else "NO CARGADA", if (state.nativeLoaded) PhosphorGreen else CoralWarn)
                 TelRow("NPE en el módulo (Ruta B)", state.npeModuleLink,
-                    when (state.npeModuleLink) { "confirmado" -> PhosphorGreen; "sin daemon" -> CoralWarn; else -> TextMuted })
-                TelRow("Motor adaptativo", if (state.adaptiveRunning) (if (state.activeRoute == 2f) "Activo · AdaptiveEngineV2 (efecto)" else "Activo · AdaptiveDecisionEngine") else "Inactivo", if (state.adaptiveRunning) PhosphorGreen else TextMuted)
+                    when (state.npeModuleLink) { "confirmado" -> PhosphorGreen; "sin daemon" -> CoralWarn; else -> IvannaDesignSystem.colors.textSecondary })
+                TelRow("Motor adaptativo", if (state.adaptiveRunning) (if (state.activeRoute == 2f) "Activo · AdaptiveEngineV2 (efecto)" else "Activo · AdaptiveDecisionEngine") else "Inactivo", if (state.adaptiveRunning) PhosphorGreen else IvannaDesignSystem.colors.textSecondary)
                 TelRow("API térmica", if (state.thermalApiOk) "PowerManager API 29+ OK" else "No disponible (API < 29)", if (state.thermalApiOk) PhosphorGreen else AmberSignal)
             }
 
             // Pipeline unificado completo
             OemCard(Modifier.fillMaxWidth()) {
-                Text("PIPELINE UNIFICADO · TIEMPO REAL", color = TextMuted, fontSize = 8.sp,
+                Text("PIPELINE UNIFICADO · TIEMPO REAL", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
                 TelRow("RMS",            "${"%.4f".format(state.rms)}",        AuroraCyan)
@@ -116,7 +118,7 @@ fun OemTelemetryScreen(
             OemCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("LATENCIA · CLIPPING", color = TextMuted, fontSize = 8.sp,
+                    Text("LATENCIA · CLIPPING", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         SmallAction("MEDIR", AuroraCyan, onMeasureLatency)
@@ -142,7 +144,7 @@ fun OemTelemetryScreen(
 
             // Mando de Latencia Adaptativa, Timing y Anti-Pop (Objetivos 1, 2, 3, 4, 6)
             OemCard(Modifier.fillMaxWidth()) {
-                Text("CONTROL DE LATENCIA ADAPTATIVA · MASTER TIMING", color = TextMuted, fontSize = 8.sp,
+                Text("CONTROL DE LATENCIA ADAPTATIVA · MASTER TIMING", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
                 TelRow("Latencia Física (Captura→DAC)",
@@ -167,14 +169,14 @@ fun OemTelemetryScreen(
 
             // Clasificador IA
             OemCard(Modifier.fillMaxWidth()) {
-                Text("CLASIFICADOR IA · CARACTERÍSTICAS", color = TextMuted, fontSize = 8.sp,
+                Text("CLASIFICADOR IA · CARACTERÍSTICAS", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
                 TelRow("Clase dominante",   state.dominantLabel, NeonMagenta)
                 TelRow("P(voz)",            "${"%.3f".format(state.probVoice)}", AuroraCyan)
                 TelRow("P(música)",         "${"%.3f".format(state.probMusic)}", NeonMagenta)
                 TelRow("P(bajos)",          "${"%.3f".format(state.probBass)}", AmberSignal)
-                TelRow("P(silencio)",       "${"%.3f".format(state.probSilence)}", TextMuted)
+                TelRow("P(silencio)",       "${"%.3f".format(state.probSilence)}", IvannaDesignSystem.colors.textSecondary)
                 TelRow("Percusividad",      "${"%.3f".format(state.percussiveness)}", AuroraCyan)
                 TelRow("Tonalidad",         "${"%.3f".format(state.tonality)}", AuroraCyan)
                 TelRow("Reverb aplicado (RIR)",  "${"%.3f".format(state.reverbLevel)}", PhosphorGreen)
@@ -184,12 +186,12 @@ fun OemTelemetryScreen(
 
             // Spatial / HRTF
             OemCard(Modifier.fillMaxWidth()) {
-                Text("SPATIAL · HRTF · SOFA", color = TextMuted, fontSize = 8.sp,
+                Text("SPATIAL · HRTF · SOFA", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
                 TelRow("IvannaSpatialManager", if (state.hrtfReady) "Listo" else "No inicializado", if (state.hrtfReady) PhosphorGreen else AmberSignal)
                 TelRow("Sujeto HRTF activo", state.hrtfSubject, AuroraCyan)
-                TelRow("USB Pro streaming", if (state.usbStreaming) "Activo · 384kHz/32bit" else "En espera", if (state.usbStreaming) PhosphorGreen else TextMuted)
+                TelRow("USB Pro streaming", if (state.usbStreaming) "Activo · 384kHz/32bit" else "En espera", if (state.usbStreaming) PhosphorGreen else IvannaDesignSystem.colors.textSecondary)
                 TelRow("Evo EQ generación", "${state.evoGeneration}", AuroraCyan)
                 TelRow("Evo EQ fitness", "${"%.5f".format(state.evoBestFitness)}", AuroraCyan)
             }
@@ -200,7 +202,7 @@ fun OemTelemetryScreen(
                     color = PhosphorGreen.copy(alpha = 0.1f),
                     border = BorderStroke(1.dp, PhosphorGreen.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()) {
-                    Text(msg, color = PhosphorGreen, fontSize = 9.sp,
+                    Text(msg, color = PhosphorGreen, style = IvannaType.MicroLabel,
                         fontFamily = FontFamily.Monospace,
                         modifier = Modifier.padding(10.dp))
                 }
@@ -208,20 +210,20 @@ fun OemTelemetryScreen(
 
             Button(
                 onClick = {
+                    with(IvannaMotion) { haptics.ivannaTick() }
                     val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                     val file = File(ctx.getExternalFilesDir(null), "ivanna_diag_$ts.txt")
                     file.writeText(buildDiagReport(state))
                     exportMsg = "✓ Exportado: ${file.absolutePath}"
                 },
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = AmberSignal.copy(alpha = 0.15f)),
-                border = BorderStroke(1.dp, AmberSignal.copy(alpha = 0.5f))
+                colors = IvannaComponents.primaryButtonColors()
             ) {
-                Icon(Icons.Default.FileDownload, null, tint = AmberSignal,
+                Icon(Icons.Default.FileDownload, null,
                     modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("EXPORTAR DIAGNÓSTICO", color = AmberSignal,
-                    fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("EXPORTAR DIAGNÓSTICO",
+                    style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
             }
 
             Spacer(Modifier.height(8.dp))
@@ -231,12 +233,13 @@ fun OemTelemetryScreen(
 
 @Composable
 private fun SmallAction(label: String, color: Color, onClick: () -> Unit) {
-    Surface(onClick = onClick,
+    val haptics = LocalHapticFeedback.current
+    Surface(onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onClick() },
         shape = RoundedCornerShape(4.dp),
         color = color.copy(alpha = 0.15f),
         border = BorderStroke(1.dp, color.copy(alpha = 0.4f))
     ) {
-        Text(label, color = color, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+        Text(label, color = color, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
     }
 }
