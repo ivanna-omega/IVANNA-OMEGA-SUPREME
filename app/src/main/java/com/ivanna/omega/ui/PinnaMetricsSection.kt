@@ -45,6 +45,7 @@ fun PinnaMetricsSection(modifier: Modifier = Modifier) {
             PlainLabelBlock(spec = FusedControlSpecs.pinnaMetrics)
             Text("Fosa: ${fosa.toInt()} mm", style = MaterialTheme.typography.bodySmall)
             Slider(value = fosa, onValueChange = { fosa = it; save() }, valueRange = 15f..35f)
+            // Señalización magistral: etiqueta llana de las medidas de oreja (un solo bloque para los 3 sliders).
             PlainLabelBlock(spec = FusedControlSpecs.pinnaMetrics)
             Button(onClick = {
                 val m = HrtfSubjectSelector.PinnaMetrics(concha, helix, fosa)

@@ -195,6 +195,8 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
             Switch(checked = enabled, onCheckedChange = { enabled = it; FotoHoloEngine.setEnabled(context, it) })
         PlainLabelBlock(spec = FusedControlSpecs.fotoholoEnabled)
         }
+        // Señalización magistral: etiqueta llana del interruptor.
+        PlainLabelBlock(spec = FusedControlSpecs.fotoHoloEnabled)
         Text("Intensidad: ${(intensity * 100).toInt()} %  (±${(FotoHoloMath.MAX_OFFSET * intensity * 100).toInt()} % de ancho como máximo)", color = TextSecondary, fontSize = 11.sp)
         Slider(
             value = intensity,
@@ -207,6 +209,8 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
             Switch(checked = bypass, onCheckedChange = { bypass = it; FotoHoloEngine.setBypass(it) })
         PlainLabelBlock(spec = FusedControlSpecs.fotoholoBypass)
         }
+        // Señalización magistral: etiqueta llana del bypass.
+        PlainLabelBlock(spec = FusedControlSpecs.fotoHoloBypass)
 
         val status = when {
             tel.nativeWriteError != null -> "ERROR DE CONTROL: ${tel.nativeWriteError}"
