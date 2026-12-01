@@ -18,7 +18,12 @@
 #include <atomic>
 #include "../include/omega_effect_beacon.h"
 #include "../include/asrc_state_bridge.hpp"
-#include "ivanna_asrc_telemetry.h"  // 518: telemetría viva del ASRC del daemon
+#include "../../../../../magisk_module/engine/asrc/ivanna_asrc_telemetry.h"
+// 518: telemetría viva del ASRC del daemon. Ruta relativa (convención del
+// repo para deps cross-tree, cf. test_route_b_asrc_neutral_response.cpp):
+// el stub se compila también en host (test_master_bypass) con include dirs
+// `.. ../include host_stubs`, sin la ruta del engine — un include por -I
+// rompería ese target.
 
 #define LOG_TAG "IVANNA-Stub"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  LOG_TAG, __VA_ARGS__)

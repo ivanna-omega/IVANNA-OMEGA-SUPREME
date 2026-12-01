@@ -391,9 +391,6 @@ target_include_directories(ivanna_omega PRIVATE
     # CMAKE_SOURCE_DIR es app/src/main/cpp (top-level CMake); el repo
     # está 4 niveles arriba.
     ${CMAKE_SOURCE_DIR}/../../../../hal_integration/moto_g85/pal_preload_probe
-    # ASRC del daemon 518: telemetría viva (ivanna_asrc_telemetry.h,
-    # magisk_module/engine/asrc/) para el JNI nativeGetDaemonAsrcTelemetryJni.
-    ${CMAKE_SOURCE_DIR}/../../../../magisk_module/engine/asrc
 )
 
 if(ANDROID)
