@@ -132,26 +132,22 @@ fun WfsCalibrationPanel() {
         )
 
         WfsCard("1 · Posición izquierda / derecha", "Oyente X: ${fmt(lx)} m de 0 a 3,5 m") {
-            WfsSlider(lx, 0f..3.5f, { lx = it }, { applyPosition() })
-            PlainLabelBlock(spec = FusedControlSpecs.wfsX)
+            WfsSlider(lx, 0f..3.5f, { lx = it }, { applyPosition() }, spec = FusedControlSpecs.wfsX)
             WfsHelp("Qué hace: mueve el punto de escucha a lo ancho de la sala. Úsalo para corregir si tu asiento queda desplazado del centro. Cuándo sí: asiento descentrado. Cuándo no: si escuchas centrado, déjalo en 1.75 m.")
         }
 
         WfsCard("2 · Altura del oyente", "Oyente Y: ${fmt(ly)} m de 0 a 3,5 m") {
-            WfsSlider(ly, 0f..3.5f, { ly = it }, { applyPosition() })
-            PlainLabelBlock(spec = FusedControlSpecs.wfsY)
+            WfsSlider(ly, 0f..3.5f, { ly = it }, { applyPosition() }, spec = FusedControlSpecs.wfsY)
             WfsHelp("Qué hace: ajusta la altura de referencia de los altavoces virtuales respecto a tus oídos. Mide desde el suelo aproximadamente. Cuándo sí: si tus oídos quedan muy por encima o por debajo de los altavoces. Cuándo no: en audífonos, la altura la manda el HRTF, no este control.")
         }
 
         WfsCard("3 · Distancia al frente / fondo", "Oyente Z: ${fmt(lz)} m de 0 a 7 m") {
-            WfsSlider(lz, 0f..7f, { lz = it }, { applyPosition() })
-            PlainLabelBlock(spec = FusedControlSpecs.wfsZ)
+            WfsSlider(lz, 0f..7f, { lz = it }, { applyPosition() }, spec = FusedControlSpecs.wfsZ)
             WfsHelp("Qué hace: sitúa el punto de escucha desde la parte frontal hacia el fondo. Ajústalo a la distancia real entre el asiento y el frente de la sala. Cuándo sí: sala real con medidas conocidas. Cuándo no: si no conoces la distancia, usa el preset 7ch.")
         }
 
         WfsCard("4 · Orientación del oyente", "Giro horizontal: ${fmt(yaw)}°") {
-            WfsSlider(yaw, 0f..360f, { yaw = it }, { applyPosition() })
-            PlainLabelBlock(spec = FusedControlSpecs.wfsYaw)
+            WfsSlider(yaw, 0f..360f, { yaw = it }, { applyPosition() }, spec = FusedControlSpecs.wfsYaw)
             WfsHelp("Qué hace: gira el marco de referencia alrededor del eje vertical y recalcula las coordenadas relativas de los siete altavoces. Úsalo si escuchas mirando hacia un lado; 0° conserva la orientación original. Cuándo no: si miras al frente, déjalo en 0°.")
         }
 
