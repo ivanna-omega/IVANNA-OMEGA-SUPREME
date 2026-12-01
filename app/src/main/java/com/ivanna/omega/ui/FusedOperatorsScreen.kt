@@ -90,9 +90,12 @@ import kotlinx.coroutines.launch
  * PERSIST_DEBOUNCE_MS); sin él, arrastrar un slider dispararía un JNI por
  * cada frame. Los botones (Todo neutro / Restablecer) empujan de inmediato.
  *
- * El JNI fusionado aún no está implementado en C++: los envoltorios safe*
- * de FusedControlsBridge absorben el UnsatisfiedLinkError (log + no-op) y
- * la telemetría muestra "—" hasta que exista. Nada se inventa.
+ * El JNI fusionado SÍ está implementado en C++ (F-8, matriz root/sin-root,
+ * 2026-11-30): `nativeSetFusedControlsRamped` está definida en
+ * `app/src/main/cpp/jni/ivanna_omega_jni.cpp:3562` y llama a
+ * `FusedChain::setControlsRamped` (`:3662`). Los envoltorios safe* de
+ * FusedControlsBridge absorben el UnsatisfiedLinkError (log + no-op) solo
+ * si la lib no cargó; la telemetría muestra "—" solo sin nativo.
  */
 @Composable
 fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {}, onOpenFisicaNueva: () -> Unit = {}, onOpenAprende: () -> Unit = {}) {
