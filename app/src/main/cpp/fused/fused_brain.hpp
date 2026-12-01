@@ -129,12 +129,22 @@ namespace ivanna::fused {
 inline constexpr int kBrainChunkFrames = 128;
 
 // Parámetros del NPE en AUTO: los defaults del FusionEngine.
-inline constexpr float kBrainNpeHarmonic = 0.02f;  // 518-V1 (F3): era 0.2f.
+inline constexpr float kBrainNpeHarmonic = 0.01f;  // 518-V1-B2: era 0.02f (F3).
 // El NHO con 0.2 generaba H3 a −49.55 dB @1 kHz (el cerebro era la única
 // fuente de H3: sin cerebro H3 cae a −117 dB; THD+N @100 Hz −38.18 dB).
 // Con 0.05 el H3 quedó en −65.93 dB @1 kHz (THD+N −62.06); con 0.02 debe
 // caer ~8 dB más (≈−74 dB, criterio ≤ −70 dB). Medido en el arnés
 // (rondas A/B/D). Si el H3 sigue > −70 dB, el resto es OHC/rodilla, no NHO.
+// 518-V1-B2 (medido, test_518_fisica_nueva_20f rondas F1/F2): con 0.02 el
+// H3 a 1 kHz SÍ cayó (−79.46 dB NHO solo), pero a 100 Hz el NHO solo deja
+// H3 −66.02 dB (THD+N −63.94 dB): el estado z sigue al tono de 100 Hz de
+// cerca y tanh(0.8x+0.3z) genera H3; el análisis F3 solo miró 1 kHz. El
+// H3 del NHO escala lineal con h (0.02→0.01: −6.00 dB medido), así que
+// 0.01 deja el NPE solo en THD+N −72.42 dB @100 Hz, −81.96 dB @1 kHz
+// (con el suavizado de controles B2). La ganancia no cambia (−3.06 dB
+// NHO solo con 0.01 vs −3.09 dB con 0.02): la tabla P8 no se mueve.
+// Constante compartida de la cadena fusionada (precedente F3): también
+// baja el color armónico en audífonos, sin medición allí (alcance 2.0+).
 inline constexpr float kBrainNpeLateral = 0.2f;
 inline constexpr float kBrainNpeOhc = 0.3f;
 inline constexpr float kBrainNpeMasterDb = 0.0f;

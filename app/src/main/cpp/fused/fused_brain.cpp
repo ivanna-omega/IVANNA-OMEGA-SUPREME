@@ -30,6 +30,17 @@ void FusedBrain::prepare(double sampleRate) noexcept {
     // recorta; ver NpeStereoCore::setAgcMakeup). El NPE legacy (JNI) no
     // cambia: el flag vive solo en esta instancia.
     npe_.setAgcMakeup(true);
+    // 518-V1-B2: el NPE de la cadena fusionada suaviza su inhibición
+    // lateral (ver NpeStereoCore::setSmoothInhib): el conteo discreto
+    // de espigas aplicado crudo por muestra generaba ruido de banda
+    // ancha THD+N −57.43 dB (LAT_ONLY, armónicos ≤ −124 dB). El NPE
+    // legacy (JNI) no cambia.
+    npe_.setSmoothInhib(true);
+    // 518-V1-B2: el NPE de la cadena fusionada suaviza su ganancia OHC
+    // (ver NpeStereoCore::setSmoothOhc): el rizado a 2f del cue L
+    // generaba H3/H5 (DEFAULT @100 Hz H5 −56.11 dB). El NPE legacy
+    // (JNI) no cambia.
+    npe_.setSmoothOhc(true);
     npe_.setParams(false, kBrainNpeHarmonic, kBrainNpeLateral, kBrainNpeOhc,
                    kBrainNpeMasterDb);
 
