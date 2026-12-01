@@ -625,6 +625,25 @@ TEST(NewPhysicsConsolidated, LevelLawCalibrationPoint517) {
               s100 / l100);
 }
 
+// 13b ── §18-7 (v2.5.517): tope de splScale a 115 dB ────────────────────────
+// Sin tope, a 115 dB splScale=31.62 (H2 ×31.6, H3 ×1000). Con el tope 10.0
+// (SPL-equivalente 105 dB): H2 ≤10×, H3 ≤100×. Por debajo del tope la ley
+// no cambia (100 dB sigue en 5.623413).
+TEST(NewPhysicsConsolidated, SplScaleCap517) {
+    using E = NewPhysicsEngine;
+    EXPECT_FLOAT_EQ(E::kKlippelSplScaleMax, 10.0f);
+    EXPECT_FLOAT_EQ(E::klippelSplScale(85.0f), 1.0f);
+    EXPECT_NEAR(E::klippelSplScale(100.0f), 5.623413f, 1e-5);  // bajo el tope
+    EXPECT_FLOAT_EQ(E::klippelSplScale(105.0f), 10.0f);        // borde del tope
+    EXPECT_FLOAT_EQ(E::klippelSplScale(115.0f), 10.0f);        // antes 31.622777
+    EXPECT_FLOAT_EQ(E::klippelSplScale(120.0f), 10.0f);        // SPL clamp 115 + tope
+    const float s115 = E::klippelSplScale(115.0f);
+    EXPECT_FLOAT_EQ(s115 * s115, 100.0f);  // H3 ≤100×, no 1000×
+    EXPECT_LT(E::klippelSplScale(65.0f), E::klippelSplScale(85.0f));
+    EXPECT_LT(E::klippelSplScale(85.0f), E::klippelSplScale(100.0f));
+    EXPECT_LT(E::klippelSplScale(100.0f), E::klippelSplScale(115.0f));
+}
+
 // 13c ── §18-6 (v2.5.517): polo por defecto 0.9983, no 0.72 ─────────────────
 // Cargar sin polo explícito debe comportarse EXACTO como polo 0.9983
 // (τ≈12.2 ms @48k) y DISTINTO del polo viejo 0.72 (τ≈63 µs, 200× menor).

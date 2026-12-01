@@ -478,7 +478,8 @@ public:
 
     // ── Ley de nivel canónica ξ(L) (§18-2, v2.5.517) ────────────────────────
     // RUTA DE PRODUCCIÓN: esta es la ley que decide cuánto H2/H3 se aplica.
-    //   splScale = 10^((SPL−85)/20), SPL clampado a [65, 115] dB.
+    //   splScale = 10^((SPL−85)/20), SPL clampado a [65, 115] dB, CON TOPE
+    //   10.0 (§18-7, v2.5.517: SPL-equivalente 105 dB; ver klippelSplScale).
     //   H2 ∝ splScale, H3 ∝ splScale² (ver evalKlippelChannel).
     // PUNTO DE CALIBRACIÓN: a 85 dB SPL (nivel de referencia del ajuste
     // Klippel, tools/genezi_calibrate.py) splScale = 1.0 EXACTO: el kernel
@@ -494,8 +495,18 @@ public:
     // en laguerre_volterra_h2.hpp. Hasta entonces, el engine manda y la
     // divergencia queda fijada por el test LevelLawCalibrationPoint517.
     // Ver también §18-7 (tope de splScale a 115 dB).
+    // §18-7 (v2.5.517) — TOPE de splScale en 10.0 (SPL-equivalente 105 dB).
+    // Sin tope, a 115 dB splScale=31.62: H2 ×31.6 y H3 ×1000, extrapolación
+    // cuadrática/cúbica sin soporte medido (el kernel se ajustó a 85 dB;
+    // por encima de ~105 dB el Genezi está en compresión/riel y la ley deja
+    // de ser física). Con el tope: H2 ≤10×, H3 ≤100×. Una curva medida hasta
+    // 115 dB sigue pendiente (hueco §19: ξ(L) sin medir); el tope es guarda,
+    // no curva. La salida final ya se clampaba a ±0.35 (evalKlippelChannel),
+    // pero eso no contenía la ganancia interna del no-lineal.
+    static constexpr float kKlippelSplScaleMax = 10.0f;
     static float klippelSplScale(float splDb) noexcept {
-        return std::pow(10.0f, (std::clamp(splDb, 65.0f, 115.0f) - 85.0f) / 20.0f);
+        return std::min(std::pow(10.0f, (std::clamp(splDb, 65.0f, 115.0f) - 85.0f) / 20.0f),
+                        kKlippelSplScaleMax);
     }
 
 private:
