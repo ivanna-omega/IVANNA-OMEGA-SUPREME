@@ -497,6 +497,23 @@ fun OmegaApp() {
                 }
             }
         }
+        // Organización UI MAGISTRAL (2026-11-30): el toggle de captura es
+        // uno solo y se comparte entre Home (Nivel 1) y CONTROL_CLASICO.
+        // Antes vivía inline solo en el MainScaffold del dashboard.
+        val toggleCapture: () -> Unit = {
+            if (captureActive) {
+                context.stopService(android.content.Intent(context, com.ivanna.omega.audio.PlaybackCaptureService::class.java))
+            } else if (!com.ivanna.omega.audio.RouteSelector.canStartCapture()) {
+                // F4b — con Ruta B seleccionada la captura está desactivada
+                // por el selector: el botón viejo no puede romper la
+                // exclusividad. Cambiar a AUTO o Ruta A para reactivarla.
+                android.widget.Toast.makeText(
+                    context,
+                    "Ruta B activa: la captura está desactivada por el selector. Cambia a AUTO o Ruta A.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            } else startCapture()
+        }
         // F4b — el selector pide arrancar la captura al aplicar Ruta A
         // (tras liberar Ruta B); sin este enlace, Ruta A expiraría en
         // ERROR capture_not_started. Se desenlaza al salir la composición.
@@ -626,30 +643,16 @@ fun OmegaApp() {
                         com.ivanna.omega.dsp.NewPhysicsStore.pushToDaemon(np)
                     }
                 }
-                val audioStateMs by com.ivanna.omega.audio.AudioStateManager.audioState.collectAsState()
+                // Organización UI MAGISTRAL (2026-11-30): el estado
+                // adaptativo ya no baja a MainScaffold (CONTROL clásico vive
+                // en su ruta outer y lee su propio estado).
                 MainScaffold(
                     outerNav     = nav,
                     dsp          = dsp,
-                    adaptiveBack = adaptiveBackend,
                     voiceMgr     = voiceProtectionManager,
                     player       = bridgePlayer,
                     captureActive = captureActive,
-                    onToggleCapture = {
-                        if (captureActive) {
-                            context.stopService(android.content.Intent(context, com.ivanna.omega.audio.PlaybackCaptureService::class.java))
-                        } else if (!com.ivanna.omega.audio.RouteSelector.canStartCapture()) {
-                            // F4b — con Ruta B seleccionada la captura está
-                            // desactivada por el selector: el botón viejo no
-                            // puede romper la exclusividad. Cambiar a AUTO
-                            // o Ruta A para reactivarla.
-                            android.widget.Toast.makeText(
-                                context,
-                                "Ruta B activa: la captura está desactivada por el selector. Cambia a AUTO o Ruta A.",
-                                android.widget.Toast.LENGTH_LONG
-                            ).show()
-                        } else startCapture()
-                    },
-                    onPausePlayback = { bridgePlayer.pause() },
+                    onToggleCapture = toggleCapture,
                     // F4b — selector de ruta junto al panel de métricas.
                     routeSelection = routeSelectorState.selection,
                     routeLifecycle = routeSelectorState.lifecycle,
@@ -657,19 +660,6 @@ fun OmegaApp() {
                     onSelectRoute = { selection ->
                         com.ivanna.omega.audio.RouteSelector.select(context, selection)
                     },
-                    metrics      = com.ivanna.omega.audio.OmegaMetrics.shared.collectAsState().value,
-                    adaptiveMode = com.ivanna.omega.audio.AdaptiveMode.valueOf(audioStateMs.adaptiveMode.name),
-                    onAdaptiveModeChange = { uiMode ->
-                        val bm = com.ivanna.omega.audio.AdaptiveMode.valueOf(uiMode.name)
-                        com.ivanna.omega.audio.AudioStateManager.updateState { it.copy(adaptiveMode = bm) }
-                        // P2 (2.5.461): re-evaluar "todo apagado" tras cambiar el modo.
-                        EffectsOffTransition.evaluate(context)
-                    },
-                    adaptiveIntensity = audioStateMs.adaptiveIntensity * 100f,
-                    onAdaptiveIntensityChange = { percent ->
-                        val v = percent / 100f
-                        com.ivanna.omega.audio.AudioStateManager.updateState { it.copy(adaptiveIntensity = v) }
-                    }
                 )
             }
             composable("magisk") {
@@ -689,6 +679,37 @@ fun OmegaApp() {
                     onOpenHeadMeasure = { nav.navigate(IvannaRoute.HEAD_MEASURE) },
                     onOpenFisicaNueva = { nav.navigate(IvannaRoute.FISICA_NUEVA) },
                     onOpenAprende = { nav.navigate(IvannaRoute.APRENDE) }
+                )
+            }
+            // ── Organización UI MAGISTRAL (2026-11-30): Home = Sonido ────
+            // Búsqueda (⌘K v1), setup de calibración en 2 etapas,
+            // Laboratorio visible y CONTROL clásico (panel entero, sin borrar).
+            composable(IvannaRoute.HOME_BUSCAR) {
+                com.ivanna.omega.ui.home.HomeSearchScreen(nav, onBack = { nav.popBackStack() })
+            }
+            composable(IvannaRoute.SETUP_CALIBRACION) {
+                com.ivanna.omega.ui.home.SetupCalibracionScreen(nav, onBack = { nav.popBackStack() })
+            }
+            composable(IvannaRoute.LABORATORIO) {
+                com.ivanna.omega.ui.home.LaboratorioScreen(nav, onBack = { nav.popBackStack() })
+            }
+            composable(IvannaRoute.CONTROL_CLASICO) {
+                com.ivanna.omega.ui.ControlTabScreen(
+                    outerNav = nav,
+                    dsp = dsp,
+                    adaptiveBack = adaptiveBackend,
+                    voiceMgr = voiceProtectionManager,
+                    metrics = com.ivanna.omega.audio.OmegaMetrics.shared.collectAsState().value,
+                    onOpenAdaptiveTab = { nav.navigate(IvannaRoute.FUSED_OPERATORS) },
+                    captureActive = captureActive,
+                    onToggleCapture = toggleCapture,
+                    routeSelection = routeSelectorState.selection,
+                    routeLifecycle = routeSelectorState.lifecycle,
+                    routeDetail = routeSelectorState.detail,
+                    onSelectRoute = { selection ->
+                        com.ivanna.omega.audio.RouteSelector.select(context, selection)
+                    },
+                    onPausePlayback = { bridgePlayer.pause() },
                 )
             }
             composable(IvannaRoute.MUSICA_LOCAL) {
@@ -1066,12 +1087,15 @@ fun OmegaApp() {
             // ── VISTA DE DIOS · FLOTA (v2.5.471 Repair 4) ───────────────────
             // Ciclos reales del consejo leídos del puente. Sin ciclos muestra
             // "Sin ciclos todavía": no se inventa actividad.
+            // Organización UI MAGISTRAL (2026-11-30): SIN DevGate. La tarjeta
+            // es visible en SYSTEM desde v2.5.474 ("la flota es del
+            // propietario") pero la ruta estaba tras DevGate: una entrada
+            // visible que muestra "PANTALLA INTERNA" es un callejón sin
+            // salida. La flota no es diagnóstico interno.
             composable(IvannaRoute.FLEET_VIEW) {
-                DevGate(nav) {
-                                com.ivanna.omega.ui.FleetViewScreen(
-                                    onBack = { nav.popBackStack() }
-                                )
-                }
+                com.ivanna.omega.ui.FleetViewScreen(
+                    onBack = { nav.popBackStack() }
+                )
             }
 
             // Panel de conectividad WiFi / datos / Gemini Agent

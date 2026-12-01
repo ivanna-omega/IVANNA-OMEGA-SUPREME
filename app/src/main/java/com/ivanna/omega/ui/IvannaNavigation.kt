@@ -29,10 +29,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.ivanna.omega.audio.AdaptiveBackend
-import com.ivanna.omega.audio.AdaptiveMode
-import com.ivanna.omega.audio.OmegaMetrics
-import com.ivanna.omega.audio.PipelineState
 import com.ivanna.omega.audio.VoiceProtectionManager
 import com.ivanna.omega.core.IvannaNativeLib
 import com.ivanna.omega.dsp.DSPState
@@ -42,41 +38,43 @@ import com.ivanna.omega.ui.theme.*
 private data class NavTab(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
 private val TABS = listOf(
-    // v2.5.473 (§1.1): 4 tabs, 4+2 superficies. BRAIN/ADAPTIVE/SPATIAL eran
-    // hubs de telemetría y duplicados de FUSIÓN; sus contenidos viven ahora
-    // en FUSIÓN (operadores) o detrás del Modo desarrollador (diagnóstico).
-    NavTab("tab_control", "CONTROL", Icons.Filled.Tune),
+    // Organización UI MAGISTRAL (2026-11-30): 3 tabs, no 4. Home = SONIDO
+    // (escenario + transporte + cadena); FUSIÓN es la cadena de Home, no un
+    // tab; CONTROL clásico conserva su panel en la ruta outer
+    // CONTROL_CLASICO y sus controles diarios viven en Home Nivel 1.
+    NavTab(IvannaRoute.HOME_SONIDO, "SONIDO", Icons.Filled.Speaker),
     NavTab("tab_music",   "MÚSICA",  Icons.Filled.MusicNote),
-    NavTab("tab_fused",   "FUSIÓN",  Icons.Filled.Hub),
     NavTab("tab_system",  "SYSTEM",  Icons.Filled.Settings)
 )
 
+/** Rutas de tab retiradas (2026-11-30, organización UI MAGISTRAL). Los
+ *  literales no se borran: si algún deep-link interno las usaba, el fallo
+ *  es visible aquí y no silencioso. "tab_control" → CONTROL_CLASICO
+ *  (outer); "tab_fused" → FUSED_OPERATORS (outer) y la tira Signal Path. */
+private object LegacyTabRoutes {
+    const val TAB_CONTROL = "tab_control"
+    const val TAB_FUSED = "tab_fused"
+}
+
 /**
- * MainScaffold — BottomNavigation de 4 tabs (v2.5.473: CONTROL, MÚSICA, FUSIÓN, SYSTEM).
- * Reemplaza DashboardScreen() en el NavHost de MainActivity.
+ * MainScaffold — BottomNavigation de 3 tabs (organización UI MAGISTRAL
+ * 2026-11-30: SONIDO, MÚSICA, SYSTEM). Reemplaza DashboardScreen() en el
+ * NavHost de MainActivity.
  * outerNav → push de sub-pantallas (magisk, profiles, hires, etc.)
  */
 @Composable
 fun MainScaffold(
     outerNav   : NavHostController,
     dsp        : MutableState<DSPState>,
-    adaptiveBack : AdaptiveBackend,
     voiceMgr   : VoiceProtectionManager,
-    metrics    : OmegaMetrics      = OmegaMetrics(),
-    adaptiveMode : AdaptiveMode    = AdaptiveMode.NATURAL,
-    onAdaptiveModeChange : (AdaptiveMode) -> Unit = {},
-    adaptiveIntensity    : Float   = 50f,
-    onAdaptiveIntensityChange : (Float) -> Unit = {},
-    routeState : PipelineState     = PipelineState(),
     // MÚSICA LOCAL (v2.5.447): el reproductor vive en el ámbito de la
     // actividad (MainActivity) y se pasa aquí para la pestaña MÚSICA.
     // (TIDAL, v2.5.416–v2.5.446, quedó legacy: ya no se pasa su cliente.)
     player     : IvannaBridgePlayer,
     captureActive : Boolean = false,
     onToggleCapture : () -> Unit = {},
-    onPausePlayback : () -> Unit = {},
     // F4b (v2.5.512, Lote 6) — Selector de ruta (MainActivity lo hoistea
-    // desde RouteSelector.state; aquí solo se pasa a CONTROL).
+    // desde RouteSelector.state; aquí solo se pasa a Home).
     routeSelection : com.ivanna.omega.audio.RouteSelection = com.ivanna.omega.audio.RouteSelection.AUTO,
     routeLifecycle : com.ivanna.omega.audio.RouteLifecycle = com.ivanna.omega.audio.RouteLifecycle.OFF,
     routeDetail : String = "",
@@ -144,24 +142,22 @@ fun MainScaffold(
             modifier         = Modifier.padding(padding)
         ) {
 
-            // ── CONTROL ─────────────────────────────────────────────────
+            // ── SONIDO · HOME (organización UI MAGISTRAL 2026-11-30) ───────
+            // Home = Sonido, no Ajustes: escenario + transporte + cadena.
+            // El CONTROL clásico vive como ruta outer (CONTROL_CLASICO); la
+            // FUSIÓN vive como ruta outer (FUSED_OPERATORS) y como tira
+            // Signal Path en Home. Nada se borra: solo cambia el tab.
             composable(TABS[0].route) {
-                ControlTabScreen(
-                    outerNav          = outerNav,
-                    dsp               = dsp,
-                    adaptiveBack      = adaptiveBack,
-                    voiceMgr          = voiceMgr,
-                    metrics           = metrics,
-                    // v2.5.473: BRAIN/ADAPTIVE/SPATIAL ya no son tabs; los
-                    // botones que apuntaban ahí van a FUSIÓN (operadores).
-                    onOpenAdaptiveTab = { tabNav.navigate(TABS[2].route) { launchSingleTop = true } },
-                    captureActive   = captureActive,
+                com.ivanna.omega.ui.home.HomeSonidoScreen(
+                    outerNav = outerNav,
+                    dsp = dsp,
+                    player = player,
+                    captureActive = captureActive,
                     onToggleCapture = onToggleCapture,
-                    onPausePlayback = onPausePlayback,
                     routeSelection = routeSelection,
-                    routeLifecycle = routeLifecycle,
                     routeDetail = routeDetail,
                     onSelectRoute = onSelectRoute,
+                    onOpenMusic = { tabNav.navigate(TABS[1].route) { launchSingleTop = true } },
                 )
             }
 
@@ -180,29 +176,19 @@ fun MainScaffold(
                 )
             }
 
-            // ── FUSIÓN MAGISTRAL · 7 OPERADORES (v2.5.468) ───────────────
-            // La pantalla existía pero era huérfana (sin ruta ni tab). Ahora
-            // es ventana propia: el usuario la ve al abrir la app.
-            composable(TABS[2].route) {
-                FusedOperatorsScreen(
-                    onBack = { tabNav.navigate(TABS[0].route) { launchSingleTop = true } },
-                    onOpenHeadMeasure = { outerNav.navigate(IvannaRoute.HEAD_MEASURE) },
-                    onOpenFisicaNueva = { outerNav.navigate(IvannaRoute.FISICA_NUEVA) },
-                    onOpenAprende = { outerNav.navigate(IvannaRoute.APRENDE) }
-                )
-            }
-
             // ── SYSTEM (reducido, §1.1) ──────────────────────────────────
             // Solo: Perfiles · Estado Magisk/Ruta B · Audio Hi-Res ·
             // Acerca de/versión + Ajustes colapsados + Modo desarrollador.
-            composable(TABS[3].route) {
+            composable(TABS[2].route) {
                 SystemHubScreen(
                     voiceProtectionEnabled = voiceMgr.voiceProtectionActive.observeAsState(false).value,
                     onVoiceProtectionChange = { voiceMgr.toggle() },
                     onOpenMagisk    = { outerNav.navigate("magisk") },
                     onOpenProfiles  = { outerNav.navigate("profiles") },
                     onOpenHiRes     = { outerNav.navigate("hires") },
-                    onOpenDevRoute  = { route -> outerNav.navigate(route) }
+                    onOpenDevRoute  = { route -> outerNav.navigate(route) },
+                    onOpenLaboratorio = { outerNav.navigate(IvannaRoute.LABORATORIO) },
+                    onOpenSetup = { outerNav.navigate(IvannaRoute.SETUP_CALIBRACION) }
                 )
             }
         }
@@ -223,6 +209,8 @@ fun SystemHubScreen(
     onOpenProfiles: () -> Unit,
     onOpenHiRes: () -> Unit = {},
     onOpenDevRoute: (String) -> Unit = {},
+    onOpenLaboratorio: () -> Unit = {},
+    onOpenSetup: () -> Unit = {},
     voiceProtectionEnabled: Boolean = true,
     onVoiceProtectionChange: (Boolean) -> Unit = {},
 ) {
@@ -241,6 +229,11 @@ fun SystemHubScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         HubHeader("SISTEMA", "IVANNA · Perfiles · Magisk · Hi-Res · Versión", AmberSignal)
+        // Organización UI MAGISTRAL (2026-11-30): el setup y el laboratorio
+        // son entradas visibles y nombradas, no secretos. El setup es solo
+        // calibración inicial; el laboratorio es diagnóstico interno.
+        HubCard("CONFIGURAR MI SONIDO", "Calibración en 2 etapas · Salida · Medidas", PhosphorGreen, onOpenSetup)
+        HubCard("LABORATORIO · DIAGNÓSTICO INTERNO", "Motores · OEM++ · 5 Ejes · Validación · Entrada nombrada", PhosphorGreen, onOpenLaboratorio)
         HubCard("PERFILES DE USUARIO", "Bandas auditivas · EQ precalibrado · Perfil activo", AmberSignal, onOpenProfiles)
         HubCard("MAGISK MODULE STATUS", "Daemon RT · Ruta B · Sesión", AmberSignal, onOpenMagisk)
         HubCard("AUDIO HI-RES", "Selector de frecuencia 16..384 kHz y profundidad de bits", AuroraCyan, onOpenHiRes)
@@ -253,7 +246,7 @@ fun SystemHubScreen(
         // ── Magistral (Fase 2): las 6 pantallas nuevas, a la vista ────────
         // Son escucha diaria, no diagnóstico interno: no piden Modo desarrollador.
         HubHeader("MAGISTRAL", "Escucha · Física Nueva · Mi sala · Mi equipo · Salud · Aprende", PhosphorGreen)
-        HubCard("ESCUCHA MAGISTRAL", "Orbe vivo · Archivo IVANNA · 4 maestros", AuroraCyan) { onOpenDevRoute(IvannaRoute.ESCUCHA_MAGISTRAL) }
+        HubCard("ESCUCHA MAGISTRAL", "Orbe vivo · Archivo IVANNA · Resumen de cadena", AuroraCyan) { onOpenDevRoute(IvannaRoute.ESCUCHA_MAGISTRAL) }
         HubCard("FÍSICA NUEVA", "Ω · Σ · LGN · GENEZI por secciones", PhosphorGreen) { onOpenDevRoute(IvannaRoute.FISICA_NUEVA) }
         HubCard("MI SALA", "Medición · Corrección · Barrido Genezi · RIR", AuroraCyan) { onOpenDevRoute(IvannaRoute.MI_SALA) }
         HubCard("MI EQUIPO", "Salida · Bocinas · Perfil Genezi · Hi-Res", AuroraCyan) { onOpenDevRoute(IvannaRoute.MI_EQUIPO) }
