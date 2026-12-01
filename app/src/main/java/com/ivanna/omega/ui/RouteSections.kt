@@ -277,6 +277,21 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         v3TailMix -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
         v3H3Mix -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
         v3RirSelector -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6): sin nivel recomendable en el código
+
+        // ── Re-señalización A.7 (SOFA/AF/RIR/SAF) ──
+        // Todas SIN DEFINIR (§A.7).
+        sofaHrtfMix -> PlainLabel(AUD, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
+        rirToggle -> PlainLabel(DOS, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
+        rirRoomSize -> PlainLabel(DOS, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
+        rirWet -> PlainLabel(DOS, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
+        safToggle -> PlainLabel(COM, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
+        safQ -> PlainLabel(COM, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
+        hybridToggle -> PlainLabel(COM, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
+        hybridBinaural -> PlainLabel(AUD, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
+        hybridAzimuth -> PlainLabel(AUD, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
+        hybridElevation -> PlainLabel(AUD, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
+        hybridRoomSize -> PlainLabel(DOS, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
+        hybridRoomWet -> PlainLabel(DOS, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
         else -> null
     }
 }

@@ -835,4 +835,92 @@ object FusedControlSpecs {
         whenAvoid = "No cambies de sala en cada canción: cada sala suena distinto."
     )
 
+    // ── Re-señalización A.7 (SOFA/AF/RIR/SAF, 2026-11-30) ──────────
+    // TODAS SIN DEFINIR (§A.7). Los botones de acción (APLICAR SUJETO,
+    // RELOAD HRTF, feedback SAF, ITERAR, RESETEAR, dataset RIR) quedan fuera.
+    val sofaHrtfMix = SpecInfo(
+        title = "SOFA · Intensidad de mezcla HRTF",
+        what = "Cuánta HRTF medida (SOFA) se mezcla en el sonido (0–100%).",
+        purpose = "Ponerle a cada oído su parte de la sala medida.",
+        whenUse = "Con audífonos y un sujeto HRTF cargado.",
+        whenAvoid = "Sin dataset HRTF cargado, el slider no hace nada."
+    )
+    val rirToggle = SpecInfo(
+        title = "RIR · Convolución de sala",
+        what = "La convolución de sala: la reverberación medida de una sala real.",
+        purpose = "Ponerle a la música la cola de una sala de verdad.",
+        whenUse = "Con bocinas, si quieres reverberación real en vez de sintética.",
+        whenAvoid = "Sin dataset RIR cargado, no hay sala que convolver: primero carga el dataset."
+    )
+    val rirRoomSize = SpecInfo(
+        title = "RIR · Tamaño de sala",
+        what = "El tamaño de la sala RIR (3–40 m).",
+        purpose = "Elegir si la sala suena pequeña o grande.",
+        whenUse = "Con la convolución de sala activa.",
+        whenAvoid = "No lo muevas para 'más eco': el tamaño no es la cantidad de eco."
+    )
+    val rirWet = SpecInfo(
+        title = "RIR · Mezcla Dry/Wet",
+        what = "Cuánta reverberación se mezcla frente al sonido seco (0–100%).",
+        purpose = "Decir cuánto de sala se oye.",
+        whenUse = "Con la convolución de sala activa.",
+        whenAvoid = "No la subas al 100%: sin seco no se entiende nada."
+    )
+    val safToggle = SpecInfo(
+        title = "SAF · Motor SAF Activo",
+        what = "El motor SAF: un optimizador que ajusta el sonido solo, por gradiente.",
+        purpose = "Dejar que el sistema busque solo el mejor ajuste.",
+        whenUse = "Si quieres que el sistema se auto-ajuste mientras escuchas.",
+        whenAvoid = "No lo enciendas y lo apagues a cada rato: el optimizador necesita iteraciones para converger."
+    )
+    val safQ = SpecInfo(
+        title = "SAF · Intensidad de modificación (q)",
+        what = "La intensidad de modificación del parámetro latente q (0–1).",
+        purpose = "Cuánto deja el SAF cambiar el sonido en cada paso.",
+        whenUse = "Con el motor SAF activo.",
+        whenAvoid = "No la subas al máximo: un paso demasiado grande no converge."
+    )
+    val hybridToggle = SpecInfo(
+        title = "Híbrido · Renderizador Híbrido Magistral",
+        what = "El renderizador híbrido magistral: VBAP 3D + Ambisonics + HRTF KEMAR de 128 taps + sala Schroeder/Moorer.",
+        purpose = "Renderizar el sonido en 3D con todo a la vez.",
+        whenUse = "Si quieres el render 3D completo.",
+        whenAvoid = "No lo enciendas con la HRTF SOFA a la vez sin comparar: son dos renderizadores binaurales."
+    )
+    val hybridBinaural = SpecInfo(
+        title = "Híbrido · Mezcla Binaural HRTF",
+        what = "Cuánta HRTF binaural se mezcla en el render híbrido (0–100%).",
+        purpose = "Decir cuánto de audífonos lleva el render 3D.",
+        whenUse = "Con el híbrido activo y audífonos.",
+        whenAvoid = "Con bocinas no hace nada útil: lo binaural es de audífonos."
+    )
+    val hybridAzimuth = SpecInfo(
+        title = "Híbrido · Azimut Virtual 3D",
+        what = "El azimut virtual 3D del render híbrido (5–90°).",
+        purpose = "Colocar la fuente virtual a la izquierda o a la derecha.",
+        whenUse = "Con el híbrido activo y audífonos.",
+        whenAvoid = "No lo muevas para 'centrar': el centro no es un azimut de 5–90°."
+    )
+    val hybridElevation = SpecInfo(
+        title = "Híbrido · Elevación Virtual 3D",
+        what = "La elevación virtual 3D del render híbrido (−45..45°).",
+        purpose = "Colocar la fuente virtual arriba o abajo.",
+        whenUse = "Con el híbrido activo y audífonos.",
+        whenAvoid = "No la muevas buscando 'aire': la altura no es brillo."
+    )
+    val hybridRoomSize = SpecInfo(
+        title = "Híbrido · Tamaño Sala Schroeder/Moorer",
+        what = "El tamaño de la sala Schroeder/Moorer del render híbrido (0.1–1).",
+        purpose = "Decir lo grande que suena la sala híbrida.",
+        whenUse = "Con el híbrido activo y bocinas.",
+        whenAvoid = "No lo muevas para 'más eco': el tamaño no es la cantidad de eco."
+    )
+    val hybridRoomWet = SpecInfo(
+        title = "Híbrido · Mezcla Sala Híbrida (Wet)",
+        what = "Cuánta sala híbrida (wet) se mezcla (0–60%).",
+        purpose = "Decir cuánta reverberación híbrida se oye.",
+        whenUse = "Con el híbrido activo y bocinas.",
+        whenAvoid = "No la subas al 60% sin escuchar: la sala se come la claridad."
+    )
+
 }
