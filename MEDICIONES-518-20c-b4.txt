@@ -1,0 +1,53 @@
+Running main() from /home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/third_party/googletest/googletest/src/gtest_main.cc
+[==========] Running 3 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 3 tests from Measure518c
+[ RUN      ] Measure518c.LevelDependence
+
+=== Ronda C1: ganancia @1 kHz vs nivel (ley AGC) ===
+config             -3dBFS  -12dBFS  -20dBFS  -30dBFS  -40dBFS
+    +0.00
+    -0.99
+    -0.74
+    +1.06
+    +2.79
+    +2.48
+  (Ley AGC -18 dB RMS: tono -3 dBFS (RMS -6) -> -12.0 dB; -12 dBFS (RMS -15) -> -3.0 dB;
+   -20 dBFS (RMS -23) -> +5.0 dB (boost, tope x4=+12 dB); -30 dBFS -> +12 dB; -40 dBFS -> +12 dB)
+[       OK ] Measure518c.LevelDependence (32101 ms)
+[ RUN      ] Measure518c.FieldSubblocks
+
+=== Ronda C2: sub-bloques del campo (ILD 6 dB + IMD SMPTE) ===
+[ILD] NEUTRAL              ILD_out   6.00 dB | ILD_perc   3.14 dB
+[ILD] GENEZI_ATR           ILD_out   7.77 dB | ILD_perc   4.00 dB
+[ILD] HOLOS_CORE_SOLO      ILD_out   7.81 dB | ILD_perc   4.02 dB
+[ILD] OMNI_SOLO            ILD_out   7.81 dB | ILD_perc   4.02 dB
+[ILD] PHI_SOLO             ILD_out   7.77 dB | ILD_perc   4.00 dB
+[ILD] NO_FIELD             ILD_out   7.81 dB | ILD_perc   4.02 dB
+[IMD] NEUTRAL              IMD -176.38 dB
+[IMD] GENEZI_ATR           IMD  -62.02 dB
+[IMD] HOLOS_CORE_SOLO      IMD  -62.02 dB
+[IMD] OMNI_SOLO            IMD  -60.73 dB
+[IMD] PHI_SOLO             IMD  -60.72 dB
+[IMD] HOLOS_HARM0          IMD  -62.02 dB
+[IMD] HOLOS_DYN0           IMD  -62.02 dB
+[IMD] HOLOS_GAMMA1         IMD  -62.02 dB
+[       OK ] Measure518c.FieldSubblocks (20492 ms)
+[ RUN      ] Measure518c.IldWithIpd
+
+=== Ronda C3: ILD 6 dB con IPD 0/90/180 deg en R ===
+[ILD+IPD 0] NEUTRAL          ILD_out   6.00 dB
+[ILD+IPD 0] GENEZI_ATR       ILD_out   7.77 dB
+[ILD+IPD 0] NO_FIELD         ILD_out   7.81 dB
+[ILD+IPD 90] NEUTRAL          ILD_out   6.00 dB
+[ILD+IPD 90] GENEZI_ATR       ILD_out   4.52 dB
+[ILD+IPD 90] NO_FIELD         ILD_out   4.59 dB
+[ILD+IPD 180] NEUTRAL          ILD_out   6.00 dB
+[ILD+IPD 180] GENEZI_ATR       ILD_out   1.10 dB
+[ILD+IPD 180] NO_FIELD         ILD_out   1.11 dB
+[       OK ] Measure518c.IldWithIpd (10769 ms)
+[----------] 3 tests from Measure518c (63363 ms total)
+
+[----------] Global test environment tear-down
+[==========] 3 tests from 1 test suite ran. (63392 ms total)
+[  PASSED  ] 3 tests.

@@ -1,0 +1,109 @@
+Running main() from /home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/third_party/googletest/googletest/src/gtest_main.cc
+[==========] Running 5 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 5 tests from Measure518g
+[ RUN      ] Measure518g.HolosDirectIldAblation
+
+=== Ronda G1: HolosOperator directo, ILD 6 dB @1 kHz (GENEZI: greenBypass) ===
+    (entrada ILD 6.00 dB; NO_FIELD en cadena = 7.81 dB; ATR en cadena = 5.63 dB)
+[HOLOS-ILD] BASE           ILD_out   6.00 dB | ILD_perc  12.42 dB | gan  -0.02 dB | THD+N  -47.42 dB | monoMax 7.77e-16 | pico s3 0.7082 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] SPREAD0        ILD_out   6.00 dB | ILD_perc   3.14 dB | gan  -0.00 dB | THD+N  -75.52 dB | monoMax 7.77e-16 | pico s3 0.7072 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] HEADTRK_OFF    ILD_out   6.00 dB | ILD_perc  12.42 dB | gan  -0.02 dB | THD+N  -47.42 dB | monoMax 7.77e-16 | pico s3 0.7082 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] DIST1.0        ILD_out   6.00 dB | ILD_perc   6.72 dB | gan  -0.04 dB | THD+N  -48.56 dB | monoMax 7.77e-16 | pico s3 0.7069 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] PROX0          ILD_out   6.00 dB | ILD_perc  12.42 dB | gan  -0.02 dB | THD+N  -47.42 dB | monoMax 7.77e-16 | pico s3 0.7082 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] GAMMA0.5       ILD_out   6.00 dB | ILD_perc  12.42 dB | gan  -0.02 dB | THD+N  -47.42 dB | monoMax 7.77e-16 | pico s3 0.7082 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] HARM0          ILD_out   6.00 dB | ILD_perc  12.42 dB | gan  -0.02 dB | THD+N  -47.43 dB | monoMax 7.77e-16 | pico s3 0.7081 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] WARM0.5        ILD_out   6.00 dB | ILD_perc  12.42 dB | gan  -0.02 dB | THD+N  -47.42 dB | monoMax 7.77e-16 | pico s3 0.7082 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] DYN0           ILD_out   6.00 dB | ILD_perc  12.42 dB | gan  -0.02 dB | THD+N  -47.42 dB | monoMax 8.88e-16 | pico s3 0.7082 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] DIFF0          ILD_out   6.00 dB | ILD_perc  12.42 dB | gan  -0.02 dB | THD+N  -47.42 dB | monoMax 7.77e-16 | pico s3 0.7082 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] RT60_0.05      ILD_out   6.00 dB | ILD_perc  12.42 dB | gan  -0.02 dB | THD+N  -47.42 dB | monoMax 7.77e-16 | pico s3 0.7082 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] AMT0.5         ILD_out   5.99 dB | ILD_perc   4.87 dB | gan  -0.02 dB | THD+N  -47.77 dB | monoMax 5.55e-16 | pico s3 0.7064 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] AMT0.364       ILD_out   5.99 dB | ILD_perc   3.95 dB | gan  -0.02 dB | THD+N  -49.46 dB | monoMax 3.33e-16 | pico s3 0.7051 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] BAND12         ILD_out   6.00 dB | ILD_perc  12.34 dB | gan  -0.03 dB | THD+N  -55.74 dB | monoMax 8.88e-16 | pico s3 0.7053 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] WIDTH0         ILD_out   6.00 dB | ILD_perc  12.42 dB | gan  -0.02 dB | THD+N  -47.42 dB | monoMax 7.77e-16 | pico s3 0.7082 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] GREEN_ON       ILD_out  17.83 dB | ILD_perc  14.94 dB | gan  +0.88 dB | THD+N  -47.82 dB | monoMax 8.88e-16 | pico s3 0.7855 | techo 0/0/0 | coh 1.000
+[HOLOS-ILD] SPREAD0+HARM0  ILD_out   6.00 dB | ILD_perc   3.14 dB | gan  -0.00 dB | THD+N  -96.30 dB | monoMax 7.77e-16 | pico s3 0.7071 | techo 0/0/0 | coh 1.000
+    [telem BASE] banda: theta(rad) coh diffuseMix gammaDb widthGain
+    [telem BASE] b00: th +0.000 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b01: th +0.000 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b02: th +0.000 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b03: th +0.000 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b04: th +0.000 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b05: th +0.000 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b06: th +0.000 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b07: th -1.571 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b08: th -1.059 coh 1.000 dMix 0.000 gDb  -1.74 wG 1.000
+    [telem BASE] b09: th -0.905 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b10: th -0.775 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b11: th -0.664 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b12: th -0.569 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b13: th -0.487 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b14: th -0.416 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b15: th -0.356 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b16: th -0.304 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b17: th -0.259 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b18: th -0.221 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b19: th -0.188 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b20: th -0.160 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b21: th -0.136 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b22: th -0.115 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+    [telem BASE] b23: th -0.098 coh 1.000 dMix 0.000 gDb  -1.69 wG 1.000
+[       OK ] Measure518g.HolosDirectIldAblation (10209 ms)
+[ RUN      ] Measure518g.HolosDirectImd
+
+=== Ronda G2: HolosOperator directo, IMD SMPTE (60 Hz + 7 kHz, 4:1) ===
+    (cadena: ATR -61.48 dB; NO_BRAIN -72.08 dB; NO_FIELD -60.73 dB)
+[HOLOS-IMD] BASE           IMD  -71.85 dB | gan 60Hz  -0.00 dB | 7kHz  -0.00 dB
+[HOLOS-IMD] SPREAD0        IMD  -71.85 dB | gan 60Hz  -0.00 dB | 7kHz  -0.00 dB
+[HOLOS-IMD] HARM0          IMD -125.56 dB | gan 60Hz  -0.00 dB | 7kHz  -0.00 dB
+[HOLOS-IMD] DYN0           IMD  -71.86 dB | gan 60Hz  +0.00 dB | 7kHz  +0.00 dB
+[HOLOS-IMD] DIFF0          IMD  -71.85 dB | gan 60Hz  -0.00 dB | 7kHz  -0.00 dB
+[HOLOS-IMD] AMT0.364       IMD  -79.90 dB | gan 60Hz  -0.00 dB | 7kHz  -0.00 dB
+[HOLOS-IMD] GREEN_ON       IMD  -71.85 dB | gan 60Hz  -0.00 dB | 7kHz  -0.00 dB
+[HOLOS-IMD] AMT0_BYPASS    IMD -176.38 dB | gan 60Hz  -0.00 dB | 7kHz  +0.00 dB
+[       OK ] Measure518g.HolosDirectImd (3108 ms)
+[ RUN      ] Measure518g.FusedFieldDirect
+
+=== Ronda G3: FusedField directo, GENEZI (omni=0 = F2) ===
+[FIELD] FIELD_BASE     ILD_out   5.87 dB | gan  -1.43 dB | THD+N  -96.23 dB | IMD -118.70 dB | monoMax 2.55e-15
+[FIELD] FIELD_PHI0     ILD_out   6.00 dB | gan  -0.00 dB | THD+N  -96.30 dB | IMD -125.56 dB | monoMax 7.77e-16
+[FIELD] FIELD_OMNI1    ILD_out   4.13 dB | gan  -2.59 dB | THD+N  -96.44 dB | IMD   -2.16 dB | monoMax 7.23e-02
+[FIELD] FIELD_AMT0.364 ILD_out   5.87 dB | gan  -1.43 dB | THD+N -106.45 dB | IMD -119.15 dB | monoMax 2.19e-15
+[FIELD] FIELD_OFF      ILD_out   6.00 dB | gan  -0.00 dB | THD+N -153.04 dB | IMD -176.38 dB | monoMax 0.00e+00
+[       OK ] Measure518g.FusedFieldDirect (4319 ms)
+[ RUN      ] Measure518g.ChainFieldKnobs
+
+=== Ronda G4: cadena, knobs de campo via FieldControls ===
+    (base b2: ATR ILD 5.63 | THD+N 1k -80.26 | IMD -61.48 | monoMax 1.59e-03)
+[CHAIN] GENEZI_ATR       ILD_out   7.77 dB | gan  -4.60 dB | THD+N  -51.04 dB | IMD  -62.02 dB | monoMax 1.40e-03
+[CHAIN] NO_FIELD         ILD_out   7.81 dB | gan  -3.92 dB | THD+N  -51.68 dB | IMD  -60.73 dB | monoMax 1.51e-03
+[CHAIN] NO_PHI           ILD_out   7.81 dB | gan  -3.92 dB | THD+N  -51.66 dB | IMD  -62.02 dB | monoMax 1.51e-03
+[CHAIN] AMT0.5           ILD_out   7.77 dB | gan  -4.60 dB | THD+N  -51.05 dB | IMD  -62.02 dB | monoMax 1.40e-03
+[CHAIN] AMT0.364         ILD_out   7.77 dB | gan  -4.60 dB | THD+N  -51.05 dB | IMD  -62.02 dB | monoMax 1.40e-03
+[CHAIN] AMT0.7           ILD_out   7.77 dB | gan  -4.60 dB | THD+N  -51.04 dB | IMD  -62.02 dB | monoMax 1.40e-03
+[CHAIN] HARM0            ILD_out   7.77 dB | gan  -4.60 dB | THD+N  -51.04 dB | IMD  -62.02 dB | monoMax 1.40e-03
+[CHAIN] PUMP1_DYN0       ILD_out   7.77 dB | gan  -4.60 dB | THD+N  -51.04 dB | IMD  -62.01 dB | monoMax 1.40e-03
+[CHAIN] GAMMA0.5         ILD_out   7.77 dB | gan  -4.60 dB | THD+N  -51.04 dB | IMD  -62.02 dB | monoMax 1.40e-03
+[CHAIN] WARM0.5          ILD_out   7.77 dB | gan  -4.60 dB | THD+N  -51.04 dB | IMD  -62.02 dB | monoMax 1.40e-03
+[CHAIN] RT60_0.05        ILD_out   7.77 dB | gan  -4.60 dB | THD+N  -51.04 dB | IMD  -62.02 dB | monoMax 1.40e-03
+[CHAIN] DIFF0            ILD_out   7.77 dB | gan  -4.60 dB | THD+N  -51.06 dB | IMD  -62.02 dB | monoMax 1.40e-03
+[       OK ] Measure518g.ChainFieldKnobs (63416 ms)
+[ RUN      ] Measure518g.CompiledTransientField
+
+=== Ronda G5: transitorio s1 en punto compilado (trim +5.149, roomWet 1.0, punch 1.0) ===
+config              pk_s1    pk_s2    pk_s3 techo_s1 techo_s2 techo_s3
+[compilado] trim 5.149 roomWet 1.00 punch 1.00
+COMP_FULL          0.9886   0.7089   0.7088       21        0        0
+COMP_NO_FIELD      0.9886   0.7380   0.7379      147        0        0
+COMP_NO_PHI        0.9886   0.7379   0.7379       50        0        0
+COMP_PHI_ONLY      0.9886   0.7089   0.7089       72        0        0
+COMP_HARM0         0.9886   0.7089   0.7088       21        0        0
+COMP_AMT0.364      0.9886   0.7089   0.7089       21        0        0
+COMP_ROOM0.22      0.9886   0.7276   0.7276       40        0        0
+COMP_TRIM0         0.7243   0.5262   0.5262        0        0        0
+[       OK ] Measure518g.CompiledTransientField (9749 ms)
+[----------] 5 tests from Measure518g (90806 ms total)
+
+[----------] Global test environment tear-down
+[==========] 5 tests from 1 test suite ran. (90806 ms total)
+[  PASSED  ] 5 tests.
