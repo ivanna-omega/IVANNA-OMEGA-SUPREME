@@ -232,8 +232,11 @@ struct PendingPerceptual {
     // 0 = desconocido, 1 = audífonos, 2 = bocinas/Genezi), puesto por la
     // app en SET_PERCEPTUAL_STATE ("outputMode", PersistedStateRestorer).
     // NaN = ausente (se conserva el vigente, como el resto de campos).
-    // El daemon NO neutraliza nada aquí: solo lo escribe en
-    // temporal_field bits 18..19; el EFECTO lo hace cumplir.
+    // M1 (auditoría 39, 2026-12-01): el daemon SÍ neutraliza (ver la
+    // puerta al final de applyPendingPerceptual): el modo se escribe en
+    // temporal_field bits 18..19 Y los montos se neutralizan en el
+    // snapshot según ese modo. La puerta del efecto queda como última
+    // línea de defensa.
     float outputMode{kPerceptualAbsent};
 
     // Pose / escena
@@ -959,6 +962,62 @@ inline void applyPendingPerceptual(ivanna::OmegaDspSnapshot& s,
         s.pf_params[p.pfSingleIdx] = std::clamp(p.pfSingleValue, kPfLo[p.pfSingleIdx], kPfHi[p.pfSingleIdx]);
         if (p.pfSingleIdx == 3) s.compressor = std::min(-0.5f, -24.f + s.pf_params[3] * 24.f);
         if (p.pfSingleIdx == 4) s.comp_amount = std::min(1.f, std::max(0.f, s.pf_params[4] * 19.f / 7.f));
+    }
+
+    // ── M1 (auditoría 39, 2026-12-01): la puerta de bocinas se hace cumplir
+    // EN EL DAEMON, no solo en la app y en el efecto. ─────────────────────
+    // Antes, esta función solo estampaba outputMode en temporal_field bits
+    // 18..19 y el snapshot publicado llevaba los montos crudos del usuario
+    // en SPEAKERS (medido en vivo 2026-11-18). El snapshot lo leen varios
+    // consumidores (efecto, lectores JNI Ruta A, doctor vía GET_STATUS) y
+    // solo el efecto neutralizaba. Ahora el daemon neutraliza el snapshot
+    // según el modo EFECTIVO, espejando EXACTAMENTE los mapas de
+    // RouteBDeviceGate.gatePerceptualCommandJson (app): SPEAKERS → neutro
+    // total (16 claves), GENEZI → solo lo general (11 claves);
+    // HEADPHONES/UNKNOWN → intacto. La puerta actúa sobre el snapshot
+    // ACUMULADO (no solo sobre el comando que llega): si el modo cambia a
+    // SPEAKERS con un comando que solo trae outputMode, los montos que ya
+    // estaban en el snapshot se neutralizan igual. Y cubre también
+    // SET_SUPREME_AXES / SET_HARMONIC_GAIN, que la puerta de la app no
+    // toca (solo gatea SET_PERCEPTUAL_STATE). desiredPerceptual conserva
+    // los valores crudos del usuario: al volver a audífonos, el bucle del
+    // daemon re-siembra lo deseado (ivanna_daemon.cpp, cambio de modo) y
+    // los montos vuelven sin esperar a la app. La puerta del efecto queda
+    // como última línea de defensa (y es más ancha: también sala/EQ/
+    // widener). holosEqFreq NO se neutraliza (la app tampoco lo hace);
+    // exciterRed/exciterReduction van a exciter_reduction (NO a exc_red,
+    // slot adaptativo no incluido en el mapa de la app).
+    {
+        const ivanna::OmegaOutputMode effMode =
+            ivanna::omega_output_mode_decode(s.temporal_field);
+        if (effMode == ivanna::OmegaOutputMode::SPEAKERS) {
+            s.orbe_amount = 0.f;
+            s.holos_amount = 0.f;
+            s.spatial_width = 1.f;
+            s.harmonic_gain = 0.f;
+            s.anti_dolby = 0.f;
+            s.compressor = 0.f;
+            s.loudness_target = 0.f;
+            s.exciter_reduction = 0.f;
+            s.upmixing_enabled = 0u;
+            s.upmixing_immersivity = 0.f;
+            s.holos_eq_low = 0.f;
+            s.holos_eq_mid = 0.f;
+            s.holos_eq_high = 0.f;
+            s.holos_eq_presence = 0.f;
+            s.holos_eq_tilt_db = 0.f;
+        } else if (effMode == ivanna::OmegaOutputMode::GENEZI) {
+            s.compressor = 0.f;
+            s.loudness_target = 0.f;
+            s.exciter_reduction = 0.f;
+            s.upmixing_enabled = 0u;
+            s.upmixing_immersivity = 0.f;
+            s.holos_eq_low = 0.f;
+            s.holos_eq_mid = 0.f;
+            s.holos_eq_high = 0.f;
+            s.holos_eq_presence = 0.f;
+            s.holos_eq_tilt_db = 0.f;
+        }
     }
 }
 
