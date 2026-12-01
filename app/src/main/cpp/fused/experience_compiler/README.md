@@ -57,6 +57,22 @@ la app, sin tocar audio: solo compila intenciones a parámetros.
   primera aplicación inmediata, diferido mid-track, aplicación en
   cambio de sesión con rate-limit 0.20, 1 por pista, modo seguro,
   flag OFF, neta 0.0 dB.
+- **Tabla nominal por MODO (2026-12-01, rama fix/p8-tabla-genezi):** la
+  tabla nominal NO es única: HEADPHONES (trim +19.482 dB en all-1.0)
+  y GENEZI (trim +14.652 dB) se midieron por separado (LOO + barrido
+  de trim en host, tono 1 kHz −3 dBFS). La de HEADPHONES NO cierra en
+  GENEZI (neto medido +2.060 dB con su trim): el marginal NEURO es el
+  mismo en los dos modos (−11.162 dB), pero ORBE pasa de −6.281 a
+  +0.020 (HRTF wet efectivo 0 en GENEZI) y la interacción de +2.398 a
+  −1.465. `compile()` / `nominalGainDbPerUnit()` sin tabla siguen
+  siendo la default HEADPHONES (sin cambio de conducta para los
+  llamadores actuales); `compileForTable()` /
+  `nominalGainDbPerUnit(op, table)` y `FusedChain::compileExperience`
+  / `applyCompiledExperience` usan la tabla del modo vigente de la
+  cadena. El trim en GENEZI queda DESBLOQUEADO (el bloqueo interino
+  trim 0 del prototipo Fusión se retira). Test `test_fusion_button`:
+  check 2 (LOO + neto con trim compilado GENEZI ±0.10 dB) y check 2a
+  (trim aplicado en GENEZI).
 - **HUECO-1 (diseño §6 paso 9 vs §4.5/T8):** la referencia de distancia
   es el punto EFECTIVAMENTE aplicado, no `candidato.nearestPoint` — con
   nearestPoint, T8 daría 2 re-aplicaciones en vez de 1. Documentado en

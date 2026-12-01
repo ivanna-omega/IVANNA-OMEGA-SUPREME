@@ -87,6 +87,32 @@ inline constexpr std::size_t kComponentToOperator[kNumComponents] = {
 // solo re-deriva ORBE y NEURO. La calibración con puerta HRTF (ORBE
 // +0.022, NEURO −15.067) queda superada: describía la descomposición
 // con headTracking OFF, configuración que el default ON elimina.
+// TABLA GENEZI 2026-12-01 (rama fix/p8-tabla-genezi, base
+// release/2.5.514 @ 636deda): la tabla de arriba es HEADPHONES y NO
+// cierra en GENEZI — medida: con su trim (+19.482 dB) el neto en GENEZI
+// queda en +2.060 dB (test_fusion_button, barrido de trim). En GENEZI
+// la HRTF tiene wet efectivo 0, así que ORBE apenas cuesta (+0.020 dB
+// en vez de −6.281) y la interacción cambia de signo (+2.398 → −1.465);
+// el marginal NEURO es EL MISMO en los dos modos (−11.162 dB — el
+// "+11.162" del prototipo Fusión es el mismo número en la convención
+// contraria loo−all7, no una inconsistencia). Derivación apareada con
+// los valores MEDIDOS en GENEZI en esta base (LOO, trim 0, tono 1 kHz
+// −3 dBFS, mismo método que #1432; re-medido 2026-12-01, idéntico al
+// prototipo en 98b2213 a 3 decimales): ALL7 −11.754; contribuciones
+// ORBE +0.020, HOLOS +0.045, SALA −0.043, VOLTERRA +0.000,
+// ARMONÍA +0.859, PULSO −0.008, NEURO −11.162; suma −10.289,
+// interacción −1.465; NEURO efectivo −12.627 (LOO + interacción).
+// Barrido de trim en GENEZI (sonda TrimSweepGeneziProbeTemporal,
+// borrada tras medir): sin PULSO el trim +11.754 deja neto +0.008 dB
+// (100% efectivo en el punto de operación, como en HEADPHONES); con
+// PULSO a 1.0 el trim* que cierra neto 0.0 dB es +14.652 dB (neto
+// −0.000 dB; bisección 6 pasos) y la absorción total en ese punto es
+// 2.898 dB — se carga a PULSO, mismo precedente que HEADPHONES
+// (allí 5.300 dB): PULSO efectivo −2.906 dB. La suma queda en
+// exactamente −14.652 dB y el trim GENEZI en +14.652 dB. Los
+// coeficientes son EFECTIVOS en el punto all-1.0 (el modelo P8 es
+// lineal y la cadena no lo es); en otros amounts son aproximados,
+// igual que la tabla HEADPHONES.
 inline constexpr double kNominalGainDb[kNumOperators] = {
     -6.281,   // ORBE     (marginal −6.281 con headTracking ON y pose viva:
               //           el camino con pose pierde ~6.30 dB a 1 kHz
@@ -101,6 +127,22 @@ inline constexpr double kNominalGainDb[kNumOperators] = {
     -8.764,   // NEURO    (−11.162 leave-one-out + 2.398 de interacción
               //           = −8.764 medido; la suma queda en exactamente
               //           −19.482 dB; headTracking ON, 2026-11-30)
+};
+
+// Tabla GENEZI (ver el comentario largo de arriba): coeficientes
+// EFECTIVOS medidos en GENEZI, punto all-1.0. Suma −14.652 dB.
+inline constexpr double kNominalGainDbGenezi[kNumOperators] = {
+    +0.020,   // ORBE     (contribución +0.020: con HRTF wet efectivo 0,
+              //           ORBE apenas cuesta en GENEZI)
+    +0.045,   // HOLOS    (leave-one-out en GENEZI)
+    -0.043,   // SALA VIVA (leave-one-out en GENEZI)
+    +0.000,   // VOLTERRA (idéntico a la base: ganancia 0.000 dB)
+    +0.859,   // ARMONÍA  (leave-one-out en GENEZI; igual que HEADPHONES)
+    -2.906,   // PULSO    (−0.008 ganancia − 2.898 absorción total del
+              //           trim en el punto de operación GENEZI)
+    -12.627,  // NEURO    (−11.162 leave-one-out − 1.465 de interacción
+              //           = −12.627 medido; la suma queda en exactamente
+              //           −14.652 dB; GENEZI, 2026-12-01)
 };
 
 double clamp01(double x) noexcept {
@@ -206,13 +248,21 @@ Reachability classify(const ExperienceVector& target,
                          : Reachability::kAchievable;
 }
 
-double nominalGainDbPerUnit(std::size_t operatorIndex) noexcept {
+double nominalGainDbPerUnit(std::size_t operatorIndex,
+                            NominalTable table) noexcept {
     if (operatorIndex >= kNumOperators) return 0.0;
-    return kNominalGainDb[operatorIndex];
+    return table == NominalTable::kGenezi
+               ? kNominalGainDbGenezi[operatorIndex]
+               : kNominalGainDb[operatorIndex];
 }
 
-CompileResult compile(const ExperienceVector& target,
-                      const ReachableRegion& region) noexcept {
+double nominalGainDbPerUnit(std::size_t operatorIndex) noexcept {
+    return nominalGainDbPerUnit(operatorIndex, NominalTable::kDefault);
+}
+
+CompileResult compileForTable(const ExperienceVector& target,
+                              const ReachableRegion& region,
+                              NominalTable table) noexcept {
     CompileResult result;
     // Punto más cercano: el objetivo clampado a [0,1] (y, donde el
     // rango esté medido, clampado además a [min,max]).
@@ -242,10 +292,11 @@ CompileResult compile(const ExperienceVector& target,
     for (std::size_t c = 0; c < kNumComponents; ++c) {
         result.amounts[kComponentToOperator[c]] = clamp01(nearest.v[c]);
     }
-    // Restricción dura: ganancia neta 0.0 dB. Trim = −Σ g_i·amount_i.
+    // Restricción dura: ganancia neta 0.0 dB. Trim = −Σ g_i·amount_i,
+    // con la tabla nominal del modo pedido (GENEZI o default HEADPHONES).
     double gain = 0.0;
     for (std::size_t o = 0; o < kNumOperators; ++o) {
-        gain += kNominalGainDb[o] * result.amounts[o];
+        gain += nominalGainDbPerUnit(o, table) * result.amounts[o];
     }
     result.trimDb = -gain;
     result.netGainDb = gain + result.trimDb;  // 0.0 por construcción
@@ -261,6 +312,11 @@ CompileResult compile(const ExperienceVector& target,
     }
     result.ok = anyFinite;
     return result;
+}
+
+CompileResult compile(const ExperienceVector& target,
+                      const ReachableRegion& region) noexcept {
+    return compileForTable(target, region, NominalTable::kDefault);
 }
 
 const char* componentName(Component c) noexcept {
