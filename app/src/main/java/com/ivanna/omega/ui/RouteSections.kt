@@ -203,6 +203,22 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         salaCorrection -> PlainLabel(DOS, "ON con medición; OFF sin medición")
         auxField -> PlainLabel(DOS, "OFF si no se usa AUX")
         organismMaster -> PlainLabel(COM, null) // SIN DEFINIR (§A.2): sin nivel recomendable en el código
+        // ── Re-señalización A.4 (MOTOR ADAPTATIVO) ──
+        // Todas SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla.
+        adaptVoice -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin nivel recomendable en el código
+        adaptMode -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin modo recomendado en el código
+        adaptIntensity -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin referencia en el código
+        adaptManual -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin estado recomendado en el código
+        adaptThreshold -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
+        adaptRatio -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
+        adaptAttack -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
+        adaptRelease -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
+        adaptEqBass -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
+        adaptEqMid -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
+        adaptEqTreble -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
+        adaptExciter -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
+        adaptWidth -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
+        adaptMaster -> PlainLabel(COM, null) // SIN DEFINIR (§A.4): sin valor de referencia en esta pantalla
         else -> null
     }
 }

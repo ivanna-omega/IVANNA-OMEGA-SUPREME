@@ -232,6 +232,7 @@ fun AdaptiveControlsCard(
                 )
             }
         }
+        PlainLabelBlock(spec = FusedControlSpecs.adaptMode)
         PendingBackendNote()
 
         AuroraSlider(
@@ -241,6 +242,7 @@ fun AdaptiveControlsCard(
             unit = "%",
             onValueChange = onIntensityChange
         )
+        PlainLabelBlock(spec = FusedControlSpecs.adaptIntensity)
         PendingBackendNote()
 
         // REAL: mapea a ParameterStore.setSpatialWidth(), la misma ruta que
@@ -253,6 +255,7 @@ fun AdaptiveControlsCard(
             unit = "%",
             onValueChange = onSpatialControlChange
         )
+        PlainLabelBlock(spec = FusedControlSpecs.adaptWidth)
 
         Row(
             Modifier.fillMaxWidth(),
@@ -268,6 +271,7 @@ fun AdaptiveControlsCard(
             }
             ToggleSwitch(checked = voiceProtectionEnabled, onCheckedChange = onVoiceProtectionChange, accent = PhosphorGreen)
         }
+        PlainLabelBlock(spec = FusedControlSpecs.adaptVoice)
     }
 }
 

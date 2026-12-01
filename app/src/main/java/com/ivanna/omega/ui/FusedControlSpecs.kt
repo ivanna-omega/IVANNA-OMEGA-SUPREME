@@ -419,4 +419,108 @@ object FusedControlSpecs {
         whenUse = "Solo con upmixer activo.",
         whenAvoid = "No lo toques sin comparar: es el segundo mando de inmersividad (el primero está en ORBE)."
     )
+    // ── Re-señalización A.4 (MOTOR ADAPTATIVO, 2026-11-30) ──────────────
+    // Cadena legacy adaptativa, distinta de la fusionada: sus EQ /
+    // compresor / exciter / ancho / master son OTRA vía al mismo DSP
+    // (mapa §B.2). Sin referencia de nivel en el código: todas las
+    // entradas plainLabelFor llevan null + motivo (no se inventa).
+    val adaptVoice = SpecInfo(
+        title = "Motor adaptativo · Protección de voz",
+        what = "Reduce el exciter solo cuando el clasificador detecta voz.",
+        purpose = "Que la voz no se castigue con el exciter mientras suena música.",
+        whenUse = "Déjala encendida si escuchas voz o podcast; el motor decide solo.",
+        whenAvoid = "No esperes que proteja la voz si el exciter está a 0: no hay nada que reducir."
+    )
+    val adaptMode = SpecInfo(
+        title = "Motor adaptativo · Modo",
+        what = "Cómo se comporta el motor adaptativo: OFF, NATURAL, STUDIO o EXTREME.",
+        purpose = "Elegir cuánto interviene el motor en el sonido.",
+        whenUse = "Cámbialo solo si sabes qué modo quieres; el cambio se notifica al motor nativo.",
+        whenAvoid = "No lo cambies a EXTREME sin comparar con NATURAL: cada modo interviene distinto."
+    )
+    val adaptIntensity = SpecInfo(
+        title = "Motor adaptativo · Intensidad",
+        what = "Cuánto manda el motor adaptativo, de 0 a 100%.",
+        purpose = "Subir o bajar la intervención del motor.",
+        whenUse = "Mientras el motor adaptativo gobierna; el valor se guarda y se notifica al motor nativo.",
+        whenAvoid = "No la subas al 100% esperando que suene mejor: más intervención no es mejor sonido."
+    )
+    val adaptManual = SpecInfo(
+        title = "Motor adaptativo · Modo manual",
+        what = "Pausa el Motor A y te entrega el pipeline (AudioState → Modulador → DSP).",
+        purpose = "Ajustar compresor, EQ, exciter, ancho y ganancia a mano.",
+        whenUse = "Para ajustes manuales; al apagarlo, el Motor A recupera el control con el estado actual.",
+        whenAvoid = "No lo dejes encendido siempre: en manual el motor no corrige nada solo."
+    )
+    val adaptThreshold = SpecInfo(
+        title = "Motor adaptativo · Umbral del compresor",
+        what = "Nivel en dB a partir del cual actúa el compresor adaptativo.",
+        purpose = "Decir cuándo empieza a comprimir.",
+        whenUse = "Solo en modo manual; más bajo = comprime antes.",
+        whenAvoid = "No lo bajes sin tocar el ratio: umbral y ratio van juntos."
+    )
+    val adaptRatio = SpecInfo(
+        title = "Motor adaptativo · Ratio del compresor",
+        what = "Cuánto reduce el compresor adaptativo cuando actúa.",
+        purpose = "Decir cuánto aprieta el compresor.",
+        whenUse = "Solo en modo manual, junto al umbral.",
+        whenAvoid = "No lo subas solo: sin umbral que lo dispare, el ratio no actúa."
+    )
+    val adaptAttack = SpecInfo(
+        title = "Motor adaptativo · Ataque del compresor",
+        what = "Lo rápido que el compresor reacciona al pico, en milisegundos.",
+        purpose = "Cazar los picos sin matar el ataque natural.",
+        whenUse = "Solo en modo manual.",
+        whenAvoid = "No lo toques sin escuchar el ataque: un ataque mal puesto mata los transitorios."
+    )
+    val adaptRelease = SpecInfo(
+        title = "Motor adaptativo · Liberación del compresor",
+        what = "Lo que tarda el compresor en soltar tras el pico, en milisegundos.",
+        purpose = "Que la ganancia vuelva suave tras comprimir.",
+        whenUse = "Solo en modo manual.",
+        whenAvoid = "No la alargues sin escuchar: una liberación larga deja la música apagada."
+    )
+    val adaptEqBass = SpecInfo(
+        title = "Motor adaptativo · Graves (vía legacy)",
+        what = "Graves del EQ legacy, por nativeSetParams (índices 8, 9, 10).",
+        purpose = "Dar forma a los graves desde la vía adaptativa.",
+        whenUse = "Solo en modo manual; una banda por vez, compara con bypass.",
+        whenAvoid = "No lo uses como EQ principal: la vía canónica es FUSIÓN · ARMONÍA."
+    )
+    val adaptEqMid = SpecInfo(
+        title = "Motor adaptativo · Medios (vía legacy)",
+        what = "Medios del EQ legacy, por nativeSetParams (índices 8, 9, 10).",
+        purpose = "Dar forma a la voz desde la vía adaptativa.",
+        whenUse = "Solo en modo manual; una banda por vez, compara con bypass.",
+        whenAvoid = "No lo uses como EQ principal: la vía canónica es FUSIÓN · ARMONÍA."
+    )
+    val adaptEqTreble = SpecInfo(
+        title = "Motor adaptativo · Agudos (vía legacy)",
+        what = "Agudos del EQ legacy, por nativeSetParams (índices 8, 9, 10).",
+        purpose = "Dar forma a los agudos desde la vía adaptativa.",
+        whenUse = "Solo en modo manual; una banda por vez, compara con bypass.",
+        whenAvoid = "No lo uses como EQ principal: la vía canónica es FUSIÓN · ARMONÍA."
+    )
+    val adaptExciter = SpecInfo(
+        title = "Motor adaptativo · Exciter (vía legacy)",
+        what = "Exciter de la vía adaptativa.",
+        purpose = "Añadir presencia y brillo percibidos.",
+        whenUse = "Solo en modo manual.",
+        whenAvoid = "No lo uses como exciter principal: la vía canónica es FUSIÓN · PULSO."
+    )
+    val adaptWidth = SpecInfo(
+        title = "Motor adaptativo · Ancho estéreo (vía legacy)",
+        what = "Ancho estéreo de la vía adaptativa (0–2).",
+        purpose = "Ensanchar la imagen sin mover el centro.",
+        whenUse = "Solo en modo manual.",
+        whenAvoid = "No lo uses como ancho principal: la vía canónica es FUSIÓN · ORBE Ancho."
+    )
+    val adaptMaster = SpecInfo(
+        title = "Motor adaptativo · Ganancia master (vía legacy)",
+        what = "Ganancia master de la vía adaptativa (0.1–2×).",
+        purpose = "Subir o bajar todo desde la vía adaptativa.",
+        whenUse = "Solo en modo manual; si algo distorsiona, baja aquí.",
+        whenAvoid = "No la confundas con el MASTER dB de CONTROL: son rutas distintas."
+    )
+
 }
