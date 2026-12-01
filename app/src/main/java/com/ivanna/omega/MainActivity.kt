@@ -103,7 +103,13 @@ import com.ivanna.omega.ui.ScreenSpecCard
 import com.ivanna.omega.ui.CollapsibleScreenSpecCard
 import com.ivanna.omega.ui.SpecInfo
 import com.ivanna.omega.ui.SpecInfoButton
-import com.ivanna.omega.ui.theme.IvannaTheme
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import com.ivanna.omega.ui.theme.IvannaMagistralTheme
+import com.ivanna.omega.ui.theme.IvannaMotion
 import com.ivanna.omega.ui.theme.MagistralGold
 import com.ivanna.omega.ui.theme.MagistralGoldHi
 import com.ivanna.omega.ui.theme.MagistralLine
@@ -437,7 +443,12 @@ fun OmegaApp() {
     // Checkbox sin color explícito salían morados en las 27+ pantallas.
     // IvannaTheme usa primary=AuroraCyan, background=ObsidianVoid (=Carbon)
     // y surface=ObsidianSoft (=Surface1): mismo fondo, primario magistral.
-    IvannaTheme {
+    // T0 (UI MAGISTRAL, 2026-11-30): el envoltorio pasa a ser
+    // IvannaMagistralTheme (sistema de diseño magistral:
+    // ui/theme/IvannaDesignSystem.kt). IvannaTheme queda como LEGADO
+    // (IvannaTheme.kt, no se borra); los colores Magistral* que ya usaba
+    // este archivo siguen resolviendo igual.
+    IvannaMagistralTheme {
         val context = LocalContext.current
         // Revisor de actualizaciones (v2.5.444): al abrir la app revisa el
         // latest release de GitHub (como mucho una vez al día) y, si hay
@@ -573,7 +584,61 @@ fun OmegaApp() {
                 kotlinx.coroutines.delay(100L)
             }
         }
-        NavHost(nav, startDestination = "dashboard") {
+        // T0 (UI MAGISTRAL, 2026-11-30): transiciones de navegación premium
+        // (IvannaMotion): UNA sola spec para los 44 destinos — 450 ms,
+        // cubic-bezier(0.4, 0, 0.2, 1), cero overshoot. El NavHost de
+        // navigation-compose 2.7.7 admite las cuatro transiciones una sola
+        // vez aquí; ningún destino las redefine. Fade + deslizamiento de
+        // 1/4 de ancho (adelante: entra desde la derecha; atrás: al revés).
+        // El slide usa tween<IntOffset> con los mismos valores de
+        // IvannaMotion.Tween.nav() (NAV_MS + PremiumEasing): Tween.nav()
+        // es AnimationSpec<Float> y solo sirve al fade; el slide exige
+        // AnimationSpec<IntOffset>. Misma duración, mismo easing, cero
+        // overshoot en ambos (un tween nunca rebota).
+        NavHost(
+            nav,
+            startDestination = "dashboard",
+            enterTransition = {
+                fadeIn(animationSpec = IvannaMotion.Tween.nav()) +
+                    slideInHorizontally(
+                        initialOffsetX = { it / 4 },
+                        animationSpec = tween(
+                            durationMillis = IvannaMotion.NAV_MS,
+                            easing = IvannaMotion.PremiumEasing,
+                        ),
+                    )
+            },
+            exitTransition = {
+                fadeOut(animationSpec = IvannaMotion.Tween.nav()) +
+                    slideOutHorizontally(
+                        targetOffsetX = { -it / 4 },
+                        animationSpec = tween(
+                            durationMillis = IvannaMotion.NAV_MS,
+                            easing = IvannaMotion.PremiumEasing,
+                        ),
+                    )
+            },
+            popEnterTransition = {
+                fadeIn(animationSpec = IvannaMotion.Tween.nav()) +
+                    slideInHorizontally(
+                        initialOffsetX = { -it / 4 },
+                        animationSpec = tween(
+                            durationMillis = IvannaMotion.NAV_MS,
+                            easing = IvannaMotion.PremiumEasing,
+                        ),
+                    )
+            },
+            popExitTransition = {
+                fadeOut(animationSpec = IvannaMotion.Tween.nav()) +
+                    slideOutHorizontally(
+                        targetOffsetX = { it / 4 },
+                        animationSpec = tween(
+                            durationMillis = IvannaMotion.NAV_MS,
+                            easing = IvannaMotion.PremiumEasing,
+                        ),
+                    )
+            },
+        ) {
             // MusicIntelligencePanel estaba huérfano (0 referencias): sin ruta ni acceso desde la UI.
             composable("music_intelligence") {
                 DevGate(nav) {
