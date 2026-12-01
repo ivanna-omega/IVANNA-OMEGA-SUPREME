@@ -650,4 +650,51 @@ TEST(NewPhysicsConsolidated, LaguerreDefaultsMatchPrepare48k517) {
     EXPECT_LT(maxDiff, 2e-3);
 }
 
+// 15 ── §18-4 (v2.5.517): H3 es diagonal (7/56), no simétrico completo ──────
+// La API solo carga 6 diagonales c3[m] + alpha3 (cúbico sin memoria). No hay
+// API para los 49 cruces del H3 simétrico completo (56 términos). Este test
+// fija la semántica diagonal: cada término actúa por su propio modo.
+// Umbrales a ~1/3 de lo medido en host (m0: 0.0178, m1: 0.00887, m0-m1: 0.0255).
+TEST(NewPhysicsConsolidated, KlippelH3IsDiagonalOnly517) {
+    auto controlsE4 = []() {
+        NewPhysicsControls c;
+        c.amount = 1.0f;
+        c.lgnPinnaMix = 0.0f;
+        c.brightSpotDamp = 0.0f;
+        c.torsoEchoMix = 0.0f;
+        c.omegaSignatureMix = 0.0f;
+        c.crosstalkCompMix = 0.0f;
+        c.eqClass = EquipmentClass::HOME_STEREO_E4;
+        c.volterraMix = 1.0f;
+        c.splEstimateDb = 85.0f;
+        return c;
+    };
+    auto runH3 = [&](const float* c3) {
+        NewPhysicsEngine e;
+        e.prepare(48000.0f);
+        e.setControls(controlsE4());
+        float tri[21] = {};
+        tri[0] = 0.02f;
+        EXPECT_TRUE(e.loadKlippelH2H3(tri, tri, c3, c3, 0.0f, 0.0f, 0.9983f));
+        auto L = makeTone(96000, 68.5, 0.75);
+        auto R = makeTone(96000, 68.5, 0.75);
+        e.process(L.data(), R.data(), 96000);
+        return L;
+    };
+    float c3zero[6] = {};
+    float c3m0[6] = {-0.000167f, 0, 0, 0, 0, 0};
+    float c3m1[6] = {0, -0.000083f, 0, 0, 0, 0};
+    const auto b = runH3(c3zero);
+    const auto a0 = runH3(c3m0);
+    const auto a1 = runH3(c3m1);
+    auto peakDiff = [](const std::vector<float>& x, const std::vector<float>& y) {
+        float m = 0.0f;
+        for (int i = 48000; i < 96000; ++i) m = std::max(m, std::abs(x[i] - y[i]));
+        return m;
+    };
+    EXPECT_GT(peakDiff(a0, b), 0.005f) << "la diagonal m=0 actúa";
+    EXPECT_GT(peakDiff(a1, b), 0.002f) << "la diagonal m=1 actúa";
+    EXPECT_GT(peakDiff(a0, a1), 0.008f) << "cada diagonal es su propio modo";
+}
+
 } // namespace

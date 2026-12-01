@@ -8,7 +8,7 @@
 //   5) Cola MIMO 2x2 de Sala UPOLA (24 particiones = 64 ms, 0 latencia extra)
 //   6) Solver integrado Kirkeby-Nelson 2x2 (para IR medidas por Farina ESS)
 //   7) Banco Modal Sub-100 Hz IIR en 64-bit double (resuelve 68.5 Hz, 0 lat.)
-//   8) Klippel Volterra H2 + H3 O(M) Laguerre + Red Térmica Dual-RC (Tv, Tm)
+//   8) Klippel Volterra H2 + H3 diagonal Laguerre + Red Térmica Dual-RC (Tv, Tm)
 //   9) Lazo F heurístico (MOC + Onsets) independiente de sampleRate
 //       [P1+P4 2026-11-26: antes "Lazo variacional F" — no hay funcional
 //       F ni ∂F/∂Γ; ver free_energy_loop.hpp]
@@ -174,7 +174,7 @@ public:
         return ok;
     }
 
-    // Extensión Klippel completa: H2 (21 términos) + H3 simétrico O(M).
+    // Extensión Klippel completa: H2 (21 términos) + H3 diagonal (6 términos).
     // El polo por defecto (0.72) es para kernels Klippel genéricos, NO para
     // el Genezi (que pasa por loadGeneziVolterra con su polo calibrado).
     //
@@ -184,6 +184,14 @@ public:
     // (órgano apagado, nunca crash). Los valores por defecto de la 483 son
     // los APROXIMADOS de np483_defaults.hpp (H3 ≈ 0.20% @85 dB SPL, típico
     // de bocina pequeña; ver ~/workspace/np483/APPROXIMATIONS.md).
+    //
+    // §18-4 (v2.5.517) — H3 DIAGONAL, NO SIMÉTRICO COMPLETO: la API implementa
+    // 7 de los 56 términos del H3 simétrico (6 diagonales c3[m]·u[m]³ + 1
+    // cúbico sin memoria alpha3·exc³). Los 49 cruces (u[a]·u[b]·u[c], a≠b≠c)
+    // NO existen: implementarlos exige cambio de formato IVK1 (nuevos
+    // coeficientes) + cambio del fit (tools/genezi_calibrate.py) + nuevos
+    // tests, y deja sin resolver la saturación de riel que el Doc 7 excluye
+    // de H1/H2. Coste valorado, no prometido: no se implementan aquí.
     bool setKlippelH3(const float* h3DiagL, const float* h3DiagR,
                       float alpha3L, float alpha3R) noexcept {
         for (int m = 0; m < kLagOrder; ++m) {
@@ -197,8 +205,8 @@ public:
         return true;
     }
 
-    // v2.5.483 — mezcla H3 (0..1, default 1.0 = H3 completo). 0 = H3 off
-    // sin tocar H2. NaN -> 1.0 (default, fail-closed).
+    // v2.5.483 — mezcla H3 diagonal (0..1, default 1.0 = H3 diagonal completo).
+    // 0 = H3 off sin tocar H2. NaN -> 1.0 (default, fail-closed).
     void setKlippelH3Mix(float mix) noexcept {
         h3Mix_ = std::isfinite(mix) ? std::clamp(mix, 0.0f, 1.0f) : 1.0f;
     }
@@ -883,7 +891,7 @@ private:
         }
     }
 
-    // ── Klippel Volterra H2 + H3 O(M) Laguerre + Red Térmica Dual-RC ───────────
+    // ── Klippel Volterra H2 + H3 diagonal Laguerre + Red Térmica Dual-RC ───────
     void prepareKlippelVolterra() noexcept {
         const float wc = 2.0f * static_cast<float>(kPi) * 15.0f / sampleRate_;
         dcPole_ = std::exp(-wc);
@@ -974,12 +982,15 @@ private:
             }
         }
 
+        // H3 DIAGONAL (§18-4): solo u[m]³ por modo + cúbico sin memoria.
+        // Sin cruces u[a]·u[b]·u[c]: el H3 simétrico completo (56 términos)
+        // no está implementado (ver setKlippelH3).
         float h3 = alpha3 * excState * excState * excState;
         for (int m = 0; m < kLagOrder; ++m) {
             const float um = u[m];
             h3 += c3[m] * um * um * um;
         }
-        h3 *= h3Mix_;  // v2.5.483: mezcla H3 (1.0 = completo, 0 = H3 off)
+        h3 *= h3Mix_;  // v2.5.483: mezcla H3 diagonal (1.0 = completo, 0 = H3 off)
 
         const float rawNl = (h2 + h3 * splScale) * splScale;
         const float yDc = rawNl - dcIn + dcPole_ * dcOut;
@@ -1084,7 +1095,7 @@ private:
     // Klippel H2 + H3 + Térmico
     bool klippelLoaded_ = false;
     bool geneziKernel_ = false; // [V3] kernel Genezi: polo calibrado 0.9983
-    float h3Mix_ = 1.0f;        // v2.5.483: mezcla H3 (1.0 = completo)
+    float h3Mix_ = 1.0f;        // v2.5.483: mezcla H3 diagonal (1.0 = completo)
     float lagPole_ = 0.72f, lagSqrt1mp2_ = 0.6939f;
     float dcPole_ = 0.998f, excAlpha_ = 0.057f;
     std::array<float, kLagOrder> uL_{}, uR_{}, uPrevL_{}, uPrevR_{};
