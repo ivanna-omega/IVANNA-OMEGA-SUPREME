@@ -46,6 +46,7 @@ import com.ivanna.omega.ui.theme.ObsidianSoft
 import com.ivanna.omega.ui.theme.ObsidianVoid
 import com.ivanna.omega.ui.theme.IvannaComponents
 import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaMotion
 import com.ivanna.omega.ui.theme.IvannaMotion.ivannaPressScale
 import com.ivanna.omega.ui.theme.IvannaMotion.ivannaTick
 import com.ivanna.omega.ui.theme.IvannaType

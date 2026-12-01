@@ -554,6 +554,7 @@ private fun ActionButton(
             .background(containerColor)
             .border(1.dp, borderColor, RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, interactionSource = interactionSource,
+                indication = null,
                 onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onClick() })
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center

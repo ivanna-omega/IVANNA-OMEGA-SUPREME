@@ -20,8 +20,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ivanna.omega.core.IvannaNativeLib
 import com.ivanna.omega.ui.theme.*
-import com.ivanna.omega.ui.FusedControlSpecs
-import com.ivanna.omega.ui.PlainLabelBlock
 
 @Composable
 fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {

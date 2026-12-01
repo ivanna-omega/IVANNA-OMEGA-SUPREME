@@ -502,6 +502,7 @@ private fun SpatialChip(label: String, selected: Boolean, onClick: () -> Unit) {
             .ivannaPress(press.scale)
             .clickable(
                 interactionSource = press.interactionSource,
+                indication = null,
                 onClick = { press.tick(); onClick() }
             )
             .padding(horizontal = 8.dp, vertical = 4.dp)

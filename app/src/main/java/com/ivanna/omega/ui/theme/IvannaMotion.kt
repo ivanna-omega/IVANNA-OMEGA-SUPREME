@@ -1,7 +1,7 @@
 package com.ivanna.omega.ui.theme
 
 import android.provider.Settings
-import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -117,48 +117,48 @@ object IvannaMotion {
          * principal: lanzar un objeto sonoro, morph de preset, bypass maestro.
          * Overshoot ~3.8%: visible, contenido, nunca en UI densa.
          */
-        fun <T> hero(): AnimationSpec<T> = spring(dampingRatio = 0.72f, stiffness = 300f)
+        fun <T> hero(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.72f, stiffness = 300f)
 
         /** Expresivo rápido (M3E fast spatial expresivo): ζ=0.6, rigidez 800. */
-        fun <T> expressiveFast(): AnimationSpec<T> = spring(dampingRatio = 0.6f, stiffness = 800f)
+        fun <T> expressiveFast(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.6f, stiffness = 800f)
 
         /** Expresivo por defecto (M3E default spatial expresivo): ζ=0.8, rigidez 380. */
-        fun <T> expressiveDefault(): AnimationSpec<T> = spring(dampingRatio = 0.8f, stiffness = 380f)
+        fun <T> expressiveDefault(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.8f, stiffness = 380f)
 
         /** Expresivo lento (M3E slow spatial expresivo): ζ=0.8, rigidez 200. */
-        fun <T> expressiveSlow(): AnimationSpec<T> = spring(dampingRatio = 0.8f, stiffness = 200f)
+        fun <T> expressiveSlow(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.8f, stiffness = 200f)
 
         /**
          * ESTÁNDAR (todo lo denso/pro): ζ=0.9, rigidez 700. Sin rebote
          * visible (overshoot ~0.15%). Es el spring por defecto de IVANNA.
          */
-        fun <T> standard(): AnimationSpec<T> = spring(dampingRatio = 0.9f, stiffness = 700f)
+        fun <T> standard(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.9f, stiffness = 700f)
 
         /** Estándar rápido (M3E fast spatial): ζ=0.9, rigidez 1400. */
-        fun <T> standardFast(): AnimationSpec<T> = spring(dampingRatio = 0.9f, stiffness = 1400f)
+        fun <T> standardFast(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.9f, stiffness = 1400f)
 
         /** Estándar lento (M3E slow spatial): ζ=0.9, rigidez 300. */
-        fun <T> standardSlow(): AnimationSpec<T> = spring(dampingRatio = 0.9f, stiffness = 300f)
+        fun <T> standardSlow(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.9f, stiffness = 300f)
 
         /**
          * EFECTOS (color / opacidad / elevación): ζ=1.0 SIEMPRE. Nunca rebotan.
          * Un color que rebota muestra un tono incorrecto y se lee como glitch.
          */
-        fun <T> effects(): AnimationSpec<T> = spring(dampingRatio = 1.0f, stiffness = 700f)
+        fun <T> effects(): FiniteAnimationSpec<T> = spring(dampingRatio = 1.0f, stiffness = 700f)
     }
 
     // ── Tweens (navegación y fades) ─────────────────────────────────────────
     object Tween {
         /** Transición de pantalla premium: 450 ms, bezier premium, cero overshoot. */
-        fun nav(durationMillis: Int = NAV_MS): AnimationSpec<Float> =
+        fun nav(durationMillis: Int = NAV_MS): FiniteAnimationSpec<Float> =
             tween(durationMillis = durationMillis, easing = PremiumEasing)
 
         /** Fade / entrada pequeña. */
-        fun small(): AnimationSpec<Float> =
+        fun small(): FiniteAnimationSpec<Float> =
             tween(durationMillis = SMALL_MS, easing = PremiumEasing)
 
         /** Entrada media (panel, tarjeta). */
-        fun medium(): AnimationSpec<Float> =
+        fun medium(): FiniteAnimationSpec<Float> =
             tween(durationMillis = MEDIUM_MS, easing = PremiumEasing)
     }
 

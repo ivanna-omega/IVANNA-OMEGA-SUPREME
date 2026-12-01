@@ -288,6 +288,7 @@ private fun SignalKindChip(
         .ivannaPress(press.scale)
         .clickable(
             interactionSource = press.interactionSource,
+            indication = null,
             onClick = { press.tick(); onClick() }
         ),
         contentAlignment = Alignment.Center) {

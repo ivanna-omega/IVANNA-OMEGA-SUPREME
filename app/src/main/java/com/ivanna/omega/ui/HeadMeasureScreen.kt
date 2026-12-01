@@ -55,6 +55,7 @@ import com.ivanna.omega.ui.theme.MagistralSerif
 import com.ivanna.omega.ui.theme.MagistralText
 import com.ivanna.omega.ui.theme.MagistralVoid
 import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaMotion
 import com.ivanna.omega.ui.theme.IvannaMotion.ivannaConfirm
 import com.ivanna.omega.ui.theme.IvannaMotion.ivannaPressScale
 import com.ivanna.omega.ui.theme.IvannaMotion.ivannaTick

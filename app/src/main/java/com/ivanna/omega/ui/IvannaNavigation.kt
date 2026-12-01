@@ -252,38 +252,42 @@ fun SystemHubScreen(
         // escondida detrás de 7 toques en la versión; además los veredictos
         // ya se entregan al teléfono (filesDir/fleet_cycles), así que la
         // pantalla muestra ciclos reales, no "Sin ciclos todavía".
-        HubCard("VISTA DE DIOS · FLOTA", "Ciclos del consejo · Rondas · Veredictos", AuroraCyan, enterIndex = 5) { onOpenDevRoute(IvannaRoute.FLEET_VIEW) }
+        HubCard("VISTA DE DIOS · FLOTA", "Ciclos del consejo · Rondas · Veredictos", AuroraCyan, { onOpenDevRoute(IvannaRoute.FLEET_VIEW) }, enterIndex = 5)
         // ── Magistral (Fase 2): las 6 pantallas nuevas, a la vista ────────
         // Son escucha diaria, no diagnóstico interno: no piden Modo desarrollador.
         HubHeader("MAGISTRAL", "Escucha · Física Nueva · Mi sala · Mi equipo · Salud · Aprende", MagistralGold)
-        HubCard("ESCUCHA MAGISTRAL", "Orbe vivo · Archivo IVANNA · Resumen de cadena", MagistralGold, enterIndex = 8) { onOpenDevRoute(IvannaRoute.ESCUCHA_MAGISTRAL) }
-        HubCard("FÍSICA NUEVA", "Ω · Σ · LGN · GENEZI por secciones", MagistralGold, enterIndex = 9) { onOpenDevRoute(IvannaRoute.FISICA_NUEVA) }
-        HubCard("MI SALA", "Medición · Corrección · Barrido Genezi · RIR", MagistralGold, enterIndex = 10) { onOpenDevRoute(IvannaRoute.MI_SALA) }
-        HubCard("MI EQUIPO", "Salida · Bocinas · Perfil Genezi · Hi-Res", MagistralGold, enterIndex = 11) { onOpenDevRoute(IvannaRoute.MI_EQUIPO) }
-        HubCard("SALUD DEL SISTEMA", "Magisk · Ruta B · Térmica · Latencia", MagistralGold, enterIndex = 12) { onOpenDevRoute(IvannaRoute.SALUD_SISTEMA) }
-        HubCard("APRENDE", "La guía en español · Glosario · Qué es cada control", MagistralGold, enterIndex = 13) { onOpenDevRoute(IvannaRoute.APRENDE) }
+        HubCard("ESCUCHA MAGISTRAL", "Orbe vivo · Archivo IVANNA · Resumen de cadena", MagistralGold, { onOpenDevRoute(IvannaRoute.ESCUCHA_MAGISTRAL) }, enterIndex = 8)
+        HubCard("FÍSICA NUEVA", "Ω · Σ · LGN · GENEZI por secciones", MagistralGold, { onOpenDevRoute(IvannaRoute.FISICA_NUEVA) }, enterIndex = 9)
+        HubCard("MI SALA", "Medición · Corrección · Barrido Genezi · RIR", MagistralGold, { onOpenDevRoute(IvannaRoute.MI_SALA) }, enterIndex = 10)
+        HubCard("MI EQUIPO", "Salida · Bocinas · Perfil Genezi · Hi-Res", MagistralGold, { onOpenDevRoute(IvannaRoute.MI_EQUIPO) }, enterIndex = 11)
+        HubCard("SALUD DEL SISTEMA", "Magisk · Ruta B · Térmica · Latencia", MagistralGold, { onOpenDevRoute(IvannaRoute.SALUD_SISTEMA) }, enterIndex = 12)
+        HubCard("APRENDE", "La guía en español · Glosario · Qué es cada control", MagistralGold, { onOpenDevRoute(IvannaRoute.APRENDE) }, enterIndex = 13)
         // Acerca de / versión: 7 toques activan o desactivan el Modo desarrollador.
         HubCard(
             "ACERCA DE · IVANNA v$versionName ($versionCode)",
             if (devEnabled) "Modo desarrollador: ACTIVADO · toca 7 veces para apagarlo"
             else "Toca 7 veces para activar el Modo desarrollador",
-            AuroraCyan, enterIndex = 6
-        ) {
-            versionTaps++
-            if (versionTaps >= DevMode.TAPS_TO_TOGGLE) {
-                versionTaps = 0
-                val next = !DevMode.isEnabled(context)
-                DevMode.setEnabled(context, next)
-                devEnabled = next
-            }
-        }
+            AuroraCyan,
+            onClick = {
+                versionTaps++
+                if (versionTaps >= DevMode.TAPS_TO_TOGGLE) {
+                    versionTaps = 0
+                    val next = !DevMode.isEnabled(context)
+                    DevMode.setEnabled(context, next)
+                    devEnabled = next
+                }
+            },
+            enterIndex = 6
+        )
 
         // ── Ajustes (colapsados) ──────────────────────────────────────────
         HubCard(
             if (showSettings) "▼ AJUSTES" else "▶ AJUSTES",
             "Sensor acústico · VoiceProtection · Restablecer valores",
-            AuroraCyan, enterIndex = 7
-        ) { showSettings = !showSettings }
+            AuroraCyan,
+            onClick = { showSettings = !showSettings },
+            enterIndex = 7
+        )
         if (showSettings) {
             Text(
                 "Sensor acústico: se activa con el permiso de micrófono al medir la sala " +
@@ -326,24 +330,24 @@ fun SystemHubScreen(
         // ── Modo desarrollador: diagnósticos internos ─────────────────────
         if (devEnabled) {
             HubHeader("MODO DESARROLLADOR", "Diagnóstico interno · no es escucha diaria", PhosphorGreen)
-            HubCard("LABORATORIO DSP", "Sweep · LUFS · THD+N · SNR", PhosphorGreen) { onOpenDevRoute("lab") }
-            HubCard("ESTADO DE MOTORES", "RouteDspCalibrator · USB Pro · HRTF · Backend · Daemon", PhosphorGreen) { onOpenDevRoute("engines_status") }
-            HubCard("CENTRO DE CONTROL OEM++", "Dashboard · HRTF · SAF/RIR · IA · Térmico · Telemetría", PhosphorGreen) { onOpenDevRoute("oem_dashboard") }
-            HubCard("✦ 5 EJES DE SUPREMACÍA", "Celosía · CVNN · SNN-HOA · Pinna INR · Farrow", PhosphorGreen) { onOpenDevRoute(IvannaRoute.SUPREME_AXES_HUB) }
+            HubCard("LABORATORIO DSP", "Sweep · LUFS · THD+N · SNR", PhosphorGreen, { onOpenDevRoute("lab") })
+            HubCard("ESTADO DE MOTORES", "RouteDspCalibrator · USB Pro · HRTF · Backend · Daemon", PhosphorGreen, { onOpenDevRoute("engines_status") })
+            HubCard("CENTRO DE CONTROL OEM++", "Dashboard · HRTF · SAF/RIR · IA · Térmico · Telemetría", PhosphorGreen, { onOpenDevRoute("oem_dashboard") })
+            HubCard("✦ 5 EJES DE SUPREMACÍA", "Celosía · CVNN · SNN-HOA · Pinna INR · Farrow", PhosphorGreen, { onOpenDevRoute(IvannaRoute.SUPREME_AXES_HUB) })
             // FIX 2.5.474 — La flota vive ahora en el SYSTEM principal (visible
             // sin Modo desarrollador); esta entrada se retira para no duplicarla.
-            HubCard("IVANNA ASSISTANT", "Inteligencia acústica conversacional", PhosphorGreen) { onOpenDevRoute(IvannaRoute.IVANNA_ASSISTANT) }
-            HubCard("ESTADO DE RED / TELEMETRÍA", "Latencia · Socket IPC · Puertos", PhosphorGreen) { onOpenDevRoute(IvannaRoute.NETWORK) }
-            HubCard("PRUEBA ABX", "Validación perceptual", PhosphorGreen) { onOpenDevRoute(IvannaRoute.ABX_TEST) }
-            HubCard("BENCHMARK & EVIDENCE", "Telemetría y validación acústica", PhosphorGreen) { onOpenDevRoute("benchmark") }
-            HubCard("FASE 7: HEGEMONÍA", "Computer Vision & AutoEQ", PhosphorGreen) { onOpenDevRoute("phase7") }
-            HubCard("WFS · CALIBRACIÓN DE SALA", "Posición X/Y/Z · Preset 7ch", PhosphorGreen) { onOpenDevRoute("wfs_calibration") }
-            HubCard("SOFA · AF · RIR · SAF", "Panel de motores avanzados", PhosphorGreen) { onOpenDevRoute(IvannaRoute.AUDIO_CONTROL_HUB) }
-            HubCard("VISUALIZADOR DE ESPECTRO", "FFT 64-Band · Bark Perceptual", PhosphorGreen) { onOpenDevRoute("visualizer") }
-            HubCard("MUSIC INTELLIGENCE", "Análisis musical en tiempo real", PhosphorGreen) { onOpenDevRoute("music_intelligence") }
-            HubCard("CONCIERTOS LEGENDARIOS", "Los 30 mejores conciertos de rock", PhosphorGreen) { onOpenDevRoute(IvannaRoute.ROCK_CONCERTS) }
-            HubCard("ADAPTATIVO (MOTOR)", "AdaptiveEngineScreen · motor adaptativo", PhosphorGreen) { onOpenDevRoute("adaptive") }
-            HubCard("COGNITIVO (ACTIVITY)", "Dashboard cognitivo en Activity separada", PhosphorGreen) { onOpenDevRoute("cognitive_dash") }
+            HubCard("IVANNA ASSISTANT", "Inteligencia acústica conversacional", PhosphorGreen, { onOpenDevRoute(IvannaRoute.IVANNA_ASSISTANT) })
+            HubCard("ESTADO DE RED / TELEMETRÍA", "Latencia · Socket IPC · Puertos", PhosphorGreen, { onOpenDevRoute(IvannaRoute.NETWORK) })
+            HubCard("PRUEBA ABX", "Validación perceptual", PhosphorGreen, { onOpenDevRoute(IvannaRoute.ABX_TEST) })
+            HubCard("BENCHMARK & EVIDENCE", "Telemetría y validación acústica", PhosphorGreen, { onOpenDevRoute("benchmark") })
+            HubCard("FASE 7: HEGEMONÍA", "Computer Vision & AutoEQ", PhosphorGreen, { onOpenDevRoute("phase7") })
+            HubCard("WFS · CALIBRACIÓN DE SALA", "Posición X/Y/Z · Preset 7ch", PhosphorGreen, { onOpenDevRoute("wfs_calibration") })
+            HubCard("SOFA · AF · RIR · SAF", "Panel de motores avanzados", PhosphorGreen, { onOpenDevRoute(IvannaRoute.AUDIO_CONTROL_HUB) })
+            HubCard("VISUALIZADOR DE ESPECTRO", "FFT 64-Band · Bark Perceptual", PhosphorGreen, { onOpenDevRoute("visualizer") })
+            HubCard("MUSIC INTELLIGENCE", "Análisis musical en tiempo real", PhosphorGreen, { onOpenDevRoute("music_intelligence") })
+            HubCard("CONCIERTOS LEGENDARIOS", "Los 30 mejores conciertos de rock", PhosphorGreen, { onOpenDevRoute(IvannaRoute.ROCK_CONCERTS) })
+            HubCard("ADAPTATIVO (MOTOR)", "AdaptiveEngineScreen · motor adaptativo", PhosphorGreen, { onOpenDevRoute("adaptive") })
+            HubCard("COGNITIVO (ACTIVITY)", "Dashboard cognitivo en Activity separada", PhosphorGreen, { onOpenDevRoute("cognitive_dash") })
         }
     }
 }
