@@ -292,6 +292,18 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         hybridElevation -> PlainLabel(AUD, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
         hybridRoomSize -> PlainLabel(DOS, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
         hybridRoomWet -> PlainLabel(DOS, null) // SIN DEFINIR (§A.7): sin nivel recomendable en el código
+
+        // ── Re-señalización A.8 (WFS) ──
+        // Todas SIN DEFINIR (§A.8): la posición es la medida real, no un valor fijo.
+        wfsX -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8): sin nivel recomendable en el código
+        wfsY -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8): sin nivel recomendable en el código
+        wfsZ -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8): sin nivel recomendable en el código
+        wfsYaw -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8): sin nivel recomendable en el código
+        wfs4dOn -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8): sin nivel recomendable en el código
+        wfs4dDepth -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8): sin nivel recomendable en el código
+        wfs4dLead -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8): sin nivel recomendable en el código
+        wfs4dArc -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8): sin nivel recomendable en el código
+        wfs4dArcDepth -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8): sin nivel recomendable en el código
         else -> null
     }
 }

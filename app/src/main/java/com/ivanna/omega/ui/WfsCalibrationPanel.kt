@@ -133,21 +133,25 @@ fun WfsCalibrationPanel() {
 
         WfsCard("1 · Posición izquierda / derecha", "Oyente X: ${fmt(lx)} m de 0 a 3,5 m") {
             WfsSlider(lx, 0f..3.5f, { lx = it }, { applyPosition() })
+            PlainLabelBlock(spec = FusedControlSpecs.wfsX)
             WfsHelp("Qué hace: mueve el punto de escucha a lo ancho de la sala. Úsalo para corregir si tu asiento queda desplazado del centro. Cuándo sí: asiento descentrado. Cuándo no: si escuchas centrado, déjalo en 1.75 m.")
         }
 
         WfsCard("2 · Altura del oyente", "Oyente Y: ${fmt(ly)} m de 0 a 3,5 m") {
             WfsSlider(ly, 0f..3.5f, { ly = it }, { applyPosition() })
+            PlainLabelBlock(spec = FusedControlSpecs.wfsY)
             WfsHelp("Qué hace: ajusta la altura de referencia de los altavoces virtuales respecto a tus oídos. Mide desde el suelo aproximadamente. Cuándo sí: si tus oídos quedan muy por encima o por debajo de los altavoces. Cuándo no: en audífonos, la altura la manda el HRTF, no este control.")
         }
 
         WfsCard("3 · Distancia al frente / fondo", "Oyente Z: ${fmt(lz)} m de 0 a 7 m") {
             WfsSlider(lz, 0f..7f, { lz = it }, { applyPosition() })
+            PlainLabelBlock(spec = FusedControlSpecs.wfsZ)
             WfsHelp("Qué hace: sitúa el punto de escucha desde la parte frontal hacia el fondo. Ajústalo a la distancia real entre el asiento y el frente de la sala. Cuándo sí: sala real con medidas conocidas. Cuándo no: si no conoces la distancia, usa el preset 7ch.")
         }
 
         WfsCard("4 · Orientación del oyente", "Giro horizontal: ${fmt(yaw)}°") {
             WfsSlider(yaw, 0f..360f, { yaw = it }, { applyPosition() })
+            PlainLabelBlock(spec = FusedControlSpecs.wfsYaw)
             WfsHelp("Qué hace: gira el marco de referencia alrededor del eje vertical y recalcula las coordenadas relativas de los siete altavoces. Úsalo si escuchas mirando hacia un lado; 0° conserva la orientación original. Cuándo no: si miras al frente, déjalo en 0°.")
         }
 
@@ -195,6 +199,7 @@ fun WfsCalibrationPanel() {
                 )
                 Text(if (fdOn) "4D activo" else "4D apagado: no altera el audio", color = Color.White, fontWeight = FontWeight.Bold)
             }
+            PlainLabelBlock(spec = FusedControlSpecs.wfs4dOn)
             Text("Profundidad 4D: ${fmt(fdDepth)}", color = Color.White, fontSize = 14.sp)
             WfsSlider(fdDepth, 0f..1f, {
                 fdDepth = it
@@ -202,6 +207,7 @@ fun WfsCalibrationPanel() {
                 applyFourDInProcess(store, fdOn, fdDepth, fdLead, fdArc, fdArcDepth)
                 FourDRouteB.push(ctx, store)
             }, null)
+            PlainLabelBlock(spec = FusedControlSpecs.wfs4dDepth)
             Text("Antelación (lead): ${String.format(Locale.getDefault(), "%.1f", fdLead)} ms", color = Color.White, fontSize = 14.sp)
             WfsSlider(fdLead, 5f..10f, {
                 fdLead = it
@@ -209,6 +215,7 @@ fun WfsCalibrationPanel() {
                 applyFourDInProcess(store, fdOn, fdDepth, fdLead, fdArc, fdArcDepth)
                 FourDRouteB.push(ctx, store)
             }, null)
+            PlainLabelBlock(spec = FusedControlSpecs.wfs4dLead)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Switch(
                     checked = fdArc,
@@ -228,6 +235,7 @@ fun WfsCalibrationPanel() {
                 )
                 Text("Arco narrativo", color = Color.White, fontWeight = FontWeight.Bold)
             }
+            PlainLabelBlock(spec = FusedControlSpecs.wfs4dArc)
             Text("Profundidad del arco: ${fmt(fdArcDepth)}", color = Color.White, fontSize = 14.sp)
             WfsSlider(fdArcDepth, 0f..1f, {
                 fdArcDepth = it
@@ -235,6 +243,7 @@ fun WfsCalibrationPanel() {
                 applyFourDInProcess(store, fdOn, fdDepth, fdLead, fdArc, fdArcDepth)
                 FourDRouteB.push(ctx, store)
             }, null)
+            PlainLabelBlock(spec = FusedControlSpecs.wfs4dArcDepth)
             WfsHelp("Los controles se aplican en el motor de la app (sin root). El envío al daemon es solo un refuerzo cuando hay Ruta B. Aplicar no equivale a una mejora audible verificada.")
         }
 

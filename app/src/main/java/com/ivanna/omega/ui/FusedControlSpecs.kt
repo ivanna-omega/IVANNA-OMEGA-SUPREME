@@ -923,4 +923,73 @@ object FusedControlSpecs {
         whenAvoid = "No la subas al 60% sin escuchar: la sala se come la claridad."
     )
 
+    // ── Re-señalización A.8 (WFS, 2026-11-30) ──────────────────────
+    // TODAS SIN DEFINIR (§A.8). La posición del oyente es la medida real
+    // del asiento, no un valor fijo recomendable. Las 5 fichas 4D se
+    // reutilizan en A.10 (FourDPredictionPanel es el canónico; WFS es el
+    // duplicado legacy, mapa §B.2).
+    val wfsX = SpecInfo(
+        title = "WFS · Oyente X",
+        what = "Dónde está tu cabeza a lo ancho de la sala (0–3.5 m).",
+        purpose = "Decirle al sistema si tu asiento queda a la izquierda o a la derecha del centro.",
+        whenUse = "Si tu asiento queda desplazado del centro.",
+        whenAvoid = "Si escuchas centrado, déjalo en 1.75 m: el nivel es tu posición real, no un gusto."
+    )
+    val wfsY = SpecInfo(
+        title = "WFS · Oyente Y (altura)",
+        what = "A qué altura están tus oídos (0–3.5 m).",
+        purpose = "Decirle al sistema la altura de referencia de los altavoces virtuales.",
+        whenUse = "Si tus oídos quedan muy por encima o por debajo de los altavoces.",
+        whenAvoid = "En audífonos, la altura la manda el HRTF, no este control."
+    )
+    val wfsZ = SpecInfo(
+        title = "WFS · Oyente Z (distancia)",
+        what = "A qué distancia estás del frente de la sala (0–7 m).",
+        purpose = "Situar el punto de escucha entre el frente y el fondo.",
+        whenUse = "Si conoces la distancia real asiento–frente.",
+        whenAvoid = "Si no conoces la distancia, usa el preset 7ch."
+    )
+    val wfsYaw = SpecInfo(
+        title = "WFS · Orientación (yaw)",
+        what = "Hacia dónde miras: el giro horizontal (0–360°).",
+        purpose = "Girar el marco de referencia si escuchas mirando hacia un lado.",
+        whenUse = "Si escuchas mirando hacia un lado.",
+        whenAvoid = "Si miras al frente, déjalo en 0°."
+    )
+    val wfs4dOn = SpecInfo(
+        title = "WFS · Campo 4D",
+        what = "El campo 4D: un campo anticipado que prepara el sonido antes de que llegue.",
+        purpose = "Activar el campo 4D.",
+        whenUse = "Si quieres probar el campo anticipado.",
+        whenAvoid = "No lo enciendas esperando una mejora audible verificada: aplicar no equivale a mejorar."
+    )
+    val wfs4dDepth = SpecInfo(
+        title = "WFS · Profundidad 4D",
+        what = "La profundidad del campo 4D (0–1).",
+        purpose = "Cuánto campo anticipado se mezcla.",
+        whenUse = "Con el 4D activo.",
+        whenAvoid = "No la subas al 100% sin escuchar: es un campo experimental."
+    )
+    val wfs4dLead = SpecInfo(
+        title = "WFS · Antelación 4D (lead)",
+        what = "La antelación del campo 4D (5–10 ms).",
+        purpose = "Cuánto antes se abre el campo.",
+        whenUse = "Con el 4D activo.",
+        whenAvoid = "No la muevas sin escuchar: milisegundos de más descentran el campo."
+    )
+    val wfs4dArc = SpecInfo(
+        title = "WFS · Arco 4D",
+        what = "El arco narrativo del 4D.",
+        purpose = "Activar el arco que sigue la narrativa de la música.",
+        whenUse = "Con el 4D activo.",
+        whenAvoid = "No lo enciendas sin el 4D: el arco es parte del campo."
+    )
+    val wfs4dArcDepth = SpecInfo(
+        title = "WFS · Profundidad del arco 4D",
+        what = "La profundidad del arco narrativo (0–1).",
+        purpose = "Cuánto arco se mezcla.",
+        whenUse = "Con el arco activo.",
+        whenAvoid = "No la subas sin escuchar: es un campo experimental."
+    )
+
 }
