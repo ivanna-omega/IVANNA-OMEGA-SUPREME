@@ -87,6 +87,7 @@ fun OrganismCard(
                 Switch(checked = state.enabled, onCheckedChange = { onToggle(it) })
             }
             Spacer(modifier = Modifier.height(8.dp))
+            PlainLabelBlock(spec = FusedControlSpecs.organismMaster)
             Text(
                 "Estado: ${statusText(state.status)}",
                 style = MaterialTheme.typography.bodyMedium,

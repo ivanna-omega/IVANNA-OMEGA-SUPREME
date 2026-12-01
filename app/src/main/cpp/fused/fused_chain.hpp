@@ -300,6 +300,16 @@ public:
     FusedSpatial& spatial() noexcept { return spatial_; }
     FusedField& field() noexcept { return field_; }
     FusedListenerRoom& listenerRoom() noexcept { return listenerRoom_; }
+
+    // ── Sala firma (slot JNI 62, ListenerRoomControls::signatureRoom) ──
+    // Aplica el id al HRTF de ORBE (FusedSpatial::setSignatureRoom).
+    // HILO: solo hilo de control (JNI, tras setControls/setControlsRamped).
+    // NUNCA desde process(): el .sofa se parsea en el hilo que llama.
+    // No toca userControls_ (el JNI ya puso el id ahí); solo el banco
+    // HRTF. La rampa NO lo interpola (discreto): el JNI lo aplica en el
+    // push, no en el snap final. No-op si el id ya es el vigente; false
+    // sin tocar nada si el id es inválido o el .sofa no carga.
+    bool applySignatureRoom(int id) noexcept;
     FusedTransducer& transducer() noexcept { return transducer_; }
     FusedTonal& tonal() noexcept { return tonal_; }
     FusedDynamics& dynamics() noexcept { return dynamics_; }
@@ -372,6 +382,12 @@ public:
     // mapeo nominal —, NEURO→brain.adaptation) y el trim maestro
     // RECOMPUTADO sobre los 7 aplicados en tonal.trimDb, así la
     // ganancia neta nominal de lo aplicado es 0.0 dB (Regla de Oro).
+    // El trim usa la tabla nominal del MODO vigente (2026-12-01):
+    // HEADPHONES +19.482 dB, GENEZI +14.652 dB (tablas medidas por
+    // separado; la de HEADPHONES NO cierra en GENEZI, medido +2.060 dB
+    // de neto). En GENEZI el trim YA NO está bloqueado: el bloqueo
+    // interino (trim 0) del prototipo Fusión queda retirado al existir
+    // la tabla GENEZI medida.
     // Mientras P8 esté habilitado, tonal.trimDb es el trim del
     // compilador (toma posesión del trim del usuario). En modo MANUAL
     // del cerebro, el clamp existente fuerza adaptation a 0 y el amount

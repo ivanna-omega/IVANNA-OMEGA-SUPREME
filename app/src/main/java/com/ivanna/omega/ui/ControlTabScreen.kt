@@ -333,7 +333,8 @@ fun ControlTabScreen(
         initialFusedHolos = fusedControls.field.amount,
         initialFusedPhi = fusedControls.field.phiAmount,
         initialFusedVolterra = fusedControls.transducer.correction > 0f,
-        initialSpatialModeSpeakers = fusedControls.spatial.mode == com.ivanna.omega.audio.FusedSpatialMode.SPEAKERS,
+        initialSpatialModeSpeakers = fusedControls.spatial.mode == com.ivanna.omega.audio.FusedSpatialMode.SPEAKERS ||
+            fusedControls.spatial.mode == com.ivanna.omega.audio.FusedSpatialMode.GENEZI,
         initialCaptureActive = captureActive,
         // F4b — selector de ruta junto al panel de métricas.
         routeSelection = routeSelection,

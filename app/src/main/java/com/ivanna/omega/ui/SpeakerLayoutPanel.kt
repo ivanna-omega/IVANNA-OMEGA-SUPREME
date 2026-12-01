@@ -79,6 +79,7 @@ fun SpeakerLayoutPanel(modifier: Modifier = Modifier) {
                 com.ivanna.omega.audio.RouteDspCalibrator.onRouteChanged(context, route)
                 routeStatus = "Perfil solicitado para ${route.name}; no certifica salida acústica ni efecto global."
             })
+            PlainLabelBlock(spec = FusedControlSpecs.spkLineOut)
         }
         Text("Moto G85 → DAC USB-C → VIDEO/SAT AUDIO IN L/R del Sony MHC-PZ1D. Son dos canales. " +
             "El manual indica 2 frontales + 2 satélites que duplican el sonido frontal + subwoofer. " +
@@ -98,6 +99,7 @@ fun SpeakerLayoutPanel(modifier: Modifier = Modifier) {
             ModeButton("Estéreo (2.0)", mode == SpeakerMode.STEREO) { mode = SpeakerMode.STEREO; if (satellites < 2) satellites = 2 }
             ModeButton("Surround", mode == SpeakerMode.SURROUND) { mode = SpeakerMode.SURROUND; if (satellites < 4) satellites = 4 }
         }
+            PlainLabelBlock(spec = FusedControlSpecs.spkMode)
         if (mode == SpeakerMode.SURROUND) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Bocinas sin subwoofer: $satellites", color = TextPrimary, fontSize = 12.sp)
@@ -109,9 +111,11 @@ fun SpeakerLayoutPanel(modifier: Modifier = Modifier) {
                 }
             }
         }
+            PlainLabelBlock(spec = FusedControlSpecs.spkSatellites)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Subwoofer activado en el equipo", color = TextPrimary, fontSize = 12.sp)
             Switch(checked = subwoofer, onCheckedChange = { subwoofer = it })
+            PlainLabelBlock(spec = FusedControlSpecs.spkSubwoofer)
         }
         Text(
             "Ancho resultante ×%.2f%s".format(

@@ -166,9 +166,11 @@ fun AbxTestScreen(onBack: () -> Unit) {
             Spacer(modifier = Modifier.height(24.dp))
             Text("Localización y Externalización (1-10): ${scoreSpatial.toInt()}")
             Slider(value = scoreSpatial, onValueChange = { scoreSpatial = it }, valueRange = 1f..10f, steps = 8)
+            PlainLabelBlock(spec = FusedControlSpecs.abxScores)
             
             Text("Naturalidad y Fatiga (1-10): ${scoreNatural.toInt()}")
             Slider(value = scoreNatural, onValueChange = { scoreNatural = it }, valueRange = 1f..10f, steps = 8)
+            PlainLabelBlock(spec = FusedControlSpecs.abxScores)
 
             Spacer(modifier = Modifier.height(32.dp))
             Button(

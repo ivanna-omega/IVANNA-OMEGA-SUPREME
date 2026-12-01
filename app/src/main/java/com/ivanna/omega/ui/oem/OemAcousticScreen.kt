@@ -1,4 +1,7 @@
 package com.ivanna.omega.ui.oem
+
+import com.ivanna.omega.ui.FusedControlSpecs
+import com.ivanna.omega.ui.PlainLabelBlock
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 
 import androidx.compose.foundation.*
@@ -103,11 +106,15 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                 Text("CONTROLES DE SALA", color = TextMuted, fontSize = 8.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
+                // LEGACY (Fase 2 UI, mapa §B.2): Nivel / Tamaño duplican
+                // FUSIÓN · SALA VIVA; Difusión ahora también vive en HOLOS.
+                com.ivanna.omega.ui.LegacyBanner("FUSIÓN · SALA VIVA / HOLOS (FusedOperatorsScreen)")
                 OemSliderRow("Nivel de sala", roomWet, 0f, 1f, "${"%.0f".format(roomWet*100)}%") {
                     roomWet = it
                     runCatching { IvannaNativeLib.nativeSetSpatialWet(it) }
                     runCatching { com.ivanna.omega.ui.SpatialAudioPrefs.save(appContext, savedRoom.copy(rirWet = it)) }
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.oemRoomWet)
                 OemSliderRow("Tamaño", roomSize, 0f, 1f, "${"%.0f".format(roomSize*100)}%") {
                     roomSize = it
                     // v2.5.476 — Tamaño cableado: RT60 [0.1, 1.5] s (puerta
@@ -118,6 +125,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                     }
                     runCatching { com.ivanna.omega.ui.SpatialAudioPrefs.save(appContext, savedRoom.copy(rirRt60 = 0.1f + it * 1.4f)) }
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.oemRoomSize)
                 OemSliderRow("Difusión", diffusion, 0f, 1f, "${"%.0f".format(diffusion*100)}%") {
                     diffusion = it
                     // v2.5.476 — Difusión cableada: orbe_diffuse [0,1] a
@@ -143,6 +151,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                         )
                     }
                 }
+                PlainLabelBlock(spec = FusedControlSpecs.oemDiffuse)
             }
 
             // SAF info card — explicar que NO es reverb simple

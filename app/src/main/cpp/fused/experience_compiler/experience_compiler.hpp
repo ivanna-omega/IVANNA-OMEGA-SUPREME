@@ -137,6 +137,19 @@ struct CompileResult {
     bool ok = false;  // false solo con entrada no compilable (NaN total)
 };
 
+// Tabla nominal de ganancia por modo de salida (P8, 2026-12-01). La
+// descomposición LOO depende del modo: en GENEZI la HRTF tiene wet
+// efectivo 0 y ORBE apenas cuesta (+0.020 dB en vez de −6.281), así que
+// la tabla HEADPHONES (+19.482 dB de trim) NO cierra en GENEZI (medido
+// +2.060 dB de neto). kDefault es la tabla HEADPHONES (también para
+// SPEAKERS, sin tabla propia medida); kGenezi es la tabla GENEZI
+// (trim +14.652 dB en all-1.0). Sin tabla medida para un modo, usar
+// kDefault es vender un 0.0 dB falso: no se hace.
+enum class NominalTable : std::uint8_t {
+    kDefault = 0,  // HEADPHONES (y SPEAKERS)
+    kGenezi = 1,   // GENEZI (Genezi / Fusión)
+};
+
 // Compila una intención E objetivo a amounts por operador + trim, con
 // ganancia neta 0.0 dB como restricción dura. Si el objetivo está fuera
 // de la región, devuelve el punto más cercano y declara la distancia;
@@ -144,9 +157,18 @@ struct CompileResult {
 CompileResult compile(const ExperienceVector& target,
                       const ReachableRegion& region) noexcept;
 
+// Igual que compile(), con la tabla nominal del modo pedido.
+CompileResult compileForTable(const ExperienceVector& target,
+                              const ReachableRegion& region,
+                              NominalTable table) noexcept;
+
 // Coeficientes NOMINALES de ganancia por operador (dB por unidad de
 // amount). Por razonamiento, NO medidos. El trim los compensa exactamente.
 double nominalGainDbPerUnit(std::size_t operatorIndex) noexcept;
+
+// Igual que nominalGainDbPerUnit(), con la tabla nominal del modo pedido.
+double nominalGainDbPerUnit(std::size_t operatorIndex,
+                            NominalTable table) noexcept;
 
 const char* componentName(Component c) noexcept;
 

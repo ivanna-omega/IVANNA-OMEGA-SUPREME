@@ -96,6 +96,29 @@ void FusedSpatial::setControls(const SpatialControls& c) noexcept {
     if (prepared_) applyControls();
 }
 
+// Sala firma (slot JNI 62): solo hilo de control, nunca process().
+// El parseo del .sofa corre en este hilo; el HrtfManager lo carga en el
+// banco inactivo y conmuta con crossfade (seguro concurrente con el
+// audio). Fail-closed: HrtfManager::setSignatureRoom devuelve false
+// (sin tocar nada) si el .sofa no se puede cargar como medido.
+// El try/catch solo existe con excepciones activas (patrón del repo:
+// #if defined(__EXCEPTIONS), como en evolutionary_kernel_jni.cpp):
+// el build NDK compila con -fno-exceptions (BASE_FLAGS en
+// app/src/main/cpp/CMakeLists.txt) y 'try' no compila ahí.
+bool FusedSpatial::setSignatureRoom(int id) noexcept {
+    if (id < 0 || id > 3) return false;
+    if (id == hrtf_.signatureRoom()) return true;
+#if defined(__EXCEPTIONS)
+    try {
+        return hrtf_.setSignatureRoom(id);
+    } catch (...) {
+        return false;
+    }
+#else
+    return hrtf_.setSignatureRoom(id);
+#endif
+}
+
 void FusedSpatial::applyControls() noexcept {
     // XTC/AuxField: bocina plana o Genezi (trayecto de altavoz).
     const bool speakers = isSpeakersLike();

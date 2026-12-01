@@ -1416,3 +1416,44 @@ TEST(FusedChainCoronaWiring, P9LivingRoomModesAreData) {
         EXPECT_NE(info.objective[0], '\0');
     }
 }
+
+// ── Sala firma (slot JNI 62) ─────────────────────────────────────────────
+// applySignatureRoom lleva el id de sala firma al HRTF de ORBE (hilo de
+// control; nunca process()). El .sofa se busca en el dir de assets del
+// test (IVANNA_SOFA_ASSET_DIR, tests/CMakeLists.txt).
+TEST(FusedChain, SignatureRoomAppliesToHrtf) {
+    FusedChain chain;
+    chain.prepare(kFs);
+    chain.spatial().setSofaSearchDir(IVANNA_SOFA_ASSET_DIR);
+    EXPECT_EQ(chain.spatial().signatureRoom(), 0);
+    // TU-Berlin (10,5 MB, el .sofa mayor del catálogo): mide el coste
+    // del parseo en el hilo de control (referencia, no puerta dura).
+    const auto t0 = std::chrono::steady_clock::now();
+    ASSERT_TRUE(chain.applySignatureRoom(1)) << "id 1 (TU-Berlin QU KEMAR)";
+    const auto t1 = std::chrono::steady_clock::now();
+    EXPECT_EQ(chain.spatial().signatureRoom(), 1);
+    EXPECT_TRUE(chain.spatial().hasSofaDataset());
+    // MIT KEMAR.
+    ASSERT_TRUE(chain.applySignatureRoom(2)) << "id 2 (MIT KEMAR normal pinna)";
+    EXPECT_EQ(chain.spatial().signatureRoom(), 2);
+    // THK KU100.
+    ASSERT_TRUE(chain.applySignatureRoom(3)) << "id 3 (THK KU100)";
+    EXPECT_EQ(chain.spatial().signatureRoom(), 3);
+    // Id inválido: false y sin tocar el vigente.
+    EXPECT_FALSE(chain.applySignatureRoom(99));
+    EXPECT_FALSE(chain.applySignatureRoom(-1));
+    EXPECT_EQ(chain.spatial().signatureRoom(), 3);
+    EXPECT_TRUE(chain.spatial().hasSofaDataset());
+    // 0 = ninguna: vuelve a IHR1/síntesis. No-op repetido con el mismo id.
+    ASSERT_TRUE(chain.applySignatureRoom(0));
+    EXPECT_EQ(chain.spatial().signatureRoom(), 0);
+    EXPECT_FALSE(chain.spatial().hasSofaDataset());
+    ASSERT_TRUE(chain.applySignatureRoom(0));
+    EXPECT_EQ(chain.spatial().signatureRoom(), 0);
+    const auto ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
+    // El parseo del .sofa mayor en el hilo de control debe ser
+    // sub-segundo en host; si supera 2 s, el selector necesita carga
+    // en fondo antes de usarse en la app.
+    EXPECT_LT(ms, 2000) << "parseo TU-Berlin en hilo de control: " << ms << " ms";
+}

@@ -15,7 +15,7 @@
 //      el Genezi ya no codifica como bocina plana).
 //   2. Sin solape de máscaras con features HRTF/adaptive (16..17),
 //      FotoHolo (6..15), XTC (5) ni temporal (0..4).
-//   3. ABI v17 (conservación): sizeof 808, VERSION 17, crc32 en 804
+//   3. ABI v18 (fused_*): sizeof 856, VERSION 18, crc32 en 852
 //      (4 campos nuevos al final: consv_amount/energy_cap/
 //      phase_coherence/inertia; offsets viejos intactos).
 //      makeDefault()/makeNeutral() decodifican UNKNOWN.
@@ -93,11 +93,11 @@ int main() {
               (OMEGA_OUTPUT_MODE_MASK & OMEGA_TEMPORAL_FIELD_XTC_BIT) == 0u,
           "mascaras: modo no solapa temporal/XTC");
 
-    // 3. Cero cambio de ABI salvo el bump intencionado (pin v17, conservación:
-    //    4 campos nuevos al final; offsets viejos intactos).
-    check(sizeof(OmegaDspSnapshot) == 808, "abi: sizeof sigue 808 (v17)");
-    check(OMEGA_CTRL_VERSION == 17u, "abi: VERSION sigue 17 (v17)");
-    check(offsetof(OmegaDspSnapshot, crc32) == 804, "abi: crc32 sigue en 804 (v17)");
+    // 3. Cero cambio de ABI salvo el bump intencionado (pin v18, fused_*:
+    //    12 campos nuevos al final; offsets viejos intactos).
+    check(sizeof(OmegaDspSnapshot) == 856, "abi: sizeof sigue 856 (v18)");
+    check(OMEGA_CTRL_VERSION == 18u, "abi: VERSION sigue 18 (v18)");
+    check(offsetof(OmegaDspSnapshot, crc32) == 852, "abi: crc32 sigue en 852 (v18)");
     check(omega_output_mode_decode(OmegaDspSnapshot::makeDefault().temporal_field) ==
               OmegaOutputMode::UNKNOWN,
           "abi: makeDefault decodifica UNKNOWN");

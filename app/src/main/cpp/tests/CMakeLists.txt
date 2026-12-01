@@ -510,15 +510,18 @@ set_tests_properties(test_route_b_neutral_snapshot PROPERTIES LABELS daemon)
 # compatibilidad de prefijo. Solo el header; mismo patrón standalone que
 # test_route_b_neutral_snapshot (su propio main(), sin gtest).
 # v2.5.486: ABI v16 reemplaza a v15 (spsc_ring_factor + yamnet_* añadidos; sizeof 768 -> 792).
-add_executable(test_abi_v17_conservation_snapshot test_abi_v17_conservation_snapshot.cpp)
-target_include_directories(test_abi_v17_conservation_snapshot PRIVATE
+# F-6 (2026-11-30): ABI v18 reemplaza a v17 (fused_* añadidos; sizeof 808 -> 856).
+# El test v17 queda en el árbol sin registrar, como el v16 cuando llegó v17:
+# es el registro histórico del contrato v17, no se borra.
+add_executable(test_abi_v18_fused_snapshot test_abi_v18_fused_snapshot.cpp)
+target_include_directories(test_abi_v18_fused_snapshot PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/..
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_compile_options(test_abi_v17_conservation_snapshot PRIVATE -Wall -Wextra)
-target_link_libraries(test_abi_v17_conservation_snapshot PRIVATE Threads::Threads)
-add_test(NAME test_abi_v17_conservation_snapshot COMMAND test_abi_v17_conservation_snapshot)
-set_tests_properties(test_abi_v17_conservation_snapshot PROPERTIES LABELS daemon)
+target_compile_options(test_abi_v18_fused_snapshot PRIVATE -Wall -Wextra)
+target_link_libraries(test_abi_v18_fused_snapshot PRIVATE Threads::Threads)
+add_test(NAME test_abi_v18_fused_snapshot COMMAND test_abi_v18_fused_snapshot)
+set_tests_properties(test_abi_v18_fused_snapshot PROPERTIES LABELS daemon)
 
 # Exoneración del ASRC del módulo: a ratio 1.0 es memcpy bit-exacto y a la
 # deriva real (+8.5 ppm) su FIR es plano hasta 20 kHz. Si el bofo fuera el
@@ -3445,6 +3448,9 @@ add_executable(test_fused_chain
   ${FUSED_CHAIN_SOURCES}
 )
 target_include_directories(test_fused_chain PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_fused_chain PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
 target_compile_options(test_fused_chain PRIVATE -Wall -Wextra)
 target_link_libraries(test_fused_chain PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
 if(IVANNA_SAN_FLAGS)
@@ -3452,6 +3458,23 @@ if(IVANNA_SAN_FLAGS)
   target_link_options(test_fused_chain PRIVATE ${IVANNA_SAN_FLAGS})
 endif()
 gtest_discover_tests(test_fused_chain PROPERTIES LABELS fused)
+
+# ── Botón FUSIÓN (FUSION-BOTON.md §3.6, Fase 4; tabla GENEZI P8) ─────────
+# Modo GENEZI expuesto como botón "Fusión · Genezi": cadena real en host,
+# 8 checks + 2a (trim compilado por modo). Mismas fuentes que
+# test_fused_chain (la cadena real completa).
+add_executable(test_fusion_button
+  test_fusion_button.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_fusion_button PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_options(test_fusion_button PRIVATE -Wall -Wextra)
+target_link_libraries(test_fusion_button PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_fusion_button PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_fusion_button PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_fusion_button PROPERTIES LABELS fused)
 
 # ── BUG #2 (513, FÉLIX): Applied 0% con motivo explícito ────────────────────
 # Resolutor puro (applied_status.hpp) + FusedChain aplica 7/7 + reproducción

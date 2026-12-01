@@ -23,15 +23,15 @@ const char* kTestPath2 = "./omega_upmixing_ctrl_test_2";
 TEST(UpmixingControlPlane, SnapshotAbiEsPodYCompacto) {
     // Barrera ABI: el snapshot debe seguir siendo POD y caber en el limite.
     EXPECT_TRUE(std::is_trivially_copyable<OmegaDspSnapshot>::value);
-    EXPECT_LE(sizeof(OmegaDspSnapshot), 808u);  // v17: +4 campos (consv_*) suben el snapshot a 808 B
-    EXPECT_EQ(sizeof(OmegaDspSnapshot), 808u);   // tamaño exacto v17 (792 + 16 B de consv_*)
+    EXPECT_LE(sizeof(OmegaDspSnapshot), 856u);  // v18: +12 campos (fused_*) suben el snapshot a 856 B
+    EXPECT_EQ(sizeof(OmegaDspSnapshot), 856u);   // tamaño exacto v18 (808 + 48 B de fused_*)
     OmegaDspSnapshot d = OmegaDspSnapshot::makeDefault();
     EXPECT_TRUE(d.isMagicValid());
     EXPECT_TRUE(d.isVersionValid());
     EXPECT_TRUE(d.isCrcValid());
     EXPECT_EQ(d.upmixing_enabled, 0u);          // default OFF (cero degradacion)
     EXPECT_FLOAT_EQ(d.upmixing_immersivity, 1.0f);
-    EXPECT_EQ(ivanna::OMEGA_CTRL_VERSION, 17u);  // v17: +consv_* en el snapshot (Ruta B)
+    EXPECT_EQ(ivanna::OMEGA_CTRL_VERSION, 18u);  // v18: +fused_* en el snapshot (Ruta B)
     // FUSIÓN (ABI v12): apagada por defecto — fail-closed (el cerebro la enciende).
     EXPECT_EQ(d.fusion_active, 0u);
     EXPECT_FLOAT_EQ(d.fusion_eta, 0.f);

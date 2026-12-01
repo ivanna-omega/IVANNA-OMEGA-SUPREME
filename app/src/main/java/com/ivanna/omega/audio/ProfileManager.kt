@@ -570,9 +570,12 @@ class ProfileManager(private val context: Context, private val audioEngine: Audi
             // v2.5.473 (§3.3/§3.6): override por salida. La puerta de bocinas
             // la decide el modo fusionado vigente (SPEAKERS = Genezi por DAC
             // USB); el JSON es uno solo, solo 3 campos cambian por salida.
+            // FUSIÓN (GENEZI) es el mismo transductor (Genezi por DAC USB):
+            // usa el override genezi, no el de audífonos.
             val fusedStore = ParameterStore(context)
             val currentFused = runCatching { fusedStore.loadFusedControls() }.getOrNull()
-            val isGenezi = currentFused?.spatial?.mode == FusedSpatialMode.SPEAKERS
+            val isGenezi = currentFused?.spatial?.mode == FusedSpatialMode.SPEAKERS ||
+                currentFused?.spatial?.mode == FusedSpatialMode.GENEZI
             val ov = if (isGenezi) profile.output.genezi else profile.output.headphones
             val masterGainSafe = (ov.masterGainDb ?: profile.neuromorphic.masterGainDb).safe(0f, -18f, 18f)
             val trimSafe = (ov.tonalTrimDb ?: profile.tonal.trimDb ?: 0f).safe(0f, -6f, 6f)
