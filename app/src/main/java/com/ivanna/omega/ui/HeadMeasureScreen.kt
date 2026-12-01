@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -42,18 +43,23 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.ivanna.omega.core.IvannaNativeLib
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.ui.theme.MagistralGoldHi
-import com.ivanna.omega.ui.theme.MagistralMuted
 import com.ivanna.omega.ui.theme.MagistralSerif
 import com.ivanna.omega.ui.theme.MagistralText
 import com.ivanna.omega.ui.theme.MagistralVoid
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaMotion
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaConfirm
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaPressScale
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaTick
+import com.ivanna.omega.ui.theme.IvannaType
 import kotlin.math.roundToInt
 
 /**
@@ -130,6 +136,10 @@ fun HeadMeasureScreen(onBack: () -> Unit = {}) {
     var cardR by remember { mutableFloatStateOf(0.56f) }
     var boxWidthPx by remember { mutableFloatStateOf(1f) }
     var manualWidthText by remember { mutableStateOf("") }
+    val haptic = LocalHapticFeedback.current
+    val applyPressSource = remember { MutableInteractionSource() }
+    val applyPressed = IvannaMotion.rememberIvannaPressed(applyPressSource)
+    val applyPressScale = IvannaMotion.rememberPressScale(applyPressed)
 
     val bmp = bitmap
     val measuredRadiusM: Float? = if (bmp != null) {
@@ -162,31 +172,32 @@ fun HeadMeasureScreen(onBack: () -> Unit = {}) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("MEDIR MI CABEZA", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MagistralGoldHi, fontFamily = MagistralSerif, modifier = Modifier.weight(1f))
+            Text("MEDIR MI CABEZA", style = IvannaType.SectionTitle, fontWeight = FontWeight.Bold, color = MagistralGoldHi, fontFamily = MagistralSerif, modifier = Modifier.weight(1f))
             SpecInfoButton(hrtfSpec)
         }
         Text(
             "IVANNA calcula el sonido 3D con el tamaño de tu cabeza. Sin medirla usa el estándar (8.75 cm de radio) y suena igual que siempre. Con tu medida, la posición de los sonidos se ajusta a ti.",
-            fontSize = 14.sp, color = MagistralMuted
+            style = IvannaType.Body, color = IvannaDesignSystem.colors.textSecondary
         )
         Text(
             "Radio actual: %.1f cm %s".format(
                 appliedRadiusM * 100f,
                 if (appliedRadiusM == 0.0875f) "(estándar)" else "(tu medida)"
             ),
-            fontSize = 14.sp, color = MagistralText
+            style = IvannaType.Body, color = MagistralText
         )
 
-        Text("CÓMO TOMAR LA FOTO", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MagistralGoldHi, fontFamily = MagistralSerif)
+        Text("CÓMO TOMAR LA FOTO", style = IvannaType.Body, fontWeight = FontWeight.Bold, color = MagistralGoldHi, fontFamily = MagistralSerif)
         Text(
             "1. De frente, con buena luz, tu cabeza centrada y llenando la foto.\n" +
                 "2. Una tarjeta de crédito o débito pegada VERTICAL en tu frente o sien, a la misma distancia que tu cabeza. Es la regla: mide 8.56 cm.\n" +
                 "3. Que se vean tus dos orejas y la tarjeta completa.\n" +
                 "La foto no se guarda ni se sube a ningún lado: solo vive en esta pantalla.",
-            fontSize = 14.sp, color = MagistralMuted
+            style = IvannaType.Body, color = IvannaDesignSystem.colors.textSecondary
         )
 
         Button(onClick = {
+            haptic.ivannaTick()
             if (hasCameraPermission) pictureLauncher.launch(null)
             else permissionLauncher.launch(Manifest.permission.CAMERA)
         }) { Text(if (bmp == null) "TOMAR FOTO" else "TOMAR OTRA FOTO") }
@@ -203,33 +214,40 @@ fun HeadMeasureScreen(onBack: () -> Unit = {}) {
                     modifier = Modifier.fillMaxSize()
                 )
                 // Líneas de la cabeza (verdes) y de la tarjeta (ámbar), arrastrables.
-                MarkerLine(fraction = headL, widthPx = boxWidthPx, color = Color(0xFF4CAF50)) { headL = it }
-                MarkerLine(fraction = headR, widthPx = boxWidthPx, color = Color(0xFF4CAF50)) { headR = it }
-                MarkerLine(fraction = cardL, widthPx = boxWidthPx, color = Color(0xFFFFC107)) { cardL = it }
-                MarkerLine(fraction = cardR, widthPx = boxWidthPx, color = Color(0xFFFFC107)) { cardR = it }
+                MarkerLine(fraction = headL, widthPx = boxWidthPx, color = IvannaDesignSystem.colors.success) { headL = it }
+                MarkerLine(fraction = headR, widthPx = boxWidthPx, color = IvannaDesignSystem.colors.success) { headR = it }
+                MarkerLine(fraction = cardL, widthPx = boxWidthPx, color = IvannaDesignSystem.colors.warning) { cardL = it }
+                MarkerLine(fraction = cardR, widthPx = boxWidthPx, color = IvannaDesignSystem.colors.warning) { cardR = it }
             }
             Text(
                 "Verde = bordes de tu cabeza (de oreja a oreja). Ámbar = bordes de la tarjeta. Arrastra cada línea hasta su borde.",
-                fontSize = 13.sp, color = MagistralMuted
+                style = IvannaType.BodySmall, color = IvannaDesignSystem.colors.textSecondary
             )
             if (measuredWidthCm != null && measuredRadiusM != null) {
                 Text(
                     "Ancho medido: %.1f cm  →  radio: %.1f cm".format(measuredWidthCm, measuredRadiusM * 100f),
-                    fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MagistralText
+                    style = IvannaType.CardTitle, fontWeight = FontWeight.Bold, color = MagistralText
                 )
-                Button(onClick = { applyRadius(measuredRadiusM) }) { Text("APLICAR ESTA MEDIDA") }
+                Button(
+                    onClick = {
+                        haptic.ivannaConfirm()
+                        applyRadius(measuredRadiusM)
+                    },
+                    interactionSource = applyPressSource,
+                    modifier = Modifier.ivannaPressScale(applyPressScale)
+                ) { Text("APLICAR ESTA MEDIDA") }
             } else {
                 Text(
                     "No se puede medir así: revisa que las líneas ámbar cubran justo la tarjeta y las verdes justo tu cabeza.",
-                    fontSize = 14.sp, color = Color(0xFFFF8A80)
+                    style = IvannaType.Body, color = IvannaDesignSystem.colors.danger
                 )
             }
         }
 
-        Text("O ESCRIBE EL ANCHO A MANO", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MagistralGoldHi, fontFamily = MagistralSerif)
+        Text("O ESCRIBE EL ANCHO A MANO", style = IvannaType.Body, fontWeight = FontWeight.Bold, color = MagistralGoldHi, fontFamily = MagistralSerif)
         Text(
             "Mídelo con una cinta, de oreja a oreja, en centímetros. Lo normal es entre 14 y 19 cm.",
-            fontSize = 14.sp, color = MagistralMuted
+            style = IvannaType.Body, color = IvannaDesignSystem.colors.textSecondary
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
@@ -240,6 +258,7 @@ fun HeadMeasureScreen(onBack: () -> Unit = {}) {
             )
             Spacer(modifier = Modifier.width(8.dp))
             Button(onClick = {
+                haptic.ivannaTick()
                 val w = manualWidthText.replace(',', '.').toFloatOrNull()
                 if (w == null || w !in 10f..25f) {
                     status = "Ese ancho no es válido (tiene que estar entre 10 y 25 cm)."
@@ -250,7 +269,7 @@ fun HeadMeasureScreen(onBack: () -> Unit = {}) {
         }
 
         OutlinedButton(onClick = { applyRadius(0.0875f) }) { Text("VOLVER AL ESTÁNDAR (8.75 cm)") }
-        if (status.isNotEmpty()) Text(status, fontSize = 14.sp, color = MagistralText)
+        if (status.isNotEmpty()) Text(status, style = IvannaType.Body, color = MagistralText)
         OutlinedButton(onClick = onBack) { Text("VOLVER") }
     }
 }

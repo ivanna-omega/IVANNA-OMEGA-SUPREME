@@ -13,7 +13,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -34,12 +32,10 @@ import com.ivanna.omega.core.OmegaEquipment
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.ui.theme.AuroraCyan
 import com.ivanna.omega.ui.theme.MagistralGold
-import com.ivanna.omega.ui.theme.MagistralLineStrong
-import com.ivanna.omega.ui.theme.MagistralMuted
-import com.ivanna.omega.ui.theme.MagistralVoid
 import com.ivanna.omega.ui.theme.PhosphorGreen
-import com.ivanna.omega.ui.theme.TextMuted
 import com.ivanna.omega.ui.theme.TextPrimary
+import com.ivanna.omega.ui.theme.IvannaComponents
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
 import com.ivanna.omega.ui.theme.TextSecondary
 
 // ── Ficha magistral · Ω (prototipo aprobado: qué es / para qué sirve /
@@ -65,6 +61,7 @@ private val omegaSpec = SpecInfo(
 @Composable
 fun OmegaControlCard() {
     val context = LocalContext.current
+    val colors = IvannaDesignSystem.colors
     val paramStore = remember { ParameterStore(context) }
 
     var omegaEnabled by remember { mutableStateOf(paramStore.isOmegaEnabled()) }
@@ -122,14 +119,7 @@ fun OmegaControlCard() {
                             omegaEnabled = it
                             apply(it, omegaEquipment, omegaBoostMax, omegaIldPrecomp)
                         },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = MagistralVoid,
-                            checkedTrackColor = MagistralGold,
-                            checkedBorderColor = MagistralGold,
-                            uncheckedThumbColor = MagistralMuted,
-                            uncheckedTrackColor = Color.Transparent,
-                            uncheckedBorderColor = MagistralLineStrong
-                        )
+                        colors = IvannaComponents.switchColors()
                     )
                 }
             }
@@ -165,7 +155,7 @@ fun OmegaControlCard() {
             Text(
                 "Automático: la app detecta la salida (${OmegaEquipment.label(resolvedEq)}). Sin ruta detectable, Ω no corrige (N0).",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextMuted
+                color = colors.textSecondary
             )
         }
 
@@ -177,7 +167,7 @@ fun OmegaControlCard() {
         Text(
             "Sin medición del equipo (N1) el refuerzo real se limita a +3 dB aunque pidas más: sin headroom conocido, reforzar a ciegas distorsiona.",
             style = MaterialTheme.typography.labelSmall,
-            color = TextMuted
+            color = colors.textSecondary
         )
 
         Row(
@@ -192,14 +182,7 @@ fun OmegaControlCard() {
                     omegaIldPrecomp = it
                     apply(omegaEnabled, omegaEquipment, omegaBoostMax, it)
                 },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MagistralVoid,
-                    checkedTrackColor = MagistralGold,
-                    checkedBorderColor = MagistralGold,
-                    uncheckedThumbColor = MagistralMuted,
-                    uncheckedTrackColor = Color.Transparent,
-                    uncheckedBorderColor = MagistralLineStrong
-                )
+                colors = IvannaComponents.switchColors()
             )
         }
 
@@ -216,12 +199,12 @@ fun OmegaControlCard() {
         Text(
             "E_sig: lo que le falta al equipo para llegar a la firma Harman 2018 (0 dB = llega). ε_ILD: lo que le falta al ILD de diseño por la diafonía de la vía (0 dB = llega). Si un equipo no llega, aquí se ve: no se esconde.",
             style = MaterialTheme.typography.labelSmall,
-            color = TextMuted
+            color = colors.textSecondary
         )
         Text(
             "v1: perfil de clase (N1). La medición del equipo (barrido con el micrófono) y la Ruta B (daemon) quedan para una fase posterior; Φ también persigue Harman en bucle cerrado y ambas correcciones componen con el tope N1.",
             style = MaterialTheme.typography.labelSmall,
-            color = TextMuted
+            color = colors.textSecondary
         )
     }
 }

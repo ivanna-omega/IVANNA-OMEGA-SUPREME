@@ -7,7 +7,12 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +41,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -200,20 +206,19 @@ fun IvannaAssistantScreen(
                     Switch(
                         checked = panelState.omniRouteEnabled,
                         onCheckedChange = { vm.setOmniRouteEnabled(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = PhosphorGreen,
-                            checkedTrackColor = PhosphorGreen.copy(alpha = 0.35f)
-                        )
+                        colors = IvannaComponents.switchColors()
                     )
                     PlainLabelBlock(spec = FusedControlSpecs.asstOmniRoute)
                 }
+            // Señalización magistral: etiqueta llana del interruptor.
+            PlainLabelBlock(spec = FusedControlSpecs.assistantOmniRoute)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "Gateway de IA gratis en tu propio servidor. Sin cuentas de " +
                             "pago: el combo ivanna-free usa los proveedores gratuitos " +
                             "conectados. Si el gateway no responde, IVANNA sigue en " +
                             "modo offline con su inteligencia local.",
-                    color = TextMuted,
+                    color = IvannaDesignSystem.colors.textSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
                 if (panelState.omniRouteEnabled) {
@@ -296,7 +301,7 @@ fun IvannaAssistantScreen(
                     text = "La clave del proyecto Firebase para guardar tu perfil en la nube. " +
                             "Se guarda cifrada en el teléfono y nunca sale de él. Sin clave, " +
                             "la sincronización simplemente no se activa.",
-                    color = TextMuted,
+                    color = IvannaDesignSystem.colors.textSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(10.dp))
@@ -446,7 +451,7 @@ private fun GatewaySetupDialog(
                     "En la versión release el gateway debe servirse por HTTPS; " +
                         "el HTTP plano solo funciona en la build de desarrollo.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted
+                    color = IvannaDesignSystem.colors.textSecondary
                 )
             }
         },
@@ -483,7 +488,7 @@ private fun IvannaAssistantTopBar(onBack: () -> Unit) {
                 )
                 Text(
                     "Conversational Acoustic Intelligence",
-                    color = TextMuted,
+                    color = IvannaDesignSystem.colors.textSecondary,
                     style = MaterialTheme.typography.labelSmall
                 )
             }
@@ -507,7 +512,7 @@ private fun IvannaAssistantTopBar(onBack: () -> Unit) {
 private fun PhaseOrb(phase: AssistantPhase, size: Dp = 80.dp) {
     val color = phaseColor(phase)
     val animatedColor by animateColorAsState(
-        targetValue = color, animationSpec = tween(400), label = "orbColor"
+        targetValue = color, animationSpec = IvannaMotion.Spring.effects(), label = "orbColor"
     )
 
     // Pulso cuando está activo
@@ -516,7 +521,7 @@ private fun PhaseOrb(phase: AssistantPhase, size: Dp = 80.dp) {
         targetValue    = if (pulsing) 1.12f else 1f,
         animationSpec  = if (pulsing)
             infiniteRepeatable(tween(700), RepeatMode.Reverse)
-        else tween(300),
+        else IvannaMotion.Tween.medium(),
         label = "pulse"
     )
 
@@ -596,7 +601,7 @@ private fun TranscriptCard(userText: String, ivannaText: String) {
         if (userText.isNotEmpty()) {
             Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Person, contentDescription = null,
-                    tint = TextMuted, modifier = Modifier.size(14.dp).padding(top = 2.dp))
+                    tint = IvannaDesignSystem.colors.textSecondary, modifier = Modifier.size(14.dp).padding(top = 2.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(userText, color = TextSecondary,
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
@@ -647,9 +652,9 @@ private fun IntelRow(
         verticalAlignment = if (multiLine) Alignment.Top else Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = label,
-            tint = TextMuted, modifier = Modifier.size(14.dp).padding(top = 2.dp))
+            tint = IvannaDesignSystem.colors.textSecondary, modifier = Modifier.size(14.dp).padding(top = 2.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label, color = TextMuted,
+        Text(label, color = IvannaDesignSystem.colors.textSecondary,
             style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(72.dp))
         Text(value, color = valueColor,
             style = MaterialTheme.typography.bodySmall,
@@ -681,7 +686,7 @@ private fun AudioRow(icon: ImageVector, label: String, value: String, accent: Co
         Icon(icon, contentDescription = label,
             tint = accent.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label, color = TextMuted,
+        Text(label, color = IvannaDesignSystem.colors.textSecondary,
             style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(52.dp))
         Text(value, color = accent,
             style = MaterialTheme.typography.labelMedium,
@@ -709,13 +714,13 @@ private fun MemoryPanel(
             }
         }
     ) {
-        Text("Contexto de sesión", color = TextMuted, style = MaterialTheme.typography.labelSmall)
+        Text("Contexto de sesión", color = IvannaDesignSystem.colors.textSecondary, style = MaterialTheme.typography.labelSmall)
         Spacer(Modifier.height(2.dp))
         Text(context, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
 
         if (preferences.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
-            Text("Preferencias aprendidas", color = TextMuted, style = MaterialTheme.typography.labelSmall)
+            Text("Preferencias aprendidas", color = IvannaDesignSystem.colors.textSecondary, style = MaterialTheme.typography.labelSmall)
             Spacer(Modifier.height(4.dp))
             // Chips de preferencia — Surface puro para evitar variaciones de API
             // en distintas versiones de Material3 (el border de AssistChip cambió
@@ -766,6 +771,7 @@ private fun MemoryPanel(
 ) {
     var textInput by remember { mutableStateOf("") }
     val keyboard  = LocalSoftwareKeyboardController.current
+    val micHaptics = LocalHapticFeedback.current
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -800,7 +806,7 @@ private fun MemoryPanel(
                 val micColor    = if (isListening) CoralWarn else AuroraCyan
 
                 FilledTonalIconButton(
-                    onClick  = { if (isListening) onStopListen() else onStartListen() },
+                    onClick  = { with(IvannaMotion) { micHaptics.ivannaTick() }; if (isListening) onStopListen() else onStartListen() },
                     modifier = Modifier.size(72.dp),
                     colors   = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = micColor.copy(alpha = 0.15f)
@@ -816,7 +822,7 @@ private fun MemoryPanel(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     if (isListening) "Toca para detener" else "Toca para hablar",
-                    color = TextMuted, style = MaterialTheme.typography.labelSmall
+                    color = IvannaDesignSystem.colors.textSecondary, style = MaterialTheme.typography.labelSmall
                 )
                 Spacer(Modifier.height(16.dp))
             }
@@ -969,20 +975,26 @@ private fun GeminiConnectPanel(
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     contentDescription = null,
-                    tint = TextMuted,
+                    tint = IvannaDesignSystem.colors.textSecondary,
                     modifier = Modifier.size(18.dp)
                 )
             }
 
             // ── Cuerpo expandible: campo de key + botón conectar ──────────
-            if (expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(animationSpec = IvannaMotion.Tween.medium()) +
+                    expandVertically(animationSpec = IvannaMotion.Spring.standard()),
+                exit = fadeOut(animationSpec = IvannaMotion.Tween.small()) +
+                    shrinkVertically(animationSpec = IvannaMotion.Spring.standard())
+            ) {
                 Spacer(Modifier.height(12.dp))
 
                 Text(
                     text  = "Ingresa tu Google AI Studio API Key para activar la " +
                             "inteligencia extendida de IVANNA. Sin key, IVANNA opera en " +
                             "modo offline con inteligencia on-device completa.",
-                    color = TextMuted,
+                    color = IvannaDesignSystem.colors.textSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(10.dp))
@@ -994,7 +1006,7 @@ private fun GeminiConnectPanel(
                     placeholder   = {
                         Text("AIzaSy… o AQ.…",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted)
+                            color = IvannaDesignSystem.colors.textSecondary)
                     },
                     singleLine            = true,
                     visualTransformation  = if (showKey) VisualTransformation.None
@@ -1015,7 +1027,7 @@ private fun GeminiConnectPanel(
                                 imageVector = if (showKey) Icons.Default.VisibilityOff
                                               else Icons.Default.Visibility,
                                 contentDescription = if (showKey) "Ocultar key" else "Mostrar key",
-                                tint = TextMuted,
+                                tint = IvannaDesignSystem.colors.textSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1079,7 +1091,7 @@ private fun GeminiConnectPanel(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text  = "Obtén tu key gratis en aistudio.google.com",
-                    color = TextMuted.copy(alpha = 0.7f),
+                    color = IvannaDesignSystem.colors.textSecondary.copy(alpha = 0.7f),
                     style = MaterialTheme.typography.labelSmall
                 )
             }
@@ -1148,7 +1160,7 @@ private fun SectionCard(
 }
 
 private fun phaseColor(phase: AssistantPhase): Color = when (phase) {
-    AssistantPhase.IDLE       -> TextMuted
+    AssistantPhase.IDLE       -> IvannaColors().textSecondary
     AssistantPhase.LISTENING  -> AuroraCyan
     AssistantPhase.PROCESSING -> AmberSignal
     AssistantPhase.EXECUTING  -> PhosphorGreen

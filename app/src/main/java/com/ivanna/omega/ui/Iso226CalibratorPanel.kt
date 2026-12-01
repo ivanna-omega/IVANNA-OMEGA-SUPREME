@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -12,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -20,6 +22,8 @@ import com.ivanna.omega.audio.Iso226Calibrator
 import com.ivanna.omega.audio.IvannaGlobalEffectManager
 import com.ivanna.omega.core.IVANNAApplication
 import com.ivanna.omega.ui.theme.*
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaConfirm
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaPressScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -110,7 +114,7 @@ fun Iso226CalibratorPanel(
     val panelBg    = MagistralVoid
     val cardBg     = MagistralPanel
     val borderCol  = MagistralLine
-    val textMuted  = MagistralMuted
+    val textSecondary  = IvannaDesignSystem.colors.textSecondary
 
     Column(
         modifier = modifier
@@ -133,15 +137,15 @@ fun Iso226CalibratorPanel(
                 Text(
                     "ISO 226:2003  EQUAL-LOUDNESS",
                     color = MagistralGoldHi,
-                    fontSize = 12.sp,
+                    style = IvannaType.ControlLabel,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.5.sp,
                     fontFamily = MagistralSerif
                 )
                 Text(
                     "Compensación perceptual · 29 frecuencias · 3 capas",
-                    color = textMuted,
-                    fontSize = 9.sp,
+                    color = textSecondary,
+                    style = IvannaType.Telemetry,
                     fontFamily = FontFamily.Monospace
                 )
             }
@@ -160,11 +164,13 @@ fun Iso226CalibratorPanel(
                 Text(
                     "✓",
                     color = AuroraCyan,
-                    fontSize = 18.sp,
+                    style = IvannaType.SectionTitle,
                     fontWeight = FontWeight.Bold
                 )
             }
         }
+        // Señalización magistral: etiqueta llana del interruptor NAEL.
+        PlainLabelBlock(spec = FusedControlSpecs.iso226Nael)
 
         // VÍA ALTERNATIVA (Fase 2 UI, mapa §B.2): herramienta de
         // calibración por phon (motor NAEL nativo); el interruptor de uso
@@ -174,11 +180,11 @@ fun Iso226CalibratorPanel(
         // ── Slider: listenPhon ─────────────────────────────────────────────────
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Nivel de escucha", color = TextPrimary, fontSize = 12.sp)
+                Text("Nivel de escucha", color = TextPrimary, style = IvannaType.ControlLabel)
                 Text(
                     "${listenPhon.toInt()} Phon",
                     color = AuroraCyan,
-                    fontSize = 12.sp,
+                    style = IvannaType.ControlLabel,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
@@ -188,27 +194,25 @@ fun Iso226CalibratorPanel(
                 onValueChange = { listenPhon = it },
                 valueRange = 40f..85f,
                 steps = 44,
-                colors = SliderDefaults.colors(
-                    thumbColor = AuroraCyan,
-                    activeTrackColor = AuroraCyan,
-                    inactiveTrackColor = AuroraCyan.copy(alpha = 0.2f)
-                )
+                colors = IvannaComponents.safmusSliderColors()
             )
             Text(
                 "Volumen real en tus audífonos al escuchar",
-                color = textMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                color = textSecondary, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace
             )
+            // Señalización magistral: etiqueta llana del nivel de escucha.
+            PlainLabelBlock(spec = FusedControlSpecs.iso226Phon)
         }
             PlainLabelBlock(spec = FusedControlSpecs.isoListenPhon)
 
         // ── Slider: refPhon ────────────────────────────────────────────────────
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Nivel de referencia", color = TextPrimary, fontSize = 12.sp)
+                Text("Nivel de referencia", color = TextPrimary, style = IvannaType.ControlLabel)
                 Text(
                     "${refPhon.toInt()} Phon",
                     color = AuroraCyan.copy(alpha = 0.75f),
-                    fontSize = 12.sp,
+                    style = IvannaType.ControlLabel,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
@@ -218,16 +222,14 @@ fun Iso226CalibratorPanel(
                 onValueChange = { refPhon = it },
                 valueRange = 70f..90f,
                 steps = 19,
-                colors = SliderDefaults.colors(
-                    thumbColor = AuroraCyan.copy(alpha = 0.75f),
-                    activeTrackColor = AuroraCyan.copy(alpha = 0.75f),
-                    inactiveTrackColor = AuroraCyan.copy(alpha = 0.15f)
-                )
+                colors = IvannaComponents.safmusSliderColors()
             )
             Text(
                 "Nivel de masterización (80 Phon = estudio, 85 Phon = broadcast)",
-                color = textMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                color = textSecondary, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace
             )
+            // Señalización magistral: etiqueta llana del nivel de referencia.
+            PlainLabelBlock(spec = FusedControlSpecs.iso226Phon)
         }
             PlainLabelBlock(spec = FusedControlSpecs.isoRefPhon)
 
@@ -242,7 +244,7 @@ fun Iso226CalibratorPanel(
         ) {
             Text(
                 "CURVA DE COMPENSACIÓN",
-                color = textMuted, fontSize = 9.sp,
+                color = textSecondary, style = IvannaType.Telemetry,
                 letterSpacing = 1.sp, fontFamily = FontFamily.Monospace
             )
             Row(
@@ -255,7 +257,7 @@ fun Iso226CalibratorPanel(
                     val norm = (g / 12f).coerceIn(-1f, 1f)
                     val barH by animateFloatAsState(
                         targetValue = kotlin.math.abs(norm),
-                        animationSpec = tween(180),
+                        animationSpec = tween(durationMillis = 180, easing = IvannaMotion.PremiumEasing),
                         label = "bar$i"
                     )
                     val barColor = if (g >= 0)
@@ -277,12 +279,12 @@ fun Iso226CalibratorPanel(
                         Spacer(Modifier.height(2.dp))
                         Text(
                             BAND_LABELS[i],
-                            fontSize = 6.sp, color = textMuted,
+                            style = IvannaType.Telemetry, color = textSecondary,
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
                             "%+.1f".format(g),
-                            fontSize = 6.sp,
+                            style = IvannaType.Telemetry,
                             color = if (g >= 0) AuroraCyan else CoralWarn,
                             fontFamily = FontFamily.Monospace
                         )
@@ -296,8 +298,13 @@ fun Iso226CalibratorPanel(
             (context.applicationContext as? IVANNAApplication)?.globalEffectManager
         }
 
+        val haptic = LocalHapticFeedback.current
+        val applyPressSource = remember { MutableInteractionSource() }
+        val applyPressed = IvannaMotion.rememberIvannaPressed(applyPressSource)
+        val applyPressScale = IvannaMotion.rememberPressScale(applyPressed)
         Button(
             onClick = {
+                haptic.ivannaConfirm()
                 if (!applying && effectManager != null) {
                     applying = true
                     scope.launch(Dispatchers.IO) {
@@ -309,7 +316,8 @@ fun Iso226CalibratorPanel(
                 }
             },
             enabled = !applying && effectManager != null,
-            modifier = Modifier.fillMaxWidth(),
+            interactionSource = applyPressSource,
+            modifier = Modifier.fillMaxWidth().ivannaPressScale(applyPressScale),
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = AuroraCyan,
@@ -328,7 +336,7 @@ fun Iso226CalibratorPanel(
             Text(
                 if (applying) "APLICANDO…" else "APLICAR ISO 226",
                 fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
+                style = IvannaType.BodySmall,
                 letterSpacing = 1.sp
             )
         }
@@ -358,15 +366,15 @@ fun Iso226CalibratorPanel(
                     ) {
                         Text(
                             if (ok) "✓" else "○",
-                            color = if (ok) AuroraCyan else textMuted,
-                            fontSize = 12.sp,
+                            color = if (ok) AuroraCyan else textSecondary,
+                            style = IvannaType.ControlLabel,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             label,
-                            color = if (ok) AuroraCyan else textMuted,
-                            fontSize = 9.sp,
+                            color = if (ok) AuroraCyan else textSecondary,
+                            style = IvannaType.Telemetry,
                             fontFamily = FontFamily.Monospace,
                             letterSpacing = 0.5.sp
                         )

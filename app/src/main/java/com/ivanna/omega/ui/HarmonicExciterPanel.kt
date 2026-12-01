@@ -1,17 +1,14 @@
 package com.ivanna.omega.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.magisk.OmegaEngineBridge
 import com.ivanna.omega.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -30,22 +27,17 @@ private fun ExciterSliderRow(
         ) {
             Text(label,
                 color = if (enabled) TextPrimary.copy(alpha = 0.7f) else TextPrimary.copy(alpha = 0.3f),
-                fontSize = 12.sp)
+                style = IvannaType.ControlLabel)
             Text("${"%.2f".format(value)} $unit",
                 color = if (enabled) ExciterOrange else ExciterOrange.copy(alpha = 0.3f),
-                fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                style = IvannaType.ControlValue)
         }
         Slider(
             value = value,
             onValueChange = onValueChange,
             valueRange = min..max,
             enabled = enabled,
-            colors = SliderDefaults.colors(
-                thumbColor = ExciterOrange,
-                activeTrackColor = ExciterOrange,
-                disabledThumbColor = ExciterOrange.copy(alpha = 0.3f),
-                disabledActiveTrackColor = ExciterOrange.copy(alpha = 0.3f)
-            )
+            colors = IvannaComponents.safmusSliderColors()
         )
     }
 }
@@ -113,14 +105,15 @@ fun HarmonicExciterPanel(modifier: Modifier = Modifier) {
                 Text(
                     if (exciterEnabled) "EXCITADOR ACTIVO" else "BYPASS (sin armonicas)",
                     color = if (exciterEnabled) ExciterOrange else TextPrimary.copy(alpha = 0.4f),
-                    fontSize = 12.sp, fontWeight = FontWeight.Bold
+                    style = IvannaType.ControlLabel.copy(fontWeight = FontWeight.Bold)
                 )
                 Switch(
                     checked = exciterEnabled,
                     onCheckedChange = { en ->
                         exciterEnabled = en
                         push(en = en)
-                    }
+                    },
+                    colors = IvannaComponents.switchColors()
                 )
             }
 
@@ -138,7 +131,7 @@ fun HarmonicExciterPanel(modifier: Modifier = Modifier) {
                 "Con excitador ON: 2ª y 3ª armonicas por tanh. " +
                 "antiDolby independiente del bypass.",
                 color = TextPrimary.copy(alpha = 0.4f),
-                fontSize = 10.sp
+                style = IvannaType.MicroLabel
             )
         }
     }

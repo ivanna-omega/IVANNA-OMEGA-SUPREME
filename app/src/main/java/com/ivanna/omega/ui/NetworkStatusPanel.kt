@@ -6,10 +6,15 @@ import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.telephony.TelephonyManager
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -34,6 +40,9 @@ import androidx.compose.ui.unit.sp
 import com.ivanna.omega.assistant.core.SecureConfigurationManager
 
 import com.ivanna.omega.ui.theme.*
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaConfirm
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaPressScale
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaTick
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -164,12 +173,16 @@ fun NetworkStatusPanel(
     var connecting  by remember { mutableStateOf(false) }
     var agentLinked by remember { mutableStateOf(apiKey.isNotBlank()) }
     var lastTest    by remember { mutableStateOf("") }
+    val haptic = LocalHapticFeedback.current
+    val connectPressSource = remember { MutableInteractionSource() }
+    val connectPressed = IvannaMotion.rememberIvannaPressed(connectPressSource)
+    val connectPressScale = IvannaMotion.rememberPressScale(connectPressed)
 
     // Pulso animado del LED
     val pulse = rememberInfiniteTransition(label = "pulse")
     val pulseScale by pulse.animateFloat(
         initialValue = 0.85f, targetValue = 1.15f, label = "scale",
-        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse)
+        animationSpec = infiniteRepeatable(tween(durationMillis = 900, easing = IvannaMotion.PremiumEasing), RepeatMode.Reverse)
     )
 
     // Polling 3s de estado de red
@@ -197,7 +210,7 @@ fun NetworkStatusPanel(
             color    = AuroraCyan,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
+            style = IvannaType.Body,
             letterSpacing = 1.sp,
             modifier = Modifier
                 .clip(RoundedCornerShape(6.dp))
@@ -211,7 +224,7 @@ fun NetworkStatusPanel(
             color      = AuroraCyan,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            fontSize   = 14.sp,
+            style   = IvannaType.Body,
             letterSpacing = 2.sp
         )
 
@@ -224,7 +237,11 @@ fun NetworkStatusPanel(
         }
 
         // ── Detalle WiFi ───────────────────────────────────────────────────
-        AnimatedVisibility(visible = netState.isWifi) {
+        AnimatedVisibility(
+            visible = netState.isWifi,
+            enter = fadeIn(animationSpec = IvannaMotion.Tween.medium()) + expandVertically(animationSpec = IvannaMotion.Spring.standard()),
+            exit = fadeOut(animationSpec = IvannaMotion.Tween.small()) + shrinkVertically(animationSpec = IvannaMotion.Spring.standard())
+        ) {
             SectionCard(title = "DETALLE WiFi", accentColor = AuroraCyan) {
                 DetailRow("SSID",    if (netState.wifiSsid.isNotBlank()) netState.wifiSsid else "—")
                 DetailRow("RSSI",    "${netState.wifiRssi} dBm   ${wifiQuality(netState.wifiRssi)}")
@@ -233,7 +250,11 @@ fun NetworkStatusPanel(
         }
 
         // ── Detalle datos móviles ──────────────────────────────────────────
-        AnimatedVisibility(visible = netState.isMobile) {
+        AnimatedVisibility(
+            visible = netState.isMobile,
+            enter = fadeIn(animationSpec = IvannaMotion.Tween.medium()) + expandVertically(animationSpec = IvannaMotion.Spring.standard()),
+            exit = fadeOut(animationSpec = IvannaMotion.Tween.small()) + shrinkVertically(animationSpec = IvannaMotion.Spring.standard())
+        ) {
             SectionCard(title = "DATOS MÓVILES", accentColor = AmberSignal) {
                 DetailRow("OPERADOR", netState.mobileName.ifBlank { "—" })
             }
@@ -247,7 +268,7 @@ fun NetworkStatusPanel(
                              else if (lastTest.startsWith("❌") || lastTest.startsWith("⚠")) CoralWarn
                              else TextSecondary,
                 fontFamily = FontFamily.Monospace,
-                fontSize   = 11.sp
+                style   = IvannaType.Telemetry
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -308,7 +329,7 @@ fun NetworkStatusPanel(
                     color      = if (agentLinked) PhosphorGreen else CoralWarn,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize   = 11.sp
+                    style   = IvannaType.Telemetry
                 )
             }
 
@@ -318,8 +339,8 @@ fun NetworkStatusPanel(
             OutlinedTextField(
                 value         = apiKey,
                 onValueChange = { apiKey = it },
-                label         = { Text("API Key (Google AI Studio)", fontSize = 11.sp) },
-                placeholder   = { Text("AIzaSy… o AQ.…", fontSize = 11.sp, color = TextMuted) },
+                label         = { Text("API Key (Google AI Studio)", style = IvannaType.MicroLabel) },
+                placeholder   = { Text("AIzaSy… o AQ.…", style = IvannaType.MicroLabel, color = IvannaDesignSystem.colors.textSecondary) },
                 singleLine    = true,
                 visualTransformation = if (keyVisible) VisualTransformation.None
                                        else PasswordVisualTransformation(),
@@ -328,17 +349,17 @@ fun NetworkStatusPanel(
                     Text(
                         if (keyVisible) "OCULTAR" else "VER",
                         color    = AuroraCyan,
-                        fontSize = 10.sp,
+                        style = IvannaType.MicroLabel,
                         modifier = Modifier
                             .clickable { keyVisible = !keyVisible }
                             .padding(end = 8.dp)
                     )
                 },
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor   = AuroraCyan,
+                    focusedBorderColor   = IvannaDesignSystem.colors.live,
                     unfocusedBorderColor = ObsidianEdge,
-                    focusedLabelColor    = AuroraCyan,
-                    cursorColor          = AuroraCyan,
+                    focusedLabelColor    = IvannaDesignSystem.colors.live,
+                    cursorColor          = IvannaDesignSystem.colors.live,
                     focusedTextColor     = TextPrimary,
                     unfocusedTextColor   = TextSecondary
                 ),
@@ -346,14 +367,18 @@ fun NetworkStatusPanel(
             )
 
             // Estado de validación
-            AnimatedVisibility(visible = apiStatus.isNotBlank()) {
+            AnimatedVisibility(
+                visible = apiStatus.isNotBlank(),
+                enter = fadeIn(animationSpec = IvannaMotion.Tween.medium()) + expandVertically(animationSpec = IvannaMotion.Spring.standard()),
+                exit = fadeOut(animationSpec = IvannaMotion.Tween.small()) + shrinkVertically(animationSpec = IvannaMotion.Spring.standard())
+            ) {
                 Text(
                     apiStatus,
                     color      = if (apiStatus.startsWith("✅")) PhosphorGreen
                                  else if (apiStatus.startsWith("⏳")) AuroraCyan
                                  else CoralWarn,
                     fontFamily = FontFamily.Monospace,
-                    fontSize   = 10.sp,
+                    style   = IvannaType.Telemetry,
                     modifier   = Modifier.padding(top = 4.dp)
                 )
             }
@@ -363,6 +388,7 @@ fun NetworkStatusPanel(
             // Botón CONECTAR AL AGENTE
             Button(
                 onClick = {
+                    haptic.ivannaConfirm()
                     val trimmed = apiKey.trim()
                     if (trimmed.isBlank()) {
                         apiStatus   = "❌ Ingresa una API Key válida"
@@ -438,9 +464,11 @@ fun NetworkStatusPanel(
                     }
                 },
                 enabled  = !connecting,
+                interactionSource = connectPressSource,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
+                    .height(52.dp)
+                    .ivannaPressScale(connectPressScale),
                 colors   = ButtonDefaults.buttonColors(
                     containerColor = if (agentLinked) PhosphorGreen.copy(0.18f) else NeonMagenta.copy(0.18f),
                     contentColor   = if (agentLinked) PhosphorGreen else NeonMagenta
@@ -463,16 +491,21 @@ fun NetworkStatusPanel(
                     if (agentLinked) "✓ GEMINI VINCULADO — RECONECTAR" else "CONECTAR CON GEMINI",
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize   = 12.sp
+                    style   = IvannaType.ControlLabel
                 )
             }
 
             Spacer(Modifier.height(6.dp))
 
             // Botón desconectar
-            AnimatedVisibility(visible = agentLinked) {
+            AnimatedVisibility(
+                visible = agentLinked,
+                enter = fadeIn(animationSpec = IvannaMotion.Tween.medium()) + expandVertically(animationSpec = IvannaMotion.Spring.standard()),
+                exit = fadeOut(animationSpec = IvannaMotion.Tween.small()) + shrinkVertically(animationSpec = IvannaMotion.Spring.standard())
+            ) {
                 OutlinedButton(
                     onClick  = {
+                        haptic.ivannaTick()
                         saveGeminiKey(ctx, "")
                         com.ivanna.omega.assistant.core.SecureConfigurationManager.setApiKey("API_KEY_PLACEHOLDER")
                         agentLinked = false
@@ -480,18 +513,18 @@ fun NetworkStatusPanel(
                         apiKey      = ""
                     },
                     modifier = Modifier.fillMaxWidth().height(40.dp),
-                    colors   = ButtonDefaults.outlinedButtonColors(contentColor = CoralWarn),
+                    colors   = ButtonDefaults.outlinedButtonColors(contentColor = IvannaDesignSystem.colors.danger),
                     shape    = RoundedCornerShape(10.dp),
                     border   = androidx.compose.foundation.BorderStroke(1.dp, CoralWarn.copy(0.5f))
-                ) { Text("DESCONECTAR GEMINI", fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
+                ) { Text("DESCONECTAR GEMINI", style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace) }
             }
 
             Spacer(Modifier.height(8.dp))
             Text(
                 "La API Key se guarda localmente en el dispositivo.\n" +
                 "Obtén una gratis en: aistudio.google.com/apikey",
-                color    = TextMuted,
-                fontSize = 9.sp
+                color    = IvannaDesignSystem.colors.textSecondary,
+                style = IvannaType.MicroLabel
             )
         }
 
@@ -528,7 +561,7 @@ private fun SectionCard(
                 color      = accentColor,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                fontSize   = 11.sp,
+                style   = IvannaType.Telemetry,
                 letterSpacing = 1.5.sp
             )
             content()
@@ -553,7 +586,7 @@ private fun NetRow(
             label,
             color      = TextPrimary.copy(alpha = 0.5f),
             fontFamily = FontFamily.Monospace,
-            fontSize   = 11.sp,
+            style   = IvannaType.Telemetry,
             modifier   = Modifier.width(90.dp)
         )
         Box(
@@ -567,7 +600,7 @@ private fun NetRow(
             if (active) activeText else inactiveText,
             color      = if (active) PhosphorGreen else CoralWarn,
             fontFamily = FontFamily.Monospace,
-            fontSize   = 12.sp,
+            style   = IvannaType.ControlLabel,
             fontWeight = FontWeight.Bold
         )
     }
@@ -580,8 +613,8 @@ private fun DetailRow(label: String, value: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-        Text(value, color = TextPrimary,   fontFamily = FontFamily.Monospace, fontSize = 10.sp,
+        Text(label, color = TextSecondary, fontFamily = FontFamily.Monospace, style = IvannaType.Telemetry)
+        Text(value, color = TextPrimary,   fontFamily = FontFamily.Monospace, style = IvannaType.Telemetry,
             fontWeight = FontWeight.Bold)
     }
 }
@@ -604,9 +637,9 @@ private fun NetActionButton(
     ) {
         Text(
             label,
-            color      = if (enabled) AuroraCyan else TextMuted,
+            color      = if (enabled) AuroraCyan else IvannaDesignSystem.colors.textSecondary,
             fontFamily = FontFamily.Monospace,
-            fontSize   = 11.sp,
+            style   = IvannaType.Telemetry,
             fontWeight = FontWeight.Bold
         )
     }

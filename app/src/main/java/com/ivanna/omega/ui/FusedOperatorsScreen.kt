@@ -32,7 +32,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,10 +45,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.ivanna.omega.ui.theme.IvannaComponents
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaMotion
+import com.ivanna.omega.ui.theme.IvannaType
 import com.ivanna.omega.ai.BrainAppliedState
 import com.ivanna.omega.audio.AntiDolbyTelemetry
 import com.ivanna.omega.audio.FusedBrainMode
@@ -63,12 +76,10 @@ import com.ivanna.omega.audio.FusedTonalCurve
 import com.ivanna.omega.audio.SignatureRooms
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.ui.theme.AmberSignal
-import com.ivanna.omega.ui.theme.AuroraCyan
 import com.ivanna.omega.ui.theme.ObsidianEdge
 import com.ivanna.omega.ui.theme.ObsidianSoft
 import com.ivanna.omega.ui.theme.ObsidianVoid
 import com.ivanna.omega.ui.theme.PhosphorGreen
-import com.ivanna.omega.ui.theme.TextMuted
 import com.ivanna.omega.ui.theme.TextPrimary
 import com.ivanna.omega.ui.theme.TextSecondary
 import kotlinx.coroutines.Job
@@ -101,8 +112,45 @@ import kotlinx.coroutines.launch
  * FusedControlsBridge absorben el UnsatisfiedLinkError (log + no-op) solo
  * si la lib no cargó; la telemetría muestra "—" solo sin nativo.
  */
+
+/**
+ * Ancla de sección de FUSIÓN (T1, frente 5): la tira Signal Path de Home
+ * (HomeSonidoScreen) abre FUSIÓN tocando una etapa; cada etapa tiene su
+ * clave (SIGNAL_PATH_STAGES, HomeNav.kt). El parámetro `section` de
+ * [FusedOperatorsScreen] recibe esa clave: la tarjeta anclada queda
+ * abierta y las demás colapsadas; null = todas abiertas (histórico).
+ *
+ * Cableado que FALTA (no es de este archivo): la ruta
+ * `fused_operators/{section}` en MainActivity.kt / IvannaNavigation.kt y
+ * que SignalPathStrip pase `stage.clave` (hoy su onOpenFusion no lleva
+ * sección). Hasta entonces el llamador pasa la sección directamente.
+ */
+enum class FusionSection(val clave: String) {
+    ORBE("orbe"),
+    HOLOS("holos"),
+    SALA("sala"),
+    VOLTERRA("volterra"),
+    ARMONIA("armonia"),
+    PULSO("pulso"),
+    NEURO("neuro");
+
+    companion object {
+        fun fromClave(clave: String?): FusionSection? =
+            entries.firstOrNull { it.clave == clave }
+    }
+}
 @Composable
-fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {}, onOpenFisicaNueva: () -> Unit = {}, onOpenAprende: () -> Unit = {}) {
+fun FusedOperatorsScreen(
+    onBack: () -> Unit,
+    onOpenHeadMeasure: () -> Unit = {},
+    onOpenFisicaNueva: () -> Unit = {},
+    onOpenAprende: () -> Unit = {},
+    // Ancla de sección (T1, Signal Path): null = todas abiertas.
+    section: FusionSection? = null,
+) {
+    // Colores del sistema magistral: textSecondary es Neutral400 #ADA096
+    // (7.62:1 PASS); el gris apagado legacy NO se usa para texto en este archivo.
+    val ivannaColors = IvannaDesignSystem.colors
     // 470: los controles FUSIÓN se persisten (ParameterStore, claves
     // "fused_*") y se cargan al abrir la pantalla; antes vivían solo en
     // memoria (remember) y un reinicio los revertía a los legacy.
@@ -160,6 +208,26 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
     // manda el panel. ORBE/HOLOS no se tocan en este lote (siguen siendo
     // del panel en ambos modos).
     val isBrainAuto = controls.brain.mode == FusedBrainMode.AUTO
+    // HÉROE DE FUSIÓN (T1): nº de operadores activos, vivo del estado.
+    val activeOperatorCount = listOf(
+        !controls.spatial.isNeutral(),
+        !controls.field.isNeutral(),
+        !controls.listenerRoom.isNeutral(),
+        !controls.transducer.isNeutral(),
+        !controls.tonal.isNeutral(),
+        !controls.dynamics.isNeutral(),
+        !controls.brain.isNeutral(),
+    ).count { it }
+    var heroVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { heroVisible = true }
+    val heroScale by animateFloatAsState(
+        targetValue = if (heroVisible) 1f else 0.96f,
+        animationSpec = IvannaMotion.Spring.hero(), label = "fusion-hero-in",
+    )
+    val heroAlpha by animateFloatAsState(
+        targetValue = if (heroVisible) 1f else 0f,
+        animationSpec = IvannaMotion.Tween.medium(), label = "fusion-hero-alpha",
+    )
 
     // Empuje al nativo con debounce: el arrastre de un slider no dispara un
     // JNI por frame; el último valor gana a los 120 ms.
@@ -288,7 +356,7 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", tint = AuroraCyan)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", tint = ivannaColors.accentGold)
             }
             Column(Modifier.weight(1f)) {
             Row(
@@ -298,12 +366,12 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
             ) {
                 SpecInfoButtonSmall(spec = FusedControlSpecs.thd)
                     Text(
-                        "OPERADORES FUSIONADOS", color = AuroraCyan,
-                        fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, letterSpacing = 1.5.sp
+                        "OPERADORES FUSIONADOS", color = ivannaColors.accentGold,
+                        fontWeight = FontWeight.ExtraBold, style = IvannaType.SectionTitle, letterSpacing = 1.5.sp
                     )
                     Text(
                         "Cuadrante magistral · 7 operadores · Fusión Magistral",
-                        color = TextMuted, fontSize = 10.sp
+                        color = ivannaColors.textSecondary, style = IvannaType.BodySmall
                     )
                 }
                 Box(
@@ -320,18 +388,68 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // ── HÉROE DE FUSIÓN (T1) ─────────────────────────────────
+                // Título + numeral vivo + emblema. El numeral es el nº de
+                // operadores activos (0..7, calculado del estado, nunca
+                // inventado); el estado neutra/activa vive aquí (antes era
+                // la línea suelta bajo el THD+N). Entrada con spring héroe
+                // (IvannaMotion.Spring.hero(), ζ=0.72) + fade medio: solo
+                // transform/opacity (graphicsLayer).
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            scaleX = heroScale
+                            scaleY = heroScale
+                            alpha = heroAlpha
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    IvannaEmblem(size = 76.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "CADENA · FUSIÓN MAGISTRAL",
+                            style = IvannaType.MicroLabel,
+                            color = ivannaColors.accentGoldMuted
+                        )
+                        Text(
+                            "FUSIÓN",
+                            style = IvannaType.Display,
+                            color = ivannaColors.accentGold
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "$activeOperatorCount",
+                                style = IvannaType.HeroNumeral,
+                                color = ivannaColors.textPrimary
+                            )
+                            Text(
+                                "/7 OPERADORES ACTIVOS",
+                                style = IvannaType.MicroLabel,
+                                color = ivannaColors.textSecondary
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = if (controls.isNeutral()) "Cadena neutra · bit-transparente (ganancia 1.0 exacta)"
+                        else "Cadena activa · Matched-LUFS (ganancia neta 0.0 dB)",
+                    style = IvannaType.BodySmall,
+                    color = ivannaColors.textSecondary
+                )
                 // THD+N de la cadena (telemetría; "—" sin lectura)
                 Text(
                     text = "THD+N cadena: " +
                         if (thdDb.isFinite()) "${"%.1f".format(thdDb)} dB" else "— dB",
-                    color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                    color = ivannaColors.live, style = IvannaType.Telemetry,
                     fontWeight = FontWeight.Bold
                 )
-            Text(
-                text = if (controls.isNeutral()) "Cadena neutra · bit-transparente (ganancia 1.0 exacta)"
-                    else "Cadena activa · Matched-LUFS (ganancia neta 0.0 dB)",
-                color = TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace
-            )
+            // (T1) La línea de estado neutra/activa vive ahora en el héroe
+            // de FUSIÓN (mismo texto, BodySmall): no se borra, se mueve.
 
             // Acciones globales
             Row(
@@ -430,7 +548,7 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                     ) { update(controls.copy(spatial = s.copy(parallaxAmount = it))) }
                     Text(
                         "Radio de cabeza: ${"%.4f".format(s.headRadiusM)} m (foto medida · default KEMAR 0.0875 m)",
-                        color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                        color = ivannaColors.textSecondary, style = IvannaType.Telemetry
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -538,7 +656,7 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                         "Corrección de sala por banda (10 bandas, solo corte −12..0 dB). " +
                             "En 0.0 dB en las 10 bandas manda la medición guardada; " +
                             "al mover una banda, manda tu ajuste.",
-                        color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                        color = ivannaColors.textSecondary, style = IvannaType.Telemetry
                     )
                     // Fase 2 UI: controles nuevos (§C.1 del mapa). Las 10
                     // bandas son las de RoomProbe (31.5 Hz–16 kHz, una
@@ -615,7 +733,7 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                         SpecInfoButtonSmall(spec = FusedControlSpecs.salaSweep)
                         Text(
                             sweepSummary,
-                            color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                            color = ivannaColors.textSecondary, style = IvannaType.Telemetry
                         )
                     }
                 }
@@ -669,6 +787,8 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                     subtitle = "Espacial · cadena común",
                     neutral = controls.spatial.isNeutral(),
                     modifier = Modifier.weight(1f),
+                    enterIndex = 0,
+                    initiallyExpanded = section == null || section == FusionSection.ORBE,
                     abActive = "orbe" in abNeutralOps,
                     onAbToggle = {
                         toggleOperatorAb("orbe") { c ->
@@ -718,7 +838,7 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                     if (!RouteBDeviceGate.fusionAllowed(usbDacPresent, fusionOverride)) {
                         Text(
                             "FUSIÓN requiere DAC USB conectado (o el override manual de abajo).",
-                            color = TextMuted, fontSize = 11.sp,
+                            color = ivannaColors.textSecondary, style = IvannaType.BodySmall,
                         )
                     }
                     // Override manual explícito de FUSIÓN (§3.5.1): solo
@@ -750,12 +870,34 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                         hint = "Inmersividad 0..2",
                         spec = FusedControlSpecs.orbeUpmixImmersivity,
                     ) { update(controls.copy(spatial = s.copy(upmixImmersivity = it))) }
+                    FusedSliderRow(
+                        label = "Parallax (head-tracking)", value = s.parallaxAmount, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Parallax 0..1 (1 = el tracker mueve el sonido)",
+                        spec = FusedControlSpecs.orbeParallax,
+                    ) { update(controls.copy(spatial = s.copy(parallaxAmount = it))) }
+                    Text(
+                        "Radio de cabeza: ${"%.4f".format(s.headRadiusM)} m (foto medida · default KEMAR 0.0875 m)",
+                        color = ivannaColors.textSecondary, style = IvannaType.Telemetry
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpecInfoButtonSmall(spec = FusedControlSpecs.orbeMeasureHead)
+                        FusedActionButton(label = "MEDIR CABEZA", enabled = true, modifier = Modifier.weight(1f)) {
+                        onOpenHeadMeasure()
+                    }
+                    }
                 }
                 OperatorCard(
                     title = "HOLOS·Ω",
                     subtitle = "Campo unificado",
                     neutral = controls.field.isNeutral(),
                     modifier = Modifier.weight(1f),
+                    enterIndex = 1,
+                    initiallyExpanded = section == null || section == FusionSection.HOLOS,
                     abActive = "holos" in abNeutralOps,
                     onAbToggle = {
                         // Fase 2 UI: el neutro de HOLOS incluye omniAmount
@@ -846,7 +988,107 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                 }
             }
 
-            // ── ARMONÍA + PULSO (compartido) ───────────────────────────────
+            // ── Fila 2: SALA VIVA + VOLTERRA·Ω ───────────────────────────
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OperatorCard(
+                    title = "SALA VIVA",
+                    subtitle = "Oyente + sala",
+                    neutral = controls.listenerRoom.isNeutral(),
+                    modifier = Modifier.weight(1f),
+                    enterIndex = 2,
+                    initiallyExpanded = section == null || section == FusionSection.SALA,
+                    abActive = "sala" in abNeutralOps,
+                    onAbToggle = {
+                        toggleOperatorAb("sala") { c ->
+                            c.copy(listenerRoom = c.listenerRoom.copy(
+                                roomWet = 0.0f, hearingProfile = FusedHearingProfile.FLAT,
+                                signatureRoom = 0, roomCorrDb = List(10) { 0.0f },
+                            ))
+                        }
+                    }
+                ) {
+                    val r = controls.listenerRoom
+                    FusedSliderRow(
+                        label = "RT60 (s)", value = r.rt60Sec, range = 0.05f..1.5f,
+                        format = { "%.2f s".format(it) },
+                        hint = "RT60 0.05..1.5 s",
+                        spec = FusedControlSpecs.salaRoom,
+                    ) { update(controls.copy(listenerRoom = r.copy(rt60Sec = it))) }
+                    FusedSliderRow(
+                        label = "Tamaño de sala (m)", value = r.roomSizeM, range = 2f..12f,
+                        format = { "%.1f m".format(it) },
+                        hint = "Tamaño 2..12 m",
+                        spec = FusedControlSpecs.salaRoom,
+                    ) { update(controls.copy(listenerRoom = r.copy(roomSizeM = it))) }
+                    FusedSliderRow(
+                        label = "Wet RIR", value = r.roomWet, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Wet RIR 0..1",
+                        spec = FusedControlSpecs.salaRoom,
+                    ) { update(controls.copy(listenerRoom = r.copy(roomWet = it))) }
+                    FusedOptionRow(
+                        label = "Perfil auditivo",
+                        options = FusedHearingProfile.entries.map { it.label },
+                        selected = r.hearingProfile.ordinal,
+                        spec = FusedControlSpecs.salaHearing,
+                    ) {
+                        update(controls.copy(listenerRoom = r.copy(hearingProfile = FusedHearingProfile.entries[it])))
+                    }
+                    Text(
+                        "Corrección de sala (10 bandas, solo corte −12..0 dB): sin control " +
+                            "en esta pantalla — el JNI fusionado no tiene slot para ella.",
+                        color = ivannaColors.textSecondary, style = IvannaType.Telemetry
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpecInfoButtonSmall(spec = FusedControlSpecs.salaSweep)
+                        Text(
+                            sweepSummary,
+                            color = TextSecondary, style = IvannaType.Telemetry
+                        )
+                    }
+                }
+                OperatorCard(
+                    title = "VOLTERRA·Ω",
+                    subtitle = "Corrector de transductor",
+                    neutral = controls.transducer.isNeutral(),
+                    modifier = Modifier.weight(1f),
+                    enterIndex = 3,
+                    initiallyExpanded = section == null || section == FusionSection.VOLTERRA,
+                    abActive = "volterra" in abNeutralOps,
+                    onAbToggle = {
+                        toggleOperatorAb("volterra") { c ->
+                            c.copy(transducer = c.transducer.copy(correction = 0.0f, temporalAmount = 0.0f))
+                        }
+                    }
+                ) {
+                    val t = controls.transducer
+                    FusedSliderRow(
+                        label = "Corrección", value = t.correction, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Corrección 0..1",
+                        spec = FusedControlSpecs.volterraCorrection,
+                    ) { update(controls.copy(transducer = t.copy(correction = it))) }
+                    FusedSliderRow(
+                        label = "Dinámica temporal", value = t.temporalAmount, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Dinámica espacial temporal 0..1",
+                        spec = FusedControlSpecs.volterraTemporal,
+                    ) { update(controls.copy(transducer = t.copy(temporalAmount = it))) }
+                    FusedSwitchRow(
+                        label = "Sensado Back-EMF", checked = t.emfEnabled,
+                        spec = FusedControlSpecs.volterraEmf,
+                    ) { update(controls.copy(transducer = t.copy(emfEnabled = it))) }
+                }
+            }
+
+            // ── Fila 3: ARMONÍA + PULSO ──────────────────────────────────
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -856,6 +1098,8 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                     subtitle = "Balance tonal único",
                     neutral = controls.tonal.isNeutral(),
                     modifier = Modifier.weight(1f),
+                    enterIndex = 4,
+                    initiallyExpanded = section == null || section == FusionSection.ARMONIA,
                     abActive = "armonia" in abNeutralOps,
                     onAbToggle = {
                         toggleOperatorAb("armonia") { c ->
@@ -915,6 +1159,8 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                     subtitle = "Dinámica maestra",
                     neutral = controls.dynamics.isNeutral(),
                     modifier = Modifier.weight(1f),
+                    enterIndex = 5,
+                    initiallyExpanded = section == null || section == FusionSection.PULSO,
                     abActive = "pulso" in abNeutralOps,
                     onAbToggle = {
                         toggleOperatorAb("pulso") { c ->
@@ -1024,6 +1270,8 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                 subtitle = "Cerebro neural · observa y gobierna, no procesa la señal",
                 neutral = controls.brain.isNeutral(),
                 modifier = Modifier.fillMaxWidth(),
+                    enterIndex = 6,
+                    initiallyExpanded = section == null || section == FusionSection.NEURO,
                 abActive = "neuro" in abNeutralOps,
                 onAbToggle = {
                     toggleOperatorAb("neuro") { c ->
@@ -1057,8 +1305,8 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                 Text(
                     if (isBrainAuto) "VALORES DEL CEREBRO · APLICADOS (EN VIVO)"
                     else "VALORES DEL CEREBRO · ÚLTIMO APLICADO (observa, no actúa)",
-                    color = AuroraCyan, fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp, letterSpacing = 0.8.sp
+                    color = ivannaColors.accentGoldMuted, fontWeight = FontWeight.Bold,
+                    style = IvannaType.MicroLabel, letterSpacing = 0.8.sp
                 )
                 BrainFieldRow("Compresor", brainApplied?.get("compressor")?.let { "%.2f".format(it) })
                 BrainFieldRow("Reducción exciter", brainApplied?.get("exciterRed")?.let { "%.2f".format(it) })
@@ -1070,27 +1318,27 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                 HorizontalDivider(color = ObsidianEdge)
                 Text(
                     "PERFIL NEURO (SOLO LECTURA — lo manda el perfil activo)",
-                    color = AuroraCyan, fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp, letterSpacing = 0.8.sp
+                    color = ivannaColors.accentGoldMuted, fontWeight = FontWeight.Bold,
+                    style = IvannaType.MicroLabel, letterSpacing = 0.8.sp
                 )
                 if (neuroProfile != null) {
                     val n = neuroProfile.neuromorphic
                     Text(
                         "P1 armónicos ${"%.2f".format(n.harmonicGain)} · P2 inhibición lateral ${"%.2f".format(n.lateralInhibition)}",
-                        color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                        color = TextSecondary, style = IvannaType.Telemetry
                     )
                     Text(
                         "P3 compresión OHC ${"%.2f".format(n.ohcCompression)} · P4 ganancia máster ${"%+.1f".format(n.masterGainDb)} dB",
-                        color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                        color = TextSecondary, style = IvannaType.Telemetry
                     )
                     Text(
                         "P5 ancho coclear ${n.cochlearBandwidth} · P6 modo cerebro ${if (neuroProfile.brain.mode == 0) "AUTO" else "MANUAL"}",
-                        color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                        color = TextSecondary, style = IvannaType.Telemetry
                     )
                 } else {
                     Text(
                         "Sin perfil activo.",
-                        color = TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                        color = ivannaColors.textSecondary, style = IvannaType.Telemetry
                     )
                 }
                 HorizontalDivider(color = ObsidianEdge)
@@ -1102,8 +1350,8 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                     SpecInfoButtonSmall(spec = FusedControlSpecs.antiDolby)
                     Text(
                         "GUARDIÁN ANTIDOLBY · TELEMETRÍA (SOLO LECTURA)",
-                        color = AuroraCyan, fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp, letterSpacing = 0.8.sp
+                        color = ivannaColors.accentGoldMuted, fontWeight = FontWeight.Bold,
+                        style = IvannaType.MicroLabel, letterSpacing = 0.8.sp
                     )
                 }
                 AntiDolbyRow("Widener", antiDolby.widener) { "%.2f".format(it) }
@@ -1113,7 +1361,7 @@ fun FusedOperatorsScreen(onBack: () -> Unit, onOpenHeadMeasure: () -> Unit = {},
                 if (!antiDolby.isAvailable) {
                     Text(
                         "Sin lectura del guardián (nativo sin implementar o sin señal).",
-                        color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                        color = ivannaColors.textSecondary, style = IvannaType.Telemetry
                     )
                 }
             }
@@ -1133,12 +1381,29 @@ private fun OperatorCard(
     // A/B por operador (Fase 2): null = sin A/B en esta tarjeta.
     abActive: Boolean = false,
     onAbToggle: (() -> Unit)? = null,
+    // T1: índice de entrada escalonada (0..6) y expansión inicial por ancla.
+    enterIndex: Int = 0,
+    initiallyExpanded: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(true) }
+    val ivannaColors = IvannaDesignSystem.colors
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    // Entrada escalonada (T1): cada tarjeta entra con su retraso
+    // (IvannaMotion.staggerDelayMs); solo opacity (graphicsLayer).
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val enterAlpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = IvannaMotion.MEDIUM_MS,
+            delayMillis = IvannaMotion.staggerDelayMs(enterIndex),
+            easing = IvannaMotion.PremiumEasing
+        ),
+        label = "operator-enter",
+    )
     Surface(
         onClick = { expanded = !expanded },
-        modifier = modifier,
+        modifier = modifier.graphicsLayer { alpha = enterAlpha },
         color = ObsidianSoft,
         shape = RoundedCornerShape(10.dp),
         border = androidx.compose.foundation.BorderStroke(
@@ -1158,14 +1423,14 @@ private fun OperatorCard(
                 Column(Modifier.weight(1f)) {
                     Text(
                         title, color = TextPrimary, fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp, letterSpacing = 0.8.sp
+                        style = IvannaType.CardTitle, letterSpacing = 0.8.sp
                     )
-                    Text(subtitle, color = TextMuted, fontSize = 9.sp)
+                    Text(subtitle, color = ivannaColors.textSecondary, style = IvannaType.BodySmall)
                 }
                 Text(
                     if (neutral) "NEUTRO" else "ACTIVO",
                     color = if (neutral) AmberSignal else PhosphorGreen,
-                    fontSize = 9.sp, fontFamily = FontFamily.Monospace,
+                    style = IvannaType.Telemetry,
                     fontWeight = FontWeight.Bold
                 )
                 // A/B: A = tus valores, B = este operador en neutro.
@@ -1175,11 +1440,11 @@ private fun OperatorCard(
                             .clip(RoundedCornerShape(6.dp))
                             .background(
                                 if (abActive) AmberSignal.copy(alpha = 0.18f)
-                                else AuroraCyan.copy(alpha = 0.12f)
+                                else ivannaColors.accentGold.copy(alpha = 0.12f)
                             )
                             .border(
                                 1.dp,
-                                if (abActive) AmberSignal else AuroraCyan,
+                                if (abActive) AmberSignal else ivannaColors.accentGold,
                                 RoundedCornerShape(6.dp)
                             )
                             .clickable { onAbToggle() }
@@ -1188,23 +1453,41 @@ private fun OperatorCard(
                     ) {
                         Text(
                             if (abActive) "B · NEUTRO" else "A/B",
-                            color = if (abActive) AmberSignal else AuroraCyan,
-                            fontSize = 9.sp, fontFamily = FontFamily.Monospace,
+                            color = if (abActive) AmberSignal else ivannaColors.accentGold,
+                            style = IvannaType.Telemetry,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
                 Icon(
                     if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp)
+                    contentDescription = null, tint = ivannaColors.textSecondary, modifier = Modifier.size(18.dp)
                 )
             }
-            if (expanded) {
-                Spacer(Modifier.height(8.dp))
-                HorizontalDivider(color = ObsidianEdge)
-                Spacer(Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    content()
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(animationSpec = IvannaMotion.Tween.medium()) +
+                    expandVertically(
+                        animationSpec = tween(
+                            durationMillis = IvannaMotion.MEDIUM_MS,
+                            easing = IvannaMotion.PremiumEasing
+                        )
+                    ),
+                exit = fadeOut(animationSpec = IvannaMotion.Tween.medium()) +
+                    shrinkVertically(
+                        animationSpec = tween(
+                            durationMillis = IvannaMotion.MEDIUM_MS,
+                            easing = IvannaMotion.PremiumEasing
+                        )
+                    )
+            ) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(color = ObsidianEdge)
+                    Spacer(Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        content()
+                    }
                 }
             }
         }
@@ -1222,17 +1505,18 @@ private fun FusedSliderRow(
     spec: SpecInfo? = null, // v2.5.473 §6: "i" junto al control
     onValueChange: (Float) -> Unit,
 ) {
+    val ivannaColors = IvannaDesignSystem.colors
     Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(label, color = TextPrimary, style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (spec != null) SpecInfoButtonSmall(spec = spec)
             Text(
-                format(value), color = AuroraCyan, fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold
+                format(value), color = ivannaColors.live, style = IvannaType.ControlValue,
+                fontWeight = FontWeight.Bold
             )
         }
         // SAFMUS — wrapper del repo (SafmusComposeSlider.kt, MISMO paquete,
@@ -1243,13 +1527,9 @@ private fun FusedSliderRow(
             onValueChange = onValueChange,
             valueRange = range,
             modifier = Modifier.fillMaxWidth(),
-            colors = androidx.compose.material3.SliderDefaults.colors(
-                thumbColor = AuroraCyan,
-                activeTrackColor = AuroraCyan,
-                inactiveTrackColor = ObsidianEdge
-            )
+            colors = IvannaComponents.safmusSliderColors()
         )
-        Text(hint, color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+        Text(hint, color = ivannaColors.textSecondary, style = IvannaType.Telemetry)
         // Fase 2: la explicación visible junto al control (antes solo vivía
         // detrás del botón ⓘ). La ficha no se reescribe: se muestra spec.what.
         if (spec != null) SpecInline(spec = spec)
@@ -1268,19 +1548,20 @@ private fun FusedReadOnlyRow(
     valueText: String,
     hint: String,
 ) {
+    val ivannaColors = IvannaDesignSystem.colors
     Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(label, color = TextPrimary, style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(
-                valueText, color = AuroraCyan, fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold
+                valueText, color = ivannaColors.live, style = IvannaType.ControlValue,
+                fontWeight = FontWeight.Bold
             )
         }
-        Text(hint, color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+        Text(hint, color = ivannaColors.textSecondary, style = IvannaType.Telemetry)
     }
 }
 
@@ -1288,15 +1569,16 @@ private fun FusedReadOnlyRow(
  * aplicado, o "—" si el cerebro aún no ha despachado en esta sesión. */
 @Composable
 private fun BrainFieldRow(label: String, valueText: String?) {
+    val ivannaColors = IvannaDesignSystem.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+        Text(label, color = TextSecondary, style = IvannaType.Telemetry, modifier = Modifier.weight(1f))
         Text(
-            valueText ?: "—", color = AuroraCyan, fontSize = 10.sp,
-            fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold
+            valueText ?: "—", color = ivannaColors.live, style = IvannaType.ControlValue,
+            fontWeight = FontWeight.Bold
         )
     }
 }
@@ -1315,19 +1597,14 @@ private fun FusedSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
-            label, color = TextPrimary, fontSize = 11.sp,
+            label, color = TextPrimary, style = IvannaType.ControlLabel,
             fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
         )
         if (spec != null) SpecInfoButtonSmall(spec = spec)
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = ObsidianVoid,
-                checkedTrackColor = AuroraCyan,
-                uncheckedThumbColor = TextMuted,
-                uncheckedTrackColor = ObsidianEdge
-            )
+            colors = IvannaComponents.switchColors()
         )
     }
     // Fase 2: explicación visible junto al interruptor (ver FusedSliderRow).
@@ -1345,9 +1622,10 @@ private fun FusedOptionRow(
     spec: SpecInfo? = null, // v2.5.473 §6
     onSelected: (Int) -> Unit,
 ) {
+    val ivannaColors = IvannaDesignSystem.colors
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(label, color = TextPrimary, style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (spec != null) SpecInfoButtonSmall(spec = spec)
         }
         // Fase 2: explicación visible junto a las opciones (ver FusedSliderRow).
@@ -1365,12 +1643,12 @@ private fun FusedOptionRow(
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
                         .background(
-                            if (isSelected) AuroraCyan.copy(alpha = 0.18f)
+                            if (isSelected) ivannaColors.accentGold.copy(alpha = 0.18f)
                             else ObsidianEdge.copy(alpha = 0.4f)
                         )
                         .border(
                             1.dp,
-                            if (isSelected) AuroraCyan else ObsidianEdge,
+                            if (isSelected) ivannaColors.accentGold else ObsidianEdge,
                             RoundedCornerShape(8.dp)
                         )
                         .clickable { onSelected(index) }
@@ -1379,9 +1657,8 @@ private fun FusedOptionRow(
                 ) {
                     Text(
                         text = option,
-                        color = if (isSelected) AuroraCyan else TextMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
+                        color = if (isSelected) ivannaColors.accentGold else ivannaColors.textSecondary,
+                        style = IvannaType.Telemetry,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
@@ -1391,7 +1668,13 @@ private fun FusedOptionRow(
     }
 }
 
-/** Botón de acción (patrón ActionButton de MagiskStatusPanel). */
+/**
+ * Botón de acción (patrón ActionButton de MagiskStatusPanel).
+ *
+ * T1: acento dorado (antes cian); press 0.97 + tick háptico
+ * (IvannaMotion: rememberPressScale + ivannaTick) en cada pulsación.
+ * Solo transform (ivannaPressScale → graphicsLayer), sin layout.
+ */
 @Composable
 private fun FusedActionButton(
     label: String,
@@ -1399,23 +1682,38 @@ private fun FusedActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val containerColor = if (enabled) AuroraCyan.copy(alpha = 0.18f) else ObsidianEdge.copy(alpha = 0.4f)
-    val borderColor = if (enabled) AuroraCyan else ObsidianEdge
-    val textColor = if (enabled) AuroraCyan else TextMuted
+    val ivannaColors = IvannaDesignSystem.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed = IvannaMotion.rememberIvannaPressed(interactionSource)
+    val pressScale = IvannaMotion.rememberPressScale(pressed)
+    val haptics = LocalHapticFeedback.current
+    val containerColor = if (enabled) ivannaColors.accentGold.copy(alpha = 0.18f) else ObsidianEdge.copy(alpha = 0.4f)
+    val borderColor = if (enabled) ivannaColors.accentGold else ObsidianEdge
+    val textColor = if (enabled) ivannaColors.accentGold else ivannaColors.textSecondary
     Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(containerColor)
-            .border(1.dp, borderColor, RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier = with(IvannaMotion) {
+            modifier
+                .ivannaPressScale(pressScale)
+                .clip(RoundedCornerShape(8.dp))
+                .background(containerColor)
+                .border(1.dp, borderColor, RoundedCornerShape(8.dp))
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    enabled = enabled,
+                    onClick = {
+                        with(IvannaMotion) { haptics.ivannaTick() }
+                        onClick()
+                    }
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        },
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             color = textColor,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
+            style = IvannaType.ControlValue,
             fontWeight = FontWeight.Bold,
             maxLines = 1
         )
@@ -1425,16 +1723,17 @@ private fun FusedActionButton(
 /** Una lectura del guardián AntiDolby; "—" sin lectura (nunca se inventa). */
 @Composable
 private fun AntiDolbyRow(label: String, value: Float, format: (Float) -> String) {
+    val ivannaColors = IvannaDesignSystem.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        Text(label, color = TextSecondary, style = IvannaType.Telemetry)
         Text(
             if (value.isFinite()) format(value) else "—",
-            color = if (value.isFinite()) TextPrimary else TextMuted,
-            fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold
+            color = if (value.isFinite()) ivannaColors.live else ivannaColors.textSecondary,
+            style = IvannaType.ControlValue, fontWeight = FontWeight.Bold
         )
     }
 }

@@ -18,6 +18,7 @@ import com.ivanna.omega.ui.ControlHelpText
 import com.ivanna.omega.ui.FusedControlSpecs
 import com.ivanna.omega.ui.PlainLabelBlock
 import com.ivanna.omega.ui.Slider
+import com.ivanna.omega.ui.SpecInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,6 +106,7 @@ fun NewPhysicsControlCard(
                     }
                 )
             }
+            // Señalización magistral: etiqueta llana del interruptor maestro.
             PlainLabelBlock(spec = FusedControlSpecs.npMaster)
             // v2.5.484: para qué sirve el interruptor maestro.
             ControlHelpText("interruptor maestro omega")
@@ -169,39 +171,39 @@ fun NewPhysicsControlCard(
             ControlHelpText("equipo omega")
             Spacer(modifier = Modifier.height(8.dp))
 
-            NpSlider("Mezcla Maestra", state.amount, 0f..1.5f, "%.2f") {
+            NpSlider("Mezcla Maestra", state.amount, 0f..1.5f, "%.2f", spec = FusedControlSpecs.npMasterMix) {
                 apply(state.copy(amount = it))
             }
-            PlainLabelBlock(spec = FusedControlSpecs.npMasterMix)
-            NpSlider("LGN 3D Pinna", state.lgnPinnaMix, 0f..1f, "%.2f") {
+            NpSlider("LGN 3D Pinna", state.lgnPinnaMix, 0f..1f, "%.2f", spec = FusedControlSpecs.npLgnPinna) {
                 apply(state.copy(lgnPinnaMix = it))
             }
-            PlainLabelBlock(spec = FusedControlSpecs.npLgn)
-            NpSlider("Amortiguación Bright-Spot", state.brightSpotDamp, 0f..1f, "%.2f") {
+            NpSlider("Amortiguación Bright-Spot", state.brightSpotDamp, 0f..1f, "%.2f", spec = FusedControlSpecs.npBrightSpot) {
                 apply(state.copy(brightSpotDamp = it))
             }
             PlainLabelBlock(spec = FusedControlSpecs.npBright)
             // v2.5.483: los 5 sliders que faltaban del struct NewPhysicsControls.
-            NpSlider("Eco de Torso (retardo torso)", state.torsoEchoMix, 0f..0.5f, "%.2f") {
+            NpSlider("Eco de Torso (retardo torso)", state.torsoEchoMix, 0f..0.5f, "%.2f", spec = FusedControlSpecs.npTorsoEcho) {
                 apply(state.copy(torsoEchoMix = it))
             }
             PlainLabelBlock(spec = FusedControlSpecs.npTorso)
             NpSlider(
                 "Azimut Ω (${"%.0f".format(state.azimuthDeg)}°)",
-                state.azimuthDeg, -180f..180f, "%.0f"
+                state.azimuthDeg, -180f..180f, "%.0f",
+                spec = FusedControlSpecs.npAzimuth
             ) { apply(state.copy(azimuthDeg = it)) }
             PlainLabelBlock(spec = FusedControlSpecs.npAzimuth)
             NpSlider(
                 "Elevación Ω (${"%.0f".format(state.elevationDeg)}°)",
-                state.elevationDeg, -40f..70f, "%.0f"
+                state.elevationDeg, -40f..70f, "%.0f",
+                spec = FusedControlSpecs.npElevation
             ) { apply(state.copy(elevationDeg = it)) }
             PlainLabelBlock(spec = FusedControlSpecs.npElevation)
             NpSlider(
                 "Tope de Refuerzo Ω (${"%.1f".format(state.boostCapDb)} dB)",
-                state.boostCapDb, 0f..9f, "%.1f"
+                state.boostCapDb, 0f..9f, "%.1f",
+                spec = FusedControlSpecs.npBoostCap
             ) { apply(state.copy(boostCapDb = it)) }
-            PlainLabelBlock(spec = FusedControlSpecs.npBoost)
-            NpSlider("Compensación de Aire", state.airCompMix, 0f..1f, "%.2f") {
+            NpSlider("Compensación de Aire", state.airCompMix, 0f..1f, "%.2f", spec = FusedControlSpecs.npAirComp) {
                 apply(state.copy(airCompMix = it))
             }
             PlainLabelBlock(spec = FusedControlSpecs.npAir)
@@ -209,7 +211,8 @@ fun NewPhysicsControlCard(
             // radio de cabeza; la canónica es MEDIR CABEZA (HeadMeasureScreen).
             NpSlider(
                 "Radio Cabeza Personal (${"%.1f".format(state.headRadiusM * 100f)} cm)",
-                state.headRadiusM, 0.065f..0.115f, "%.3f"
+                state.headRadiusM, 0.065f..0.115f, "%.3f",
+                spec = FusedControlSpecs.npHeadRadius
             ) { apply(state.copy(headRadiusM = it)) }
             PlainLabelBlock(spec = FusedControlSpecs.npHeadRadius)
             NpSlider("Ω Firma Élite Harman2018 − H_b", state.omegaSignatureMix, 0f..1f, "%.2f") {
@@ -223,19 +226,19 @@ fun NewPhysicsControlCard(
             NpSlider(
                 "Σ Distancia / Escala (${"%.2f".format(state.sigmaDistanceM)} m)",
                 state.sigmaDistanceM, 0.15f..5.0f, "%.2f",
-                helpLabel = "sigma distancia"
+                helpLabel = "sigma distancia",
+                spec = FusedControlSpecs.npDistanceScale
             ) { apply(state.copy(sigmaDistanceM = it)) }
             PlainLabelBlock(spec = FusedControlSpecs.npSigmaDist)
             NpSlider(
                 "Σ Nivel SPL Estimado (${"%.0f".format(state.splEstimateDb)} dB)",
-                state.splEstimateDb, 65f..115f, "%.0f"
+                state.splEstimateDb, 65f..115f, "%.0f",
+                spec = FusedControlSpecs.npSplEstimate
             ) { apply(state.copy(splEstimateDb = it)) }
-            PlainLabelBlock(spec = FusedControlSpecs.npSpl)
-            NpSlider("Genezi Volterra Laguerre H2", state.volterraMix, 0f..1f, "%.2f") {
+            NpSlider("Genezi Volterra Laguerre H2", state.volterraMix, 0f..1f, "%.2f", spec = FusedControlSpecs.npGeneziH2) {
                 apply(state.copy(volterraMix = it))
             }
-            PlainLabelBlock(spec = FusedControlSpecs.npVolterra)
-            NpSlider("Lazo F (heurística MOC + onsets)", state.freeEnergyMix, 0f..1f, "%.2f") {
+            NpSlider("Lazo F (heurística MOC + onsets)", state.freeEnergyMix, 0f..1f, "%.2f", spec = FusedControlSpecs.npLoopF) {
                 apply(state.copy(freeEnergyMix = it))
             }
             PlainLabelBlock(spec = FusedControlSpecs.npFreeEnergy)
@@ -278,6 +281,7 @@ private fun NpSlider(
     range: ClosedFloatingPointRange<Float>,
     format: String,
     helpLabel: String? = null,
+    spec: SpecInfo? = null, // Señalización magistral: etiqueta llana
     onChange: (Float) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -295,5 +299,7 @@ private fun NpSlider(
         // Por defecto la clave es su propia etiqueta; helpLabel la anula
         // cuando la etiqueta no casa con el catálogo (Σ usa "sigma", no σ).
         ControlHelpText(helpLabel ?: label)
+        // Señalización magistral: etiqueta llana bajo el control.
+        PlainLabelBlock(spec = spec)
     }
 }

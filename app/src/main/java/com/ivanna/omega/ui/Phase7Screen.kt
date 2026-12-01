@@ -8,18 +8,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.spatial.AutoEqManager
 import com.ivanna.omega.spatial.IvannaSpatialManager
 import com.ivanna.omega.ui.theme.AuroraCyan
 import com.ivanna.omega.ui.theme.GlassOutline
 import com.ivanna.omega.ui.theme.ObsidianSoft
 import com.ivanna.omega.ui.theme.ObsidianVoid
-import com.ivanna.omega.ui.theme.TextMuted
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaType
 
 /**
  * Fase 7: Hegemonía Total — v2.5.448 (refinamiento magistral + sin root).
@@ -73,11 +72,11 @@ fun Phase7Screen(onBack: () -> Unit) {
     ) {
         Text(
             "Fase 7: Hegemonía Total",
-            color = AuroraCyan, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp
+            color = AuroraCyan, fontWeight = FontWeight.ExtraBold, style = IvannaType.SectionTitle
         )
         Text(
             "Calibración del audífono y visión computacional. El AutoEQ funciona sin root: se aplica al renderer nativo de la app.",
-            color = TextMuted, fontSize = 13.sp
+            color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.BodySmall
         )
 
         Column(
@@ -87,14 +86,14 @@ fun Phase7Screen(onBack: () -> Unit) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("Visión Computacional (ARCore)", color = AuroraCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text("Visión Computacional (ARCore)", color = AuroraCyan, fontWeight = FontWeight.Bold, style = IvannaType.CardTitle)
             Text(
                 "No disponible. La calibración antropométrica activa es la manual (medidas de pinna) en la pantalla de calibración SAF.",
-                color = TextMuted, fontSize = 13.sp
+                color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.BodySmall
             )
             Text(
                 "Qué es: escaneo de la oreja por cámara para elegir el HRTF más cercano. Para qué sirve: personalizar el espacial a tu anatomía. Cuándo sí: cuando se implemente el escaneo real. Cuándo no: hoy usa la calibración manual de pinna en SAF.",
-                color = TextMuted, fontSize = 12.sp
+                color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel
             )
         }
 
@@ -105,7 +104,7 @@ fun Phase7Screen(onBack: () -> Unit) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("AutoEQ (Neutralización OEM)", color = AuroraCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text("AutoEQ (Neutralización OEM)", color = AuroraCyan, fontWeight = FontWeight.Bold, style = IvannaType.CardTitle)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(
                     checked = eqEnabled,
@@ -115,13 +114,14 @@ fun Phase7Screen(onBack: () -> Unit) {
                         eqApplied = IvannaSpatialManager.setAutoEq(on, profile)
                     },
                     colors = CheckboxDefaults.colors(
-                        checkedColor = AuroraCyan,
-                        uncheckedColor = TextMuted,
-                        checkmarkColor = Color.Black
+                        checkedColor = IvannaDesignSystem.colors.live,
+                        uncheckedColor = IvannaDesignSystem.colors.textSecondary,
+                        checkmarkColor = IvannaDesignSystem.colors.onAccent
                     )
                 )
-                Text("Activar Calibración ($profile)", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Activar Calibración ($profile)", color = IvannaDesignSystem.colors.textPrimary, fontWeight = FontWeight.Bold)
             }
+            // Señalización magistral: etiqueta llana de la calibración.
             PlainLabelBlock(spec = FusedControlSpecs.phase7Eq)
             Text(
                 when {
@@ -129,18 +129,18 @@ fun Phase7Screen(onBack: () -> Unit) {
                     eqApplied  -> "Aplicado al renderer nativo de la app (bandas AutoEQ activas) — sin root"
                     else       -> "Guardado — pendiente: el renderer espacial aún no está listo"
                 },
-                color = TextMuted, fontSize = 13.sp
+                color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.BodySmall
             )
             Text(
                 "Qué es: neutraliza la respuesta propia del audífono (Sennheiser HD650) para que el espacial no herede su color. Para qué sirve: que el HRTF y la sala suenen como se diseñaron, no teñidos por el audífono. Cuándo sí: con el HD650 (u otro perfil, si lo cambias). Cuándo no: si usas otro audífono sin su perfil, apágalo.",
-                color = TextMuted, fontSize = 12.sp
+                color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel
             )
         }
 
         Spacer(modifier = Modifier.weight(1f))
         Button(
             onClick = onBack,
-            colors = ButtonDefaults.buttonColors(containerColor = AuroraCyan, contentColor = Color.Black)
+            colors = ButtonDefaults.buttonColors(containerColor = AuroraCyan, contentColor = IvannaDesignSystem.colors.onAccent)
         ) {
             Text("Volver", fontWeight = FontWeight.Bold)
         }

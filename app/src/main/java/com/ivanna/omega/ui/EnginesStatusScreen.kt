@@ -9,6 +9,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -146,9 +152,9 @@ fun EnginesStatusScreen(onBack: () -> Unit) {
             }
             Column(Modifier.weight(1f)) {
                 Text("ESTADO DE MOTORES", color = AuroraCyan,
-                    fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, letterSpacing = 1.5.sp)
+                    fontWeight = FontWeight.ExtraBold, style = IvannaType.BodySmall, letterSpacing = 1.5.sp)
                 Text("Disponibilidad, conexión y actividad reportadas por separado",
-                    color = TextMuted, fontSize = 10.sp)
+                    color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
             }
             // Indicador global
             val allOk = nativeLoaded && hrtfReady
@@ -395,8 +401,9 @@ private fun EngineCard(
     detail: String
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
     Surface(
-        onClick = { expanded = !expanded },
+        onClick = { with(IvannaMotion) { haptics.ivannaTick() }; expanded = !expanded },
         modifier = Modifier.fillMaxWidth(),
         color = ObsidianSoft,
         shape = RoundedCornerShape(10.dp),
@@ -418,22 +425,27 @@ private fun EngineCard(
                     modifier = Modifier.size(18.dp))
                 Column(Modifier.weight(1f)) {
                     Text(title, color = TextPrimary, fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp, letterSpacing = 0.8.sp)
+                        style = IvannaType.MicroLabel, letterSpacing = 0.8.sp)
                     Text(status,
                         color = if (ok) PhosphorGreen else AmberSignal,
-                        fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
                 }
                 Icon(
                     if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp)
+                    contentDescription = null, tint = IvannaDesignSystem.colors.textSecondary, modifier = Modifier.size(18.dp)
                 )
             }
-            if (expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(animationSpec = IvannaMotion.Tween.medium()) +
+                    expandVertically(animationSpec = IvannaMotion.Spring.standard()),
+                exit = fadeOut(animationSpec = IvannaMotion.Tween.small()) +
+                    shrinkVertically(animationSpec = IvannaMotion.Spring.standard())
+            ) {
                 Spacer(Modifier.height(8.dp))
                 HorizontalDivider(color = ObsidianEdge)
                 Spacer(Modifier.height(8.dp))
-                Text(detail, color = TextSecondary, fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace, lineHeight = 15.sp)
+                Text(detail, color = TextSecondary, style = IvannaType.Telemetry)
             }
         }
     }

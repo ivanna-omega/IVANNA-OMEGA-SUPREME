@@ -1,7 +1,6 @@
 package com.ivanna.omega.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,7 +12,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,7 +62,7 @@ fun CochlearInverseCard(
     // Color de acento animado: cian cuando activo, magenta tenue cuando inactivo
     val accentColor by animateColorAsState(
         targetValue = if (enabled) AuroraCyan else NeonMagenta.copy(alpha = 0.55f),
-        animationSpec = tween(durationMillis = 350),
+        animationSpec = IvannaMotion.Spring.effects(),
         label = "cochlearAccent"
     )
 
@@ -82,16 +80,13 @@ fun CochlearInverseCard(
                     vm.setCochlearEnabled(on)
                     onStateChanged?.invoke(on, intensity)
                 },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor        = AuroraCyan,
-                    checkedTrackColor        = AuroraCyanGlow,
-                    uncheckedThumbColor      = TextMuted,
-                    uncheckedTrackColor      = ObsidianEdge
-                ),
+                colors = IvannaComponents.switchColors(),
                 modifier = Modifier.height(28.dp)
             )
         }
     ) {
+        // Señalización magistral: etiqueta llana del interruptor (rightSlot).
+        PlainLabelBlock(spec = FusedControlSpecs.cochlearEnable)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 
             // ── Badge técnico / estado ─────────────────────────────────────────
@@ -108,6 +103,7 @@ fun CochlearInverseCard(
                 enabled        = enabled,
                 intensity      = intensity,
                 accentColor    = accentColor,
+                spec           = FusedControlSpecs.cochlearIntensity,
                 onValueChange  = { w ->
                     vm.setCochlearIntensity(w)
                     onStateChanged?.invoke(enabled, w)
@@ -139,12 +135,11 @@ private fun BadgeRow(enabled: Boolean, intensity: Float) {
     ) {
         // Indicador de estado
         val statusText  = if (enabled) "ACTIVO" else "BYPASS"
-        val statusColor = if (enabled) PhosphorGreen else TextMuted
+        val statusColor = if (enabled) PhosphorGreen else IvannaDesignSystem.colors.textSecondary
         Text(
             text     = statusText,
             color    = statusColor,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
+            style    = IvannaType.MicroLabel.copy(fontWeight = FontWeight.Bold),
             letterSpacing = 1.2.sp,
             modifier = Modifier
                 .clip(RoundedCornerShape(4.dp))
@@ -156,16 +151,15 @@ private fun BadgeRow(enabled: Boolean, intensity: Float) {
             Text(
                 text     = "%.0f%%  OHC".format(intensity * 100f),
                 color    = AuroraCyan,
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace
+                style    = IvannaType.Telemetry
             )
         }
         Spacer(modifier = Modifier.weight(1f))
         // Banda críticas (informativo: 8 bandas Greenwood 120 Hz – 16 kHz)
         Text(
             text     = "8 BANDAS GREENWOOD",
-            color    = TextMuted,
-            fontSize = 9.sp,
+            color    = IvannaDesignSystem.colors.textSecondary,
+            style    = IvannaType.MicroLabel,
             letterSpacing = 0.8.sp
         )
     }
@@ -176,6 +170,7 @@ private fun CochlearIntensitySlider(
     enabled       : Boolean,
     intensity     : Float,
     accentColor   : androidx.compose.ui.graphics.Color,
+    spec          : SpecInfo? = null, // Señalización magistral: etiqueta llana
     onValueChange : (Float) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -187,16 +182,13 @@ private fun CochlearIntensitySlider(
             Text(
                 text       = "INTENSIDAD DE DESCOMPRESIÓN",
                 color      = TextSecondary,
-                fontSize   = 10.sp,
-                fontWeight = FontWeight.Medium,
+                style      = IvannaType.MicroLabel.copy(fontWeight = FontWeight.Medium),
                 letterSpacing = 0.5.sp
             )
             Text(
                 text       = "%.0f %%".format(intensity * 100f),
                 color      = accentColor,
-                fontSize   = 12.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
+                style      = IvannaType.ControlValue
             )
         }
         Spacer(modifier = Modifier.height(2.dp))
@@ -223,7 +215,7 @@ private fun CochlearIntensitySlider(
                     thumbColor          = accentColor,
                     activeTrackColor    = accentColor,
                     inactiveTrackColor  = ObsidianEdge,
-                    disabledThumbColor  = TextMuted,
+                    disabledThumbColor  = IvannaDesignSystem.colors.textSecondary,
                     disabledActiveTrackColor = ObsidianEdge,
                     disabledInactiveTrackColor = ObsidianEdge
                 ),
@@ -236,9 +228,11 @@ private fun CochlearIntensitySlider(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             listOf("0 %", "50 %", "100 %").forEach { label ->
-                Text(label, color = TextMuted, fontSize = 8.sp)
+                Text(label, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
             }
         }
+        // Señalización magistral: etiqueta llana bajo el control.
+        PlainLabelBlock(spec = spec)
     }
 }
 
@@ -268,7 +262,7 @@ private fun RowScope.TechChip(label: String, value: String) {
             .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(label, color = TextMuted, fontSize = 8.sp, letterSpacing = 0.8.sp)
-        Text(value, color = AuroraCyanDim, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+        Text(label, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, letterSpacing = 0.8.sp)
+        Text(value, color = AuroraCyanDim, style = IvannaType.Telemetry)
     }
 }

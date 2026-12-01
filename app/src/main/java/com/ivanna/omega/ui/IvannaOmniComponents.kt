@@ -7,7 +7,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,9 +25,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -79,8 +89,11 @@ internal fun OmniHeroHeader(
                     startAngle = -90f, sweepAngle = 360f, useCenter = false,
                     style = Stroke(width = strokeW)
                 )
+                // T2: el anillo era un degradado cian→magenta→ámbar; ahora es
+                // familia dorada (mismos stops que ivannaGoldBrush). El cian
+                // queda solo para lo vivo/telemetría.
                 drawArc(
-                    brush = Brush.sweepGradient(listOf(AuroraCyan, NeonMagenta, AmberSignal, AuroraCyan)),
+                    brush = Brush.sweepGradient(listOf(IvannaPrimitives.GoldDeep, IvannaPrimitives.GoldBrand, IvannaPrimitives.GoldHi, IvannaPrimitives.GoldBrand, IvannaPrimitives.GoldDeep)),
                     startAngle = -90f, sweepAngle = 360f * ringProgress, useCenter = false,
                     style = Stroke(width = strokeW)
                 )
@@ -91,23 +104,25 @@ internal fun OmniHeroHeader(
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
-                            listOf(OmniGoldCore.copy(alpha = 0.9f), AuroraCyan.copy(alpha = 0.25f), Color.Transparent)
+                            listOf(OmniGoldCore.copy(alpha = 0.9f), IvannaPrimitives.GoldHi.copy(alpha = 0.25f), Color.Transparent)
                         )
                     )
             )
-            Text("OMNI", style = MaterialTheme.typography.labelSmall, color = ObsidianDeep, fontWeight = FontWeight.Bold)
+            Text("OMNI", style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.Bold), color = ObsidianDeep)
         }
 
         Column(modifier = Modifier.weight(1f)) {
+            // T2: el héroe OMNI (33sp legacy, displayMedium) pasa a
+            // HeroNumeral (40sp sans bold): único numeral grande.
             Text(
                 "IVANNA",
-                style = MaterialTheme.typography.displayMedium,
+                style = IvannaType.HeroNumeral,
                 color = TextPrimary
             )
             Text(
                 "OMEGA · SUPREME",
-                style = MaterialTheme.typography.titleMedium,
-                color = AuroraCyan
+                style = IvannaType.SectionTitle,
+                color = IvannaDesignSystem.colors.accentGold
             )
             Spacer(Modifier.height(6.dp))
             // FlowRow permite que los indicadores se adapten a pantallas estrechas
@@ -135,8 +150,11 @@ internal fun OmniHeroHeader(
                     com.ivanna.omega.audio.ActiveRoute.ROUTE_B -> "RUTA B"
                     else -> "SIN AUDIO"
                 }
+                // T2: sin ruta = texto secundario del sistema
+                // (onSurfaceVariant); el gris apagado legacy falla
+                // AA (4.07:1 sobre ObsidianVoid).
                 val routeAccent = if (routeState.activeRoute == com.ivanna.omega.audio.ActiveRoute.NONE)
-                    TextMuted else PhosphorGreen
+                    MaterialTheme.colorScheme.onSurfaceVariant else PhosphorGreen
                 StatusPill(routeText, routeAccent)
             }
         }
@@ -225,6 +243,13 @@ internal fun MasterBar(
     onOpenAdaptive: () -> Unit = {},
     onOpenAdaptiveEngineManual: () -> Unit = {}
 ) {
+    // T2 (IvannaMotion): cada acción de la MasterBar confirma con press
+    // 0.97 + tick háptico; cada Surface lleva su propio estado de press.
+    val pressVisualizer = rememberIvannaPressState()
+    val pressAdaptive = rememberIvannaPressState()
+    val pressManual = rememberIvannaPressState()
+    val pressProfiles = rememberIvannaPressState()
+    val pressMagisk = rememberIvannaPressState()
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -236,11 +261,12 @@ internal fun MasterBar(
             FlagToggle("ANTI-DOLBY", antiDolbyEnabled, CoralWarn, Modifier.weight(1f), onAntiDolbyChange)
             FlagToggle("AUTO IA", autoMode, AmberSignal, Modifier.weight(1f), onAutoModeChange)
             Surface(
-                onClick = onOpenVisualizer,
-                modifier = Modifier.weight(1f).height(58.dp),
+                onClick = { pressVisualizer.tick(); onOpenVisualizer() },
+                modifier = Modifier.weight(1f).height(58.dp).ivannaPress(pressVisualizer.scale),
                 shape = RoundedCornerShape(10.dp),
                 color = AuroraCyan.copy(alpha = 0.14f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, AuroraCyan)
+                border = androidx.compose.foundation.BorderStroke(1.dp, AuroraCyan),
+                interactionSource = pressVisualizer.interactionSource
             ) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -251,31 +277,30 @@ internal fun MasterBar(
                     // el visualizador no reproduce nada, muestra el espectro.
                     Icon(Icons.Filled.BarChart, contentDescription = null, tint = AuroraCyan)
                     Spacer(Modifier.width(4.dp))
-                    Text("VISUALIZER", style = MaterialTheme.typography.labelMedium, color = AuroraCyan, fontWeight = FontWeight.Bold)
+                    Text("VISUALIZER", style = IvannaType.ControlLabel.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp), color = AuroraCyan)
                 }
             }
         }
         // Botón ADE — fila separada para no saturar la MasterBar
         Surface(
-            onClick = onOpenAdaptive,
-            modifier = Modifier.fillMaxWidth().height(46.dp),
+            onClick = { pressAdaptive.tick(); onOpenAdaptive() },
+            modifier = Modifier.fillMaxWidth().height(46.dp).ivannaPress(pressAdaptive.scale),
             shape = RoundedCornerShape(10.dp),
             color = NeonMagenta.copy(alpha = 0.10f),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NeonMagenta.copy(alpha = 0.55f))
+            border = androidx.compose.foundation.BorderStroke(1.dp, NeonMagenta.copy(alpha = 0.55f)),
+            interactionSource = pressAdaptive.interactionSource
         ) {
             Row(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("◈", color = NeonMagenta, fontSize = 14.sp)
+                Text("◈", color = NeonMagenta, style = IvannaType.Body)
                 Spacer(Modifier.width(6.dp))
                 Text(
                     "ADAPTIVE ENGINE",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = NeonMagenta,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
+                    style = IvannaType.ControlLabel.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp),
+                    color = NeonMagenta
                 )
             }
         }
@@ -283,25 +308,24 @@ internal fun MasterBar(
         // que el botón ADE de arriba (commit MAGISTRAL bb4fa6b, conectado
         // a la UI: antes compilaba sin ningún punto de entrada).
         Surface(
-            onClick = onOpenAdaptiveEngineManual,
-            modifier = Modifier.fillMaxWidth().height(46.dp),
+            onClick = { pressManual.tick(); onOpenAdaptiveEngineManual() },
+            modifier = Modifier.fillMaxWidth().height(46.dp).ivannaPress(pressManual.scale),
             shape = RoundedCornerShape(10.dp),
             color = PhosphorGreen.copy(alpha = 0.10f),
-            border = androidx.compose.foundation.BorderStroke(1.dp, PhosphorGreen.copy(alpha = 0.55f))
+            border = androidx.compose.foundation.BorderStroke(1.dp, PhosphorGreen.copy(alpha = 0.55f)),
+            interactionSource = pressManual.interactionSource
         ) {
             Row(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("◇", color = PhosphorGreen, fontSize = 14.sp)
+                Text("◇", color = PhosphorGreen, style = IvannaType.Body)
                 Spacer(Modifier.width(6.dp))
                 Text(
                     "MODO MANUAL · VOICE PROTECTION",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = PhosphorGreen,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
+                    style = IvannaType.ControlLabel.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp),
+                    color = PhosphorGreen
                 )
             }
         }
@@ -313,48 +337,46 @@ internal fun MasterBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
-                onClick = onOpenProfiles,
-                modifier = Modifier.weight(1f).height(46.dp),
+                onClick = { pressProfiles.tick(); onOpenProfiles() },
+                modifier = Modifier.weight(1f).height(46.dp).ivannaPress(pressProfiles.scale),
                 shape = RoundedCornerShape(10.dp),
                 color = AmberSignal.copy(alpha = 0.10f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, AmberSignal.copy(alpha = 0.55f))
+                border = androidx.compose.foundation.BorderStroke(1.dp, AmberSignal.copy(alpha = 0.55f)),
+                interactionSource = pressProfiles.interactionSource
             ) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("♫", color = AmberSignal, fontSize = 14.sp)
+                    Text("♫", color = AmberSignal, style = IvannaType.Body)
                     Spacer(Modifier.width(6.dp))
                     Text(
                         "PROFILES",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AmberSignal,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.5.sp
+                        style = IvannaType.ControlLabel.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp),
+                        color = AmberSignal
                     )
                 }
             }
             Surface(
-                onClick = onOpenMagisk,
-                modifier = Modifier.weight(1f).height(46.dp),
+                onClick = { pressMagisk.tick(); onOpenMagisk() },
+                modifier = Modifier.weight(1f).height(46.dp).ivannaPress(pressMagisk.scale),
                 shape = RoundedCornerShape(10.dp),
                 color = AuroraCyan.copy(alpha = 0.08f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, AuroraCyan.copy(alpha = 0.50f))
+                border = androidx.compose.foundation.BorderStroke(1.dp, AuroraCyan.copy(alpha = 0.50f)),
+                interactionSource = pressMagisk.interactionSource
             ) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("⌬", color = AuroraCyan, fontSize = 14.sp)
+                    Text("⌬", color = AuroraCyan, style = IvannaType.Body)
                     Spacer(Modifier.width(6.dp))
                     Text(
                         "MAGISK",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AuroraCyan,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.5.sp
+                        style = IvannaType.ControlLabel.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp),
+                        color = AuroraCyan
                     )
                 }
             }
@@ -400,7 +422,7 @@ internal fun GlassCard(
                             .clip(CircleShape)
                             .background(Brush.radialGradient(listOf(accent, accent.copy(alpha = 0.3f))))
                     )
-                    Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                    Text(title, style = IvannaType.CardTitle, color = TextPrimary)
                 }
                 if (subtitle != null) {
                     Spacer(Modifier.height(2.dp))
@@ -443,15 +465,18 @@ internal fun AuroraSlider(
             // partía carácter a carácter ("7 5 . 0 m m") y se solapaba con la etiqueta.
             Text(
                 label,
-                style = MaterialTheme.typography.labelMedium,
+                style = IvannaType.ControlLabel,
                 color = TextSecondary,
                 modifier = Modifier.weight(1f).padding(end = 8.dp)
             )
             if (spec != null) SpecInfoButtonSmall(spec = spec, modifier = Modifier.padding(end = 8.dp))
             Text(
                 displayValue?.invoke(value) ?: "%.2f%s".format(value, if (unit.isNotEmpty()) " $unit" else ""),
-                style = MaterialTheme.typography.labelLarge,
-                color = AuroraCyan,
+                // T2: el valor es ControlValue (mono) en dorado apagado,
+                // como manda safmusSliderColors; el cian queda para
+                // telemetría viva.
+                style = IvannaType.ControlValue,
+                color = IvannaDesignSystem.colors.accentGoldMuted,
                 maxLines = 1,
                 softWrap = false
             )
@@ -461,7 +486,7 @@ internal fun AuroraSlider(
                 .fillMaxWidth()
                 .padding(top = 2.dp)
                 .background(
-                    Brush.horizontalGradient(listOf(AuroraCyanGlow.copy(alpha = 0.18f), Color.Transparent)),
+                    Brush.horizontalGradient(listOf(IvannaDesignSystem.colors.accentGold.copy(alpha = 0.18f), Color.Transparent)),
                     RoundedCornerShape(8.dp)
                 )
         ) {
@@ -473,13 +498,8 @@ internal fun AuroraSlider(
                         ?.let(onValueChange)
                 },
                 valueRange = range,
-                colors = SliderDefaults.colors(
-                    thumbColor = AuroraCyan,
-                    activeTrackColor = AuroraCyan,
-                    inactiveTrackColor = ObsidianEdge,
-                    activeTickColor = Color.Transparent,
-                    inactiveTickColor = Color.Transparent
-                ),
+                // T2: colores del token del sistema (pista/thumb dorados).
+                colors = IvannaComponents.safmusSliderColors(),
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -488,25 +508,39 @@ internal fun AuroraSlider(
         // Fase 2: además, la ficha de 4 partes (FusedControlSpecs) visible:
         // su "qué es" bajo el control cuando el llamador lo pide.
         if (showSpecInline && spec != null) SpecInline(spec = spec)
+        // Señalización magistral: etiqueta llana (sección + Para qué / Cuándo
+        // + Nivel) bajo el control cuando tiene ficha mapeada. Contraste AA:
+        // mínimo 11sp, sin gris apagado (ver RouteSections.kt).
+        PlainLabelBlock(spec = spec)
     }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  Resto de componentes atómicos
 // ═══════════════════════════════════════════════════════════════════════════
+/**
+ * Interruptor compartido. T2: los colores los fija el token del sistema
+ * ([IvannaComponents.switchColors], un solo acento dorado); `accent` se
+ * conserva solo por compatibilidad con los llamadores existentes (otros
+ * archivos) y ya no colorea el interruptor. El cambio de estado confirma
+ * con un tick háptico. El spring estándar de IvannaMotion no tiene gancho
+ * en el Switch de M3 1.2.0 (su animación interna no expone AnimationSpec);
+ * el spring explícito vive en [FlagToggle].
+ */
 @Composable
-internal fun ToggleSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, accent: Color) {
+internal fun ToggleSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") accent: Color
+) {
+    val haptic = LocalHapticFeedback.current
     Switch(
         checked = checked,
-        onCheckedChange = onCheckedChange,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = ObsidianDeep,
-            checkedTrackColor = accent,
-            checkedBorderColor = accent,
-            uncheckedThumbColor = TextMuted,
-            uncheckedTrackColor = Color.Transparent,
-            uncheckedBorderColor = ObsidianEdge
-        )
+        onCheckedChange = {
+            with(IvannaMotion) { haptic.ivannaTick() }
+            onCheckedChange(it)
+        },
+        colors = IvannaComponents.switchColors()
     )
 }
 
@@ -518,12 +552,17 @@ internal fun FlagToggle(
     modifier: Modifier = Modifier,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    val bg by animateColorAsState(if (checked) accent.copy(alpha = 0.20f) else Color.Transparent, label = "flagBg")
-    val border by animateColorAsState(if (checked) accent else ObsidianEdge, label = "flagBorder")
-    val fg by animateColorAsState(if (checked) accent else TextMuted, label = "flagFg")
+    // T2: cambios de estado con el spring estándar de IvannaMotion (nunca
+    // el spring por defecto de Compose); apagado = texto secundario del
+    // sistema (onSurfaceVariant).
+    val bg by animateColorAsState(if (checked) accent.copy(alpha = 0.20f) else Color.Transparent, animationSpec = IvannaMotion.Spring.standard(), label = "flagBg")
+    val border by animateColorAsState(if (checked) accent else ObsidianEdge, animationSpec = IvannaMotion.Spring.standard(), label = "flagBorder")
+    val fg by animateColorAsState(if (checked) accent else MaterialTheme.colorScheme.onSurfaceVariant, animationSpec = IvannaMotion.Spring.standard(), label = "flagFg")
+    val press = rememberIvannaPressState()
     Surface(
-        onClick = { onCheckedChange(!checked) },
-        modifier = modifier.height(60.dp),
+        onClick = { press.tick(); onCheckedChange(!checked) },
+        modifier = modifier.height(60.dp).ivannaPress(press.scale),
+        interactionSource = press.interactionSource,
         shape = RoundedCornerShape(14.dp),
         color = bg,
         border = androidx.compose.foundation.BorderStroke(1.dp, border)
@@ -533,8 +572,8 @@ internal fun FlagToggle(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = fg, fontWeight = FontWeight.SemiBold)
-            Text(if (checked) "ON" else "OFF", style = MaterialTheme.typography.labelMedium, color = fg, fontWeight = FontWeight.Bold)
+            Text(label, style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.SemiBold), color = fg)
+            Text(if (checked) "ON" else "OFF", style = IvannaType.ControlLabel.copy(fontWeight = FontWeight.Bold), color = fg)
         }
     }
 }
@@ -548,7 +587,7 @@ internal fun StatusPill(text: String, accent: Color) {
             .border(1.dp, accent.copy(alpha = 0.48f), RoundedCornerShape(50))
             .padding(horizontal = 9.dp, vertical = 5.dp)
     ) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.SemiBold)
+        Text(text, style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.SemiBold), color = accent)
     }
 }
 
@@ -561,9 +600,9 @@ internal fun StatBlock(label: String, value: String, accent: Color, modifier: Mo
             .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
             .padding(vertical = 8.dp, horizontal = 10.dp)
     ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+        Text(label, style = IvannaType.MicroLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(2.dp))
-        Text(value, style = MaterialTheme.typography.titleSmall, color = accent, fontWeight = FontWeight.Bold)
+        Text(value, style = IvannaType.ControlValue.copy(fontWeight = FontWeight.Bold), color = accent)
     }
 }
 
@@ -577,9 +616,7 @@ internal fun IvannaScreenHeader(title: String, accent: Color) {
     Text(
         title,
         color = accent,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.ExtraBold,
-        letterSpacing = 3.sp,
+        style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 3.sp),
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
     )
 }
@@ -604,13 +641,79 @@ internal fun IvannaTabRow(
                 text = {
                     Text(
                         title,
-                        fontSize = 11.sp,
-                        fontWeight = if (selectedTabIndex == i) FontWeight.Bold else FontWeight.Normal,
-                        color = if (selectedTabIndex == i) accent else TextMuted
+                        style = IvannaType.MicroLabel.copy(
+                            fontWeight = if (selectedTabIndex == i) FontWeight.Bold else FontWeight.Normal
+                        ),
+                        color = if (selectedTabIndex == i) accent else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             )
         }
     }
     HorizontalDivider(color = ObsidianEdge, thickness = 0.5.dp)
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOTION COMPARTIDA (T2) — press + stagger, todo por IvannaMotion
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * Estado de press compartido (IvannaMotion): escala 0.97 + tick háptico.
+ * El llamador cablea `interactionSource` en su Surface/clickable y aplica
+ * la escala con [ivannaPress] (solo transform, nunca layout).
+ */
+internal class IvannaPressState(
+    val interactionSource: MutableInteractionSource,
+    val scale: Float,
+    val tick: () -> Unit
+)
+
+@Composable
+internal fun rememberIvannaPressState(): IvannaPressState {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed = IvannaMotion.rememberIvannaPressed(interactionSource)
+    val scale = IvannaMotion.rememberPressScale(pressed)
+    val haptic = LocalHapticFeedback.current
+    return IvannaPressState(
+        interactionSource = interactionSource,
+        scale = scale,
+        tick = { with(IvannaMotion) { haptic.ivannaTick() } }
+    )
+}
+
+/** Escala de press (IvannaMotion, solo transform) lista para encadenar. */
+internal fun Modifier.ivannaPress(scale: Float): Modifier =
+    with(IvannaMotion) { Modifier.ivannaPressScale(scale) }
+
+/**
+ * Entrada escalonada de una tarjeta de lista (IvannaMotion): fade + subida
+ * corta con el easing premium (nunca lineal), retraso por índice con tope
+ * total de 400 ms ([IvannaMotion.staggerDelayMs]). Solo transform/opacity.
+ * Cada tarjeta posee su propio flag de visibilidad: al componerse por
+ * primera vez entra con su retraso; no hay estado que cablear fuera.
+ */
+@Composable
+internal fun IvannaStaggeredItem(
+    index: Int,
+    modifier: Modifier = Modifier,
+    content: @Composable AnimatedVisibilityScope.() -> Unit
+) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(
+            animationSpec = tween(
+                durationMillis = IvannaMotion.SMALL_MS,
+                delayMillis = IvannaMotion.staggerDelayMs(index),
+                easing = IvannaMotion.PremiumEasing
+            )
+        ) + slideInVertically(
+            animationSpec = tween(
+                durationMillis = IvannaMotion.MEDIUM_MS,
+                delayMillis = IvannaMotion.staggerDelayMs(index),
+                easing = IvannaMotion.PremiumEasing
+            )
+        ) { it / 4 },
+        modifier = modifier
+    ) { content() }
 }

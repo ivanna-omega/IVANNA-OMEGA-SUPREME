@@ -41,12 +41,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.R
 import com.ivanna.omega.ui.theme.AmberSignal
 import com.ivanna.omega.ui.theme.AuroraCyan
@@ -54,7 +54,9 @@ import com.ivanna.omega.ui.theme.GlassOutline
 import com.ivanna.omega.ui.theme.ObsidianRaised
 import com.ivanna.omega.ui.theme.ObsidianVoid
 import com.ivanna.omega.ui.theme.PhosphorGreen
-import com.ivanna.omega.ui.theme.TextMuted
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaMotion
+import com.ivanna.omega.ui.theme.IvannaType
 import com.ivanna.omega.ui.theme.TextPrimary
 import com.ivanna.omega.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
@@ -171,6 +173,7 @@ object FleetCycleStore {
 @Composable
 fun FleetViewScreen(onBack: () -> Unit) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
@@ -267,7 +270,7 @@ fun FleetViewScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            IconButton(onClick = { refresh() }) {
+            IconButton(onClick = { with(IvannaMotion) { haptics.ivannaTick() }; refresh() }) {
                 Icon(
                     Icons.Filled.Refresh,
                     contentDescription = stringResource(R.string.fleet_refresh),
@@ -303,7 +306,7 @@ fun FleetViewScreen(onBack: () -> Unit) {
             if (snapshot == null) {
                 // Primera lectura aún en curso: sin texto que aparente nada.
                 Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
-                    Text("…", color = TextMuted, fontSize = 20.sp)
+                    Text("…", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.SectionTitle)
                 }
             } else if (cycles.isEmpty()) {
                 // ESTADO REAL HOY: sin ciclos. No se inventa actividad.
@@ -315,7 +318,7 @@ fun FleetViewScreen(onBack: () -> Unit) {
                     Icon(
                         Icons.Filled.Visibility,
                         contentDescription = null,
-                        tint = TextMuted,
+                        tint = IvannaDesignSystem.colors.textSecondary,
                         modifier = Modifier.size(44.dp)
                     )
                     Text(
@@ -331,8 +334,19 @@ fun FleetViewScreen(onBack: () -> Unit) {
                     )
                 }
             } else {
-                for (cycle in cycles) {
+                cycles.forEachIndexed { idx, cycle ->
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = true,
+                        enter = androidx.compose.animation.fadeIn(
+                            animationSpec = androidx.compose.animation.core.tween(
+                                durationMillis = IvannaMotion.SMALL_MS,
+                                delayMillis = IvannaMotion.staggerDelayMs(idx),
+                                easing = IvannaMotion.PremiumEasing
+                            )
+                        )
+                    ) {
                     FleetCycleCard(cycle)
+                    }
                 }
             }
 
@@ -351,7 +365,7 @@ fun FleetViewScreen(onBack: () -> Unit) {
                 Text(
                     "${stringResource(R.string.fleet_last_read)}: " +
                         FleetCycleStore.formatTimestamp(readMs),
-                    color = TextMuted,
+                    color = IvannaDesignSystem.colors.textSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -369,7 +383,7 @@ private fun FleetCycleCard(cycle: FleetCycle) {
     val verdictColor = when (cycle.approved) {
         true -> PhosphorGreen
         false -> AmberSignal
-        null -> TextMuted
+        null -> IvannaDesignSystem.colors.textSecondary
     }
     val patchYes = stringResource(R.string.fleet_patch_yes)
     val patchNo = stringResource(R.string.fleet_patch_no)
@@ -401,7 +415,7 @@ private fun FleetCycleCard(cycle: FleetCycle) {
                 )
                 Text(
                     FleetCycleStore.formatTimestamp(cycle.timestampMs),
-                    color = TextMuted,
+                    color = IvannaDesignSystem.colors.textSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -425,7 +439,7 @@ private fun FleetCycleCard(cycle: FleetCycle) {
             }
             Text(
                 "${stringResource(R.string.fleet_source)}: ${cycle.id}",
-                color = TextMuted,
+                color = IvannaDesignSystem.colors.textSecondary,
                 style = MaterialTheme.typography.bodySmall
             )
         }

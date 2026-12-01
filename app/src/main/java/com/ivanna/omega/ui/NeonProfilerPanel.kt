@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.audio.AudioClockTelemetry
 import com.ivanna.omega.audio.AudioEngine
 import com.ivanna.omega.audio.AudioTrackRouteReadback
@@ -116,7 +115,7 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
         GlassCard("FLAGS DE COMPILACIÓN", AuroraCyan, "Leídos del binario nativo cargado") {
             Text(
                 buildFlags?.takeIf { it.isNotBlank() && it != "unknown" } ?: "no disponible (motor nativo sin cargar)",
-                color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                color = TextSecondary, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace
             )
         }
 
@@ -132,9 +131,9 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
         GlassCard("MOTOR EN VIVO", PhosphorGreen, "Telemetría del hilo de audio") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Presupuesto del hilo de audio (DSP)", color = TextSecondary, fontSize = 11.sp)
+                    Text("Presupuesto del hilo de audio (DSP)", color = TextSecondary, style = IvannaType.MicroLabel)
                     Text(dspLoad?.let { "%.0f %%".format(it) } ?: "—", color = PhosphorGreen,
-                        fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                        style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
                 }
                 LinearProgressIndicator(
                     progress = { ((dspLoad ?: 0f) / 100f).coerceIn(0f, 1f) },
@@ -162,7 +161,7 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
                 LiveRow("Tasa del AudioTrack", if (routeSnapshot.sampleRateHz > 0) "${routeSnapshot.sampleRateHz} Hz" else "—")
                 Text(
                     "Audífonos: prueba HRTF/binaural con volumen moderado. Estéreo por AUX o DAC USB-C: empieza con EQ neutra y evita realce de graves excesivo. Bluetooth: la ruta y el códec dependen de Android y del receptor. Sistemas 5.1/7.1: confirma que el receptor acepta esos canales; esta lectura solo confirma la salida de la reproducción propia de IVANNA.",
-                    color = TextSecondary, fontSize = 10.sp
+                    color = TextSecondary, style = IvannaType.MicroLabel
                 )
             }
         }
@@ -326,8 +325,8 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
 @Composable
 private fun LiveRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = TextSecondary, fontSize = 11.sp)
-        Text(value, color = AuroraCyan, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        Text(label, color = TextSecondary, style = IvannaType.MicroLabel)
+        Text(value, color = AuroraCyan, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
     }
 }
 
@@ -340,19 +339,19 @@ private fun ProfilerStat(title: String, value: String, sub: String,
         .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
         .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace,
+        Text(title, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Medium)
-        Text(value, color = accent, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold,
+        Text(value, color = accent, style = IvannaType.SectionTitle, fontWeight = FontWeight.ExtraBold,
             fontFamily = FontFamily.Monospace)
-        Text(sub, color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+        Text(sub, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
     }
 }
 
 @Composable
 private fun FlagRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = TextSecondary, fontSize = 10.sp, modifier = Modifier.weight(0.42f))
-        Text(value, color = AuroraCyan, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+        Text(label, color = TextSecondary, style = IvannaType.MicroLabel, modifier = Modifier.weight(0.42f))
+        Text(value, color = AuroraCyan, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace,
             modifier = Modifier.weight(0.58f))
     }
     HorizontalDivider(color = ObsidianEdge.copy(alpha = 0.4f), thickness = 0.5.dp)
@@ -367,15 +366,15 @@ private fun IntrinsicRow(name: String, desc: String, accent: Color, tag: String)
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(name, color = TextPrimary, fontSize = 10.sp,
+            Text(name, color = TextPrimary, style = IvannaType.Telemetry,
                 fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-            Text(desc, color = TextMuted, fontSize = 9.sp)
+            Text(desc, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
         }
         Box(Modifier.clip(RoundedCornerShape(4.dp))
             .background(accent.copy(0.15f))
             .border(1.dp, accent.copy(0.35f), RoundedCornerShape(4.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp)) {
-            Text(tag, color = accent, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+            Text(tag, color = accent, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
         }
     }
 }

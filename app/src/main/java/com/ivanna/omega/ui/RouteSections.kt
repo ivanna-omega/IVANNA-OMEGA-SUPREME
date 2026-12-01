@@ -30,7 +30,7 @@ import com.ivanna.omega.ui.theme.AuroraCyan
 import com.ivanna.omega.ui.theme.ObsidianEdge
 import com.ivanna.omega.ui.theme.ObsidianSoft
 import com.ivanna.omega.ui.theme.PhosphorGreen
-import com.ivanna.omega.ui.theme.TextMuted
+import com.ivanna.omega.ui.theme.IvannaType
 import com.ivanna.omega.ui.theme.TextPrimary
 import com.ivanna.omega.ui.theme.TextSecondary
 
@@ -45,8 +45,24 @@ import com.ivanna.omega.ui.theme.TextSecondary
  * CUÁNDO y QUÉ NIVEL es recomendable. Nivel SIN DEFINIR = el código no fija
  * un nivel recomendable: se muestra "Nivel: por definir", nunca se inventa.
  *
- * Fuente de cada etiqueta: la tabla maestra del mapa (§A.1) + la ficha
- * [SpecInfo] ya existente (what/purpose/whenUse). El nivel viene del mapa.
+ * Investigación aplicada (best-mobile-ui-deep-research, 2026-12-01):
+ * - Principio 8 (la tipografía hace la jerarquía, el color hace el
+ *   significado): la etiqueta se lee en MicroLabel 11sp con peso (negrita
+ *   solo en la línea de Nivel); el color significa: verde = nivel definido,
+ *   ámbar = por definir. Nada en texto susurrado.
+ * - §5 (revelación progresiva con etiquetas NOMBRADAS): el chip nombra la
+ *   sección (AUDÍFONOS / SISTEMAS 2.0+ / COMPARTIDO), nunca un chevron
+ *   desnudo. Cada control se explica solo (Para qué / Cuándo / Nivel),
+ *   ayuda justo a tiempo en línea, sin niveles nuevos de navegación.
+ *
+ * FIX DE CONTRASTE (auditoría visual 2026-11-30): el patrón original usaba
+ * texto 9sp en el gris apagado legacy (#57708F), que FALLA AA en los 3
+ * fondos (4.07 / 3.73 / 2.35:1 medido aquí; exige 4.5:1). Este bloque usa
+ * mínimo 11sp (MicroLabel) y solo colores que pasan AA en ObsidianVoid,
+ * ObsidianSoft y ObsidianEdge: TextPrimary 19.38 / 17.77 / 11.20:1;
+ * PhosphorGreen 13.84 / 12.69 / 8.00:1; AmberSignal 11.64 / 10.67 /
+ * 6.73:1; AuroraCyan del chip 11.11:1 sobre su fondo. El gris apagado NO
+ * se usa en ninguna etiqueta.
  */
 
 // ── Las tres secciones ──────────────────────────────────────────────────────
@@ -110,10 +126,10 @@ fun RouteSectionHeader(section: RouteSection, modifier: Modifier = Modifier) {
             )
             Text(
                 section.tag, color = TextPrimary,
-                fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, letterSpacing = 1.2.sp
+                style = IvannaType.BodySmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
             )
         }
-        Text(section.description, color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp)
+        Text(section.description, color = TextSecondary, style = IvannaType.MicroLabel)
     }
 }
 
@@ -128,10 +144,10 @@ fun SectionChip(section: RouteSection, modifier: Modifier = Modifier) {
             .padding(horizontal = 6.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center
     ) {
+        // T2: chip mono = Telemetry (11sp mono, mínimo de la escala).
         Text(
-            section.tag, color = AuroraCyan, fontSize = 8.sp,
-            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-            fontWeight = FontWeight.Bold
+            section.tag, color = AuroraCyan,
+            style = IvannaType.Telemetry.copy(fontWeight = FontWeight.Bold)
         )
     }
 }
@@ -334,6 +350,78 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         fdLatency -> PlainLabel(COM, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
         fdDosimeter -> PlainLabel(SIN, null) // SIN DEFINIR (§A.10): sin nivel recomendable en el código
         consvOn -> PlainLabel(COM, "OFF (0.0) por defecto")
+
+        // ── Etiquetas A.2-A.13 (ui-magistral, nombres del audit) ──────────
+        // Fichas del audit cuyos nombres no están en la re-señalización de
+        // main. plainLabelFor cubre AMBOS nombres porque FusedControlSpecs
+        // define ambas fichas (fusión del rebase sobre main 5a34d3f).
+        adaptiveMode -> PlainLabel(COM, null) // SIN DEFINIR (§A.4)
+        adaptiveVoiceProtection -> PlainLabel(COM, null) // SIN DEFINIR (§A.4, §A.13)
+        adaptiveIntensity -> PlainLabel(COM, null) // SIN DEFINIR (§A.4)
+        adaptiveManual -> PlainLabel(COM, null) // SIN DEFINIR (§A.4)
+        adaptiveComp -> PlainLabel(COM, null) // SIN DEFINIR (§A.4)
+        adaptiveAttackRelease -> PlainLabel(COM, null) // SIN DEFINIR (§A.4)
+        adaptiveMasterGain -> PlainLabel(COM, null) // SIN DEFINIR (§A.4)
+        adaptiveCardSpatial -> PlainLabel(COM, null) // SIN DEFINIR (§A.4, tarjeta huérfana)
+        adaptiveExciter -> PlainLabel(COM, null) // SIN DEFINIR (§A.4)
+        adaptiveWidth -> PlainLabel(COM, null) // SIN DEFINIR (§A.4)
+        axis1WarpedLattice -> PlainLabel(COM, null) // SIN DEFINIR (§A.5)
+        axis1MicroChirp -> PlainLabel(COM, null) // SIN DEFINIR (§A.5)
+        axis2Transharmonic -> PlainLabel(COM, null) // SIN DEFINIR (§A.5)
+        axis2CoherentGain -> PlainLabel(COM, null) // SIN DEFINIR (§A.5)
+        axis2ImdCancel -> PlainLabel(DOS, null) // SIN DEFINIR (§A.5)
+        axis2TapeHysteresis -> PlainLabel(COM, null) // SIN DEFINIR (§A.5)
+        axis3SnnHoa -> PlainLabel(COM, null) // SIN DEFINIR (§A.5)
+        axis3HoaImmersivity -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5)
+        axis3Vth -> PlainLabel(COM, null) // SIN DEFINIR (§A.5)
+        axis3SchedFifo -> PlainLabel(COM, null) // SIN DEFINIR (§A.5)
+        axis4PinnaManifold -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5)
+        axis4WetDry -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5)
+        axis4Z0 -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5)
+        axis4Z1 -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5)
+        axis4Z2 -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5)
+        axis5FarrowMso -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5)
+        axis5ItdNs -> PlainLabel(AUD, null) // SIN DEFINIR (§A.5)
+        axis5EbpfBypass -> PlainLabel(COM, null) // SIN DEFINIR (§A.5)
+        npLgnPinna -> PlainLabel(AUD, null) // SIN DEFINIR (§A.6)
+        npBrightSpot -> PlainLabel(AUD, null) // SIN DEFINIR (§A.6)
+        npTorsoEcho -> PlainLabel(AUD, null) // SIN DEFINIR (§A.6)
+        npBoostCap -> PlainLabel(COM, null) // SIN DEFINIR (§A.6)
+        npAirComp -> PlainLabel(COM, null) // SIN DEFINIR (§A.6)
+        npHarmanSig -> PlainLabel(COM, null) // SIN DEFINIR (§A.6)
+        npXtcPrecomp -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6)
+        npDistanceScale -> PlainLabel(COM, null) // SIN DEFINIR (§A.6)
+        npSplEstimate -> PlainLabel(COM, null) // SIN DEFINIR (§A.6)
+        npGeneziH2 -> PlainLabel(DOS, null) // SIN DEFINIR (§A.6)
+        npLoopF -> PlainLabel(COM, null) // SIN DEFINIR (§A.6)
+        sofaRoomToggle -> PlainLabel(DOS, null) // SIN DEFINIR (§A.7)
+        sofaRoomSize -> PlainLabel(DOS, null) // SIN DEFINIR (§A.7)
+        sofaRoomWet -> PlainLabel(DOS, null) // SIN DEFINIR (§A.7)
+        safActive -> PlainLabel(COM, null) // SIN DEFINIR (§A.7)
+        hybridActive -> PlainLabel(COM, null) // SIN DEFINIR (§A.7)
+        fourDEnabled -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8, §A.10)
+        fourDDepth -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8, §A.10)
+        fourDLead -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8, §A.10)
+        fourDArc -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8, §A.10)
+        fourDArcDepth -> PlainLabel(DOS, null) // SIN DEFINIR (§A.8, §A.10)
+        iso226Nael -> PlainLabel(COM, "ON")
+        iso226Phon -> PlainLabel(COM, null) // SIN DEFINIR (§A.9)
+        speakerDac -> PlainLabel(DOS, "ON con el Genezi, OFF con audífonos")
+        speakerMode -> PlainLabel(DOS, "Estéreo (2.0) para el Genezi")
+        speakerSatellites -> PlainLabel(DOS, null) // SIN DEFINIR (§A.9)
+        speakerSub -> PlainLabel(DOS, "ON con el Genezi")
+        geneziProfile -> PlainLabel(DOS, "ON con el Genezi")
+        geneziLateral -> PlainLabel(DOS, "ON (viene activado por defecto)")
+        hiresFormat -> PlainLabel(COM, null) // SIN DEFINIR (§A.9)
+        miPhysicalEr -> PlainLabel(DOS, null) // SIN DEFINIR (§A.10)
+        miInvGainMax -> PlainLabel(COM, null) // SIN DEFINIR (§A.10)
+        miProjWetMax -> PlainLabel(COM, null) // SIN DEFINIR (§A.10)
+        fourDHaptics -> PlainLabel(COM, null) // SIN DEFINIR (§A.10)
+        fourDHapticScale -> PlainLabel(COM, null) // SIN DEFINIR (§A.10)
+        fourDCrosstalk -> PlainLabel(DOS, null) // SIN DEFINIR (§A.10)
+        fourDOutputLatency -> PlainLabel(COM, null) // SIN DEFINIR (§A.10)
+        fourDDosimeter -> PlainLabel(COM, null) // SIN DEFINIR (§A.10)
+        consvEnabled -> PlainLabel(COM, "OFF (0.0, apagado por defecto)")
         consvAmount -> PlainLabel(COM, "0.0 (apagado por defecto)")
         consvEnergyCap -> PlainLabel(COM, "1.0 (sin techo)")
         consvPhaseCoherence -> PlainLabel(COM, "0.5")
@@ -375,8 +463,15 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
 }
 
 /**
- * Bloque de etiqueta llana bajo un control: chip de sección + PARA QUÉ +
- * CUÁNDO + NIVEL. Sin spec mapeada no muestra nada (no inventa).
+ * Bloque de etiqueta llana bajo un control: chip de sección (nombrada) +
+ * PARA QUÉ + CUÁNDO + NIVEL. Sin spec mapeada no muestra nada (no inventa).
+ *
+ * FIX DE CONTRASTE: mínimo 11sp (MicroLabel) en todo el bloque y solo
+ * colores que pasan AA 4.5:1 en los tres fondos (TextPrimary,
+ * PhosphorGreen, AmberSignal, AuroraCyan del chip). El gris apagado NO se
+ * usa aquí. La jerarquía la hace la tipografía (negrita solo en la línea
+ * de Nivel); el color hace el significado (verde = nivel definido, ámbar
+ * = por definir).
  */
 @Composable
 fun PlainLabelBlock(spec: SpecInfo?, modifier: Modifier = Modifier) {
@@ -387,13 +482,13 @@ fun PlainLabelBlock(spec: SpecInfo?, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         SectionChip(plain.section)
-        Text("Para qué: ${s.purpose}", color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp)
-        Text("Cuándo: ${s.whenUse}", color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp)
+        Text("Para qué: ${s.purpose}", color = TextPrimary, style = IvannaType.MicroLabel)
+        Text("Cuándo: ${s.whenUse}", color = TextPrimary, style = IvannaType.MicroLabel)
         Text(
             if (plain.level != null) "Nivel recomendado: ${plain.level}"
             else "Nivel: por definir",
             color = if (plain.level != null) PhosphorGreen else AmberSignal,
-            fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp
+            style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.Bold)
         )
     }
 }
@@ -414,13 +509,13 @@ fun LegacyBanner(canonical: String, modifier: Modifier = Modifier) {
     ) {
         Text(
             "LEGACY — VÍA DUPLICADA", color = AmberSignal,
-            fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp
+            style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
         )
         Text(
             "La vía canónica es: $canonical. Estos controles se mantienen por " +
                 "compatibilidad y no se borran, pero lo que muevas aquí tiene su " +
                 "control canónico en otro sitio.",
-            color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp
+            color = TextSecondary, style = IvannaType.MicroLabel
         )
     }
 }

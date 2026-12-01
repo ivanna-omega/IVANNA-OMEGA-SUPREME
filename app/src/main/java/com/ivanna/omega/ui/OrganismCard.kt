@@ -86,6 +86,8 @@ fun OrganismCard(
                 Spacer(modifier = Modifier.width(12.dp))
                 Switch(checked = state.enabled, onCheckedChange = { onToggle(it) })
             }
+            // Señalización magistral: etiqueta llana del interruptor maestro del organismo.
+            PlainLabelBlock(spec = FusedControlSpecs.organismMaster)
             Spacer(modifier = Modifier.height(8.dp))
             PlainLabelBlock(spec = FusedControlSpecs.organismMaster)
             Text(

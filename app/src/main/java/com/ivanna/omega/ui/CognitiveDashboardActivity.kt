@@ -13,12 +13,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ivanna.omega.ui.viewmodels.PerceptualViewModel
 import com.ivanna.omega.ui.theme.*
@@ -64,6 +64,7 @@ fun CognitiveDashboardScreen(vm: PerceptualViewModel = viewModel()) {
     val state by vm.uiState.collectAsState()
     val dspDecision by vm.dspDecision.collectAsState()
     val userProfile by vm.userProfile.collectAsState()
+    val haptics = LocalHapticFeedback.current
 
     Column(
         modifier = Modifier
@@ -82,14 +83,14 @@ fun CognitiveDashboardScreen(vm: PerceptualViewModel = viewModel()) {
                 Text(
                     text = "IVANNA OMEGA SUPREME v${appVersionName()}",
                     color = TextPrimary,
-                    fontSize = 18.sp,
+                    style = IvannaType.SectionTitle,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
                 Text(
                     text = "Córtex de audio neuronal cognitivo",
                     color = AuroraCyan,
-                    fontSize = 12.sp,
+                    style = IvannaType.ControlLabel,
                     fontFamily = FontFamily.Monospace
                 )
             }
@@ -105,7 +106,7 @@ fun CognitiveDashboardScreen(vm: PerceptualViewModel = viewModel()) {
                     state.isBridgeConnected -> AmberSignal
                     else                    -> CoralWarn
                 },
-                fontSize = 10.sp,
+                style = IvannaType.MicroLabel,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace
             )
@@ -120,7 +121,7 @@ fun CognitiveDashboardScreen(vm: PerceptualViewModel = viewModel()) {
                 Text(
                     text = "Dinámica perceptual (fatiga frente a inmersión)",
                     color = TextSecondary,
-                    fontSize = 12.sp,
+                    style = IvannaType.ControlLabel,
                     fontFamily = FontFamily.Monospace
                 )
                 Spacer(modifier = Modifier.height(12.dp))
@@ -172,16 +173,16 @@ fun CognitiveDashboardScreen(vm: PerceptualViewModel = viewModel()) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column {
-                    Text("Confianza neuronal", color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                    Text("${state.neuralConfidencePercent}%", color = PhosphorGreen, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    Text("Confianza neuronal", color = TextSecondary, style = IvannaType.MicroLabel, fontFamily = FontFamily.Monospace)
+                    Text("${state.neuralConfidencePercent}%", color = PhosphorGreen, style = IvannaType.SectionTitle, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                 }
                 Column {
-                    Text("Tiempo de decisión (medido)", color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                    Text(if (dspDecision.executionLatencyMs > 0f) "%.3f ms".format(dspDecision.executionLatencyMs) else "—", color = AuroraCyan, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    Text("Tiempo de decisión (medido)", color = TextSecondary, style = IvannaType.MicroLabel, fontFamily = FontFamily.Monospace)
+                    Text(if (dspDecision.executionLatencyMs > 0f) "%.3f ms".format(dspDecision.executionLatencyMs) else "—", color = AuroraCyan, style = IvannaType.SectionTitle, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                 }
                 Column {
-                    Text("Modo espacial", color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                    Text(dspDecision.spatialMode ?: "STEREO", color = AmberSignal, fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    Text("Modo espacial", color = TextSecondary, style = IvannaType.MicroLabel, fontFamily = FontFamily.Monospace)
+                    Text(dspDecision.spatialMode ?: "STEREO", color = AmberSignal, style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                 }
             }
         }
@@ -196,27 +197,28 @@ fun CognitiveDashboardScreen(vm: PerceptualViewModel = viewModel()) {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Nivel de agresividad del córtex", color = TextPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                    Text("${(userProfile.aggressiveness * 100).toInt()}%", color = AuroraCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    Text("Nivel de agresividad del córtex", color = TextPrimary, style = IvannaType.ControlLabel, fontFamily = FontFamily.Monospace)
+                    Text("${(userProfile.aggressiveness * 100).toInt()}%", color = AuroraCyan, style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                 }
                 Slider(
                     value = userProfile.aggressiveness,
                     onValueChange = { vm.setAggressiveness(it) },
                     valueRange = 0.0f..1.0f,
-                    colors = SliderDefaults.colors(thumbColor = AuroraCyan, activeTrackColor = AuroraCyan)
+                    colors = IvannaComponents.safmusSliderColors()
                 )
-                PlainLabelBlock(spec = FusedControlSpecs.cogAggressiveness)
+            // Señalización magistral: etiqueta llana del control.
+            PlainLabelBlock(spec = FusedControlSpecs.cognitiveAggressiveness)
             }
         }
 
         // Reset Profile Action
         Button(
-            onClick = { vm.resetToNeutralProfile() },
+            onClick = { with(IvannaMotion) { haptics.ivannaTick() }; vm.resetToNeutralProfile() },
             modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = ObsidianGlass),
+            colors = IvannaComponents.ghostButtonColors(),
             shape = RoundedCornerShape(8.dp)
         ) {
-            Text("Volver al perfil neutro", color = TextPrimary, fontFamily = FontFamily.Monospace)
+            Text("Volver al perfil neutro", fontFamily = FontFamily.Monospace)
         }
     }
 }

@@ -34,9 +34,9 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
             }
             Column(Modifier.weight(1f)) {
                 Text("ACÚSTICA SAF · RIR", color = PhosphorGreen, fontWeight = FontWeight.ExtraBold,
-                    fontSize = 12.sp, letterSpacing = 1.5.sp)
+                    style = IvannaType.ControlLabel, letterSpacing = 1.5.sp)
                 Text("Simulación acústica basada en respuestas de sala reales",
-                    color = TextMuted, fontSize = 9.sp)
+                    color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
             }
         }
 
@@ -47,14 +47,14 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
             OemCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("SALA ACTIVA · RIR DATASET", color = TextMuted, fontSize = 8.sp,
+                    Text("SALA ACTIVA · RIR DATASET", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Surface(shape = RoundedCornerShape(4.dp),
                         color = if (state.rirOn && state.rirLoaded) PhosphorGreen.copy(0.15f)
                                 else ObsidianEdge) {
                         Text(if (state.rirOn && state.rirLoaded) "ACTIVO" else if (state.rirLoaded) "LISTO" else "DESACTIVADA",
-                            color = if (state.rirOn && state.rirLoaded) PhosphorGreen else TextMuted,
-                            fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                            color = if (state.rirOn && state.rirLoaded) PhosphorGreen else IvannaDesignSystem.colors.textSecondary,
+                            style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                     }
                 }
@@ -77,7 +77,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
 
             // RT60 y métricas acústicas
             OemCard(Modifier.fillMaxWidth()) {
-                Text("CARACTERÍSTICAS ACÚSTICAS DETECTADAS", color = TextMuted, fontSize = 8.sp,
+                Text("CARACTERÍSTICAS ACÚSTICAS DETECTADAS", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -103,19 +103,18 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
             var roomSize  by remember { mutableFloatStateOf(((savedRoom.rirRt60 - 0.1f) / 1.4f).coerceIn(0f, 1f)) }
             var diffusion by remember { mutableFloatStateOf(runCatching { com.ivanna.omega.core.ParameterStore(appContext).getOrbeDiffuse() }.getOrDefault(0.5f).coerceIn(0f, 1f)) }
             OemCard(Modifier.fillMaxWidth()) {
-                Text("CONTROLES DE SALA", color = TextMuted, fontSize = 8.sp,
+                Text("CONTROLES DE SALA", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
                 // LEGACY (Fase 2 UI, mapa §B.2): Nivel / Tamaño duplican
                 // FUSIÓN · SALA VIVA; Difusión ahora también vive en HOLOS.
                 com.ivanna.omega.ui.LegacyBanner("FUSIÓN · SALA VIVA / HOLOS (FusedOperatorsScreen)")
-                OemSliderRow("Nivel de sala", roomWet, 0f, 1f, "${"%.0f".format(roomWet*100)}%") {
+                OemSliderRow("Nivel de sala", roomWet, 0f, 1f, "${"%.0f".format(roomWet*100)}%", spec = FusedControlSpecs.oemRoomLevel) {
                     roomWet = it
                     runCatching { IvannaNativeLib.nativeSetSpatialWet(it) }
                     runCatching { com.ivanna.omega.ui.SpatialAudioPrefs.save(appContext, savedRoom.copy(rirWet = it)) }
                 }
-                PlainLabelBlock(spec = FusedControlSpecs.oemRoomWet)
-                OemSliderRow("Tamaño", roomSize, 0f, 1f, "${"%.0f".format(roomSize*100)}%") {
+                OemSliderRow("Tamaño", roomSize, 0f, 1f, "${"%.0f".format(roomSize*100)}%", spec = FusedControlSpecs.oemRoomSize) {
                     roomSize = it
                     // v2.5.476 — Tamaño cableado: RT60 [0.1, 1.5] s (puerta
                     // SAFMUS) a la sala RIR, app nativa + daemon (Ruta B).
@@ -125,8 +124,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                     }
                     runCatching { com.ivanna.omega.ui.SpatialAudioPrefs.save(appContext, savedRoom.copy(rirRt60 = 0.1f + it * 1.4f)) }
                 }
-                PlainLabelBlock(spec = FusedControlSpecs.oemRoomSize)
-                OemSliderRow("Difusión", diffusion, 0f, 1f, "${"%.0f".format(diffusion*100)}%") {
+                OemSliderRow("Difusión", diffusion, 0f, 1f, "${"%.0f".format(diffusion*100)}%", spec = FusedControlSpecs.oemDiffuse) {
                     diffusion = it
                     // v2.5.476 — Difusión cableada: orbe_diffuse [0,1] a
                     // Ruta A (nativo) + Ruta B (daemon, SET_PERCEPTUAL_STATE).
@@ -165,7 +163,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Info, null, tint = PhosphorGreen, modifier = Modifier.size(14.dp))
                         Text("¿Qué es el SAF + RIR?", color = PhosphorGreen,
-                            fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                            fontWeight = FontWeight.Bold, style = IvannaType.MicroLabel)
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -173,7 +171,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                         "respuestas de impulso grabadas en salas reales (RIR). Cada sala tiene su " +
                         "RT60, patrón de reflexiones tempranas y difusión propios. El cambio de sala " +
                         "usa crossfade de 32 bloques en el dominio de la frecuencia — sin corte audible.",
-                        color = TextSecondary, fontSize = 9.sp, lineHeight = 14.sp
+                        color = TextSecondary, style = IvannaType.MicroLabel
                     )
                 }
             }
@@ -184,7 +182,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
 @Composable
 private fun AcousticGauge(label: String, value: Float, unit: String, color: Color, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = TextMuted, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(3.dp))
         Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(ObsidianEdge))
@@ -194,6 +192,6 @@ private fun AcousticGauge(label: String, value: Float, unit: String, color: Colo
                 .offset(y = (-(40 * value.coerceIn(0f,1f))).dp).background(color))
         }
         Spacer(Modifier.height(2.dp))
-        Text(unit, color = color, fontSize = 7.sp, fontFamily = FontFamily.Monospace)
+        Text(unit, color = color, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
     }
 }

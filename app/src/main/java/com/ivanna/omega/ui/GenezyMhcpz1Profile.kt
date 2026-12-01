@@ -19,9 +19,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.ui.theme.*
 
 /** User-declared Genezy MHCPZ1 layout; declared impedances are not measured curves. */
@@ -83,6 +83,7 @@ object GenezySpatialMapping {
 @Composable
 fun GenezyMhcpz1ProfileCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val prefs = remember(context) { context.getSharedPreferences("ivanna_genezy_profile", Context.MODE_PRIVATE) }
     var enabled by remember { mutableStateOf(prefs.getBoolean("enabled", false)) }
     var lateralExtension by remember { mutableStateOf(prefs.getBoolean("lateral_extension", true)) }
@@ -95,35 +96,41 @@ fun GenezyMhcpz1ProfileCard(modifier: Modifier = Modifier) {
         modifier.fillMaxWidth().background(AuroraCyan.copy(alpha = 0.1f), RoundedCornerShape(14.dp)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Text("PERFIL FÍSICO · GENEZY MHCPZ1", color = AuroraCyan, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-        Text("Salida prevista: estéreo AUX hacia el Genezy. Su amplificador distribuye la señal a 2 frontales + 2 satélites + subwoofer; IVANNA no finge cinco canales PCM discretos.", color = TextSecondary, fontSize = 11.sp)
+        Text("PERFIL FÍSICO · GENEZY MHCPZ1", color = AuroraCyan, style = IvannaType.BodySmall, fontWeight = FontWeight.ExtraBold)
+        Text("Salida prevista: estéreo AUX hacia el Genezy. Su amplificador distribuye la señal a 2 frontales + 2 satélites + subwoofer; IVANNA no finge cinco canales PCM discretos.", color = TextSecondary, style = IvannaType.MicroLabel)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Usar perfil como referencia espacial", color = TextPrimary, fontSize = 12.sp)
-            Switch(checked = enabled, onCheckedChange = {
+            Text("Usar perfil como referencia espacial", color = TextPrimary, style = IvannaType.ControlLabel)
+            Switch(checked = enabled, colors = IvannaComponents.switchColors(), onCheckedChange = {
+                with(IvannaMotion) { haptics.ivannaTick() }
                 enabled = it
                 prefs.edit().putBoolean("enabled", it).apply()
             })
             PlainLabelBlock(spec = FusedControlSpecs.genezyProfile)
         }
+        // Señalización magistral: etiqueta llana del perfil Genezi.
+        PlainLabelBlock(spec = FusedControlSpecs.geneziProfile)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Extensión lateral de satélites L/R", color = TextPrimary, fontSize = 12.sp)
-            Switch(checked = lateralExtension, onCheckedChange = {
+            Text("Extensión lateral de satélites L/R", color = TextPrimary, style = IvannaType.ControlLabel)
+            Switch(checked = lateralExtension, colors = IvannaComponents.switchColors(), onCheckedChange = {
+                with(IvannaMotion) { haptics.ivannaTick() }
                 lateralExtension = it
                 prefs.edit().putBoolean("lateral_extension", it).apply()
             })
             PlainLabelBlock(spec = FusedControlSpecs.genezyLateral)
         }
-        Text("Frontales: 2 bocinas + 2 tweeters por lado · 8 Ω declarados", color = TextSecondary, fontSize = 11.sp)
-        Text("Satélites laterales L/R: 24 Ω declarados por lado", color = TextSecondary, fontSize = 11.sp)
-        Text("Graves: 1×15″ + 2×4″ · 6 Ω declarados para el conjunto", color = TextSecondary, fontSize = 11.sp)
+        // Señalización magistral: etiqueta llana de la extensión lateral.
+        PlainLabelBlock(spec = FusedControlSpecs.geneziLateral)
+        Text("Frontales: 2 bocinas + 2 tweeters por lado · 8 Ω declarados", color = TextSecondary, style = IvannaType.MicroLabel)
+        Text("Satélites laterales L/R: 24 Ω declarados por lado", color = TextSecondary, style = IvannaType.MicroLabel)
+        Text("Graves: 1×15″ + 2×4″ · 6 Ω declarados para el conjunto", color = TextSecondary, style = IvannaType.MicroLabel)
         Text(
             if (enabled) "Perfil solicitado: NanoTomix aplica un ajuste de anchura de hasta +8 % solo cuando está activo, sin bypass y con una ruta DSP disponible. La separación física de los cinco grupos la realiza el Genezy."
             else "Perfil apagado: se conserva el ancho base. El crossover y la distribución interna del Genezy permanecen bajo control de su amplificador.",
-            color = if (enabled) AuroraCyan else TextSecondary, fontSize = 11.sp
+            color = if (enabled) AuroraCyan else TextSecondary, style = IvannaType.MicroLabel
         )
         if (enabled) Text(
             "Topología física declarada: FL · FR · SL · SR · SUB. El estado de aplicación se verifica en la telemetría FotoHolo; el interruptor por sí solo no demuestra efecto audible.",
-            color = TextSecondary, fontSize = 10.sp
+            color = TextSecondary, style = IvannaType.MicroLabel
         )
     }
 }

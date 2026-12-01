@@ -12,7 +12,9 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -35,6 +37,11 @@ fun OemSpatialScreen(
     onSafFeedback: (Int, Boolean) -> Unit = { _, _ -> },
     onSafReset: () -> Unit = {},
 ) {
+    val haptics = LocalHapticFeedback.current
+    val safPlusSource = remember { MutableInteractionSource() }
+    val safPlusScale = IvannaMotion.rememberPressScale(IvannaMotion.rememberIvannaPressed(safPlusSource))
+    val safResetSource = remember { MutableInteractionSource() }
+    val safResetScale = IvannaMotion.rememberPressScale(IvannaMotion.rememberIvannaPressed(safResetSource))
     Column(
         Modifier.fillMaxSize().background(ObsidianVoid)
             .windowInsetsPadding(WindowInsets.systemBars)
@@ -47,8 +54,8 @@ fun OemSpatialScreen(
             }
             Column(Modifier.weight(1f)) {
                 Text("AUDIO ESPACIAL", color = AuroraCyan, fontWeight = FontWeight.ExtraBold,
-                    fontSize = 12.sp, letterSpacing = 1.5.sp)
-                Text("HRTF · SOFA · Binaural 3D", color = TextMuted, fontSize = 9.sp)
+                    style = IvannaType.ControlLabel, letterSpacing = 1.5.sp)
+                Text("HRTF · SOFA · Binaural 3D", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
             }
             Box(Modifier.size(8.dp).clip(CircleShape)
                 .background(if (state.hrtfReady) PhosphorGreen else AmberSignal))
@@ -61,7 +68,7 @@ fun OemSpatialScreen(
             OemCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("HRTF · SOFA", color = TextMuted, fontSize = 8.sp,
+                    Text("HRTF · SOFA", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     // FIX Fase 2: el chip conmutaba con !hrtfReady (listo) en vez
                     // de !hrtfOn (encendido): tocarlo con el motor listo lo
@@ -69,16 +76,17 @@ fun OemSpatialScreen(
                     // Ahora conmuta el encendido real; "LISTO" solo dice que el
                     // motor lo tiene cargado, no que esté sonando.
                     Surface(shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier.clickable { onSetHrtfEnabled(!state.hrtfOn) },
+                        modifier = Modifier.clickable { with(IvannaMotion) { haptics.ivannaTick() }; onSetHrtfEnabled(!state.hrtfOn) },
                         color = if (state.hrtfOn) PhosphorGreen.copy(0.15f) else if (state.hrtfReady) AuroraCyan.copy(0.15f) else CoralWarn.copy(0.15f)) {
                         Text(
                             if (state.hrtfOn) "ENCENDIDO ✓" else if (state.hrtfReady) "LISTO · APAGADO" else "NO INICIALIZADO",
                             color = if (state.hrtfOn) PhosphorGreen else if (state.hrtfReady) AuroraCyan else CoralWarn,
-                            fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                            style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
+                // Señalización magistral: etiqueta llana del chip HRTF.
                 PlainLabelBlock(spec = FusedControlSpecs.oemHrtf)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -105,25 +113,25 @@ fun OemSpatialScreen(
 
             // 3D Position Map
             OemCard(Modifier.fillMaxWidth()) {
-                Text("MAPA DE POSICIÓN 3D", color = TextMuted, fontSize = 8.sp,
+                Text("MAPA DE POSICIÓN 3D", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
                 Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
                     androidx.compose.foundation.Canvas(Modifier.size(150.dp)) {
                         drawSpatialMap(state.spatialWidth)
                     }
-                    Text("FRENTE", color = TextMuted, fontSize = 7.sp,
+                    Text("FRENTE", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                         modifier = Modifier.align(Alignment.TopCenter).offset(y = 4.dp))
-                    Text("IZQ", color = TextMuted, fontSize = 7.sp,
+                    Text("IZQ", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                         modifier = Modifier.align(Alignment.CenterStart).offset(x = 4.dp))
-                    Text("DER", color = TextMuted, fontSize = 7.sp,
+                    Text("DER", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                         modifier = Modifier.align(Alignment.CenterEnd).offset(x = (-4).dp))
                 }
             }
 
             // Spatial Controls
             OemCard(Modifier.fillMaxWidth()) {
-                Text("CONTROLES ESPACIALES", color = TextMuted, fontSize = 8.sp,
+                Text("CONTROLES ESPACIALES", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
                 // LEGACY (Fase 2 UI, mapa §B.2): Anchura y Ángulo duplican
@@ -131,7 +139,7 @@ fun OemSpatialScreen(
                 com.ivanna.omega.ui.LegacyBanner("FUSIÓN · ORBE (FusedOperatorsScreen)")
 
                 var width by remember { mutableFloatStateOf(state.spatialWidth.coerceIn(0f, 2f)) }
-                OemSliderRow("Anchura espacial", width, 0f, 2f, "${"%.2f".format(width)}×") {
+                OemSliderRow("Anchura espacial", width, 0f, 2f, "${"%.2f".format(width)}×", spec = FusedControlSpecs.oemWidth) {
                     width = it; onSetWidth(it)
                 }
                 PlainLabelBlock(spec = FusedControlSpecs.oemWidth)
@@ -144,16 +152,20 @@ fun OemSpatialScreen(
                     var angle by remember {
                         mutableFloatStateOf(readSavedAngleDeg(ctx))
                     }
-                    OemSliderRow("Ángulo (°)", angle, CanonicalRanges.binauralAzimuthDeg.start, CanonicalRanges.binauralAzimuthDeg.endInclusive, "${"%.0f".format(angle)}°") {
+                    OemSliderRow("Ángulo (°)", angle, CanonicalRanges.binauralAzimuthDeg.start, CanonicalRanges.binauralAzimuthDeg.endInclusive, "${"%.0f".format(angle)}°", spec = FusedControlSpecs.oemAngle) {
                         angle = it; onSetAngle(it)
                     }
                 PlainLabelBlock(spec = FusedControlSpecs.oemAngle)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onSafFeedback(0, true) }, modifier = Modifier.weight(1f)) {
-                            Text("SAF +", fontSize = 9.sp, color = PhosphorGreen)
+                        OutlinedButton(onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onSafFeedback(0, true) },
+                            modifier = with(IvannaMotion) { Modifier.weight(1f).ivannaPressScale(safPlusScale) },
+                            interactionSource = safPlusSource) {
+                            Text("SAF +", style = IvannaType.MicroLabel, color = PhosphorGreen)
                         }
-                        OutlinedButton(onClick = { onSafReset() }, modifier = Modifier.weight(1f)) {
-                            Text("SAF RESET", fontSize = 9.sp, color = AmberSignal)
+                        OutlinedButton(onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onSafReset() },
+                            modifier = with(IvannaMotion) { Modifier.weight(1f).ivannaPressScale(safResetScale) },
+                            interactionSource = safResetSource) {
+                            Text("SAF RESET", style = IvannaType.MicroLabel, color = AmberSignal)
                         }
                     }
                 }
@@ -161,7 +173,7 @@ fun OemSpatialScreen(
 
             // Binaural processing info
             OemCard(Modifier.fillMaxWidth()) {
-                Text("PROCESAMIENTO BINAURAL", color = TextMuted, fontSize = 8.sp,
+                Text("PROCESAMIENTO BINAURAL", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(6.dp))
                 TelRow("Estado HRTFConvolver", if (state.hrtfReady) "FFT OLA 512pt" else "—", TextSecondary)
@@ -180,10 +192,10 @@ fun OemSpatialScreen(
                             Text(
                                 "Renderer HRTF no inicializado: " +
                                     (com.ivanna.omega.spatial.IvannaSpatialManager.initError ?: "inicialización en curso o sin intentar"),
-                                color = AmberSignal, fontSize = 9.sp
+                                color = AmberSignal, style = IvannaType.MicroLabel
                             )
                             TextButton(onClick = { com.ivanna.omega.spatial.IvannaSpatialManager.init(ctx.applicationContext) }) {
-                                Text("REINTENTAR", color = AmberSignal, fontSize = 9.sp)
+                                Text("REINTENTAR", color = AmberSignal, style = IvannaType.MicroLabel)
                             }
                         }
                     }

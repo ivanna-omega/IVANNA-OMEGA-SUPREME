@@ -80,6 +80,7 @@ fun SpatialAudioPanel(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val colors = IvannaDesignSystem.colors
     val state by produceState(SpatialAudioPrefs.load(context)) {
         SpatialAudioPrefs.init(context)
         SpatialAudioPrefs.stateFlow.collect { value = it }
@@ -217,7 +218,7 @@ fun SpatialAudioPanel(
                 }
                 Spacer(modifier = Modifier.width(4.dp))
             }
-            Text("SPATIAL AUDIO · INVERSIÓN COCLEAR (PINN)", color = MagistralGoldHi, fontFamily = MagistralSerif, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
+            Text("SPATIAL AUDIO · INVERSIÓN COCLEAR (PINN)", color = MagistralGoldHi, style = IvannaType.SectionTitle.copy(fontFamily = MagistralSerif, fontWeight = FontWeight.ExtraBold), letterSpacing = 2.sp)
         }
 
         // ── Ficha del entorno · Spatial (Pantalla VI del prototipo) ────────
@@ -246,9 +247,7 @@ fun SpatialAudioPanel(
         Text(
             "ESCENA WEBGL CON TELEMETRÍA NATIVA",
             color = MagistralGoldHi,
-            fontFamily = MagistralSerif,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
+            style = IvannaType.CardTitle.copy(fontFamily = MagistralSerif, fontWeight = FontWeight.Bold),
             letterSpacing = 1.2.sp
         )
         val webContext = context
@@ -409,7 +408,7 @@ fun SpatialAudioPanel(
                 if (on) IvannaSpatialManager.setHrtfSubject(state.hrtfSubject)
                 com.ivanna.omega.audio.RouteDspCalibrator.onRouteChanged(context, com.ivanna.omega.audio.AudioRouteManager.detectOutputRoute())
             }
-            Text("Sujeto:", color = TextSecondary, fontSize = 11.sp)
+            Text("Sujeto:", color = TextSecondary, style = IvannaType.MicroLabel)
             // FIX (descableado): los IDs anteriores (kemar_subject_165,
             // subject_003, subject_008, subject_009) no coincidían con
             // NINGUNO de los 11 sujetos reales del índice deployado
@@ -431,14 +430,14 @@ fun SpatialAudioPanel(
                     FilterChip(selected = sel, onClick = {
                         update { it.copy(hrtfSubject = id) }
                         IvannaSpatialManager.setHrtfSubject(id)
-                    }, label = { Text(label, fontSize = 10.sp) })
+                    }, label = { Text(label, style = IvannaType.MicroLabel) })
                 }
             }
-            val statusColor = if (hrtfLoaded) PhosphorGreen else if (activeSubject == "none") TextMuted else AmberSignal
+            val statusColor = if (hrtfLoaded) PhosphorGreen else if (activeSubject == "none") colors.textSecondary else AmberSignal
             val statusText  = if (hrtfLoaded) "CARGADO · $activeSubject"
                               else if (activeSubject == "none") "SIN DATASET (fallback analítico)"
                               else "FALLBACK / CARGANDO · $activeSubject"
-            Text("Estado: $statusText", color = statusColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("Estado: $statusText", color = statusColor, style = IvannaType.ControlLabel.copy(fontWeight = FontWeight.Bold))
         }
 
         // ── RIR ───────────────────────────────────────────────────────────
@@ -459,7 +458,7 @@ fun SpatialAudioPanel(
                 update { it.copy(objectReverbLevel = v) }
                 IvannaSpatialManager.setReverbLevel(v)
             }
-            Text("Motor: $roomStatus · ObjReverb=${"%.2f".format(IvannaSpatialManager.reverbLevel)}", color = TextMuted, fontSize = 10.sp)
+            Text("Motor: $roomStatus · ObjReverb=${"%.2f".format(IvannaSpatialManager.reverbLevel)}", color = colors.textSecondary, style = IvannaType.Telemetry)
         }
 
         // ── SAF ───────────────────────────────────────────────────────────
@@ -482,7 +481,7 @@ fun SpatialAudioPanel(
                 }
             }
             RowSwitch("Modo automático", state.safAutoMode) { on -> update { it.copy(safAutoMode = on) } }
-            Text("Modelo: $safStatus", color = TextMuted, fontSize = 10.sp)
+            Text("Modelo: $safStatus", color = colors.textSecondary, style = IvannaType.MicroLabel)
         }
 
         // ── MOTOR HÍBRIDO MAGISTRAL (VBAP 3D + AMBISONICS + HRTF + SALA) ──
@@ -539,7 +538,7 @@ fun SpatialAudioPanel(
                        "3. Convolución Binaural HRTF ($activeSubject) + Híbrido Magistral (${if (hybridEnabled) "ON" else "BYPASS"})\n" +
                        "4. Proyección de Sala RIR (${if (state.rirEnabled) "RT60 ${"%.2f".format(state.rirRt60)}s" else "BYPASS"}) + SAF Φ_∞",
                 color = AuroraCyan,
-                fontSize = 10.sp
+                style = IvannaType.MicroLabel
             )
         }
 
@@ -561,10 +560,10 @@ private fun SpatialCard(title: String, subtitle: String, spec: SpecInfo? = null,
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = MagistralGoldHi, fontFamily = MagistralSerif, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(title, color = MagistralGoldHi, style = IvannaType.CardTitle.copy(fontFamily = MagistralSerif, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
                 if (spec != null) SpecInfoButton(spec)
             }
-            Text(subtitle, color = MagistralMuted, fontSize = 9.sp)
+            Text(subtitle, color = MagistralMuted, style = IvannaType.MicroLabel)
             content()
         }
     }
@@ -573,8 +572,8 @@ private fun SpatialCard(title: String, subtitle: String, spec: SpecInfo? = null,
 @Composable
 private fun RowSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = TextSecondary, fontSize = 12.sp)
-        Switch(checked = checked, onCheckedChange = onChange)
+        Text(label, color = TextSecondary, style = IvannaType.ControlLabel)
+        Switch(checked = checked, onCheckedChange = onChange, colors = IvannaComponents.switchColors())
     }
 }
 
@@ -584,8 +583,8 @@ private fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPoin
         .sanitizeControlValue(value, range.start, range.endInclusive) ?: range.start
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = TextSecondary, fontSize = 11.sp)
-            Text(fmt.format(value), color = AuroraCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = TextSecondary, style = IvannaType.ControlLabel)
+            Text(fmt.format(value), color = AuroraCyan, style = IvannaType.ControlValue)
         }
         Slider(
             value = safeValue,
@@ -594,6 +593,6 @@ private fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPoin
                     .sanitizeControlValue(proposed, range.start, range.endInclusive)?.let(onChange)
             },
             valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = AuroraCyan, activeTrackColor = AuroraCyan))
+            colors = IvannaComponents.safmusSliderColors())
     }
 }

@@ -16,10 +16,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import android.content.Context
 import androidx.compose.ui.platform.LocalContext
 import com.ivanna.omega.core.IvannaNativeLib
@@ -39,6 +37,7 @@ private enum class SignalKind(val label: String) {
 @Composable
 internal fun FftOscilloscopePanel(modifier: Modifier = Modifier) {
     val ctx   = LocalContext.current
+    val colors = IvannaDesignSystem.colors
     // FIX (sin persistencia): signal y fundHz volvían a HARMONICS/440 Hz
     // en cada arranque. Se guardan en SharedPreferences para que el
     // generador de señal de prueba recuerde la última configuración.
@@ -104,26 +103,21 @@ internal fun FftOscilloscopePanel(modifier: Modifier = Modifier) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     SignalKind.entries.forEach { sk ->
-                        val sel = signal == sk
-                        Box(Modifier.weight(1f).height(34.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (sel) AmberSignal.copy(0.2f) else ObsidianSoft)
-                            .border(1.dp, if (sel) AmberSignal else ObsidianEdge, RoundedCornerShape(6.dp))
-                            .clickable {
+                        SignalKindChip(
+                            sk = sk,
+                            selected = signal == sk,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
                                 signal = sk
                                 prefs.edit().putInt("signalOrd", sk.ordinal).apply()
-                            },
-                            contentAlignment = Alignment.Center) {
-                            Text(sk.label, color = if (sel) AmberSignal else TextMuted,
-                                fontSize = 9.sp, fontFamily = FontFamily.Monospace,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
-                        }
+                            }
+                        )
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Fundamental:", color = TextSecondary, fontSize = 11.sp)
+                    Text("Fundamental:", color = TextSecondary, style = IvannaType.ControlLabel)
                     Text("${"%.0f".format(fundHz)} Hz", color = AmberSignal,
-                        fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                        style = IvannaType.ControlValue)
                 }
                 // LEGACY (Fase 2 UI, mapa §B.1): fundHz solo afina la
                 // visualización del osciloscopio (prefs); no existe ninguna
@@ -133,9 +127,9 @@ internal fun FftOscilloscopePanel(modifier: Modifier = Modifier) {
                         prefs.edit().putFloat("fundHz", v).apply()
                     },
                     valueRange = 110f..2000f,
-                    colors = SliderDefaults.colors(thumbColor = AmberSignal,
-                        activeTrackColor = AmberSignal, inactiveTrackColor = ObsidianEdge))
-                PlainLabelBlock(spec = FusedControlSpecs.fftFundHz)
+                    colors = IvannaComponents.safmusSliderColors())
+            // Señalización magistral: etiqueta llana del control.
+            PlainLabelBlock(spec = FusedControlSpecs.fftFundHz)
             }
         }
 
@@ -143,7 +137,7 @@ internal fun FftOscilloscopePanel(modifier: Modifier = Modifier) {
             rightSlot = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    LegendDot("Señal generada", TextMuted)
+                    LegendDot("Señal generada", colors.textSecondary)
                     LegendDot("Modelo tanh (sim)", AmberSignal)
                 }
             }) {
@@ -161,14 +155,14 @@ internal fun FftOscilloscopePanel(modifier: Modifier = Modifier) {
                     val x = i / n.toFloat() * w; val y = mid - v * (h * 0.38f)
                     if (i == 0) dspP.moveTo(x, y) else dspP.lineTo(x, y)
                 }
-                drawPath(rawP, TextMuted.copy(0.5f), style = Stroke(1f, cap = StrokeCap.Round))
+                drawPath(rawP, TextSecondary.copy(0.5f), style = Stroke(1f, cap = StrokeCap.Round))
                 drawPath(dspP, AmberSignal,          style = Stroke(1.5f, cap = StrokeCap.Round))
                 drawLine(ObsidianEdge.copy(0.5f), Offset(0f, mid), Offset(w, mid), 0.5f)
             }
         }
 
         GlassCard("Real-time 64-Band FFT Spectrum", AmberSignal,
-            rightSlot = { Text("0 Hz — 24,000 Hz", color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace) }) {
+            rightSlot = { Text("0 Hz — 24,000 Hz", color = colors.textSecondary, style = IvannaType.Telemetry) }) {
             Canvas(Modifier.fillMaxWidth().height(100.dp)
                 .clip(RoundedCornerShape(8.dp)).background(ObsidianVoid)) {
                 val nBands = 64; val bw = size.width / nBands
@@ -216,7 +210,7 @@ internal fun FftOscilloscopePanel(modifier: Modifier = Modifier) {
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 listOf("20 Hz","250 Hz","1k Hz","4k Hz","20k Hz").forEach {
-                    Text(it, color = TextMuted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+                    Text(it, color = colors.textSecondary, style = IvannaType.Telemetry)
                 }
             }
         }
@@ -273,6 +267,37 @@ private fun fftFallback(band: Int, nBands: Int, type: SignalKind, fundHz: Float)
 private fun LegendDot(label: String, color: androidx.compose.ui.graphics.Color) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
-        Text(label, color = color, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+        Text(label, color = color, style = IvannaType.Telemetry)
+    }
+}
+
+/** Chip de tipo de señal con press 0.97 + tick háptico (IvannaMotion). */
+@Composable
+private fun SignalKindChip(
+    sk: SignalKind,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val press = rememberIvannaPressState()
+    Box(modifier
+        .height(34.dp)
+        .clip(RoundedCornerShape(6.dp))
+        .background(if (selected) AmberSignal.copy(0.2f) else ObsidianSoft)
+        .border(1.dp, if (selected) AmberSignal else ObsidianEdge, RoundedCornerShape(6.dp))
+        .ivannaPress(press.scale)
+        .clickable(
+            interactionSource = press.interactionSource,
+            indication = null,
+            onClick = { press.tick(); onClick() }
+        ),
+        contentAlignment = Alignment.Center) {
+        Text(
+            sk.label,
+            color = if (selected) AmberSignal else IvannaDesignSystem.colors.textSecondary,
+            style = IvannaType.Telemetry.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+            )
+        )
     }
 }

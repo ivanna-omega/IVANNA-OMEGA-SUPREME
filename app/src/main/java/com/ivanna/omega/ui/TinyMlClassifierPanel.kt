@@ -10,10 +10,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.audio.AudioPipeline
 import com.ivanna.omega.magisk.OmegaEngineBridge
 import com.ivanna.omega.ui.theme.*
@@ -33,6 +31,7 @@ private const val FATIGUE_DEFAULT = 0.15f
 
 @Composable
 internal fun TinyMlClassifierPanel(modifier: Modifier = Modifier) {
+    val colors = IvannaDesignSystem.colors
     val yamnet = AudioPipeline.sharedYamnetResult.collectAsState().value
     val scope  = rememberCoroutineScope()
     val ctx    = androidx.compose.ui.platform.LocalContext.current
@@ -101,8 +100,8 @@ internal fun TinyMlClassifierPanel(modifier: Modifier = Modifier) {
                     .background(NeonMagenta.copy(0.15f))
                     .border(1.dp, NeonMagenta.copy(0.4f), RoundedCornerShape(5.dp))
                     .padding(horizontal = 7.dp, vertical = 2.dp)) {
-                    Text(dominant, color = NeonMagenta, fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                    Text(dominant, color = NeonMagenta,
+                        style = IvannaType.Telemetry.copy(fontWeight = FontWeight.Bold))
                 }
             }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -118,9 +117,9 @@ internal fun TinyMlClassifierPanel(modifier: Modifier = Modifier) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Fatigue Index:", color = TextSecondary, fontSize = 11.sp)
+                        Text("Fatigue Index:", color = TextSecondary, style = IvannaType.ControlLabel)
                         Text("${"%.0f".format(fatigueIndex * 100f)}%", color = AmberSignal,
-                            fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            style = IvannaType.ControlValue)
                     }
                     Slider(value = fatigueIndex,
                         onValueChangeFinished = {
@@ -174,19 +173,19 @@ internal fun TinyMlClassifierPanel(modifier: Modifier = Modifier) {
                             }
                         },
                         valueRange = 0f..FATIGUE_MAX,
-                        colors = SliderDefaults.colors(thumbColor = AmberSignal,
-                            activeTrackColor = AmberSignal, inactiveTrackColor = ObsidianEdge))
-                    PlainLabelBlock(spec = FusedControlSpecs.mlFatigue)
+                        colors = IvannaComponents.safmusSliderColors())
                 }
+            // Señalización magistral: etiqueta llana del control.
+            PlainLabelBlock(spec = FusedControlSpecs.tinyMlFatigue)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     Column {
-                        Text("Dynamic IIR Alpha:", color = TextSecondary, fontSize = 11.sp)
+                        Text("Dynamic IIR Alpha:", color = TextSecondary, style = IvannaType.ControlLabel)
                         Text("Rolloff 1st-order · ${"%.1f".format(highCutHz / 1000f)} kHz cutoff",
-                            color = TextMuted, fontSize = 9.sp)
+                            color = colors.textSecondary, style = IvannaType.MicroLabel)
                     }
                     Text("${"%.2f".format(iirAlpha)}", color = AuroraCyan,
-                        fontSize = 18.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                        style = IvannaType.ControlValue.copy(fontWeight = FontWeight.Bold))
                 }
                 Button(onClick = {
                     // v2.5.428 — el botón al daemon estaba muerto (sin daemon).
@@ -198,7 +197,7 @@ internal fun TinyMlClassifierPanel(modifier: Modifier = Modifier) {
                     colors = ButtonDefaults.buttonColors(containerColor = NeonMagenta.copy(0.12f), contentColor = NeonMagenta),
                     shape = RoundedCornerShape(8.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, NeonMagenta.copy(0.35f))) {
-                    Text("APLICAR HIGH-CUT LOCAL", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("APLICAR HIGH-CUT LOCAL", style = IvannaType.ControlLabel.copy(fontWeight = FontWeight.Bold))
                 }
             }
         }
@@ -208,9 +207,9 @@ internal fun TinyMlClassifierPanel(modifier: Modifier = Modifier) {
 @Composable private fun SoftBar(label: String, value: Float, accent: Color) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = TextSecondary, fontSize = 11.sp)
+            Text(label, color = TextSecondary, style = IvannaType.ControlLabel)
             Text("${"%.1f".format(value * 100f)}%", color = accent,
-                fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                style = IvannaType.ControlValue)
         }
         LinearProgressIndicator(progress = { value },
             modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(2.dp)),
@@ -221,13 +220,13 @@ internal fun TinyMlClassifierPanel(modifier: Modifier = Modifier) {
     Column(modifier.clip(RoundedCornerShape(8.dp)).background(ObsidianVoid)
         .border(1.dp, accent.copy(0.2f), RoundedCornerShape(8.dp)).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-        Text(value, color = accent, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold)
+        Text(title, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.Telemetry)
+        Text(value, color = accent, style = IvannaType.ControlValue.copy(fontWeight = FontWeight.ExtraBold))
     }
 }
 @Composable private fun MetaItem(label: String, value: String, accent: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-        Text(value, color = accent, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+        Text(label, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.Telemetry)
+        Text(value, color = accent, style = IvannaType.Telemetry.copy(fontWeight = FontWeight.Bold))
     }
 }

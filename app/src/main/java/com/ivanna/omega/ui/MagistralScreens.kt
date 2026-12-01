@@ -2,7 +2,6 @@ package com.ivanna.omega.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -34,7 +33,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -55,19 +53,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ivanna.omega.ui.theme.IvannaComponents
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaMotion
+import com.ivanna.omega.ui.theme.IvannaType
 import com.ivanna.omega.audio.FusedControlsBridge
 import com.ivanna.omega.audio.IvannaBridgePlayer
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.magisk.OmegaEngineBridge
 import com.ivanna.omega.ui.control.NewPhysicsCardsColumn
 import com.ivanna.omega.ui.theme.AmberSignal
-import com.ivanna.omega.ui.theme.AuroraCyan
 import com.ivanna.omega.ui.theme.CoralWarn
 import com.ivanna.omega.ui.theme.ObsidianEdge
 import com.ivanna.omega.ui.theme.ObsidianSoft
 import com.ivanna.omega.ui.theme.ObsidianVoid
 import com.ivanna.omega.ui.theme.PhosphorGreen
-import com.ivanna.omega.ui.theme.TextMuted
 import com.ivanna.omega.ui.theme.TextPrimary
 import com.ivanna.omega.ui.theme.TextSecondary
 import kotlinx.coroutines.Job
@@ -108,22 +108,23 @@ fun MagistralOrbe(
     holosAmount: Float,
     modifier: Modifier = Modifier,
 ) {
+    val ivannaColors = IvannaDesignSystem.colors
     val infinite = rememberInfiniteTransition(label = "orbe-respira")
     val breath by infinite.animateFloat(
         initialValue = 0.96f, targetValue = 1.05f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2400, easing = FastOutSlowInEasing),
+            animation = tween(IvannaMotion.ORBE_BREATH_MS, easing = IvannaMotion.PremiumEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "respiracion"
     )
     val targetRadius = 0.55f + 0.35f * orbeAmount.coerceIn(0f, 1f)
-    val radius by animateFloatAsState(targetValue = targetRadius, animationSpec = tween(600), label = "campo")
+    val radius by animateFloatAsState(targetValue = targetRadius, animationSpec = IvannaMotion.Tween.nav(), label = "campo")
     val targetGlow = 0.25f + 0.55f * holosAmount.coerceIn(0f, 1f)
-    val glow by animateFloatAsState(targetValue = targetGlow, animationSpec = tween(600), label = "brillo")
+    val glow by animateFloatAsState(targetValue = targetGlow, animationSpec = IvannaMotion.Tween.nav(), label = "brillo")
     val ringColor by animateColorAsState(
-        targetValue = if (orbeAmount > 0f) AuroraCyan else TextMuted,
-        animationSpec = tween(600), label = "color-orbe"
+        targetValue = if (orbeAmount > 0f) ivannaColors.accentGold else ivannaColors.textSecondary,
+        animationSpec = IvannaMotion.Spring.effects(), label = "color-orbe"
     )
     Canvas(modifier.size(220.dp)) {
         val r = size.minDimension / 2f * radius * breath
@@ -145,8 +146,8 @@ fun MagistralAnimatedCard(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(350, delayMillis = index * 90)) +
-            slideInVertically(animationSpec = tween(350, delayMillis = index * 90)) { it / 3 },
+        enter = fadeIn(animationSpec = tween(durationMillis = 350, delayMillis = IvannaMotion.staggerDelayMs(index), easing = IvannaMotion.PremiumEasing)) +
+            slideInVertically(animationSpec = tween(durationMillis = 350, delayMillis = IvannaMotion.staggerDelayMs(index), easing = IvannaMotion.PremiumEasing)) { it / 3 },
         modifier = modifier,
     ) {
         Column(
@@ -165,7 +166,8 @@ fun MagistralAnimatedCard(
 /** Cabecera de sección dentro de una pantalla magistral. */
 @Composable
 private fun MagistralSectionTitle(text: String) {
-    Text(text, color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+    val ivannaColors = IvannaDesignSystem.colors
+    Text(text, color = ivannaColors.accentGoldMuted, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
 }
 
 /**
@@ -180,6 +182,7 @@ fun MagistralScreenScaffold(
     onBack: () -> Unit,
     content: @Composable ColumnScope.(visible: Boolean) -> Unit,
 ) {
+    val ivannaColors = IvannaDesignSystem.colors
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
     Column(
@@ -197,11 +200,11 @@ fun MagistralScreenScaffold(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", tint = AuroraCyan)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", tint = ivannaColors.accentGold)
             }
             Column(Modifier.weight(1f)) {
-                Text(title, color = AuroraCyan, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, letterSpacing = 1.5.sp)
-                Text(subtitle, color = TextMuted, fontSize = 10.sp)
+                Text(title, color = ivannaColors.accentGold, fontWeight = FontWeight.ExtraBold, style = IvannaType.SectionTitle, letterSpacing = 1.5.sp)
+                Text(subtitle, color = ivannaColors.textSecondary, style = IvannaType.BodySmall)
             }
         }
         Column(
@@ -235,6 +238,8 @@ private fun formatMmSs(ms: Long): String {
  * maestros (ORBE, HOLOS, Φ, Volterra). Lee y escribe el mismo estado
  * fusionado guardado que FUSIÓN (un solo estado): mover un maestro aquí
  * se ve igual en FUSIÓN y viceversa.
+ * LEGACY (T1): onOpenFusion ya no se usa aquí — el botón ABRIR FUSIÓN se
+ * retiró (FUSIÓN es la cadena de Home). La firma se conserva.
  */
 @Composable
 fun EscuchaMagistralScreen(
@@ -243,6 +248,10 @@ fun EscuchaMagistralScreen(
     onOpenMusic: () -> Unit,
     onOpenFusion: () -> Unit,
 ) {
+    // LEGACY (T1): onOpenFusion ya no se usa en esta pantalla — el botón
+    // ABRIR FUSIÓN se retiró (FUSIÓN es la cadena de Home). La firma se
+    // conserva para no romper HomeSonidoScreen.kt (otro frente).
+    val ivannaColors = IvannaDesignSystem.colors
     val context = LocalContext.current
     val fusedStore = remember { ParameterStore(context.applicationContext) }
     var controls by remember { mutableStateOf(fusedStore.loadFusedControls()) }
@@ -286,25 +295,25 @@ fun EscuchaMagistralScreen(
             }
             Text(
                 text = if (playing) "● SONANDO" else "○ EN PAUSA",
-                color = if (playing) PhosphorGreen else TextMuted,
-                fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                color = if (playing) PhosphorGreen else ivannaColors.textSecondary,
+                style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
             if (durMs > 0L) {
                 Text(
                     text = "${formatMmSs(posMs)} / ${formatMmSs(durMs)}",
-                    color = TextSecondary, fontSize = 11.sp,
+                    color = TextSecondary, style = IvannaType.BodySmall,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 )
             }
             Text(
                 text = if (omegaLabel.isNotEmpty()) "Archivo IVANNA: $omegaLabel" else "Sin archivo IVANNA aplicado",
-                color = TextSecondary, fontSize = 11.sp,
+                color = TextSecondary, style = IvannaType.BodySmall,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
             Text(
                 text = "Perfil: $profileId",
-                color = TextMuted, fontSize = 11.sp,
+                color = ivannaColors.textSecondary, style = IvannaType.BodySmall,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
         }
@@ -345,11 +354,11 @@ fun EscuchaMagistralScreen(
             ) {
                 Button(
                     onClick = onOpenMusic, modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = AuroraCyan)
-                ) { Text("ABRIR MÚSICA", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ObsidianVoid) }
-                OutlinedButton(onClick = onOpenFusion, modifier = Modifier.weight(1f)) {
-                    Text("ABRIR FUSIÓN", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AuroraCyan)
-                }
+                    colors = IvannaComponents.primaryButtonColors()
+                ) { Text("ABRIR MÚSICA", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.onAccent) }
+                // (T1) Botón ABRIR FUSIÓN RETIRADO: FUSIÓN ya es la cadena
+                // de Home (HomeNav.kt RENOMBRES). La navegación a FUSIÓN vive
+                // en Home (tira Signal Path) y en CONTROL (C8).
             }
         }
     }
@@ -366,6 +375,7 @@ fun EscuchaMagistralScreen(
  */
 @Composable
 fun FisicaNuevaScreen(onBack: () -> Unit) {
+    val ivannaColors = IvannaDesignSystem.colors
     MagistralScreenScaffold(
         title = "FÍSICA NUEVA",
         subtitle = "Ω · Σ · LGN · GENEZI por secciones",
@@ -374,16 +384,15 @@ fun FisicaNuevaScreen(onBack: () -> Unit) {
         MagistralAnimatedCard(visible = visible, index = 0) {
             Text(
                 "⚠ RUTA A / RUTA B — LÉELO SIEMPRE",
-                color = AmberSignal, fontSize = 11.sp, fontWeight = FontWeight.Bold
+                color = AmberSignal, style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold
             )
             Text(
-                "Los 17 controles v1 (Ω) sí llegan a Ruta B en vivo. Solo los " +
-                    "órganos v3 (sub-graves, cola RIR, mezcla H3, selector RIR) " +
-                    "mueven solo la Ruta A (música dentro de IVANNA): en Ruta B " +
-                    "(Tidal, Qobuz y demás apps) los órganos v3 suenan con sus " +
-                    "defaults compilados. Si un ajuste v3 no se oye fuera de la " +
-                    "app, es por esto: el control no está roto.",
-                color = TextSecondary, fontSize = 11.sp, lineHeight = 16.sp
+                "Estos sliders mueven solo la Ruta A en vivo (música dentro de " +
+                    "IVANNA). En Ruta B (Tidal, Qobuz y demás apps) suenan los " +
+                    "valores por defecto hasta la extensión ABI del snapshot. Si " +
+                    "un ajuste no se oye fuera de la app, es por esto: el control " +
+                    "no está roto.",
+                color = TextSecondary, style = IvannaType.BodySmall, lineHeight = 16.sp
             )
         }
         // Las tarjetas se agrupan por secciones dentro de NewPhysicsCardsColumn
@@ -408,6 +417,7 @@ fun MiSalaScreen(
     onOpenRirSaf: () -> Unit,
     onOpenControl: () -> Unit,
 ) {
+    val ivannaColors = IvannaDesignSystem.colors
     val context = LocalContext.current
     val paramStore = remember { ParameterStore(context.applicationContext) }
     val roomEnabled = remember { paramStore.isRoomCorrectionEnabled() }
@@ -433,11 +443,11 @@ fun MiSalaScreen(
                     "ACTIVA · ${roomGains.size} bandas medidas · solo corta, nunca refuerza"
                 else "Apagada: sin medición válida o apagada a mano. Sin medición no hay nada que corregir.",
                 color = if (roomEnabled && roomGains != null) PhosphorGreen else TextSecondary,
-                fontSize = 11.sp, lineHeight = 16.sp
+                style = IvannaType.BodySmall, lineHeight = 16.sp
             )
             Text(
                 text = sweepSummary,
-                color = TextSecondary, fontSize = 11.sp
+                color = TextSecondary, style = IvannaType.BodySmall
             )
         }
         MagistralAnimatedCard(visible = visible, index = 1) {
@@ -450,16 +460,16 @@ fun MiSalaScreen(
             ) {
                 Button(
                     onClick = onOpenRirSaf, modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = AuroraCyan)
-                ) { Text("RIR · SAF · SOFA", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ObsidianVoid) }
-                OutlinedButton(onClick = onOpenControl, modifier = Modifier.weight(1f)) {
-                    Text("GRABAR BARRIDO", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AuroraCyan)
+                    colors = IvannaComponents.primaryButtonColors()
+                ) { Text("RIR · SAF · SOFA", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.onAccent) }
+                OutlinedButton(onClick = onOpenControl, modifier = Modifier.weight(1f), colors = IvannaComponents.ghostButtonColors()) {
+                    Text("IR A CONTROL · BARRIDO GENEZI", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.accentGoldMuted)
                 }
             }
             Text(
                 "El barrido Genezi se graba desde CONTROL (Sala): reproduce los " +
                     "dos barridos ESS al Genezi y guarda la grabación en Download.",
-                color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp
+                color = ivannaColors.textSecondary, style = IvannaType.BodySmall, lineHeight = 14.sp
             )
         }
     }
@@ -476,6 +486,7 @@ fun MiEquipoScreen(
     onOpenHiRes: () -> Unit,
     onOpenControl: () -> Unit,
 ) {
+    val ivannaColors = IvannaDesignSystem.colors
     MagistralScreenScaffold(
         title = "MI EQUIPO",
         subtitle = "Salida · bocinas · Genezi · Hi-Res",
@@ -494,16 +505,16 @@ fun MiEquipoScreen(
             ) {
                 Button(
                     onClick = onOpenHiRes, modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = AuroraCyan)
-                ) { Text("AUDIO HI-RES", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ObsidianVoid) }
-                OutlinedButton(onClick = onOpenControl, modifier = Modifier.weight(1f)) {
-                    Text("CAMBIAR SALIDA", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AuroraCyan)
+                    colors = IvannaComponents.primaryButtonColors()
+                ) { Text("AUDIO HI-RES", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.onAccent) }
+                OutlinedButton(onClick = onOpenControl, modifier = Modifier.weight(1f), colors = IvannaComponents.ghostButtonColors()) {
+                    Text("CAMBIAR SALIDA", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.accentGoldMuted)
                 }
             }
             Text(
                 "La salida (audífonos / Genezi) se cambia en CONTROL: la cadena " +
                     "adapta lo binaural y lo general según lo que suena.",
-                color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp
+                color = ivannaColors.textSecondary, style = IvannaType.BodySmall, lineHeight = 14.sp
             )
         }
     }
@@ -524,6 +535,7 @@ fun SaludSistemaScreen(
     onOpenTelemetry: () -> Unit,
     onOpenThermal: () -> Unit,
 ) {
+    val ivannaColors = IvannaDesignSystem.colors
     MagistralScreenScaffold(
         title = "SALUD DEL SISTEMA",
         subtitle = "Magisk · Ruta B · térmica · latencia",
@@ -546,16 +558,16 @@ fun SaludSistemaScreen(
             ) {
                 Button(
                     onClick = onOpenTelemetry, modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = AuroraCyan)
-                ) { Text("TELEMETRÍA OEM", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ObsidianVoid) }
-                OutlinedButton(onClick = onOpenThermal, modifier = Modifier.weight(1f)) {
-                    Text("CONTROL TÉRMICO", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AuroraCyan)
+                    colors = IvannaComponents.primaryButtonColors()
+                ) { Text("TELEMETRÍA OEM", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.onAccent) }
+                OutlinedButton(onClick = onOpenThermal, modifier = Modifier.weight(1f), colors = IvannaComponents.ghostButtonColors()) {
+                    Text("CONTROL TÉRMICO", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.accentGoldMuted)
                 }
             }
             Text(
                 "Si algo falla, pulsa EXPORTAR DIAGNÓSTICO en Telemetría OEM y " +
                     "comparte el archivo: trae motor, pipeline, térmico y latencia.",
-                color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp
+                color = ivannaColors.textSecondary, style = IvannaType.BodySmall, lineHeight = 14.sp
             )
         }
     }
@@ -604,6 +616,7 @@ fun AprendeScreen(
     onOpenFusion: () -> Unit,
     onOpenFisicaNueva: () -> Unit,
 ) {
+    val ivannaColors = IvannaDesignSystem.colors
     MagistralScreenScaffold(
         title = "APRENDE",
         subtitle = "La guía en español · qué es cada control",
@@ -612,13 +625,13 @@ fun AprendeScreen(
         MagistralAnimatedCard(visible = visible, index = 0) {
             Text(
                 "REGLA DE ORO",
-                color = AmberSignal, fontSize = 11.sp, fontWeight = FontWeight.Bold
+                color = AmberSignal, style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold
             )
             Text(
                 "Cambia UNA cosa por vez, compara con el bypass al mismo volumen " +
                     "percibido, y si empeora, vuelve al valor anterior. Un guion «—» " +
                     "o «sin dato» significa que no hay lectura válida, no cero.",
-                color = TextSecondary, fontSize = 11.sp, lineHeight = 16.sp
+                color = TextSecondary, style = IvannaType.BodySmall, lineHeight = 16.sp
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -626,10 +639,10 @@ fun AprendeScreen(
             ) {
                 Button(
                     onClick = onOpenFusion, modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = AuroraCyan)
-                ) { Text("IR A FUSIÓN", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ObsidianVoid) }
-                OutlinedButton(onClick = onOpenFisicaNueva, modifier = Modifier.weight(1f)) {
-                    Text("FÍSICA NUEVA", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AuroraCyan)
+                    colors = IvannaComponents.primaryButtonColors()
+                ) { Text("IR A FUSIÓN", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.onAccent) }
+                OutlinedButton(onClick = onOpenFisicaNueva, modifier = Modifier.weight(1f), colors = IvannaComponents.ghostButtonColors()) {
+                    Text("FÍSICA NUEVA", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.accentGoldMuted)
                 }
             }
         }
@@ -637,8 +650,8 @@ fun AprendeScreen(
             MagistralSectionTitle("GLOSARIO · SIGLAS EN PALABRAS SIMPLES")
             glosarioMagistral.forEach { (sigla, texto) ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(sigla, color = AuroraCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text(texto, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+                    Text(sigla, color = ivannaColors.accentGold, style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold)
+                    Text(texto, color = TextSecondary, style = IvannaType.BodySmall, lineHeight = 15.sp)
                 }
                 Spacer(Modifier.height(6.dp))
             }

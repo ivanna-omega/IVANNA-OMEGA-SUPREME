@@ -107,12 +107,12 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("FOTOHOLOGRAFÍA · NANOTOMIX", color = MagistralGoldHi, fontFamily = MagistralSerif, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp, modifier = Modifier.weight(1f))
+            Text("FOTOHOLOGRAFÍA · NANOTOMIX", color = MagistralGoldHi, style = IvannaType.SectionTitle.copy(fontFamily = MagistralSerif, fontWeight = FontWeight.ExtraBold), letterSpacing = 2.sp, modifier = Modifier.weight(1f))
             SpecInfoButton(fotoHoloSpec)
         }
         Text(
             "Escena 3D paramétrica de las 64 bandas Bark + modulación acotada del ancho estéreo. No es un holograma óptico.",
-            color = MagistralMuted, fontSize = 11.sp
+            color = MagistralMuted, style = IvannaType.BodySmall
         )
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -133,8 +133,9 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
                 Text(if (subEnvironmentOpen) "Cerrar subentorno" else "Abrir subentorno 3D", color = AuroraCyan)
             }
         }
+        // Señalización magistral: etiqueta llana del desplegable de escena.
         PlainLabelBlock(spec = FusedControlSpecs.fotoholoScene)
-        Text("Vista paramétrica seleccionada: $selectedScene", color = TextSecondary, fontSize = 11.sp)
+        Text("Vista paramétrica seleccionada: $selectedScene", color = TextSecondary, style = IvannaType.MicroLabel)
         TextButton(onClick = { context.startActivity(Intent(context, RoomArCaptureActivity::class.java)) }) {
             Text("ABRIR AR & ESCÁNER RP-88 · CÁMARA 6-DoF", color = AuroraCyan)
         }
@@ -154,7 +155,7 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
             }) { Text(if (geminiBusy) "ANALIZANDO…" else "SUGERIR ESCENA", color = AuroraCyan) }
             TextButton(onClick = { FotoHoloRouteB.refreshEvidence() }) { Text("VERIFICAR RUTA B", color = AuroraCyan) }
         }
-        if (geminiStatus.isNotEmpty()) Text(geminiStatus, color = TextSecondary, fontSize = 11.sp)
+        if (geminiStatus.isNotEmpty()) Text(geminiStatus, color = TextSecondary, style = IvannaType.MicroLabel)
 
         Canvas(Modifier.fillMaxWidth().height(if (subEnvironmentOpen) 340.dp else 170.dp).background(MagistralVoid, RoundedCornerShape(10.dp))) {
             val cx = size.width / 2f
@@ -191,22 +192,26 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
         }
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Modular el ancho estéreo", color = MagistralText, fontSize = 12.sp)
-            Switch(checked = enabled, onCheckedChange = { enabled = it; FotoHoloEngine.setEnabled(context, it) })
-        PlainLabelBlock(spec = FusedControlSpecs.fotoholoEnabled)
+            Text("Modular el ancho estéreo", color = MagistralText, style = IvannaType.ControlLabel)
+            Switch(checked = enabled, onCheckedChange = { enabled = it; FotoHoloEngine.setEnabled(context, it) }, colors = IvannaComponents.switchColors())
         }
-        Text("Intensidad: ${(intensity * 100).toInt()} %  (±${(FotoHoloMath.MAX_OFFSET * intensity * 100).toInt()} % de ancho como máximo)", color = TextSecondary, fontSize = 11.sp)
+        // Señalización magistral: etiqueta llana del interruptor.
+        PlainLabelBlock(spec = FusedControlSpecs.fotoholoEnable)
+        Text("Intensidad: ${(intensity * 100).toInt()} %  (±${(FotoHoloMath.MAX_OFFSET * intensity * 100).toInt()} % de ancho como máximo)", color = TextSecondary, style = IvannaType.MicroLabel)
         Slider(
             value = intensity,
             onValueChange = { intensity = it; FotoHoloEngine.setIntensity(context, it) },
-            valueRange = 0f..1f
+            valueRange = 0f..1f,
+            colors = IvannaComponents.safmusSliderColors()
         )
+        // Señalización magistral: etiqueta llana de la intensidad.
         PlainLabelBlock(spec = FusedControlSpecs.fotoholoIntensity)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Bypass A/B (oír sin modular)", color = MagistralText, fontSize = 12.sp)
-            Switch(checked = bypass, onCheckedChange = { bypass = it; FotoHoloEngine.setBypass(it) })
-        PlainLabelBlock(spec = FusedControlSpecs.fotoholoBypass)
+            Text("Bypass A/B (oír sin modular)", color = MagistralText, style = IvannaType.ControlLabel)
+            Switch(checked = bypass, onCheckedChange = { bypass = it; FotoHoloEngine.setBypass(it) }, colors = IvannaComponents.switchColors())
         }
+        // Señalización magistral: etiqueta llana del bypass.
+        PlainLabelBlock(spec = FusedControlSpecs.fotoholoBypass)
 
         val status = when {
             tel.nativeWriteError != null -> "ERROR DE CONTROL: ${tel.nativeWriteError}"
@@ -221,16 +226,16 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
             tel.readbackConfirmed -> "Modulando · agudos abren, graves cierran · read-back del motor actualizado."
             else -> "Modulando · esperando confirmación del motor (read-back)."
         }
-        Text(status, color = if (tel.nativeWriteError != null) CoralWarn else AuroraCyan, fontSize = 11.sp)
-        Text("Ruta activa: ${tel.activeRoute} · ${tel.safmusDecision}", color = TextSecondary, fontSize = 11.sp)
-        Text("Ruta B (efecto global): ${tel.routeB}", color = if (tel.routeB.contains("aplicado por bloque DSP")) AuroraCyan else AmberSignal, fontSize = 11.sp)
+        Text(status, color = if (tel.nativeWriteError != null) CoralWarn else AuroraCyan, style = IvannaType.MicroLabel)
+        Text("Ruta activa: ${tel.activeRoute} · ${tel.safmusDecision}", color = TextSecondary, style = IvannaType.MicroLabel)
+        Text("Ruta B (efecto global): ${tel.routeB}", color = if (tel.routeB.contains("aplicado por bloque DSP")) AuroraCyan else AmberSignal, style = IvannaType.MicroLabel)
         Text(
             "Ancho tuyo %.2f → comando %.2f (Δ %+.3f) · motor %s · graves %d %% · agudos %d %%".format(
                 tel.baseWidth, tel.appliedWidth, tel.offset,
                 if (tel.dspWidth.isFinite()) "%.2f".format(tel.dspWidth) else "—",
                 (tel.features.lowShare * 100).toInt(), (tel.features.highShare * 100).toInt()
             ),
-            color = TextSecondary, fontSize = 11.sp
+            color = TextSecondary, style = IvannaType.MicroLabel
         )
     }
 }

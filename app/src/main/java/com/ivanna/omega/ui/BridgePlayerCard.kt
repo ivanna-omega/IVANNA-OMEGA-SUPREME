@@ -12,8 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.audio.IvannaBridgePlayer
 import com.ivanna.omega.ui.theme.*
 
@@ -74,6 +75,14 @@ fun BridgePlayerCard(
     onPrev: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    // T4: press 0.97 + haptico (IvannaMotion) en las acciones de la tarjeta.
+    val haptics = LocalHapticFeedback.current
+    val pickFileSource = remember { MutableInteractionSource() }
+    val pickFileScale = IvannaMotion.rememberPressScale(IvannaMotion.rememberIvannaPressed(pickFileSource))
+    val pickQueueSource = remember { MutableInteractionSource() }
+    val pickQueueScale = IvannaMotion.rememberPressScale(IvannaMotion.rememberIvannaPressed(pickQueueSource))
+    val playSource = remember { MutableInteractionSource() }
+    val playScale = IvannaMotion.rememberPressScale(IvannaMotion.rememberIvannaPressed(playSource))
     val stateLabel = when (playerState) {
         IvannaBridgePlayer.State.IDLE    -> "IDLE"
         IvannaBridgePlayer.State.PLAYING -> "PLAYING"
@@ -104,7 +113,7 @@ fun BridgePlayerCard(
                     color = MagistralGoldHi,
                     fontFamily = MagistralSerif,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
+                    style = IvannaType.SectionTitle,
                     modifier = Modifier.weight(1f)
                 )
                 SpecInfoButton(bridgePlayerCardSpec)
@@ -118,7 +127,7 @@ fun BridgePlayerCard(
                         stateLabel,
                         color = stateColor,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp
+                        style = IvannaType.Telemetry
                     )
                 }
             }
@@ -127,12 +136,12 @@ fun BridgePlayerCard(
             Text(
                 text = "Motor completo (NHO + Spatial + Kernel Evo) sonando con archivo real",
                 color = MagistralMuted,
-                fontSize = 10.sp
+                style = IvannaType.MicroLabel
             )
             Text(
                 text = "Tidal y archivos locales dentro de IVANNA · 100 % por la cadena magistral",
                 color = MagistralMuted,
-                fontSize = 10.sp
+                style = IvannaType.MicroLabel
             )
 
             Spacer(Modifier.height(8.dp))
@@ -140,7 +149,7 @@ fun BridgePlayerCard(
                 text = currentUri?.lastPathSegment ?: "Ningún archivo seleccionado",
                 color = MagistralText,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp
+                style = IvannaType.Telemetry
             )
 
             if (queue.size > 1) {
@@ -149,7 +158,7 @@ fun BridgePlayerCard(
                     text = "Pista ${(queueIndex + 1).coerceAtLeast(1)} de ${queue.size}",
                     color = MagistralMuted,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp
+                    style = IvannaType.Telemetry
                 )
             }
 
@@ -157,8 +166,18 @@ fun BridgePlayerCard(
             // Fila 1: selección de archivo(s). Ancho fijo por botón +
             // spacedBy, nunca se solapa porque no hay Box ni offset manual.
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilledTonalButton(onClick = onPickFile) { Text("Archivo…") }
-                FilledTonalButton(onClick = onPickQueue) { Text("Cola…") }
+                FilledTonalButton(
+                    onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onPickFile() },
+                    colors = IvannaComponents.ghostButtonColors(),
+                    interactionSource = pickFileSource,
+                    modifier = with(IvannaMotion) { Modifier.ivannaPressScale(pickFileScale) }
+                ) { Text("Archivo…", style = IvannaType.ControlLabel) }
+                FilledTonalButton(
+                    onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onPickQueue() },
+                    colors = IvannaComponents.ghostButtonColors(),
+                    interactionSource = pickQueueSource,
+                    modifier = with(IvannaMotion) { Modifier.ivannaPressScale(pickQueueScale) }
+                ) { Text("Cola…", style = IvannaType.ControlLabel) }
             }
 
             Spacer(Modifier.height(6.dp))
@@ -168,28 +187,30 @@ fun BridgePlayerCard(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (queue.size > 1) {
                     OutlinedButton(
-                        onClick = onPrev,
+                        onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onPrev() },
                         enabled = queueIndex > 0
                     ) { Text("⏮") }
                 }
                 Button(
-                    onClick = onPlay,
+                    onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onPlay() },
+                    interactionSource = playSource,
+                    modifier = with(IvannaMotion) { Modifier.ivannaPressScale(playScale) },
                     enabled = currentUri != null &&
                         playerState != IvannaBridgePlayer.State.PLAYING
                 ) { Text("▶ Play") }
                 if (playerState == IvannaBridgePlayer.State.PLAYING) {
-                    OutlinedButton(onClick = onPause) { Text("⏸ Pause") }
+                    OutlinedButton(onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onPause() }) { Text("⏸ Pause") }
                 } else if (playerState == IvannaBridgePlayer.State.PAUSED) {
-                    OutlinedButton(onClick = onResume) { Text("▶ Resume") }
+                    OutlinedButton(onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onResume() }) { Text("▶ Resume") }
                 }
                 OutlinedButton(
-                    onClick = onStop,
+                    onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onStop() },
                     enabled = playerState == IvannaBridgePlayer.State.PLAYING ||
                               playerState == IvannaBridgePlayer.State.PAUSED
                 ) { Text("⏹ Stop") }
                 if (queue.size > 1) {
                     OutlinedButton(
-                        onClick = onNext,
+                        onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onNext() },
                         enabled = queueIndex in 0 until queue.lastIndex
                     ) { Text("⏭") }
                 }
@@ -215,7 +236,7 @@ fun BridgePlayerCard(
                         text = formatMmSs(displayMs),
                         color = TextSecondary,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp
+                        style = IvannaType.Telemetry
                     )
                     Slider(
                         value = displayMs.toFloat(),
@@ -228,11 +249,7 @@ fun BridgePlayerCard(
                             isDragging = false
                         },
                         valueRange = 0f..durationMs.toFloat(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = AuroraCyan,
-                            activeTrackColor = AuroraCyan,
-                            inactiveTrackColor = TextSecondary.copy(alpha = 0.27f)
-                        ),
+                        colors = IvannaComponents.safmusSliderColors(),
                         modifier = Modifier
                             .weight(1f)
                             .padding(horizontal = 8.dp)
@@ -241,7 +258,7 @@ fun BridgePlayerCard(
                         text = formatMmSs(durationMs),
                         color = TextSecondary,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp
+                        style = IvannaType.Telemetry
                     )
                 }
             }

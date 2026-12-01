@@ -1,12 +1,13 @@
 package com.ivanna.omega.ui
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,12 +15,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ivanna.omega.audio.IvannaAudioProfile
 import com.ivanna.omega.audio.IvannaProfileMetadata
 import com.ivanna.omega.ui.theme.*
@@ -78,14 +77,12 @@ fun ProfileSelectorScreen(
                 Text(
                     "IVANNA AUDIO PROFILES",
                     color = MagistralGoldHi,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = MagistralSerif
+                    style = IvannaType.SectionTitle.copy(fontFamily = MagistralSerif, fontWeight = FontWeight.Bold)
                 )
                 Text(
                     "Presets magistrales · DSP nativo + Magisk system-wide",
                     color = MagistralMuted,
-                    fontSize = 11.sp
+                    style = IvannaType.MicroLabel
                 )
             }
             CloseChip(onClose)
@@ -107,8 +104,7 @@ fun ProfileSelectorScreen(
                 if (showTraining) "▼ Ocultar secuencia de entrenamiento"
                 else "▶ Mostrar secuencia recomendada",
                 color = AuroraCyan,
-                fontSize = 11.sp,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                style = IvannaType.Telemetry
             )
         }
 
@@ -126,8 +122,7 @@ fun ProfileSelectorScreen(
                 Text(
                     metadata.trainingNotes,
                     color = MagistralMuted,
-                    fontSize = 10.sp,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                    style = IvannaType.Telemetry
                 )
             }
         }
@@ -141,43 +136,25 @@ fun ProfileSelectorScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // ── Ficha de la pantalla (prototipo, Pantalla II) ─────────────
-            item { ScreenSpecCard(spec = ExperienceScreenSpec) }
+            // T2 (IvannaMotion): entrada escalonada de las tarjetas
+            // (fade + subida, tope total 400 ms).
+            item { IvannaStaggeredItem(index = 0) { ScreenSpecCard(spec = ExperienceScreenSpec) } }
 
             // ── Perfil destacado ──────────────────────────────────────────
             featuredProfile?.let { featured ->
                 item {
-                    FeaturedProfileCard(
-                        profile = featured,
-                        positionLabel = "${romanNumeral(sevenProfiles.indexOf(featured) + 1)} / VII"
-                    )
+                    IvannaStaggeredItem(index = 1) {
+                        FeaturedProfileCard(
+                            profile = featured,
+                            positionLabel = "${romanNumeral(sevenProfiles.indexOf(featured) + 1)} / VII"
+                        )
+                    }
                 }
             }
 
             // ── Parrilla de los siete perfiles ────────────────────────────
-            items(sevenProfiles) { profile ->
-                ProfileCard(
-                    profile = profile,
-                    isSelected = activeId == profile.id,
-                    onApply = {
-                        activeId = profile.id
-                        onApply(profile)
-                    }
-                )
-            }
-
-            // ── El resto de perfiles sigue disponible, sin cambios ────────
-            if (otherProfiles.isNotEmpty()) {
-                item {
-                    Text(
-                        "OTROS PERFILES · GENERALES",
-                        color = MagistralMuted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 2.sp,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-                items(otherProfiles) { profile ->
+            itemsIndexed(sevenProfiles) { idx, profile ->
+                IvannaStaggeredItem(index = idx + 2) {
                     ProfileCard(
                         profile = profile,
                         isSelected = activeId == profile.id,
@@ -186,6 +163,30 @@ fun ProfileSelectorScreen(
                             onApply(profile)
                         }
                     )
+                }
+            }
+
+            // ── El resto de perfiles sigue disponible, sin cambios ────────
+            if (otherProfiles.isNotEmpty()) {
+                item {
+                    Text(
+                        "OTROS PERFILES · GENERALES",
+                        color = MagistralMuted,
+                        style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.ExtraBold),
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+                itemsIndexed(otherProfiles) { idx, profile ->
+                    IvannaStaggeredItem(index = idx + 2) {
+                        ProfileCard(
+                            profile = profile,
+                            isSelected = activeId == profile.id,
+                            onApply = {
+                                activeId = profile.id
+                                onApply(profile)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -199,6 +200,8 @@ private fun ProfileCard(
     onApply: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // T2 (IvannaMotion): press 0.97 + tick háptico al aplicar un perfil.
+    val press = rememberIvannaPressState()
     val bgColor     = if (isSelected) MagistralGold.copy(alpha = 0.12f) else MagistralPanel
     val borderColor = if (isSelected) MagistralGold else MagistralLine
     val accentColor = if (isSelected) AuroraCyan else MagistralMuted2
@@ -209,7 +212,12 @@ private fun ProfileCard(
             .clip(RoundedCornerShape(10.dp))
             .background(bgColor)
             .border(1.5.dp, borderColor, RoundedCornerShape(10.dp))
-            .clickable(onClick = onApply)
+            .ivannaPress(press.scale)
+            .clickable(
+                interactionSource = press.interactionSource,
+                indication = LocalIndication.current,
+                onClick = { press.tick(); onApply() }
+            )
             .padding(12.dp)
     ) {
         Column {
@@ -220,24 +228,20 @@ private fun ProfileCard(
                 Text(
                     profile.name,
                     color = MagistralText,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = IvannaType.SectionTitle.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier.weight(1f)
                 )
                 if (isSelected) {
                     Text(
                         "● ACTIVO",
                         color = AuroraCyan,
-                        fontSize = 10.sp,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold
+                        style = IvannaType.Telemetry.copy(fontWeight = FontWeight.Bold)
                     )
                 } else {
                     Text(
                         prototypeProfileTags[profile.id] ?: categoryLabel(profile.category),
                         color = accentColor,
-                        fontSize = 9.sp,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                        style = IvannaType.Telemetry
                     )
                 }
                 Spacer(Modifier.width(8.dp))
@@ -248,7 +252,7 @@ private fun ProfileCard(
             Text(
                 profile.description,
                 color = MagistralMuted,
-                fontSize = 11.sp
+                style = IvannaType.MicroLabel
             )
 
             Spacer(Modifier.height(8.dp))
@@ -281,15 +285,12 @@ private fun ParamCell(label: String, value: String, accent: Color) {
         Text(
             label,
             color = MagistralMuted2,
-            fontSize = 8.sp,
-            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+            style = IvannaType.Telemetry
         )
         Text(
             value,
             color = accent,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+            style = IvannaType.ControlValue.copy(fontWeight = FontWeight.Bold)
         )
     }
 }
@@ -312,8 +313,7 @@ private fun TagsRow(tags: List<String>) {
                 Text(
                     tag,
                     color = AuroraCyan,
-                    fontSize = 9.sp,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                    style = IvannaType.Telemetry
                 )
             }
         }
@@ -342,23 +342,19 @@ private fun TrainingCard(
                 Text(
                     "DÍA ${idx + 1}",
                     color = AmberSignal,
-                    fontSize = 10.sp,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
+                    style = IvannaType.Telemetry.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier.width(56.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         profile.name,
                         color = MagistralText,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        style = IvannaType.ControlLabel.copy(fontWeight = FontWeight.SemiBold)
                     )
                     Text(
                         profile.description,
                         color = MagistralMuted,
-                        fontSize = 9.sp,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                        style = IvannaType.Telemetry
                     )
                 }
             }
@@ -382,9 +378,7 @@ private fun CloseChip(onClose: () -> Unit) {
         Text(
             "✕ CERRAR",
             color = NeonMagenta,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+            style = IvannaType.Telemetry.copy(fontWeight = FontWeight.Bold)
         )
     }
 }
@@ -498,17 +492,13 @@ private fun FeaturedProfileCard(
             Text(
                 "PERFIL ACTIVO",
                 color = MagistralGold,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 2.sp
+                style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.ExtraBold)
             )
             Spacer(Modifier.width(8.dp))
             Text(
                 positionLabel,
                 color = MagistralGoldHi,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                style = IvannaType.Telemetry.copy(fontWeight = FontWeight.Bold)
             )
             Spacer(Modifier.weight(1f))
             // Dot cian: el perfil está vivo.
@@ -527,9 +517,9 @@ private fun FeaturedProfileCard(
             Text(
                 prototypeShortName(profile.id) ?: profile.name,
                 color = MagistralGoldHi,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = MagistralSerif,
+                // T2: nombre destacado 24sp → SectionTitle con serif
+                // (16sp); Display (40sp) sería desproporcionado aquí.
+                style = IvannaType.SectionTitle.copy(fontFamily = MagistralSerif, fontWeight = FontWeight.Bold),
                 modifier = Modifier.weight(1f)
             )
             SpecInfoButton(spec = spec)
@@ -538,29 +528,25 @@ private fun FeaturedProfileCard(
             Text(
                 tag,
                 color = MagistralMuted,
-                fontSize = 11.sp,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                style = IvannaType.Telemetry
             )
             Spacer(Modifier.height(4.dp))
         }
         Text(
             spec.what,
             color = MagistralText,
-            fontSize = 13.sp,
-            lineHeight = 19.sp
+            style = IvannaType.BodySmall
         )
         Spacer(Modifier.height(12.dp))
         Text(
             "Firma del perfil → Motor Ω",
             color = MagistralMuted,
-            fontSize = 11.sp,
-            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+            style = IvannaType.Telemetry
         )
         Text(
             "Ruta interna · 100 %",
             color = MagistralMuted2,
-            fontSize = 11.sp,
-            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+            style = IvannaType.Telemetry
         )
     }
 }

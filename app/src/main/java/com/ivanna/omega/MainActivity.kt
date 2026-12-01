@@ -15,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -31,6 +32,7 @@ import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
@@ -103,7 +105,20 @@ import com.ivanna.omega.ui.ScreenSpecCard
 import com.ivanna.omega.ui.CollapsibleScreenSpecCard
 import com.ivanna.omega.ui.SpecInfo
 import com.ivanna.omega.ui.SpecInfoButton
-import com.ivanna.omega.ui.theme.IvannaTheme
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import com.ivanna.omega.ui.theme.IvannaMagistralTheme
+import com.ivanna.omega.ui.theme.IvannaMotion
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaConfirm
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaPressScale
+import com.ivanna.omega.ui.theme.IvannaComponents
+import com.ivanna.omega.ui.theme.IvannaDesignSystem
+import com.ivanna.omega.ui.theme.IvannaType
+import com.ivanna.omega.ui.RoomMeasureLauncher
+import com.ivanna.omega.ui.rememberRoomMeasureLauncher
 import com.ivanna.omega.ui.theme.MagistralGold
 import com.ivanna.omega.ui.theme.MagistralGoldHi
 import com.ivanna.omega.ui.theme.MagistralLine
@@ -133,7 +148,9 @@ private val NeonMagenta  = Color(0xFFFF3E86)
 private val MagentaDim = Color(0x55FF3E86)  // NeonMagentaGlow
 private val TextPri = Color(0xFFF1F8FF)     // TextPrimary
 private val TextSec = Color(0xFF93A8C6)     // TextSecondary
-private val TextMid = Color(0xFF57708F)     // TextMuted
+// T6: TextMid (el rol apagado viejo, 0xFF57708F) no se usaba en este
+// archivo y su contraste NO pasa AA (2.63:1); se retira. Donde haga falta
+// texto apagado, el sistema nuevo usa textSecondary (IvannaColors, 7.62:1 PASS).
 
 /**
  * PerceptualDspRecommendations - Computed DSP output parameters from Perceptual Brain evaluation.
@@ -355,11 +372,11 @@ private fun DevGate(nav: androidx.navigation.NavHostController, content: @Compos
             androidx.compose.material3.Text(
                 "PANTALLA INTERNA",
                 color = com.ivanna.omega.ui.theme.TextSecondary,
-                fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                style = IvannaType.ControlLabel, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
             )
             androidx.compose.material3.Text(
                 "Esta pantalla es diagnóstico interno y está detrás del Modo desarrollador (SISTEMA → toca 7 veces la versión).",
-                color = com.ivanna.omega.ui.theme.TextPrimary, fontSize = 14.sp
+                color = com.ivanna.omega.ui.theme.TextPrimary, style = IvannaType.Body
             )
             androidx.compose.material3.Button(onClick = { nav.popBackStack() }) {
                 androidx.compose.material3.Text("VOLVER")
@@ -437,7 +454,12 @@ fun OmegaApp() {
     // Checkbox sin color explícito salían morados en las 27+ pantallas.
     // IvannaTheme usa primary=AuroraCyan, background=ObsidianVoid (=Carbon)
     // y surface=ObsidianSoft (=Surface1): mismo fondo, primario magistral.
-    IvannaTheme {
+    // T0 (UI MAGISTRAL, 2026-11-30): el envoltorio pasa a ser
+    // IvannaMagistralTheme (sistema de diseño magistral:
+    // ui/theme/IvannaDesignSystem.kt). IvannaTheme queda como LEGADO
+    // (IvannaTheme.kt, no se borra); los colores Magistral* que ya usaba
+    // este archivo siguen resolviendo igual.
+    IvannaMagistralTheme {
         val context = LocalContext.current
         // Revisor de actualizaciones (v2.5.444): al abrir la app revisa el
         // latest release de GitHub (como mucho una vez al día) y, si hay
@@ -496,6 +518,23 @@ fun OmegaApp() {
                     micForCaptureLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                 }
             }
+        }
+        // Organización UI MAGISTRAL (2026-11-30): el toggle de captura es
+        // uno solo y se comparte entre Home (Nivel 1) y CONTROL_CLASICO.
+        // Antes vivía inline solo en el MainScaffold del dashboard.
+        val toggleCapture: () -> Unit = {
+            if (captureActive) {
+                context.stopService(android.content.Intent(context, com.ivanna.omega.audio.PlaybackCaptureService::class.java))
+            } else if (!com.ivanna.omega.audio.RouteSelector.canStartCapture()) {
+                // F4b — con Ruta B seleccionada la captura está desactivada
+                // por el selector: el botón viejo no puede romper la
+                // exclusividad. Cambiar a AUTO o Ruta A para reactivarla.
+                android.widget.Toast.makeText(
+                    context,
+                    "Ruta B activa: la captura está desactivada por el selector. Cambia a AUTO o Ruta A.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            } else startCapture()
         }
         // F4b — el selector pide arrancar la captura al aplicar Ruta A
         // (tras liberar Ruta B); sin este enlace, Ruta A expiraría en
@@ -556,7 +595,61 @@ fun OmegaApp() {
                 kotlinx.coroutines.delay(100L)
             }
         }
-        NavHost(nav, startDestination = "dashboard") {
+        // T0 (UI MAGISTRAL, 2026-11-30): transiciones de navegación premium
+        // (IvannaMotion): UNA sola spec para los 44 destinos — 450 ms,
+        // cubic-bezier(0.4, 0, 0.2, 1), cero overshoot. El NavHost de
+        // navigation-compose 2.7.7 admite las cuatro transiciones una sola
+        // vez aquí; ningún destino las redefine. Fade + deslizamiento de
+        // 1/4 de ancho (adelante: entra desde la derecha; atrás: al revés).
+        // El slide usa tween<IntOffset> con los mismos valores de
+        // IvannaMotion.Tween.nav() (NAV_MS + PremiumEasing): Tween.nav()
+        // es AnimationSpec<Float> y solo sirve al fade; el slide exige
+        // AnimationSpec<IntOffset>. Misma duración, mismo easing, cero
+        // overshoot en ambos (un tween nunca rebota).
+        NavHost(
+            nav,
+            startDestination = "dashboard",
+            enterTransition = {
+                fadeIn(animationSpec = IvannaMotion.Tween.nav()) +
+                    slideInHorizontally(
+                        initialOffsetX = { it / 4 },
+                        animationSpec = tween(
+                            durationMillis = IvannaMotion.NAV_MS,
+                            easing = IvannaMotion.PremiumEasing,
+                        ),
+                    )
+            },
+            exitTransition = {
+                fadeOut(animationSpec = IvannaMotion.Tween.nav()) +
+                    slideOutHorizontally(
+                        targetOffsetX = { -it / 4 },
+                        animationSpec = tween(
+                            durationMillis = IvannaMotion.NAV_MS,
+                            easing = IvannaMotion.PremiumEasing,
+                        ),
+                    )
+            },
+            popEnterTransition = {
+                fadeIn(animationSpec = IvannaMotion.Tween.nav()) +
+                    slideInHorizontally(
+                        initialOffsetX = { -it / 4 },
+                        animationSpec = tween(
+                            durationMillis = IvannaMotion.NAV_MS,
+                            easing = IvannaMotion.PremiumEasing,
+                        ),
+                    )
+            },
+            popExitTransition = {
+                fadeOut(animationSpec = IvannaMotion.Tween.nav()) +
+                    slideOutHorizontally(
+                        targetOffsetX = { it / 4 },
+                        animationSpec = tween(
+                            durationMillis = IvannaMotion.NAV_MS,
+                            easing = IvannaMotion.PremiumEasing,
+                        ),
+                    )
+            },
+        ) {
             // MusicIntelligencePanel estaba huérfano (0 referencias): sin ruta ni acceso desde la UI.
             composable("music_intelligence") {
                 DevGate(nav) {
@@ -626,30 +719,16 @@ fun OmegaApp() {
                         com.ivanna.omega.dsp.NewPhysicsStore.pushToDaemon(np)
                     }
                 }
-                val audioStateMs by com.ivanna.omega.audio.AudioStateManager.audioState.collectAsState()
+                // Organización UI MAGISTRAL (2026-11-30): el estado
+                // adaptativo ya no baja a MainScaffold (CONTROL clásico vive
+                // en su ruta outer y lee su propio estado).
                 MainScaffold(
                     outerNav     = nav,
                     dsp          = dsp,
-                    adaptiveBack = adaptiveBackend,
                     voiceMgr     = voiceProtectionManager,
                     player       = bridgePlayer,
                     captureActive = captureActive,
-                    onToggleCapture = {
-                        if (captureActive) {
-                            context.stopService(android.content.Intent(context, com.ivanna.omega.audio.PlaybackCaptureService::class.java))
-                        } else if (!com.ivanna.omega.audio.RouteSelector.canStartCapture()) {
-                            // F4b — con Ruta B seleccionada la captura está
-                            // desactivada por el selector: el botón viejo no
-                            // puede romper la exclusividad. Cambiar a AUTO
-                            // o Ruta A para reactivarla.
-                            android.widget.Toast.makeText(
-                                context,
-                                "Ruta B activa: la captura está desactivada por el selector. Cambia a AUTO o Ruta A.",
-                                android.widget.Toast.LENGTH_LONG
-                            ).show()
-                        } else startCapture()
-                    },
-                    onPausePlayback = { bridgePlayer.pause() },
+                    onToggleCapture = toggleCapture,
                     // F4b — selector de ruta junto al panel de métricas.
                     routeSelection = routeSelectorState.selection,
                     routeLifecycle = routeSelectorState.lifecycle,
@@ -657,19 +736,6 @@ fun OmegaApp() {
                     onSelectRoute = { selection ->
                         com.ivanna.omega.audio.RouteSelector.select(context, selection)
                     },
-                    metrics      = com.ivanna.omega.audio.OmegaMetrics.shared.collectAsState().value,
-                    adaptiveMode = com.ivanna.omega.audio.AdaptiveMode.valueOf(audioStateMs.adaptiveMode.name),
-                    onAdaptiveModeChange = { uiMode ->
-                        val bm = com.ivanna.omega.audio.AdaptiveMode.valueOf(uiMode.name)
-                        com.ivanna.omega.audio.AudioStateManager.updateState { it.copy(adaptiveMode = bm) }
-                        // P2 (2.5.461): re-evaluar "todo apagado" tras cambiar el modo.
-                        EffectsOffTransition.evaluate(context)
-                    },
-                    adaptiveIntensity = audioStateMs.adaptiveIntensity * 100f,
-                    onAdaptiveIntensityChange = { percent ->
-                        val v = percent / 100f
-                        com.ivanna.omega.audio.AudioStateManager.updateState { it.copy(adaptiveIntensity = v) }
-                    }
                 )
             }
             composable("magisk") {
@@ -691,6 +757,37 @@ fun OmegaApp() {
                     onOpenAprende = { nav.navigate(IvannaRoute.APRENDE) }
                 )
             }
+            // ── Organización UI MAGISTRAL (2026-11-30): Home = Sonido ────
+            // Búsqueda (⌘K v1), setup de calibración en 2 etapas,
+            // Laboratorio visible y CONTROL clásico (panel entero, sin borrar).
+            composable(IvannaRoute.HOME_BUSCAR) {
+                com.ivanna.omega.ui.home.HomeSearchScreen(nav, onBack = { nav.popBackStack() })
+            }
+            composable(IvannaRoute.SETUP_CALIBRACION) {
+                com.ivanna.omega.ui.home.SetupCalibracionScreen(nav, onBack = { nav.popBackStack() })
+            }
+            composable(IvannaRoute.LABORATORIO) {
+                com.ivanna.omega.ui.home.LaboratorioScreen(nav, onBack = { nav.popBackStack() })
+            }
+            composable(IvannaRoute.CONTROL_CLASICO) {
+                com.ivanna.omega.ui.ControlTabScreen(
+                    outerNav = nav,
+                    dsp = dsp,
+                    adaptiveBack = adaptiveBackend,
+                    voiceMgr = voiceProtectionManager,
+                    metrics = com.ivanna.omega.audio.OmegaMetrics.shared.collectAsState().value,
+                    onOpenAdaptiveTab = { nav.navigate(IvannaRoute.FUSED_OPERATORS) },
+                    captureActive = captureActive,
+                    onToggleCapture = toggleCapture,
+                    routeSelection = routeSelectorState.selection,
+                    routeLifecycle = routeSelectorState.lifecycle,
+                    routeDetail = routeSelectorState.detail,
+                    onSelectRoute = { selection ->
+                        com.ivanna.omega.audio.RouteSelector.select(context, selection)
+                    },
+                    onPausePlayback = { bridgePlayer.pause() },
+                )
+            }
             composable(IvannaRoute.MUSICA_LOCAL) {
                 com.ivanna.omega.ui.LocalMusicScreen(
                     player = bridgePlayer,
@@ -709,11 +806,27 @@ fun OmegaApp() {
                 com.ivanna.omega.ui.FisicaNuevaScreen(onBack = { nav.popBackStack() })
             }
             composable(IvannaRoute.MI_SALA) {
-                com.ivanna.omega.ui.MiSalaScreen(
-                    onBack = { nav.popBackStack() },
-                    onOpenRirSaf = { nav.navigate(IvannaRoute.AUDIO_CONTROL_HUB) },
-                    onOpenControl = { nav.navigate("dashboard") }
-                )
+                // T6 (UI MAGISTRAL): el launcher de medición de sala vive
+                // aquí, en MI SALA (antes solo en CONTROL clásico). Mismo
+                // onPausePlayback que CONTROL: pausa el reproductor antes
+                // de medir (la medición exige silencio, protocolo Farina §2.2).
+                // La acción queda fija al pie (MiSalaMeasureSection); Mi Sala
+                // en sí (MagistralScreens.kt) no se toca en este frente.
+                val roomLauncher = rememberRoomMeasureLauncher(onPausePlayback = { bridgePlayer.pause() })
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(com.ivanna.omega.ui.theme.ObsidianVoid)
+                ) {
+                    Box(modifier = Modifier.weight(1f, fill = true)) {
+                        com.ivanna.omega.ui.MiSalaScreen(
+                            onBack = { nav.popBackStack() },
+                            onOpenRirSaf = { nav.navigate(IvannaRoute.AUDIO_CONTROL_HUB) },
+                            onOpenControl = { nav.navigate("dashboard") }
+                        )
+                    }
+                    MiSalaMeasureSection(roomLauncher)
+                }
             }
             composable(IvannaRoute.MI_EQUIPO) {
                 com.ivanna.omega.ui.MiEquipoScreen(
@@ -792,23 +905,21 @@ fun OmegaApp() {
                                                 "ESPECTRO BARK · 64 BANDAS",
                                                 color = CyanGlow,
                                                 fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
-                                                fontSize = 13.sp,
-                                                letterSpacing = 1.5.sp,
-                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                                style = IvannaType.ControlValue,
+                                                letterSpacing = 1.5.sp
                                             )
                                             androidx.compose.material3.Text(
                                                 if (captureActive) "CAPTURA ACTIVA · FFT perceptual · Escala Bark"
                                                 else "Aguardando permiso MediaProjection…",
                                                 color = if (captureActive) CyanGlow.copy(alpha = 0.7f) else TextSec,
-                                                fontSize = 10.sp,
-                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                                style = IvannaType.Telemetry
                                             )
                                         }
                                         if (!captureActive) {
                                             androidx.compose.material3.OutlinedButton(
                                                 onClick = { startCapture() },
                                                 border = androidx.compose.foundation.BorderStroke(1.dp, CyanGlow)
-                                            ) { androidx.compose.material3.Text("ACTIVAR", color = CyanGlow, fontSize = 11.sp) }
+                                            ) { androidx.compose.material3.Text("ACTIVAR", color = CyanGlow, style = IvannaType.MicroLabel) }
                                         }
                                     }
 
@@ -857,16 +968,14 @@ fun OmegaApp() {
                                                 androidx.compose.material3.Text(
                                                     label,
                                                     color = androidx.compose.ui.graphics.Color(0xFF888888),
-                                                    fontSize = 9.sp,
-                                                    letterSpacing = 1.sp,
-                                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                                    style = IvannaType.Telemetry,
+                                                    letterSpacing = 1.sp
                                                 )
                                                 androidx.compose.material3.Text(
                                                     value,
                                                     color = color,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                                    style = IvannaType.ControlValue,
+                                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                                                 )
                                             }
                                         }
@@ -1066,12 +1175,15 @@ fun OmegaApp() {
             // ── VISTA DE DIOS · FLOTA (v2.5.471 Repair 4) ───────────────────
             // Ciclos reales del consejo leídos del puente. Sin ciclos muestra
             // "Sin ciclos todavía": no se inventa actividad.
+            // Organización UI MAGISTRAL (2026-11-30): SIN DevGate. La tarjeta
+            // es visible en SYSTEM desde v2.5.474 ("la flota es del
+            // propietario") pero la ruta estaba tras DevGate: una entrada
+            // visible que muestra "PANTALLA INTERNA" es un callejón sin
+            // salida. La flota no es diagnóstico interno.
             composable(IvannaRoute.FLEET_VIEW) {
-                DevGate(nav) {
-                                com.ivanna.omega.ui.FleetViewScreen(
-                                    onBack = { nav.popBackStack() }
-                                )
-                }
+                com.ivanna.omega.ui.FleetViewScreen(
+                    onBack = { nav.popBackStack() }
+                )
             }
 
             // Panel de conectividad WiFi / datos / Gemini Agent
@@ -1164,7 +1276,83 @@ fun StatusDot(active: Boolean, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(8.dp).clip(CircleShape)
             .background(if (active) CyanGlow else Color(0xFF333333)))
-        Text(label, color = if (active) CyanGlow else Color(0xFF444444), fontSize = 7.sp)
+        Text(label, color = if (active) CyanGlow else Color(0xFF444444), style = IvannaType.MicroLabel)
+    }
+}
+
+/**
+ * T6 (UI MAGISTRAL, 2026-11-30) — acción "Medir sala" de MI SALA.
+ *
+ * El launcher de medición vive aquí, en la pantalla MI SALA, no solo en
+ * CONTROL clásico: mide la sala con el micrófono (~35 s, tonos por las
+ * bocinas) y aplica la corrección. CONTROL conserva su propia instancia
+ * para su sección de corrección (RoomMeasureLauncher está diseñado para
+ * varias instancias: una medición en curso bloquea a las demás por la
+ * guarda measurementInFlight; la franja Wi-Fi hace lo mismo).
+ * Botón primario dorado, press 0.97 + háptico de confirmación (IvannaMotion).
+ */
+@Composable
+private fun MiSalaMeasureSection(roomLauncher: RoomMeasureLauncher) {
+    val ivannaColors = IvannaDesignSystem.colors
+    val haptic = LocalHapticFeedback.current
+    val pressSource = remember { MutableInteractionSource() }
+    val pressed = IvannaMotion.rememberIvannaPressed(pressSource)
+    val pressScale = IvannaMotion.rememberPressScale(pressed)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(ivannaColors.surface)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            "MEDIR SALA",
+            color = ivannaColors.accentGoldMuted,
+            style = IvannaType.ControlLabel,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            "Mide la sala con el micrófono: suenan tonos por las bocinas durante ~35 s. " +
+                "Pon el teléfono donde te sientas y guarda silencio; al terminar, la corrección se aplica sola.",
+            color = ivannaColors.textSecondary,
+            style = IvannaType.BodySmall
+        )
+        Button(
+            onClick = {
+                haptic.ivannaConfirm()
+                roomLauncher.launch()
+            },
+            enabled = !roomLauncher.busy,
+            interactionSource = pressSource,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .ivannaPressScale(pressScale),
+            colors = IvannaComponents.primaryButtonColors(),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Text(
+                if (roomLauncher.busy) "MIDIENDO… ${(roomLauncher.progress * 100).toInt()}%" else "MEDIR SALA",
+                style = IvannaType.ControlLabel,
+                fontWeight = FontWeight.Bold,
+                color = ivannaColors.onAccent
+            )
+        }
+        if (roomLauncher.busy) {
+            LinearProgressIndicator(
+                progress = { roomLauncher.progress },
+                modifier = Modifier.fillMaxWidth(),
+                color = ivannaColors.accentGold,
+                trackColor = ivannaColors.trackInactive
+            )
+        }
+        if (roomLauncher.status.isNotBlank()) {
+            Text(
+                roomLauncher.status,
+                color = ivannaColors.textSecondary,
+                style = IvannaType.BodySmall
+            )
+        }
     }
 }
 
