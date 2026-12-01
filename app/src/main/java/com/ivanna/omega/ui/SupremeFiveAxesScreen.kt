@@ -3,6 +3,7 @@ package com.ivanna.omega.ui
 import android.os.Process
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,8 @@ import androidx.compose.ui.unit.sp
 import com.ivanna.omega.core.NativeBridge
 import com.ivanna.omega.magisk.OmegaEngineBridge
 import com.ivanna.omega.ui.theme.*
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaConfirm
+import com.ivanna.omega.ui.theme.IvannaMotion.ivannaPressScale
 import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
@@ -88,7 +91,7 @@ fun WarpedLatticeAxisCard(
     val haptic = LocalHapticFeedback.current
     GlassCard(
         title = "EJE 1 · CELOSÍA DEFORMADA (ANTI-DIRAC)",
-        accent = if (state.warpedLatticeEnabled) AuroraCyan else TextMuted,
+        accent = if (state.warpedLatticeEnabled) AuroraCyan else IvannaDesignSystem.colors.textSecondary,
         subtitle = "Warped Lattice Z(ω) · Excursión Bl(x) · Micro-Chirp 17.5–19 kHz",
         rightSlot = {
             ToggleSwitch(
@@ -123,7 +126,7 @@ fun WarpedLatticeAxisCard(
             StatBlock(
                 label = "DE-CLIPPER",
                 value = if (telemetry.declippedPeaksCount >= 0) "${telemetry.declippedPeaksCount} pk" else "N/D",
-                accent = when { telemetry.declippedPeaksCount < 0 -> TextMuted; telemetry.declippedPeaksCount > 0 -> AmberSignal; else -> PhosphorGreen },
+                accent = when { telemetry.declippedPeaksCount < 0 -> IvannaDesignSystem.colors.textSecondary; telemetry.declippedPeaksCount > 0 -> AmberSignal; else -> PhosphorGreen },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -163,7 +166,7 @@ fun WarpedLatticeAxisCard(
             Text(
                 "Inyección Micro-Chirp Psicoacústico (-78 dBFS en silencios)",
                 color = TextSecondary,
-                fontSize = 11.sp,
+                style = IvannaType.MicroLabel,
                 modifier = Modifier.weight(1f)
             )
             Switch(
@@ -198,7 +201,7 @@ fun TransharmonicCvnnAxisCard(
     val haptic = LocalHapticFeedback.current
     GlassCard(
         title = "EJE 2 · TRANSARMÓNICO CVNN+DDSP (ANTI-DSEE)",
-        accent = if (state.transharmonicCvnnEnabled) NeonMagenta else TextMuted,
+        accent = if (state.transharmonicCvnnEnabled) NeonMagenta else IvannaDesignSystem.colors.textSecondary,
         subtitle = "Transformada Analítica Hilbert · Fase Instantánea · Supresión IMD H2",
         rightSlot = {
             ToggleSwitch(
@@ -297,7 +300,7 @@ fun SnnNmfHoaAxisCard(
     val haptic = LocalHapticFeedback.current
     GlassCard(
         title = "EJE 3 · SNN INT8 + NMF → HOA 4º ORDEN (ANTI-DOLBY)",
-        accent = if (state.snnHoaUpmixerEnabled) PhosphorGreen else TextMuted,
+        accent = if (state.snnHoaUpmixerEnabled) PhosphorGreen else IvannaDesignSystem.colors.textSecondary,
         subtitle = "4 Flujos Ortogonales · 16 Canales Esféricos · UPOLA · < 1 mW Event-Driven",
         rightSlot = {
             ToggleSwitch(
@@ -332,7 +335,7 @@ fun SnnNmfHoaAxisCard(
             StatBlock(
                 label = "SCHED_FIFO",
                 value = if (state.snnSchedFifoPromoted) "PRIO 85" else "CFS STD",
-                accent = if (state.snnSchedFifoPromoted) AmberSignal else TextMuted,
+                accent = if (state.snnSchedFifoPromoted) AmberSignal else IvannaDesignSystem.colors.textSecondary,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -372,7 +375,7 @@ fun SnnNmfHoaAxisCard(
             Text(
                 "Hilo RT SCHED_FIFO (Prioridad 85 · Cero Bombeo Acústico)",
                 color = TextSecondary,
-                fontSize = 11.sp,
+                style = IvannaType.MicroLabel,
                 modifier = Modifier.weight(1f)
             )
             Switch(
@@ -407,7 +410,7 @@ fun PinnaManifoldAxisCard(
     val haptic = LocalHapticFeedback.current
     GlassCard(
         title = "EJE 4 · PINNA MANIFOLD INR-SDF (ANTI-APPLE)",
-        accent = if (state.pinnaManifoldEnabled) AmberSignal else TextMuted,
+        accent = if (state.pinnaManifoldEnabled) AmberSignal else IvannaDesignSystem.colors.textSecondary,
         subtitle = "MLP SIREN 2 Capas · Descenso Gradiente 3 Pasos · FIR 32-Tap Fase Mínima",
         rightSlot = {
             ToggleSwitch(
@@ -515,7 +518,7 @@ fun PinnaManifoldAxisCard(
             Text(
                 "EJECUTAR DESCENSO DE GRADIENTE INR-SDF (3 PASOS < 1 ms)",
                 color = AmberSignal,
-                fontSize = 10.sp,
+                style = IvannaType.Telemetry,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace
             )
@@ -542,7 +545,7 @@ fun ShmFarrowArbitratorAxisCard(
 
     GlassCard(
         title = "EJE 5 · ARBITRAJE SHM + FARROW 5º ORDEN MSO",
-        accent = if (state.farrowMsoEnabled) AuroraCyan else TextMuted,
+        accent = if (state.farrowMsoEnabled) AuroraCyan else IvannaDesignSystem.colors.textSecondary,
         subtitle = "Bypass AudioFlinger eBPF/XDP · Lockless CAS owner_pid · Retardo Sub-ns",
         rightSlot = {
             ToggleSwitch(
@@ -565,7 +568,7 @@ fun ShmFarrowArbitratorAxisCard(
             StatBlock(
                 label = "PID DUEÑO",
                 value = when (telemetry.shmOwnerPid) { -1 -> "N/D"; 0 -> "LIBRE (0)"; else -> "PID ${telemetry.shmOwnerPid}" },
-                accent = if (telemetry.shmOwnerPid > 0) PhosphorGreen else TextMuted,
+                accent = if (telemetry.shmOwnerPid > 0) PhosphorGreen else IvannaDesignSystem.colors.textSecondary,
                 modifier = Modifier.weight(1f)
             )
             StatBlock(
@@ -577,7 +580,7 @@ fun ShmFarrowArbitratorAxisCard(
             StatBlock(
                 label = "eBPF XDP",
                 value = if (state.ebpfBypassActive) "BYPASS ACTIVO" else "HAL ESTÁNDAR",
-                accent = if (state.ebpfBypassActive) CoralWarn else TextMuted,
+                accent = if (state.ebpfBypassActive) CoralWarn else IvannaDesignSystem.colors.textSecondary,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -604,7 +607,7 @@ fun ShmFarrowArbitratorAxisCard(
             Text(
                 "Bypass Kernel eBPF/XDP Direct-to-HAL (Sin AudioFlinger)",
                 color = TextSecondary,
-                fontSize = 11.sp,
+                style = IvannaType.MicroLabel,
                 modifier = Modifier.weight(1f)
             )
             Switch(
@@ -633,7 +636,7 @@ fun ShmFarrowArbitratorAxisCard(
                 modifier = Modifier.weight(1f),
                 border = BorderStroke(1.dp, PhosphorGreen)
             ) {
-                Text("ADQUIRIR SHM CAS ($myPid)", color = PhosphorGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("ADQUIRIR SHM CAS ($myPid)", color = PhosphorGreen, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
             }
             OutlinedButton(
                 onClick = {
@@ -644,7 +647,7 @@ fun ShmFarrowArbitratorAxisCard(
                 modifier = Modifier.weight(1f),
                 border = BorderStroke(1.dp, CoralWarn)
             ) {
-                Text("LIBERAR MEMORIA SHM", color = CoralWarn, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("LIBERAR MEMORIA SHM", color = CoralWarn, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -671,7 +674,7 @@ private fun DetailRouteButton(label: String, accent: Color, onClick: () -> Unit)
             Text(
                 text = label,
                 color = accent,
-                fontSize = 10.sp,
+                style = IvannaType.Telemetry,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
                 letterSpacing = 0.8.sp
@@ -696,6 +699,13 @@ fun SupremeFiveAxesHubScreen(
     val context = LocalContext.current
     var state by remember { mutableStateOf(SupremeAxesPrefs.load(context)) }
     val telemetry by rememberSupremeAxesTelemetry()
+    val haptic = LocalHapticFeedback.current
+    val activatePressSource = remember { MutableInteractionSource() }
+    val activatePressed = IvannaMotion.rememberIvannaPressed(activatePressSource)
+    val activatePressScale = IvannaMotion.rememberPressScale(activatePressed)
+    val bypassPressSource = remember { MutableInteractionSource() }
+    val bypassPressed = IvannaMotion.rememberIvannaPressed(bypassPressSource)
+    val bypassPressScale = IvannaMotion.rememberPressScale(bypassPressed)
 
     fun updateState(transform: (SupremeAxesState) -> SupremeAxesState): SupremeAxesState {
         val next = SupremeAxesPrefs.sanitizeState(transform(state))
@@ -729,14 +739,14 @@ fun SupremeFiveAxesHubScreen(
                 Text(
                     "5 EJES DE SUPREMACÍA NEUROACÚSTICA",
                     color = AuroraCyan,
-                    fontSize = 13.sp,
+                    style = IvannaType.BodySmall,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 1.4.sp
                 )
                 Text(
                     "C++23 Zero-Copy · Lock-Free · NEON · < 2.5 ms Round-Trip",
-                    color = TextMuted,
-                    fontSize = 10.sp,
+                    color = IvannaDesignSystem.colors.textSecondary,
+                    style = IvannaType.Telemetry,
                     fontFamily = FontFamily.Monospace
                 )
             }
@@ -756,6 +766,7 @@ fun SupremeFiveAxesHubScreen(
             ) {
                 OutlinedButton(
                     onClick = {
+                        haptic.ivannaConfirm()
                         val next = updateState {
                             it.copy(
                                 warpedLatticeEnabled     = true,
@@ -767,13 +778,15 @@ fun SupremeFiveAxesHubScreen(
                         }
                         SupremeAxesPrefs.applyToNative(next)
                     },
-                    modifier = Modifier.weight(1f),
+                    interactionSource = activatePressSource,
+                    modifier = Modifier.weight(1f).ivannaPressScale(activatePressScale),
                     border = BorderStroke(1.dp, PhosphorGreen)
                 ) {
-                    Text("ACTIVAR 5 EJES", color = PhosphorGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("ACTIVAR 5 EJES", color = PhosphorGreen, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = {
+                        haptic.ivannaConfirm()
                         val next = updateState {
                             it.copy(
                                 warpedLatticeEnabled     = false,
@@ -785,10 +798,11 @@ fun SupremeFiveAxesHubScreen(
                         }
                         SupremeAxesPrefs.applyToNative(next)
                     },
-                    modifier = Modifier.weight(1f),
+                    interactionSource = bypassPressSource,
+                    modifier = Modifier.weight(1f).ivannaPressScale(bypassPressScale),
                     border = BorderStroke(1.dp, CoralWarn)
                 ) {
-                    Text("BYPASS GLOBAL", color = CoralWarn, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("BYPASS GLOBAL", color = CoralWarn, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -827,7 +841,7 @@ fun SupremeFiveAxesHubScreen(
                         modifier = Modifier.weight(1f),
                         border = BorderStroke(1.dp, AuroraCyan)
                     ) {
-                        Text("ESTUDIO DE MASTERIZACIÓN", color = AuroraCyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Text("ESTUDIO DE MASTERIZACIÓN", color = AuroraCyan, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(
                         onClick = {
@@ -850,7 +864,7 @@ fun SupremeFiveAxesHubScreen(
                         modifier = Modifier.weight(1f),
                         border = BorderStroke(1.dp, PhosphorGreen)
                     ) {
-                        Text("CINE HOA 4º ORDEN", color = PhosphorGreen, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Text("CINE HOA 4º ORDEN", color = PhosphorGreen, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
                     }
                 }
                 Row(
@@ -877,7 +891,7 @@ fun SupremeFiveAxesHubScreen(
                         modifier = Modifier.weight(1f),
                         border = BorderStroke(1.dp, NeonMagenta)
                     ) {
-                        Text("RESTAURACIÓN CVNN", color = NeonMagenta, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Text("RESTAURACIÓN CVNN", color = NeonMagenta, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(
                         onClick = {
@@ -904,7 +918,7 @@ fun SupremeFiveAxesHubScreen(
                         modifier = Modifier.weight(1f),
                         border = BorderStroke(1.dp, AmberSignal)
                     ) {
-                        Text("KERNEL eBPF <2.5ms", color = AmberSignal, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Text("KERNEL eBPF <2.5ms", color = AmberSignal, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -949,8 +963,8 @@ private fun DedicatedAxisScaffold(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", tint = accent)
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, color = accent, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
-                Text(subtitle, color = TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text(title, color = accent, style = IvannaType.BodySmall, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                Text(subtitle, color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
             }
         }
         Column(
@@ -970,7 +984,7 @@ private fun DedicatedAxisScaffold(
                 Text(
                     text = equationSpec,
                     color = AuroraCyan,
-                    fontSize = 11.sp,
+                    style = IvannaType.Telemetry,
                     fontFamily = FontFamily.Monospace,
                     lineHeight = 16.sp
                 )
@@ -978,7 +992,7 @@ private fun DedicatedAxisScaffold(
                 Text(
                     text = architectureNotes,
                     color = TextSecondary,
-                    fontSize = 11.sp,
+                    style = IvannaType.MicroLabel,
                     lineHeight = 16.sp
                 )
             }
@@ -1051,7 +1065,7 @@ fun WarpedLatticeAxisScreen(onBack: () -> Unit) {
                 Text(
                     "EJECUTAR CALIBRACIÓN NLMS DE BUCLE CERRADO Z(ω) (f₀ = 92 Hz)",
                     color = AuroraCyan,
-                    fontSize = 10.sp,
+                    style = IvannaType.Telemetry,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
@@ -1255,7 +1269,7 @@ fun PinnaManifoldAxisScreen(onBack: () -> Unit) {
                 Text(
                     "ESCANEAR & SINTETIZAR PARCHE FOTOGRAMÉTRICO 8×8 (< 1 ms)",
                     color = PhosphorGreen,
-                    fontSize = 10.sp,
+                    style = IvannaType.Telemetry,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
@@ -1306,7 +1320,7 @@ fun PinnaManifoldAxisScreen(onBack: () -> Unit) {
                     modifier = Modifier.weight(1f),
                     border = BorderStroke(1.dp, AuroraCyan)
                 ) {
-                    Text("KEMAR", color = AuroraCyan, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                    Text("KEMAR", color = AuroraCyan, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
                 }
                 OutlinedButton(
                     onClick = {
@@ -1316,7 +1330,7 @@ fun PinnaManifoldAxisScreen(onBack: () -> Unit) {
                     modifier = Modifier.weight(1f),
                     border = BorderStroke(1.dp, AmberSignal)
                 ) {
-                    Text("CIPIC-021", color = AmberSignal, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                    Text("CIPIC-021", color = AmberSignal, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
                 }
                 OutlinedButton(
                     onClick = {
@@ -1326,7 +1340,7 @@ fun PinnaManifoldAxisScreen(onBack: () -> Unit) {
                     modifier = Modifier.weight(1f),
                     border = BorderStroke(1.dp, PhosphorGreen)
                 ) {
-                    Text("CIPIC-008", color = PhosphorGreen, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                    Text("CIPIC-008", color = PhosphorGreen, style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
                 }
             }
         }
@@ -1393,7 +1407,7 @@ fun ShmFarrowArbitratorAxisScreen(onBack: () -> Unit) {
                 Text(
                     "FORZAR PUBLICACIÓN SEQLOCK SHM → RUTA B (AUDIOSERVER)",
                     color = AuroraCyan,
-                    fontSize = 10.sp,
+                    style = IvannaType.Telemetry,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
