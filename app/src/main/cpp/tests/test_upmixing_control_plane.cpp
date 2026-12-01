@@ -6,7 +6,7 @@
 //   - CRC32 valido tras publicar (integridad cross-process)
 //   - lectura seqlock segura (readLatest no bloquea, generation monotonica)
 //   - ON/OFF funciona y el consumidor recibe el estado
-//   - ABI: tamano <= 512 bytes, trivialmente copiable, magic+version
+//   - ABI: tamano <= 888 bytes (v19: fused_* + hmac[32]), trivialmente copiable, magic+version
 #include <gtest/gtest.h>
 #include "../include/omega_control_bus.h"
 #include <cstdio>
@@ -23,15 +23,15 @@ const char* kTestPath2 = "./omega_upmixing_ctrl_test_2";
 TEST(UpmixingControlPlane, SnapshotAbiEsPodYCompacto) {
     // Barrera ABI: el snapshot debe seguir siendo POD y caber en el limite.
     EXPECT_TRUE(std::is_trivially_copyable<OmegaDspSnapshot>::value);
-    EXPECT_LE(sizeof(OmegaDspSnapshot), 856u);  // v18: +12 campos (fused_*) suben el snapshot a 856 B
-    EXPECT_EQ(sizeof(OmegaDspSnapshot), 856u);   // tamaño exacto v18 (808 + 48 B de fused_*)
+    EXPECT_LE(sizeof(OmegaDspSnapshot), 888u);  // v19: +hmac[32] sube el snapshot a 888 B (856 + 32)
+    EXPECT_EQ(sizeof(OmegaDspSnapshot), 888u);   // tamaño exacto v19 (856 + 32 B de hmac)
     OmegaDspSnapshot d = OmegaDspSnapshot::makeDefault();
     EXPECT_TRUE(d.isMagicValid());
     EXPECT_TRUE(d.isVersionValid());
     EXPECT_TRUE(d.isCrcValid());
     EXPECT_EQ(d.upmixing_enabled, 0u);          // default OFF (cero degradacion)
     EXPECT_FLOAT_EQ(d.upmixing_immersivity, 1.0f);
-    EXPECT_EQ(ivanna::OMEGA_CTRL_VERSION, 18u);  // v18: +fused_* en el snapshot (Ruta B)
+    EXPECT_EQ(ivanna::OMEGA_CTRL_VERSION, 19u);  // v19: fused_* + hmac[32] (auditoría 39 H6)
     // FUSIÓN (ABI v12): apagada por defecto — fail-closed (el cerebro la enciende).
     EXPECT_EQ(d.fusion_active, 0u);
     EXPECT_FLOAT_EQ(d.fusion_eta, 0.f);

@@ -1,4 +1,4 @@
-// test_abi_v18_fused_snapshot.cpp — ABI v18: fused_* en el snapshot.
+// test_abi_v18_fused_snapshot.cpp — ABI v19: fused_* (v18) + hmac[32] (H6).
 //
 // ABI v18 añade al FINAL del snapshot (antes de crc32) 12 campos
 // (fused_azimuth_deg, fused_field_pumping, fused_field_coherence,
@@ -11,11 +11,18 @@
 // seguir viendo sus campos en su sitio; solo ignora la cola fused_* y
 // rechaza la versión).
 //
-// Este test fija el contrato completo de ABI v18 (hereda todo el contrato
-// v17 de los np_*, las bandas, SPSC/YAMNet y consv_* — verificado aquí
-// solo por prefijo — y añade los campos fused_*):
-//   1. Versión 18 y tamaño exacto 856.
-//   2. Offset exacto de cada uno de los 12 campos fused_* y de crc32 (852).
+// ABI v19 (auditoría 39 H6, 2026-12-01; reconcilia la ABI v18 colisionada:
+// 512-audit = HMAC 840 B sin fused_* vs 517 = fused_* 856 B sin HMAC)
+// añade DESPUÉS de crc32 hmac[32] (HMAC-SHA256 de [magic .. hmac)):
+// sizeof 856 -> 888, OMEGA_CTRL_VERSION 18 -> 19, crc32 se queda en 852,
+// hmac en 856. Ningún campo v18 ni anterior se mueve: v19 preserva
+// íntegro el layout v18 (fused_* 804..852) y solo añade la cola HMAC.
+//
+// Este test fija el contrato completo de ABI v19 (hereda todo el contrato
+// v18 de los fused_* — verificado aquí — y añade el hmac):
+//   1. Versión 19 y tamaño exacto 888.
+//   2. Offset exacto de cada uno de los 12 campos fused_* y de crc32 (852),
+//      más hmac en 856 (32 B, termina justo en sizeof 888).
 //   3. makeDefault(): los 12 campos con sus defaults (iguales que
 //      FusedControls en Kotlin); snapshot válido (magic+versión+CRC).
 //   4. makeNeutral(): espejo de FusedControls.setNeutral(); snapshot válido.
@@ -26,9 +33,8 @@
 //   6. Compatibilidad de prefijo: los offsets de los campos v17 y
 //      anteriores NO se movieron.
 //
-// Sin NDK, sin red: solo el header. Escrito contra ABI v18 (OMEGA_CTRL_VERSION
-// 18, sizeof 856); NO compila contra el header v17 (los campos fused_*
-// no existen ahí) — eso es esperado hasta integrar el header ABI v18.
+// Sin NDK, sin red: solo el header. Escrito contra ABI v19 (OMEGA_CTRL_VERSION
+// 19, sizeof 888); el layout fused_* es el de v18, preservado íntegro.
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -61,9 +67,9 @@ bool near(float a, float b, float eps = 1e-6f) {
 int main() {
     using namespace ivanna;
 
-    // 1. Versión y tamaño exactos de ABI v18.
-    check(OMEGA_CTRL_VERSION == 18u, "v18: OMEGA_CTRL_VERSION == 18");
-    check(sizeof(OmegaDspSnapshot) == 856u, "v18: sizeof(OmegaDspSnapshot) == 856");
+    // 1. Versión y tamaño exactos de ABI v19.
+    check(OMEGA_CTRL_VERSION == 19u, "v19: OMEGA_CTRL_VERSION == 19");
+    check(sizeof(OmegaDspSnapshot) == 888u, "v19: sizeof(OmegaDspSnapshot) == 888");
 
     // 2. Offsets exactos de los 12 campos fused_* (en el orden del struct) y crc32.
     check(offsetof(OmegaDspSnapshot, fused_azimuth_deg) == 804u, "v18: fused_azimuth_deg @804");
@@ -80,13 +86,19 @@ int main() {
     check(offsetof(OmegaDspSnapshot, fused_hrtf_wet) == 848u, "v18: fused_hrtf_wet @848");
     check(offsetof(OmegaDspSnapshot, crc32) == 852u, "v18: crc32 @852");
     // Los 12 campos fused_* son contiguos y ocupan exactamente [804, 852);
-    // tras ellos va crc32.
+    // tras ellos va crc32, y tras crc32 el hmac[32] de v19 ([856, 888)).
     check(offsetof(OmegaDspSnapshot, consv_inertia) + sizeof(float) ==
               offsetof(OmegaDspSnapshot, fused_azimuth_deg),
           "v18: bloque consv_* contiguo, termina justo en fused_azimuth_deg");
     check(offsetof(OmegaDspSnapshot, fused_hrtf_wet) + sizeof(float) ==
               offsetof(OmegaDspSnapshot, crc32),
           "v18: bloque fused_* contiguo, termina justo en crc32");
+    check(offsetof(OmegaDspSnapshot, hmac) == 856u, "v19: hmac @856");
+    check(offsetof(OmegaDspSnapshot, crc32) + sizeof(uint32_t) ==
+              offsetof(OmegaDspSnapshot, hmac),
+          "v19: crc32 contiguo, termina justo en hmac");
+    check(offsetof(OmegaDspSnapshot, hmac) + 32u == sizeof(OmegaDspSnapshot),
+          "v19: hmac[32] contiguo, termina justo en sizeof");
 
     // 3. makeDefault(): los 12 campos con sus defaults (iguales que
     // FusedControls en Kotlin); snapshot válido.
@@ -175,7 +187,8 @@ int main() {
     }
 
     // 6. Compatibilidad de prefijo: los offsets v17 y anteriores NO se
-    // movieron — ABI v18 solo añadió al final (antes de crc32).
+    // movieron — ABI v18 solo añadió al final (antes de crc32); v19 solo
+    // añade hmac[32] tras crc32 (sin mover nada).
     check(offsetof(OmegaDspSnapshot, consumer_generation) == 32u,
           "prefijo: consumer_generation @32 (sin mover)");
     check(offsetof(OmegaDspSnapshot, raw_rms) == 412u,

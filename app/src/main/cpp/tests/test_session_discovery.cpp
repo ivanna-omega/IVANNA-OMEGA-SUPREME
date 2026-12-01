@@ -208,9 +208,15 @@ TEST(SessionDiscovery, SelectAgrupaRefsDeLaMismaSesion) {
     EXPECT_EQ(selectMusicSessionId(refs), 14177);  // cnt total 5 > 4
 }
 
+// Nombre histórico v18: el layout fused_* es el de v18 y v19 lo preserva
+// íntegro (fused_* 804..852, crc32 en 852, offsets viejos intactos); v19
+// solo añade hmac[32] DESPUÉS de crc32 (856..888) y sube la versión a 19
+// (auditoría 39 H6; reconcilia la ABI v18 colisionada: 512-audit HMAC 840 B
+// sin fused_* vs 517 fused_* 856 B sin HMAC — ver omega_control_bus.h:276
+// y docs/518-ASRC-ACTIVACION.md:66-67).
 TEST(SessionDiscovery, SnapshotAbiV18FusedAlFinalYOffsetsViejosIntactos) {
-    EXPECT_EQ(ivanna::OMEGA_CTRL_VERSION, 18u);
-    EXPECT_EQ(sizeof(OmegaDspSnapshot), 856u);
+    EXPECT_EQ(ivanna::OMEGA_CTRL_VERSION, 19u);
+    EXPECT_EQ(sizeof(OmegaDspSnapshot), 888u);
     // Campos nuevos AL FINAL, antes de crc32 (los offsets viejos NO cambian:
     // el od del teléfono en byte 448/420/40 sigue siendo válido).
     EXPECT_EQ(offsetof(OmegaDspSnapshot, discovered_session_id), 608u);
@@ -224,7 +230,9 @@ TEST(SessionDiscovery, SnapshotAbiV18FusedAlFinalYOffsetsViejosIntactos) {
     // @784; crc32 se mueve a 788. v17: los 4 campos consv_* van DESPUÉS
     // de reserved_v16 (788..804); crc32 se mueve a 804. v18 (F-6): los
     // 12 campos fused_* van DESPUÉS de consv_inertia (804..852); crc32
-    // se mueve a 852. Los offsets viejos (440/412/416/32) NO cambian.
+    // se mueve a 852. v19 (auditoría 39 H6): hmac[32] va DESPUÉS de crc32
+    // (856..888); crc32 se queda en 852. Los offsets viejos
+    // (440/412/416/32) NO cambian.
     EXPECT_EQ(offsetof(OmegaDspSnapshot, fusion_active), 624u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, fusion_generation), 656u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, hyper_amount), 664u);
@@ -238,6 +246,9 @@ TEST(SessionDiscovery, SnapshotAbiV18FusedAlFinalYOffsetsViejosIntactos) {
     EXPECT_EQ(offsetof(OmegaDspSnapshot, raw_band_high), 756u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, raw_band_spread), 760u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, crc32), 852u);
+    EXPECT_EQ(offsetof(OmegaDspSnapshot, hmac), 856u);
+    EXPECT_EQ(offsetof(OmegaDspSnapshot, hmac) + 32u,
+              sizeof(OmegaDspSnapshot));
     EXPECT_EQ(offsetof(OmegaDspSnapshot, effect_frames), 440u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, raw_rms), 412u);
     EXPECT_EQ(offsetof(OmegaDspSnapshot, raw_peak), 416u);
