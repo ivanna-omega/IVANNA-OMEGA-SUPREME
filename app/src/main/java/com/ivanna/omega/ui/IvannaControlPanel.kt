@@ -1122,6 +1122,8 @@ fun IvannaControlPanel(
                     spatialModeSpeakers = it; onSpatialModeChange(it)
                 })
             }
+            // Señalización magistral: etiqueta llana del control.
+            PlainLabelBlock(spec = FusedControlSpecs.outputMode)
             Spacer(modifier = Modifier.height(8.dp))
             PlainLabelBlock(spec = FusedControlSpecs.outputMode)
             Row(
@@ -1135,13 +1137,14 @@ fun IvannaControlPanel(
                     captureActiveState = it; onToggleCapture()
                 })
             }
+            // Señalización magistral: etiqueta llana del control.
+            PlainLabelBlock(spec = FusedControlSpecs.systemCapture)
         }
             PlainLabelBlock(spec = FusedControlSpecs.systemCapture)
 
         // C3 · Volumen maestro (dB, un solo sitio).
         GlassCard(title = "VOLUMEN MAESTRO", accent = AmberSignal, subtitle = "Un solo sitio para el volumen", rightSlot = { SpecInfoButton(spec = FusedControlSpecs.masterVolume) }) {
-            AuroraSlider("MASTER", masterDb, -24f..12f, unit = "dB") { masterDb = it; onMasterChange(it) }
-            PlainLabelBlock(spec = FusedControlSpecs.masterVolume)
+            AuroraSlider("MASTER", masterDb, -24f..12f, unit = "dB", spec = FusedControlSpecs.masterVolume) { masterDb = it; onMasterChange(it) }
         }
 
         // C8 · Indicadores fusionados, solo lectura (tap → FUSIÓN, donde se
@@ -1251,6 +1254,8 @@ fun IvannaControlPanel(
                 })
             }
         ) {
+            // Señalización magistral: etiqueta llana del interruptor (rightSlot).
+            PlainLabelBlock(spec = FusedControlSpecs.auxField)
             Text(
                 "Cruce 80–120 Hz y coherencia: valores del perfil de transductor (Genezi), no un slider (§2.2).",
                 style = MaterialTheme.typography.labelSmall, color = TextMuted
@@ -1287,6 +1292,8 @@ fun IvannaControlPanel(
                 }
             }
         ) {
+            // Señalización magistral: etiqueta llana del interruptor (rightSlot).
+            PlainLabelBlock(spec = FusedControlSpecs.salaCorrection)
             if (roomBusy) {
             PlainLabelBlock(spec = FusedControlSpecs.salaCorrection)
                 LinearProgressIndicator(progress = { roomProgress }, modifier = Modifier.fillMaxWidth())
