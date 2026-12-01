@@ -3478,6 +3478,179 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_fused_chain PROPERTIES LABELS fused)
 
+# ── VÍA 1, 518 — FÍSICA NUEVA en 2.0+ (auditoría) ───────────────────────────
+# Arnés de medición host sobre la FusedChain real: GENEZI/SPEAKERS, sala
+# Genezi 4.0×7.0 m. Solo 2.0+; nada de audífonos. NO lee el snapshot
+# (ABI v18 colisionada). Mide e imprime; solo falla por NaN/Inf o neutro
+# no bit-exacto. Veredictos en AUDITORIA-FISICA-NUEVA.md.
+add_executable(test_518_fisica_nueva_20
+  test_518_fisica_nueva_20.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_518_fisica_nueva_20 PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_518_fisica_nueva_20 PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_518_fisica_nueva_20 PRIVATE -Wall -Wextra)
+target_link_libraries(test_518_fisica_nueva_20 PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_518_fisica_nueva_20 PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_518_fisica_nueva_20 PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_518_fisica_nueva_20 PROPERTIES LABELS fused)
+
+# ── VÍA 1, 518 — FÍSICA NUEVA en 2.0+, ronda B (profundización) ────────────
+# Atribución por operador solo, ablaciones combinadas, ILD con ablaciones,
+# espectro del residuo, IMD SMPTE correcta, barrido de trim, retardo de grupo.
+add_executable(test_518_fisica_nueva_20b
+  test_518_fisica_nueva_20b.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_518_fisica_nueva_20b PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_518_fisica_nueva_20b PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_518_fisica_nueva_20b PRIVATE -Wall -Wextra)
+target_link_libraries(test_518_fisica_nueva_20b PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_518_fisica_nueva_20b PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_518_fisica_nueva_20b PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_518_fisica_nueva_20b PROPERTIES LABELS fused)
+
+# ── VÍA 1, 518 — FÍSICA NUEVA en 2.0+, ronda C (mecanismos) ───────────────
+# Dependencia de nivel (ley AGC), sub-bloques del campo (ILD/IMD),
+# ILD con IPD. Confirma mecanismos antes de cortar código.
+add_executable(test_518_fisica_nueva_20c
+  test_518_fisica_nueva_20c.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_518_fisica_nueva_20c PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_518_fisica_nueva_20c PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_518_fisica_nueva_20c PRIVATE -Wall -Wextra)
+target_link_libraries(test_518_fisica_nueva_20c PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_518_fisica_nueva_20c PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_518_fisica_nueva_20c PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_518_fisica_nueva_20c PROPERTIES LABELS fused)
+
+# ── VÍA 1, 518 — FÍSICA NUEVA en 2.0+, ronda D (tabla P8) ─────────────────
+# LOO GENEZI, bisección del trim (tono y música), sonda diffuse del núcleo
+# HOLOS, residuo @100 Hz. Re-deriva la tabla nominal tras F1/F2/F3.
+add_executable(test_518_fisica_nueva_20d
+  test_518_fisica_nueva_20d.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_518_fisica_nueva_20d PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_518_fisica_nueva_20d PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_518_fisica_nueva_20d PRIVATE -Wall -Wextra)
+target_link_libraries(test_518_fisica_nueva_20d PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_518_fisica_nueva_20d PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_518_fisica_nueva_20d PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_518_fisica_nueva_20d PROPERTIES LABELS fused)
+
+# ── VÍA 1, 518 — FÍSICA NUEVA en 2.0+, ronda E (ITD/ILD) ─────────────────
+# Reproduce el Check 4 de test_fusion_button y aísla el colapso de ILD
+# con entrada ITD+10 / ILD+6.02 y controles fusionControls.
+add_executable(test_518_fisica_nueva_20e
+  test_518_fisica_nueva_20e.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_518_fisica_nueva_20e PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_518_fisica_nueva_20e PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_518_fisica_nueva_20e PRIVATE -Wall -Wextra)
+target_link_libraries(test_518_fisica_nueva_20e PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_518_fisica_nueva_20e PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_518_fisica_nueva_20e PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_518_fisica_nueva_20e PROPERTIES LABELS fused)
+
+# ── Bloque 2, 518 (NEURO·Ω): NPE directo por sub-bloque + transitorio ──
+add_executable(test_518_fisica_nueva_20f
+  test_518_fisica_nueva_20f.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_518_fisica_nueva_20f PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_518_fisica_nueva_20f PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_518_fisica_nueva_20f PRIVATE -Wall -Wextra)
+target_link_libraries(test_518_fisica_nueva_20f PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_518_fisica_nueva_20f PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_518_fisica_nueva_20f PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_518_fisica_nueva_20f PROPERTIES LABELS fused)
+
+# ── Bloque 3, 518 (FIELD: HOLOS·Ω + OmniField + Phi + Gamma) ─────────────
+# HolosOperator directo por parámetro + FusedField directo + knobs de
+# campo en cadena + transitorio s1 en punto compilado.
+add_executable(test_518_fisica_nueva_20g
+  test_518_fisica_nueva_20g.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_518_fisica_nueva_20g PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_518_fisica_nueva_20g PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_518_fisica_nueva_20g PRIVATE -Wall -Wextra)
+target_link_libraries(test_518_fisica_nueva_20g PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_518_fisica_nueva_20g PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_518_fisica_nueva_20g PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_518_fisica_nueva_20g PROPERTIES LABELS fused)
+
+# ── Bloque 4, 518 (SALA VIVA: normalización de ganancia RIR/difusa) ─────
+# Sala directa con/sin BRIR, SDRF directo (|H(f)| por impulso), cadena
+# SOLO_ROOM con BRIR (vía de producción) y s1 compilado vs roomWet.
+add_executable(test_518_fisica_nueva_20h
+  test_518_fisica_nueva_20h.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_518_fisica_nueva_20h PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_518_fisica_nueva_20h PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_518_fisica_nueva_20h PRIVATE -Wall -Wextra)
+target_link_libraries(test_518_fisica_nueva_20h PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_518_fisica_nueva_20h PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_518_fisica_nueva_20h PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_518_fisica_nueva_20h PROPERTIES LABELS fused)
+
+# ── Bloque 5, 518 (TΩ / matriz Kirkeby) ──────────────────────────────────
+# Matriz directa por banda + residuo de inversión A·W al oído (@0.85 m
+# modelo y @3.0 m geometría real), TΩ sola vs control sin TΩ y ablación en
+# cadena completa (multitono, THD+N, IMD SMPTE, ILD), respuesta al oído a
+# través de la cadena, s1 compilado con/sin TΩ, candidatos de re-calibración.
+add_executable(test_518_fisica_nueva_20i
+  test_518_fisica_nueva_20i.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_518_fisica_nueva_20i PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_518_fisica_nueva_20i PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_518_fisica_nueva_20i PRIVATE -Wall -Wextra)
+target_link_libraries(test_518_fisica_nueva_20i PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_518_fisica_nueva_20i PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_518_fisica_nueva_20i PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_518_fisica_nueva_20i PROPERTIES LABELS fused)
+
 # ── Botón FUSIÓN (FUSION-BOTON.md §3.6, Fase 4; tabla GENEZI P8) ─────────
 # Modo GENEZI expuesto como botón "Fusión · Genezi": cadena real en host,
 # 8 checks + 2a (trim compilado por modo). Mismas fuentes que

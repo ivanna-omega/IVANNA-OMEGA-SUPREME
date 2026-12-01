@@ -1,0 +1,54 @@
+Running main() from /home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/third_party/googletest/googletest/src/gtest_main.cc
+[==========] Running 16 tests from 2 test suites.
+[----------] Global test environment set-up.
+[----------] 12 tests from FusedListenerRoom
+[ RUN      ] FusedListenerRoom.NameIsSalaViva
+[       OK ] FusedListenerRoom.NameIsSalaViva (0 ms)
+[ RUN      ] FusedListenerRoom.NeutralIsBitExact
+[       OK ] FusedListenerRoom.NeutralIsBitExact (5 ms)
+[ RUN      ] FusedListenerRoom.NeutralGainUnity
+[       OK ] FusedListenerRoom.NeutralGainUnity (4 ms)
+[ RUN      ] FusedListenerRoom.NoNaNOrInf
+[       OK ] FusedListenerRoom.NoNaNOrInf (32 ms)
+[ RUN      ] FusedListenerRoom.ControlClamping
+[       OK ] FusedListenerRoom.ControlClamping (35 ms)
+[ RUN      ] FusedListenerRoom.EngagedSmoke
+[EngagedSmoke] residualDb=-11.50 rmsIn=0.3536 rmsOut(2a mitad)=0.2597
+[       OK ] FusedListenerRoom.EngagedSmoke (37 ms)
+[ RUN      ] FusedListenerRoom.ThdAtNeutral
+[ThdAtNeutral] THD+N = -306.27 dB (fundamental -3.00 dBFS, pico -3.00 dBFS)
+[       OK ] FusedListenerRoom.ThdAtNeutral (7 ms)
+[ RUN      ] FusedListenerRoom.RoomCorrectionIsCutOnly
+[       OK ] FusedListenerRoom.RoomCorrectionIsCutOnly (6 ms)
+[ RUN      ] FusedListenerRoom.RirConstantPowerMix
+[RirConstantPowerMix] ratio wet=1.0: 0.2948, wet=0.5: 0.8789
+[       OK ] FusedListenerRoom.RirConstantPowerMix (126 ms)
+[ RUN      ] FusedListenerRoom.DiffuseFieldIsTheRoomWithoutRir
+[DiffuseIsRoom] cola wet=0.5: 0.001988, wet=0: 0.000000
+[       OK ] FusedListenerRoom.DiffuseFieldIsTheRoomWithoutRir (28 ms)
+[ RUN      ] FusedListenerRoom.DiffuseFieldOffWhenWetZero
+[       OK ] FusedListenerRoom.DiffuseFieldOffWhenWetZero (6 ms)
+[ RUN      ] FusedListenerRoom.DiffuseFieldRt60ChangesTail
+[DiffuseRt60Tail] cola 0.3-0.6s rt60=0.34: 0.000001, rt60=1.0: 0.000009
+[       OK ] FusedListenerRoom.DiffuseFieldRt60ChangesTail (126 ms)
+[----------] 12 tests from FusedListenerRoom (417 ms total)
+
+[----------] 4 tests from SdrfDiffuseField
+[ RUN      ] SdrfDiffuseField.EnergyConservingWithPureDiffusion
+[EnergyConserving] ganancia ruido=0.9929 pico=0.8941
+[EnergyConserving] energia impulso=1.9978 (entrada 2.0)
+[       OK ] SdrfDiffuseField.EnergyConservingWithPureDiffusion (173 ms)
+[ RUN      ] SdrfDiffuseField.Rt60DrivesDecay
+[Rt60DrivesDecay] T60(0.34)=0.526 s, T60(1.0)=0.955 s
+[       OK ] SdrfDiffuseField.Rt60DrivesDecay (244 ms)
+[ RUN      ] SdrfDiffuseField.StressCeilingBelow095
+[StressCeiling] pico=0.8624 rms=0.2299
+[       OK ] SdrfDiffuseField.StressCeilingBelow095 (337 ms)
+[ RUN      ] SdrfDiffuseField.NoClickOnDensityAndRt60Sweep
+[NoClickSweep] max|delta| fijo=0.00788 barrido=0.00788
+[       OK ] SdrfDiffuseField.NoClickOnDensityAndRt60Sweep (135 ms)
+[----------] 4 tests from SdrfDiffuseField (891 ms total)
+
+[----------] Global test environment tear-down
+[==========] 16 tests from 2 test suites ran. (1309 ms total)
+[  PASSED  ] 16 tests.

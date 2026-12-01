@@ -1,0 +1,79 @@
+Running main() from /home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/third_party/googletest/googletest/src/gtest_main.cc
+[==========] Running 8 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 8 tests from P1P4Ablation
+[ RUN      ] P1P4Ablation.LeaveOneOutAt1kHz
+[P1P4-LOO] ALL7 trim0 1kHz: netL=-5.154 netR=-4.977 media=-5.065 (ref sonda #1432: -14.258/-14.105, media -14.182)\n/home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/test_p1p4_ablation.cpp:255: Failure
+The difference between meanLr(all7.netL, all7.netR) and -14.182 is 9.1166581054900355, which exceeds 1.0, where
+meanLr(all7.netL, all7.netR) evaluates to -5.065341894509964,
+-14.182 evaluates to -14.182, and
+1.0 evaluates to 1.
+pérdida total ALL7 distinta de la sonda #1432
+
+[P1P4-LOO] sin ORBE    : netL=-1.729 netR=-1.574 | marginal L=-3.424 R=-3.403 media=-3.414\n/home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/test_p1p4_ablation.cpp:278: Failure
+The difference between marg and -6.281 is 2.8674085588348199, which exceeds 1.0, where
+marg evaluates to -3.4135914411651798,
+-6.281 evaluates to -6.2809999999999997, and
+1.0 evaluates to 1.
+marginal ORBE distinto del valor con headTracking ON (-6.281 dB)
+
+[P1P4-LOO] sin NEURO   : netL=-3.116 netR=-2.939 | marginal L=-2.037 R=-2.038 media=-2.037\n/home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/test_p1p4_ablation.cpp:282: Failure
+The difference between marg and -11.154 is 9.1165518944985315, which exceeds 1.0, where
+marg evaluates to -2.0374481055014684,
+-11.154 evaluates to -11.154, and
+1.0 evaluates to 1.
+marginal NEURO distinto de la sonda #1432 (-11.154 dB)
+
+[P1P4-LOO] suma marginales=-5.818 dB | total=-5.065 dB | interacción=+0.752 dB (ref headTracking ON 2026-11-30: suma -16.589, interacción +2.398)\n/home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/test_p1p4_ablation.cpp:299: Failure
+The difference between sumLoo and -16.589 is 10.771274705544506, which exceeds 1.0, where
+sumLoo evaluates to -5.8177252944554922,
+-16.589 evaluates to -16.588999999999999, and
+1.0 evaluates to 1.
+
+/home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/test_p1p4_ablation.cpp:300: Failure
+The difference between interaction and +2.398 is 1.6456166000544719, which exceeds 1.0, where
+interaction evaluates to 0.75238339994552828,
++2.398 evaluates to 2.3980000000000001, and
+1.0 evaluates to 1.
+
+/home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/test_p1p4_ablation.cpp:306: Failure
+The difference between neuroCoeff and -8.764 is 7.4929999999999994, which exceeds 0.05, where
+neuroCoeff evaluates to -1.2709999999999999,
+-8.764 evaluates to -8.7639999999999993, and
+0.05 evaluates to 0.050000000000000003.
+
+[P1P4-LOO] P8: neuroMarg + interacción = -1.285 dB (nominal -1.271, brecha -0.014 dB)\n[  FAILED  ] P1P4Ablation.LeaveOneOutAt1kHz (6151 ms)
+[ RUN      ] P1P4Ablation.GoldenRulePerErbBand
+[P1P4-ORO]   11500 Hz | P0 -12.888 / -14.527 | ALL7  -5.113 /  -4.865\n[P1P4-ORO] P0-engaged a 977 Hz (banda ERB de 1 kHz): -8.056 dB (media L/R) — la Regla de Oro '0.0 dB' NO se cumple enganchada\n[       OK ] P1P4Ablation.GoldenRulePerErbBand (19906 ms)
+[ RUN      ] P1P4Ablation.CompiledTrimClosesOnly1kHz
+[P1P4-ORO] 1000 Hz con trim compilado: -1.791 / -1.615 dB\n[P1P4-ORO] trim compilado: 977 Hz -1.756 dB | peor otra banda |2.324| dB\n/home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/test_p1p4_ablation.cpp:403: Failure
+The difference between meanLr(t1k.netL, t1k.netR) and 0.0 is 1.703095647994413, which exceeds 0.5, where
+meanLr(t1k.netL, t1k.netR) evaluates to -1.703095647994413,
+0.0 evaluates to 0, and
+0.5 evaluates to 0.5.
+
+[  FAILED  ] P1P4Ablation.CompiledTrimClosesOnly1kHz (13803 ms)
+[ RUN      ] P1P4Ablation.LeaveOneOutPerErbBand
+[P1P4-BANDA]     977 |  -5.263 | -3.805 | -0.163 | -0.066 | -0.000 | +0.091 | -0.675 | -2.274\n/home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/test_p1p4_ablation.cpp:430: Failure
+Expected: (marg[6]) < (-5.0), actual: -2.2740776324971517 vs -5
+
+[P1P4-BANDA]   11500 |  -4.989 | +11.093 | -0.401 | -0.092 | -0.000 | -0.018 | -0.687 | -1.530\n[  FAILED  ] P1P4Ablation.LeaveOneOutPerErbBand (58571 ms)
+[ RUN      ] P1P4Ablation.ArmoniaFlatVsActive
+[P1P4-ARMONIA]    3300 Hz: activa -7.586 dB | plana -11.295 dB | delta ARMONÍA +3.709 dB\n[       OK ] P1P4Ablation.ArmoniaFlatVsActive (5767 ms)
+[ RUN      ] P1P4Ablation.SalaVivaOffVs022AndRoomSize
+[P1P4-SALA] 977 Hz wet 0.22: roomSizeM 5.0 -8.056 dB | 7.0 -8.056 dB | delta 5→7 m +0.000 dB\n[       OK ] P1P4Ablation.SalaVivaOffVs022AndRoomSize (5181 ms)
+[ RUN      ] P1P4Ablation.PulsoWidenerItdIld
+[P1P4-WIDE] control TΩ SPEAKERS width 1.0: ITD=+4.11 muestras ILD=+1.58 dB\n[P1P4-WIDE] delta ITD por widener 1.35: HEADPHONES +2.96 muestras, SPEAKERS -4.47 (ref 10.00); delta ILD: HP +0.12 dB, SP -4.00 dB (ref +6.02)\n[       OK ] P1P4Ablation.PulsoWidenerItdIld (1469 ms)
+[ RUN      ] P1P4Ablation.GuardianWidenerContainment
+[P1P4-WIDE] guardián NEURO solo: HEADPHONES widener=1.350 ITD=+12.98 ILD=+6.14 dB | SPEAKERS widener=1.350 ITD=+4.12 ILD=+1.59 dB | ORBE+binaural widener=1.350 ITD=-3.10 ILD=+9.03 dB | control TΩ SP ITD=+4.09 ILD=+1.58 dB | control ORBE ITD=-3.47 ILD=+9.05 dB (entrada ITD 10.00 / ILD +6.02)\n[       OK ] P1P4Ablation.GuardianWidenerContainment (2387 ms)
+[----------] 8 tests from P1P4Ablation (113238 ms total)
+
+[----------] Global test environment tear-down
+[==========] 8 tests from 1 test suite ran. (113238 ms total)
+[  PASSED  ] 5 tests.
+[  FAILED  ] 3 tests, listed below:
+[  FAILED  ] P1P4Ablation.LeaveOneOutAt1kHz
+[  FAILED  ] P1P4Ablation.CompiledTrimClosesOnly1kHz
+[  FAILED  ] P1P4Ablation.LeaveOneOutPerErbBand
+
+ 3 FAILED TESTS

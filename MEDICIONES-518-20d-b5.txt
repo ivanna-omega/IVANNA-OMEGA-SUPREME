@@ -1,0 +1,75 @@
+Running main() from /home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/third_party/googletest/googletest/src/gtest_main.cc
+[==========] Running 5 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 5 tests from Measure518d
+[ RUN      ] Measure518d.P8LooGenezi
+
+=== Ronda D1: LOO GENEZI @1 kHz -3 dBFS, trim 0 ===
+ALL7:  -1.938 dB
+sin ORBE    :  -1.938 dB | marginal ORBE    :  +0.000 dB
+sin HOLOS   :  -1.270 dB | marginal HOLOS   :  -0.668 dB
+sin SALA    :  -2.277 dB | marginal SALA    :  +0.339 dB
+sin VOLTERRA:  -1.938 dB | marginal VOLTERRA:  +0.000 dB
+sin ARMONIA :  -2.656 dB | marginal ARMONIA :  +0.718 dB
+sin PULSO   :  -1.938 dB | marginal PULSO   :  +0.000 dB
+sin NEURO   :  +1.866 dB | marginal NEURO   :  -3.804 dB
+SUMA marginales:  -3.415 dB | ALL7:  -1.938 dB | INTERACCION:  +1.477 dB
+EFECTIVOS (interaccion -> NEURO): ORBE  +0.000 HOLOS  -0.668 SALA  +0.339 VOLTERRA  +0.000 ARMONIA  +0.718 PULSO  +0.000 NEURO  -2.327
+TRIM all-1.0 implicito:  +1.938 dB
+[       OK ] Measure518d.P8LooGenezi (18875 ms)
+[ RUN      ] Measure518d.TrimBisection
+
+=== Ronda D2: biseccion del trim (neto 0 dB) ===
+[tono] trim +3.000 -> neto +1.062 dB
+[tono] trim +0.500 -> neto -1.438 dB
+[tono] trim +1.750 -> neto -0.188 dB
+[tono] trim +2.375 -> neto +0.437 dB
+[tono] trim +2.062 -> neto +0.124 dB
+[tono] trim +1.906 -> neto -0.032 dB
+[tono] trim +1.984 -> neto +0.046 dB
+TRIM* tono (neto 0): +1.945 dB
+[musica] trim +3.000 -> dLUFS -2.785
+[musica] trim +5.500 -> dLUFS -0.291
+[musica] trim +6.750 -> dLUFS +0.676
+[musica] trim +6.125 -> dLUFS +0.254
+[musica] trim +5.812 -> dLUFS -0.006
+[musica] trim +5.969 -> dLUFS +0.128
+TRIM* musica (dLUFS 0): +5.891 dB
+[       OK ] Measure518d.TrimBisection (36508 ms)
+[ RUN      ] Measure518d.HolosCoreDiffuseProbe
+
+=== Ronda D3: ILD nucleo HOLOS, diffuse 0 vs 0.85 ===
+[ILD] HOLOS_CORE diffuse=0.85      ILD_out   7.81 dB
+[ILD] HOLOS_CORE diffuse=0         ILD_out   7.81 dB
+[ILD] HOLOS_CORE amount=0 diffuse=0.85 ILD_out   7.81 dB
+[ILD] GENEZI_ATR                   ILD_out   7.77 dB
+[ILD] NO_FIELD                     ILD_out   7.81 dB
+[       OK ] Measure518d.HolosCoreDiffuseProbe (10947 ms)
+[ RUN      ] Measure518d.ResidualSpectrum100Hz
+
+=== Ronda D4: residuo @100 Hz -3 dBFS (dB rel. a fundamental) ===
+config                H2      H3      H4      H5
+NEUTRAL          -329.26 -323.06 -303.53 -326.42 | THD+N -151.58 dB
+GENEZI_ATR       -132.37  -82.04 -138.76  -75.48 | THD+N  -71.69 dB
+NO_BRAIN         -129.45  -97.11 -137.02  -89.25 | THD+N  -82.23 dB
+NO_FIELD         -149.44  -79.67 -142.01  -79.31 | THD+N  -71.85 dB
+[       OK ] Measure518d.ResidualSpectrum100Hz (4226 ms)
+[ RUN      ] Measure518d.TrimSweepCompiledPoint
+
+=== Ronda D5: trim en punto compilado (roomWet=1.0, punch=1.0) ===
+[compilado] amounts: ORBE 1.00 HOLOS 1.00 SALA(roomWet) 1.00 VOLT 1.00 ARMONIA 1.00 PULSO(punch) 1.00 NEURO 1.00 | trim 5.149
+[trim-comp] +0.000 dB -> neto -2.603 dB | THD+N  -81.08 dB | pico 0.7243 (ventana 0.5262) | techoHits 0 (ventana 0, s1/s2/s3 0/0/0)
+[trim-comp] +1.000 dB -> neto -2.101 dB | THD+N  -80.95 dB | pico 0.7755 (ventana 0.5575) | techoHits 0 (ventana 0, s1/s2/s3 0/0/0)
+[trim-comp] +2.000 dB -> neto -1.599 dB | THD+N  -80.82 dB | pico 0.8349 (ventana 0.5907) | techoHits 0 (ventana 0, s1/s2/s3 0/0/0)
+[trim-comp] +3.000 dB -> neto -1.096 dB | THD+N  -80.68 dB | pico 0.9014 (ventana 0.6259) | techoHits 0 (ventana 0, s1/s2/s3 0/0/0)
+[trim-comp] +4.000 dB -> neto -0.594 dB | THD+N  -80.53 dB | pico 0.9772 (ventana 0.6632) | techoHits 0 (ventana 0, s1/s2/s3 0/0/0)
+[trim-comp] +5.000 dB -> neto -0.091 dB | THD+N  -80.38 dB | pico 0.9886 (ventana 0.7028) | techoHits 21 (ventana 0, s1/s2/s3 21/0/0)
+[trim-comp] +5.149 dB -> neto -0.016 dB | THD+N  -80.35 dB | pico 0.9886 (ventana 0.7088) | techoHits 21 (ventana 0, s1/s2/s3 21/0/0)
+[trim-comp] +6.000 dB -> neto +0.412 dB | THD+N  -80.22 dB | pico 0.9886 (ventana 0.7447) | techoHits 68 (ventana 0, s1/s2/s3 68/0/0)
+[trim-comp] musica-like trim +5.149 dB -> dLUFS -0.877 dB | pico 0.7337 (ventana 0.6234) | techoHits 0 (ventana 0, s1/s2/s3 0/0/0)
+[       OK ] Measure518d.TrimSweepCompiledPoint (16028 ms)
+[----------] 5 tests from Measure518d (86587 ms total)
+
+[----------] Global test environment tear-down
+[==========] 5 tests from 1 test suite ran. (86587 ms total)
+[  PASSED  ] 5 tests.

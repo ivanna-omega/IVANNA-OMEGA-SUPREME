@@ -43,6 +43,8 @@ public:
         lifPool_.reset(lp);
         aAtt_  = Scalar(1) - std::exp(Scalar(-1) / (Scalar(0.010) * sr_));
         aRel_  = Scalar(1) - std::exp(Scalar(-1) / (Scalar(0.300) * sr_));
+        aInhib_ = Scalar(1) - std::exp(Scalar(-1) / (Scalar(0.003) * sr_));
+        aOhc_ = Scalar(1) - std::exp(Scalar(-1) / (Scalar(0.010) * sr_));
         fadeStep_ = Scalar(1) / (Scalar(0.020) * sr_);
         reset();
         nho_.set_harmonic_gain(harmonic_);
@@ -52,6 +54,8 @@ public:
         nho_.reset();
         envBank_.reset();
         agcGain_ = Scalar(1); rms_ = Scalar(0); fade_ = Scalar(0); desired_ = Scalar(1); agcTick_ = 0;
+        inhibSm_ = Scalar(1);
+        ohcSm_ = Scalar(1);
     }
 
     /// Hilo de audio, al inicio del bloque. Rangos = los de Ruta A.
@@ -66,6 +70,51 @@ public:
     bool   isActive() const noexcept { return enabled_ || fade_ > Scalar(0); }
     Scalar fade()     const noexcept { return fade_; }
     Scalar agcGain()  const noexcept { return agcGain_; }
+    /// 518-V1 (F1): compensación del AGC (makeup). El AGC normaliza la
+    /// salida a kAgcTargetDb (−18 dB RMS): un tono a −3 dBFS pierde
+    /// −12.03 dB medido (ley AGC confirmada a 0.06 dB) y un tono a −40 dBFS
+    /// se BOOSTEA +11.37 dB (tope ×4). Esa normalización obliga al trim P8
+    /// de +14.652 dB, que recorta el 29.7% de las muestras (medido). El AGC
+    /// es control interno (punto de operación coclear), no nivel de salida:
+    /// con el makeup, la salida conserva el nivel y solo quedan OHC/NHO/
+    /// lateral/M-S (la coloración). El AGC sigue corriendo (su estado y su
+    /// telemetría no cambian); el makeup es su inverso exacto por muestra
+    /// (1/agcGain_, aplicado DESPUÉS de la rodilla para que la rodilla vea
+    /// la señal atenuada, como antes). Default OFF (legado/tests intactos);
+    /// la cadena fusionada lo enciende (FusedBrain::prepare).
+    void setAgcMakeup(bool on) noexcept { agcMakeup_ = on; }
+    /// 518-V1-B2: suavizado del control de inhibición lateral. La
+    /// inhibición es el ÚNICO control del NPE que se aplica crudo por
+    /// muestra: inhib = 1 − lateral·(spikes/32), con `spikes` un conteo
+    /// entero 0..32 que salta de muestra a muestra (las LIF disparan
+    /// discretas) → el audio se multiplica por un dither de ganancia de
+    /// ±0.6% por espiga → ruido de banda ancha THD+N −57.43 dB medido
+    /// (LAT_ONLY: armónicos ≤ −124 dB, todo el residuo es banda ancha).
+    /// El AGC (taus 10/300 ms, paso acotado), el fade (20 ms) y los
+    /// parámetros del NHO (slew 0.002/muestra) ya suavizan sus controles;
+    /// la inhibición era la excepción. El suavizado (un polo, tau 3 ms)
+    /// promedia ~144 muestras de dither y conserva la inhibición MEDIA
+    /// (el efecto pretendido: reducción de ganancia con la actividad
+    /// neural, que vive en escala de envolvente, ≥10 ms). Default OFF
+    /// (legado/tests intactos); la cadena fusionada lo enciende
+    /// (FusedBrain::prepare), como el makeup F1.
+    void setSmoothInhib(bool on) noexcept { smoothInhib_ = on; }
+    /// 518-V1-B2: suavizado de la ganancia OHC. La ganancia OHC usa el
+    /// cue L crudo (suma de envolventes con ataque 0.001/muestra y
+    /// release 0.010/muestra): para un tono estacionario el cue L sigue
+    /// teniendo rizado a 2f (|seno| rectificado) → la ganancia OHC se
+    /// modula a 2f → bandas laterales en 3f (H3) y 5f (H5). Medido:
+    /// OHC_ONLY @1 kHz H3 −79.20 dB; @100 Hz el rizado a 200 Hz domina
+    /// (DEFAULT H5 −56.11 dB). El sonsonoridad de un tono estacionario
+    /// NO pulsa a 2f: el rizado es artefacto del detector, no señal.
+    /// Polo de 10 ms (= ataque del AGC): a 120 Hz (rizado del tono de
+    /// 60 Hz del bitono SMPTE) atenúa −17.6 dB; la IMD del NPE es
+    /// OHC-dominante (OHC_ONLY −46.49 dB; NHO −85.68 dB; lateral
+    /// suavizado −106.44 dB) y con 3 ms solo llegaba a −54.32 dB, así
+    /// que el polo OHC es más lento que el de inhibición (3 ms). La
+    /// ganancia DC es 1: conserva la compresión media. Default OFF;
+    /// la cadena fusionada lo enciende.
+    void setSmoothOhc(bool on) noexcept { smoothOhc_ = on; }
     /// Espigas LIF del último bloque (telemetría / pruebas): prueba de que la red neuronal realmente corre.
     int   lastSpikes() const noexcept { return lastSpikes_; }
 
@@ -95,11 +144,22 @@ public:
             Scalar yL, yR;
             nho_.process_sample(xL, xR, yL, yR);
 
-            const Scalar inhib = std::clamp(Scalar(1) - lateral_ * (static_cast<Scalar>(spikes) / Scalar(32)), Scalar(0.2), Scalar(1));
+            const Scalar inhibRaw = std::clamp(Scalar(1) - lateral_ * (static_cast<Scalar>(spikes) / Scalar(32)), Scalar(0.2), Scalar(1));
+            // 518-V1-B2: suavizado del control (ver setSmoothInhib).
+            Scalar inhib = inhibRaw;
+            if (smoothInhib_) {
+                inhibSm_ += aInhib_ * (inhibRaw - inhibSm_);
+                inhib = inhibSm_;
+            }
             yL *= inhib; yR *= inhib;
 
             if (ohc_ > Scalar(0)) {
-                const Scalar g = Scalar(1) / (Scalar(1) + ohc_ * static_cast<Scalar>(cues.L) * Scalar(4));
+                Scalar g = Scalar(1) / (Scalar(1) + ohc_ * static_cast<Scalar>(cues.L) * Scalar(4));
+                // 518-V1-B2: suavizado de la ganancia OHC (ver setSmoothOhc).
+                if (smoothOhc_) {
+                    ohcSm_ += aOhc_ * (g - ohcSm_);
+                    g = ohcSm_;
+                }
                 yL *= g; yR *= g;
             }
             {   // ensanche M/S dirigido por el cue espacial
@@ -128,6 +188,13 @@ public:
             yL = knee(yL); yR = knee(yR);
             if (!std::isfinite(yL)) yL = xL;
             if (!std::isfinite(yR)) yR = xR;
+            // 518-V1 (F1): makeup del AGC (ver setAgcMakeup): cancela
+            // exactamente la normalización a −18 dB RMS sin tocar la
+            // rodilla (que ya vio la señal atenuada) ni OHC/NHO.
+            if (agcMakeup_) {
+                const Scalar makeup = Scalar(1) / std::max(agcGain_, Scalar(1.0e-6));
+                yL *= makeup; yR *= makeup;
+            }
             L[i] = xL + fade_ * (yL - xL);
             R[i] = xR + fade_ * (yR - xR);
         }
@@ -141,7 +208,14 @@ private:
     ivannanpe::LIFPool32       lifPool_;
     ivanna::BiquadEnvelopeBank envBank_;
     Scalar sr_ = Scalar(48000), aAtt_ = Scalar(0), aRel_ = Scalar(0), fadeStep_ = Scalar(0);
+    Scalar aInhib_ = Scalar(0);  // 518-V1-B2: polo del suavizado de inhibición (tau 3 ms)
+    Scalar aOhc_ = Scalar(0);  // 518-V1-B2: polo del suavizado de ganancia OHC (tau 10 ms)
     bool   enabled_ = false;
+    bool   agcMakeup_ = false;  // 518-V1 (F1): compensar el AGC (solo cadena fusionada)
+    bool   smoothInhib_ = false;  // 518-V1-B2: suavizar la inhibición lateral (solo cadena fusionada)
+    bool   smoothOhc_ = false;  // 518-V1-B2: suavizar la ganancia OHC (solo cadena fusionada)
+    Scalar inhibSm_ = Scalar(1);  // 518-V1-B2: estado del suavizado de inhibición
+    Scalar ohcSm_ = Scalar(1);  // 518-V1-B2: estado del suavizado de ganancia OHC
     Scalar harmonic_ = Scalar(0.2), lateral_ = Scalar(0.2), ohc_ = Scalar(0.3), masterLin_ = Scalar(1);
     Scalar agcGain_ = Scalar(1), rms_ = Scalar(0), fade_ = Scalar(0), desired_ = Scalar(1);
     uint32_t agcTick_ = 0;

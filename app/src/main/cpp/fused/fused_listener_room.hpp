@@ -44,11 +44,18 @@
 //      + softReflect ≤0.95, sdrf_diffuse_field.hpp) vive DENTRO de este
 //      operador, SIN controles nuevos: effectiveWet_ es la puerta y la
 //      densidad ρ_E; rt60Sec es el decaimiento del lazo SOLO sin IR
-//      cargada (con IR el campo es difusión pura, g=1). Sin IR cargada
-//      el campo ES la sala (antes el stage era bypass); con IR cargada
-//      difunde la cola RIR con espaciamiento GUE. La mezcla de potencia
-//      constante no cambia (el wet llega con la misma forma). Con
-//      effectiveWet_ = 0 el campo no corre y su estado se limpia.
+//      cargada; CON IR cargada el campo difunde con una fuga de lazo
+//      finita (RT60 ~3× rt60Sec — 518-V1-B4: con difusión pura g=1 el
+//      lazo atrapaba la energía del arranque y daba THD+N -60.6 dB
+//      @1 kHz; la fuga drena esa energía sin tocar el decaimiento
+//      temprano de la cola RIR). Sin IR cargada el campo ES la sala
+//      (antes el stage era bypass); con IR cargada difunde la cola RIR
+//      con espaciamiento GUE. La mezcla de potencia constante no cambia
+//      (el wet llega con la misma forma), SALVO sin IR cargada, donde
+//      es de potencia CORRELADA (518-V1-B4: el wet SDRF es un all-pass
+//      casi prompt, coherente con el seco; la mezcla de potencia suponía
+//      wet descorrelado y sumaba +1.46 dB @1 kHz). Con effectiveWet_ = 0
+//      el campo no corre y su estado se limpia.
 //   3. RoomCorrectionEq — ENVUELTO, instancia PROPIA (el Balance Tonal
 //      tiene la suya para el EQ de usuario). setCutOnly(true) + setTarget
 //      (roomCorrDb[10] directo, ya clampado a -12..0 en los controles).

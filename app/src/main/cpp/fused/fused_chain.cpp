@@ -994,8 +994,9 @@ bool FusedChain::applyCompiledExperience(
     // trim GENEZI queda DESBLOQUEADO: antes, la tabla única HEADPHONES
     // (+19.482 dB) se aplicaba también en GENEZI y vendía un 0.0 dB
     // falso (medido +2.060 dB de neto). El prototipo Fusión lo bloqueó
-    // con trim 0 interino; con la tabla GENEZI medida (+14.652 dB) el
-    // trim vuelve a aplicarse, ahora con el valor correcto.
+    // con trim 0 interino; con la tabla GENEZI medida (+5.149 dB,
+    // 518-V1, punto compilado) el trim vuelve a aplicarse, ahora con
+    // el valor correcto.
     const experience_compiler::NominalTable table =
         nominalTableForMode(userControls_.spatial.mode);
     double appliedGain = 0.0;
@@ -1004,8 +1005,21 @@ bool FusedChain::applyCompiledExperience(
                        compiled.amounts[o];
     }
     // El trim nominal se aplica en ambos modos con la tabla del modo
-    // vigente (GENEZI +14.652 dB, HEADPHONES +19.482 dB). Sin bloqueo.
-    nc.tonal.trimDb = static_cast<float>(-appliedGain);
+    // vigente (GENEZI +5.149 dB, HEADPHONES +6.689 dB, re-derivados en
+    // 518-V1). Sin bloqueo.
+    // 518-V1 (F5): CAP DE SEGURIDAD del trim. El trim viejo (+14.652 dB
+    // GENEZI / +19.482 dB HEADPHONES) recortaba el 29.7% de las muestras
+    // de un tono a −3 dBFS con la cadena vieja (y el 53.6% con la cadena
+    // corregida: el cerebro ya no pierde 12 dB). Un trim que empuja el
+    // pico por encima del techo es degradación garantizada, así que el
+    // trim aplicado nunca pasa de +12 dB: por encima, la tabla está
+    // obsoleta y hay que re-medirla, no recortar. El cap solo muerde si
+    // la tabla está mal (los trims correctos son +5.149 / +6.689 dB);
+    // si muerde, el resultado es infra-compensar (queda queda, seguro),
+    // nunca recortar. El trim del usuario (slider) no se toca: este cap
+    // es solo para el trim COMPILADO por P8.
+    const double trimDb = std::clamp(-appliedGain, -24.0, 12.0);
+    nc.tonal.trimDb = static_cast<float>(trimDb);
     setControls(nc);  // clamp + fundido de modo + reparto existentes.
     return true;
 }
@@ -1266,6 +1280,15 @@ void FusedChain::pushEffectiveControls() noexcept {
     // Puerta Genezi (Fallo 3a, PARCHE v2.6): el modo efectivo de HOLOS·Ω
     // sigue a spatial.mode en cada bloque (por si cambió sin setControls).
     eff.field.mode = eff.spatial.mode;
+    // 518-V1 (F2): OmniField es un renderizador binaural por stems (separa
+    // el mid y lo re-renderiza con FIRs binaurales en azimuts canónicos) —
+    // física de audífonos. En bocinas (SPEAKERS/GENEZI) colapsa el ILD
+    // (6→1.36 dB medido, OmniField solo) y genera IMD SMPTE −11.34 dB
+    // (OmniField solo; el núcleo HOLOS solo está en −48.33 dB y Phi en
+    // −48.04 dB). En 2.0+ va a 0, como la HRTF y hp.* (puerta Genezi).
+    // En audífonos no cambia nada (amount del usuario, como siempre).
+    if (ivanna::omega_output_is_speakers_like(eff.spatial.mode))
+        eff.field.omniAmount = 0.0f;
     brain_.setControls(eff.brain);
     spatial_.setControls(eff.spatial);
     field_.setControls(eff.field);

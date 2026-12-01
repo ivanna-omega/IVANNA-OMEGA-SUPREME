@@ -557,8 +557,8 @@ TEST(FusionButton, HolosDiffusePasaEnGeneziYNoEnSpeakers) {
 
 // ── Check 2a: el trim APLICADO en GENEZI (desbloqueo 2026-12-01) ──────
 // applyCompiledExperience aplica los amounts Y el trim recomputado con
-// la tabla nominal DEL MODO vigente: en GENEZI +14.652 dB (tabla GENEZI
-// medida), en HEADPHONES +19.482 dB (tabla HEADPHONES). El bloqueo
+// la tabla nominal DEL MODO vigente: en GENEZI +5.149 dB (tabla GENEZI
+// 518-V1), en HEADPHONES +6.689 dB (tabla HEADPHONES 518-V1). El bloqueo
 // interino (trim 0 en GENEZI, prototipo Fusión §3.4) queda RETIRADO:
 // con la tabla GENEZI medida ya no hay trim falso que vender. La cadena
 // se pone en el modo con los DEFAULTS (el fundido de modo se vacía con
@@ -618,10 +618,10 @@ TEST(FusionButton, TrimAplicadoEnGenezi) {
     EXPECT_TRUE(appliedH);
     EXPECT_NEAR(gotG.tonal.trimDb, expectedG, 1e-4);
     EXPECT_NEAR(gotH.tonal.trimDb, expectedH, 1e-4);
-    EXPECT_NEAR(expectedG, 14.652, 1e-3)
-        << "el trim GENEZI en all-1.0 debe ser +14.652 dB (tabla medida)";
-    EXPECT_NEAR(expectedH, 19.482, 1e-3)
-        << "el trim HEADPHONES en all-1.0 debe seguir en +19.482 dB";
+    EXPECT_NEAR(expectedG, 5.149, 1e-3)
+        << "el trim GENEZI en all-1.0 debe ser +5.149 dB (tabla 518-V1)";
+    EXPECT_NEAR(expectedH, 6.689, 1e-3)
+        << "el trim HEADPHONES en all-1.0 debe ser +6.689 dB (tabla 518-V1)";
     EXPECT_NEAR(gotG.spatial.amount, 1.0, 1e-6);
     EXPECT_NEAR(gotG.field.amount, 1.0, 1e-6);
     EXPECT_NEAR(gotG.brain.adaptation, 1.0, 1e-6);
@@ -631,15 +631,16 @@ TEST(FusionButton, TrimAplicadoEnGenezi) {
 // Parte A — la descomposición LOO en GENEZI (trim 0, tono 1 kHz
 // −3 dBFS, mismo método que p1p4_golden_rule.md) que alimenta la tabla
 // nominal GENEZI: contribuciones (all7 − sin-op, convención P1P4)
-// ORBE +0.020, HOLOS +0.045, SALA −0.043, VOLTERRA +0.000,
-// ARMONÍA +0.859, PULSO −0.008, NEURO −11.162; suma −10.289,
-// interacción −1.465. El VÍNCULO P8 en GENEZI (mismo assert que
+// ORBE +0.001, HOLOS −0.001, SALA −0.063, VOLTERRA +0.000,
+// ARMONÍA +0.000, PULSO −0.254, NEURO −2.034; suma −2.352,
+// interacción −0.223. El VÍNCULO P8 en GENEZI (mismo assert que
 // P1P4Ablation.LeaveOneOutAt1kHz, tolerancia 0.05 dB sin ensanchar):
-// neuroMarg + interacción = nominal NEURO GENEZI (−12.627 dB).
-// Parte B — el CONTRATO: ALL7 compilado EN GENEZI (trim +14.652 dB
-// de la tabla medida, vía del compilador, no a mano) cierra neto
-// ±0.10 dB @1 kHz. Antes era SKIP por falta de tabla; con la tabla
-// medida ya no hay nada que saltar.
+// neuroMarg + interacción = nominal NEURO GENEZI (−2.257 dB).
+// Parte B — el CONTRATO: ALL7 compilado EN GENEZI (trim +5.149 dB
+// de la tabla 518-V1, vía del compilador, no a mano) cierra neto
+// ±0.10 dB @1 kHz. El trim es solo ~50% efectivo en el punto
+// compilado (PULSO con punch=1.0 comprime ~2:1, D5), por eso el
+// trim (+5.149) es mayor que −ALL7 (+2.575).
 // NOTA DE STACK: este TEST no anida cadenas (all7ControlsCompiledInMode
 // construye una sola FusedChain de 3,07 MB); no añadirle otro
 // all7ControlsCompiledInMode anidado ni lambdas con estado grande.
@@ -657,7 +658,7 @@ TEST(FusionButton, LooEnGeneziConTrimCompilado) {
     // forzado a 0 solo para medir la descomposición).
     FusedControls all7 = all7ControlsCompiledInMode(
         ivanna::OmegaOutputMode::GENEZI);
-    EXPECT_NEAR(all7.tonal.trimDb, 14.652, 1e-3)
+    EXPECT_NEAR(all7.tonal.trimDb, 5.149, 1e-3)
         << "el helper debe traer el trim GENEZI compilado";
     all7.tonal.trimDb = 0.0f;
     double netL = 0.0, netR = 0.0;
@@ -667,8 +668,8 @@ TEST(FusionButton, LooEnGeneziConTrimCompilado) {
                 netAll7, netL, netR);
     // Marginales de referencia (convención P1P4: all7 − sin-op), medidos
     // en esta base 2026-12-01, idénticos al prototipo en 98b2213.
-    const double kRefMarg[7] = {+0.020, +0.045, -0.043,
-                                +0.000, +0.859, -0.008, -11.162};
+    const double kRefMarg[7] = {+0.001, -0.001, -0.063,
+                                +0.000, +0.000, -0.254, -2.034};
     double sumLoo = 0.0;
     double neuroMarg = 0.0;
     for (int o = 0; o < 7; ++o) {
@@ -693,14 +694,14 @@ TEST(FusionButton, LooEnGeneziConTrimCompilado) {
                 "%+.3f dB (nominal %+.3f, brecha %+.3f dB)\n",
                 sumLoo, netAll7, interaction, neuroMarg + interaction,
                 neuroCoeff, (neuroMarg + interaction) - neuroCoeff);
-    EXPECT_NEAR(sumLoo, -10.289, 0.5);
-    EXPECT_NEAR(interaction, -1.465, 0.1);
-    EXPECT_NEAR(neuroCoeff, -12.627, 0.05);
+    EXPECT_NEAR(sumLoo, -2.352, 0.5);
+    EXPECT_NEAR(interaction, -0.223, 0.1);
+    EXPECT_NEAR(neuroCoeff, -2.257, 0.05);
     EXPECT_NEAR(neuroMarg + interaction, neuroCoeff, 0.05)
         << "vínculo P8 roto en GENEZI: neuroMarg + interacción != "
            "nominal NEURO GENEZI";
     // Parte B: el contrato — mismo ALL7, ahora CON el trim compilado
-    // en GENEZI (+14.652 dB). La cadena neta debe cerrar 0.0 dB.
+    // en GENEZI (+5.149 dB, tabla 518-V1). La cadena neta debe cerrar 0.0 dB.
     FusedControls compiled =
         all7ControlsCompiledInMode(ivanna::OmegaOutputMode::GENEZI);
     const double netCompiled = netDb(compiled, netL, netR);
@@ -709,14 +710,15 @@ TEST(FusionButton, LooEnGeneziConTrimCompilado) {
                 compiled.tonal.trimDb, netCompiled, netL, netR);
     EXPECT_NEAR(netCompiled, 0.0, 0.10)
         << "el trim compilado GENEZI no cierra la ganancia neta 0.0 dB";
-    // Control negativo: el trim HEADPHONES (+19.482 dB) en GENEZI NO
-    // cierra (medido +2.060 dB) — es lo que el bloqueo interino evitaba
+    // Control negativo: el trim HEADPHONES (+6.689 dB) en GENEZI NO
+    // cierra (medido ≈ +0.76 dB — el trim es solo ~50% efectivo en el
+    // punto compilado, D5) — es lo que el bloqueo interino evitaba
     // vender. Si este EXPECT fallara, la tabla GENEZI sobraría.
     FusedControls wrongTrim = compiled;
-    wrongTrim.tonal.trimDb = 19.482f;
+    wrongTrim.tonal.trimDb = 6.689f;
     const double netWrong = netDb(wrongTrim, netL, netR);
     std::printf("[FUSION-2] control: trim HEADPHONES en GENEZI -> neto "
-                "%+.3f dB (esperado ≈ +2.06, fuera de ±0.10)\n",
+                "%+.3f dB (esperado ≈ +0.76, fuera de ±0.10)\n",
                 netWrong);
     EXPECT_GT(std::fabs(netWrong), 0.10)
         << "el trim HEADPHONES cerraría en GENEZI: la tabla GENEZI "
@@ -724,13 +726,12 @@ TEST(FusionButton, LooEnGeneziConTrimCompilado) {
 }
 
 // ── Check 3: residuo por banda ERB ────────────────────────────────────
-// Ruido, ALL7 compilado EN GENEZI (trim +14.652 dB de la tabla medida).
-// Umbral §3.6: ninguna banda peor que +2.65 dB. Medido con el trim
-// GENEZI aplicado (2026-12-01): peor banda +0.74 dB — la cota se
-// mantiene (margen 1.91 dB). Con trim 0 la peor banda era −8.04 dB;
-// el trim no la desplaza 1:1 (+14.65 dB) porque la absorción del
-// PULSO con ruido es mayor que con tono. Lo que este check veta es
-// que alguna banda se DISPARE por encima de la cota conocida.
+// Ruido, ALL7 compilado EN GENEZI (trim +5.149 dB, tabla 518-V1).
+// Umbral §3.6: ninguna banda peor que +2.65 dB. Con el trim viejo
+// (+14.652 dB) la peor banda era +0.74 dB; con el trim nuevo (+5.149 dB)
+// la peor banda baja ~9.5 dB (queda muy por debajo de la cota).
+// Lo que este check veta es que alguna banda se DISPARE por encima
+// de la cota conocida.
 TEST(FusionButton, ResiduoPorBandaErb) {
     const auto in = makeNoise(0.5);
     FusedControls c =
