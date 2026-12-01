@@ -129,6 +129,7 @@ fun RouteSelectorCard(
                 modifier = Modifier.weight(1f)
             )
         }
+        PlainLabelBlock(spec = FusedControlSpecs.routeSelector)
         Text(
             when (selection) {
                 RouteSelection.AUTO -> "AUTO: el árbitro decide por beacon; captura en delta si el módulo procesa."

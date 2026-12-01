@@ -127,6 +127,7 @@ fun WarpedLatticeAxisCard(
         }
 
         AuroraSlider(
+        PlainLabelBlock(spec = FusedControlSpecs.axis1Lattice)
             label = "COMPENSACIÓN NO-LINEAL Bl(x) (VOLTERRA INVERSO)",
             value = state.warpedLatticeBlDrive,
             range = 0f..1f,
@@ -136,6 +137,7 @@ fun WarpedLatticeAxisCard(
                 NativeBridge.safeSetWarpedLatticeBlDrive(drive)
             }
         )
+        PlainLabelBlock(spec = FusedControlSpecs.axis1BlDrive)
 
         AuroraSlider(
             label = "FACTOR DE DEFORMACIÓN ALOPASO BARK λ",
@@ -147,6 +149,7 @@ fun WarpedLatticeAxisCard(
                 NativeBridge.safeSetWarpedLatticeLambda(lam)
             }
         )
+        PlainLabelBlock(spec = FusedControlSpecs.axis1Lambda)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -167,6 +170,7 @@ fun WarpedLatticeAxisCard(
                 }
             )
         }
+        PlainLabelBlock(spec = FusedControlSpecs.axis1Chirp)
 
         if (onOpenDetail != null) {
             DetailRouteButton("ABRIR LABORATORIO EJE 1 (CELOSÍA DEFORMADA)", AuroraCyan, onOpenDetail)
@@ -226,6 +230,7 @@ fun TransharmonicCvnnAxisCard(
         }
 
         AuroraSlider(
+        PlainLabelBlock(spec = FusedControlSpecs.axis2Cvnn)
             label = "GANANCIA TRANSARMÓNICA COHERENTE EN FASE (k=2,3)",
             value = state.transharmonicHarmonicGain,
             range = 0f..1f,
@@ -235,6 +240,7 @@ fun TransharmonicCvnnAxisCard(
                 NativeBridge.safeSetTransharmonicHarmonicGain(g)
             }
         )
+        PlainLabelBlock(spec = FusedControlSpecs.axis2Gain)
 
         AuroraSlider(
             label = "CANCELACIÓN DESTRUCTIVA IMD (VOLTERRA 2º ORDEN)",
@@ -246,6 +252,7 @@ fun TransharmonicCvnnAxisCard(
                 NativeBridge.safeSetTransharmonicImdCancel(imd)
             }
         )
+        PlainLabelBlock(spec = FusedControlSpecs.axis2Imd)
 
         AuroraSlider(
             label = "HISTÉRESIS MAGNÉTICA DE CINTA 2\" (JILES-ATHERTON RK2)",
@@ -257,6 +264,7 @@ fun TransharmonicCvnnAxisCard(
                 NativeBridge.safeSetTransharmonicAnalogTapeDrive(tape)
             }
         )
+        PlainLabelBlock(spec = FusedControlSpecs.axis2Tape)
 
         if (onOpenDetail != null) {
             DetailRouteButton("ABRIR LABORATORIO EJE 2 (CVNN + DDSP HILBERT)", NeonMagenta, onOpenDetail)
@@ -316,6 +324,7 @@ fun SnnNmfHoaAxisCard(
         }
 
         AuroraSlider(
+        PlainLabelBlock(spec = FusedControlSpecs.axis3Snn)
             label = "INMERSIVIDAD BINAURAL ESFÉRICA HOA 4º ORDEN",
             value = state.snnHoaImmersivity,
             range = 0f..1f,
@@ -325,6 +334,7 @@ fun SnnNmfHoaAxisCard(
                 NativeBridge.safeSetSnnHoaImmersivity(w)
             }
         )
+        PlainLabelBlock(spec = FusedControlSpecs.axis3Immersivity)
 
         AuroraSlider(
             label = "UMBRAL DE POTENCIAL DE MEMBRANA LIF SNN (V_th)",
@@ -336,6 +346,7 @@ fun SnnNmfHoaAxisCard(
                 NativeBridge.safeSetSnnSpikeThreshold(th)
             }
         )
+        PlainLabelBlock(spec = FusedControlSpecs.axis3Threshold)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -356,6 +367,7 @@ fun SnnNmfHoaAxisCard(
                 }
             )
         }
+        PlainLabelBlock(spec = FusedControlSpecs.axis3Sched)
 
         if (onOpenDetail != null) {
             DetailRouteButton("ABRIR LABORATORIO EJE 3 (SNN + NMF HOA 16CH)", PhosphorGreen, onOpenDetail)
@@ -415,6 +427,7 @@ fun PinnaManifoldAxisCard(
         }
 
         AuroraSlider(
+        PlainLabelBlock(spec = FusedControlSpecs.axis4Pinna)
             label = "MEZCLA WET/DRY DEL FILTRO FIR PERSONALIZADO",
             value = state.pinnaManifoldWetMix,
             range = 0f..1f,
@@ -424,6 +437,7 @@ fun PinnaManifoldAxisCard(
                 NativeBridge.safeSetPinnaManifoldWetMix(wet)
             }
         )
+        PlainLabelBlock(spec = FusedControlSpecs.axis4Wet)
 
         AuroraSlider(
             label = "PROFUNDIDAD DE CONCHA CAVUM (z₀ LATENTE)",
@@ -435,6 +449,7 @@ fun PinnaManifoldAxisCard(
                 NativeBridge.safeCalibratePinnaManifold(c, state.pinnaHelixCurl, state.pinnaHeadWidth)
             }
         )
+        PlainLabelBlock(spec = FusedControlSpecs.axis4Concha)
 
         AuroraSlider(
             label = "CURVATURA DEL HÉLIX / ANTI-HÉLIX (z₁ LATENTE)",
@@ -446,6 +461,7 @@ fun PinnaManifoldAxisCard(
                 NativeBridge.safeCalibratePinnaManifold(state.pinnaConchaDepth, h, state.pinnaHeadWidth)
             }
         )
+        PlainLabelBlock(spec = FusedControlSpecs.axis4Helix)
 
         AuroraSlider(
             label = "ANCHO INTERAURAL CEFÁLICO (z₂ LATENTE)",
@@ -457,6 +473,7 @@ fun PinnaManifoldAxisCard(
                 NativeBridge.safeCalibratePinnaManifold(state.pinnaConchaDepth, state.pinnaHelixCurl, w)
             }
         )
+        PlainLabelBlock(spec = FusedControlSpecs.axis4Width)
 
         OutlinedButton(
             onClick = {
@@ -539,6 +556,7 @@ fun ShmFarrowArbitratorAxisCard(
         }
 
         AuroraSlider(
+        PlainLabelBlock(spec = FusedControlSpecs.axis5Farrow)
             label = "ALINEACIÓN DE FASE INTERAURAL MSO (FARROW 5º ORDEN)",
             value = state.msoItdNanoseconds,
             range = -50000f..50000f,
@@ -548,6 +566,7 @@ fun ShmFarrowArbitratorAxisCard(
                 NativeBridge.safeSetMsoItdNanoseconds(ns)
             }
         )
+        PlainLabelBlock(spec = FusedControlSpecs.axis5Mso)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -568,6 +587,7 @@ fun ShmFarrowArbitratorAxisCard(
                 }
             )
         }
+        PlainLabelBlock(spec = FusedControlSpecs.axis5Ebpf)
 
         Row(
             modifier = Modifier.fillMaxWidth(),

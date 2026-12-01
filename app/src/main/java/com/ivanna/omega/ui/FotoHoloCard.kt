@@ -133,6 +133,7 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
                 Text(if (subEnvironmentOpen) "Cerrar subentorno" else "Abrir subentorno 3D", color = AuroraCyan)
             }
         }
+        PlainLabelBlock(spec = FusedControlSpecs.fotoholoScene)
         Text("Vista paramétrica seleccionada: $selectedScene", color = TextSecondary, fontSize = 11.sp)
         TextButton(onClick = { context.startActivity(Intent(context, RoomArCaptureActivity::class.java)) }) {
             Text("ABRIR AR & ESCÁNER RP-88 · CÁMARA 6-DoF", color = AuroraCyan)
@@ -192,6 +193,7 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Modular el ancho estéreo", color = MagistralText, fontSize = 12.sp)
             Switch(checked = enabled, onCheckedChange = { enabled = it; FotoHoloEngine.setEnabled(context, it) })
+        PlainLabelBlock(spec = FusedControlSpecs.fotoholoEnabled)
         }
         Text("Intensidad: ${(intensity * 100).toInt()} %  (±${(FotoHoloMath.MAX_OFFSET * intensity * 100).toInt()} % de ancho como máximo)", color = TextSecondary, fontSize = 11.sp)
         Slider(
@@ -199,9 +201,11 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
             onValueChange = { intensity = it; FotoHoloEngine.setIntensity(context, it) },
             valueRange = 0f..1f
         )
+        PlainLabelBlock(spec = FusedControlSpecs.fotoholoIntensity)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Bypass A/B (oír sin modular)", color = MagistralText, fontSize = 12.sp)
             Switch(checked = bypass, onCheckedChange = { bypass = it; FotoHoloEngine.setBypass(it) })
+        PlainLabelBlock(spec = FusedControlSpecs.fotoholoBypass)
         }
 
         val status = when {

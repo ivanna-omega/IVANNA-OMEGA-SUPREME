@@ -119,6 +119,13 @@ void FusedChain::distributeControls() noexcept {
     dynamics_.setControls(userControls_.dynamics);
 }
 
+// Sala firma (slot JNI 62): solo hilo de control (ver fused_chain.hpp).
+// No toca userControls_: el JNI ya puso el id ahí vía setControls /
+// setControlsRamped; esto solo aplica el banco HRTF al id vigente.
+bool FusedChain::applySignatureRoom(int id) noexcept {
+    return spatial_.setSignatureRoom(id);
+}
+
 // ── S12/510 — FUNDIDO DE APLICACIÓN POR HOP (SLEW) ───────────────────────
 // Interpolación lineal de UN campo continuo entre extremos clampados.
 // t ∈ [0, 1]; con t == 1 el resultado es EXACTAMENTE `b` (sin deriva).

@@ -96,6 +96,21 @@ void FusedSpatial::setControls(const SpatialControls& c) noexcept {
     if (prepared_) applyControls();
 }
 
+// Sala firma (slot JNI 62): solo hilo de control, nunca process().
+// El parseo del .sofa corre en este hilo; el HrtfManager lo carga en el
+// banco inactivo y conmuta con crossfade (seguro concurrente con el
+// audio). setSignatureRoom no es noexcept: se caza todo y se devuelve
+// false sin tocar nada (fail-closed).
+bool FusedSpatial::setSignatureRoom(int id) noexcept {
+    if (id < 0 || id > 3) return false;
+    if (id == hrtf_.signatureRoom()) return true;
+    try {
+        return hrtf_.setSignatureRoom(id);
+    } catch (...) {
+        return false;
+    }
+}
+
 void FusedSpatial::applyControls() noexcept {
     // XTC/AuxField: bocina plana o Genezi (trayecto de altavoz).
     const bool speakers = isSpeakersLike();

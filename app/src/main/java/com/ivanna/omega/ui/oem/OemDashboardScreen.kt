@@ -1,5 +1,7 @@
 package com.ivanna.omega.ui.oem
 
+import com.ivanna.omega.ui.FusedControlSpecs
+import com.ivanna.omega.ui.PlainLabelBlock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -81,6 +83,7 @@ fun OemDashboardScreen(
                 Icons.Default.Speaker, AmberSignal,
                 indicator = if (state.auxOn) "ACTIVO" else "APAGADO",
                 indicatorOk = state.auxOn, onClick = onToggleAux)
+            PlainLabelBlock(spec = FusedControlSpecs.oemAux)
 
             NavModuleCard("ACÚSTICA · SAF · RIR",
                 "Sala activa · RT60 · Difusión · Ambiente",

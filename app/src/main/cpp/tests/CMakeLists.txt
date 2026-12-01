@@ -3445,6 +3445,9 @@ add_executable(test_fused_chain
   ${FUSED_CHAIN_SOURCES}
 )
 target_include_directories(test_fused_chain PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_fused_chain PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
 target_compile_options(test_fused_chain PRIVATE -Wall -Wextra)
 target_link_libraries(test_fused_chain PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
 if(IVANNA_SAN_FLAGS)

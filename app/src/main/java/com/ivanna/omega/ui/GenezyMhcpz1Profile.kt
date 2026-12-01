@@ -103,6 +103,7 @@ fun GenezyMhcpz1ProfileCard(modifier: Modifier = Modifier) {
                 enabled = it
                 prefs.edit().putBoolean("enabled", it).apply()
             })
+            PlainLabelBlock(spec = FusedControlSpecs.genezyProfile)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Extensión lateral de satélites L/R", color = TextPrimary, fontSize = 12.sp)
@@ -110,6 +111,7 @@ fun GenezyMhcpz1ProfileCard(modifier: Modifier = Modifier) {
                 lateralExtension = it
                 prefs.edit().putBoolean("lateral_extension", it).apply()
             })
+            PlainLabelBlock(spec = FusedControlSpecs.genezyLateral)
         }
         Text("Frontales: 2 bocinas + 2 tweeters por lado · 8 Ω declarados", color = TextSecondary, fontSize = 11.sp)
         Text("Satélites laterales L/R: 24 Ω declarados por lado", color = TextSecondary, fontSize = 11.sp)

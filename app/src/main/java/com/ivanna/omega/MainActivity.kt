@@ -944,6 +944,14 @@ fun OmegaApp() {
                                 )
                 }
             }
+            // ── PANELES CLÁSICOS (LEGACY) ───────────────────────────────────
+            // Reorganización UI Fase 2: los 7 paneles huérfanos de main
+            // 98b2213 con montaje propio, detrás del Modo desarrollador.
+            composable(IvannaRoute.PANELES_CLASICOS) {
+                DevGate(nav) {
+                    com.ivanna.omega.ui.LegacyPanelsScreen(onBack = { nav.popBackStack() })
+                }
+            }
             // ── ESTADO DE MOTORES ─────────────────────────────────────────
             // Motores que corrían en background sin ningún panel visible:
             // RouteDspCalibrator, AudioBackendSelector, UsbAudioProManager,

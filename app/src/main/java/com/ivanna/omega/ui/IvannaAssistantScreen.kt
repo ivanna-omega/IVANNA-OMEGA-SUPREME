@@ -205,6 +205,7 @@ fun IvannaAssistantScreen(
                             checkedTrackColor = PhosphorGreen.copy(alpha = 0.35f)
                         )
                     )
+                    PlainLabelBlock(spec = FusedControlSpecs.asstOmniRoute)
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(

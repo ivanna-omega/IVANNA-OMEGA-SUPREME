@@ -302,6 +302,7 @@ fun SystemHubScreen(
                     checked = voiceProtectionEnabled,
                     onCheckedChange = { onVoiceProtectionChange(it) }
                 )
+                PlainLabelBlock(spec = FusedControlSpecs.navVoiceProtection)
             }
             androidx.compose.material3.OutlinedButton(onClick = {
                 runCatching {
@@ -332,6 +333,7 @@ fun SystemHubScreen(
             HubCard("FASE 7: HEGEMONÍA", "Computer Vision & AutoEQ", NeonMagenta) { onOpenDevRoute("phase7") }
             HubCard("WFS · CALIBRACIÓN DE SALA", "Posición X/Y/Z · Preset 7ch", NeonMagenta) { onOpenDevRoute("wfs_calibration") }
             HubCard("SOFA · AF · RIR · SAF", "Panel de motores avanzados", AuroraCyan) { onOpenDevRoute(IvannaRoute.AUDIO_CONTROL_HUB) }
+            HubCard("PANELES CLÁSICOS (LEGACY)", "Paneles huérfanos integrados · HRTF/RIR/SAF · FotoHolo · Coclear", AuroraCyan) { onOpenDevRoute(IvannaRoute.PANELES_CLASICOS) }
             HubCard("VISUALIZADOR DE ESPECTRO", "FFT 64-Band · Bark Perceptual", AuroraCyan) { onOpenDevRoute("visualizer") }
             HubCard("MUSIC INTELLIGENCE", "Análisis musical en tiempo real", PhosphorGreen) { onOpenDevRoute("music_intelligence") }
             HubCard("CONCIERTOS LEGENDARIOS", "Los 30 mejores conciertos de rock", AmberSignal) { onOpenDevRoute(IvannaRoute.ROCK_CONCERTS) }

@@ -135,6 +135,7 @@ fun ProfileSelectorScreen(
         Spacer(Modifier.height(12.dp))
 
         // ── Lista de perfiles ─────────────────────────────────
+        PlainLabelBlock(spec = FusedControlSpecs.profileSelector)
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp)

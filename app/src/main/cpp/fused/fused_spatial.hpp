@@ -67,6 +67,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "fused/fused_controls.hpp"
@@ -154,6 +155,25 @@ public:
     void trackingTelemetry(float out[5]) const noexcept;
     // ¿Hay dataset HRTF medido cargado? false = síntesis analítica.
     bool hasHrtfDataset() const noexcept { return hrtf_.hasDataset(); }
+    // ¿Hay un .sofa medido cargado (sala firma o carga directa)?
+    // false = IHR1/síntesis. Distinto de hasHrtfDataset (dataset IHR1).
+    bool hasSofaDataset() const noexcept { return hrtf_.hasSofaDataset(); }
+    // ── Sala firma (slot JNI 62, ListenerRoomControls::signatureRoom) ──
+    // Aplica el id del catálogo SOFA medido (SignatureRooms.kt) al HRTF
+    // de ORBE: 0 = ninguna (vuelve IHR1/síntesis), 1..3 = salas.
+    // HILO: solo hilo de control (JNI, tras setControls/setControlsRamped).
+    // NUNCA desde process() ni desde applyControls(): setSignatureRoom
+    // parsea el .sofa (hasta 10,5 MB) en el hilo que llama y eso en el
+    // hilo de audio serían underruns. El HrtfManager carga en el banco
+    // inactivo y conmuta con crossfade, así que la llamada concurrente
+    // con process() es segura. No-op si el id ya es el vigente; false
+    // (sin tocar nada) si el id es inválido o el .sofa no se puede
+    // cargar como medido. Fail-closed ante excepciones del loader.
+    bool setSignatureRoom(int id) noexcept;
+    int signatureRoom() const noexcept { return hrtf_.signatureRoom(); }
+    // Directorio que se prueba PRIMERO al buscar los .sofa del catálogo
+    // (tests: IVANNA_SOFA_ASSET_DIR; app: dir de assets extraídos).
+    void setSofaSearchDir(const std::string& dir) { hrtf_.setSofaSearchDir(dir); }
     // PARCHE v2.6 (Fallo 4 / punto 3): ¿queda alguna cola de fundido
     // activa? (ORBE 15 ms, XTC 20 ms, AuxField 20 ms, WFS). process()
     // solo retorna temprano (bit-transparente) si isNeutral() Y no hay

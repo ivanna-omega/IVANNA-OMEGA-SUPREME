@@ -39,10 +39,13 @@ fun PinnaMetricsSection(modifier: Modifier = Modifier) {
             Text("Geometría de tu oreja (pinna)", style = MaterialTheme.typography.titleMedium)
             Text("Concha: ${concha.toInt()} mm", style = MaterialTheme.typography.bodySmall)
             Slider(value = concha, onValueChange = { concha = it; save() }, valueRange = 20f..45f)
+            PlainLabelBlock(spec = FusedControlSpecs.pinnaMetrics)
             Text("Hélix: ${helix.toInt()} mm", style = MaterialTheme.typography.bodySmall)
             Slider(value = helix, onValueChange = { helix = it; save() }, valueRange = 50f..80f)
+            PlainLabelBlock(spec = FusedControlSpecs.pinnaMetrics)
             Text("Fosa: ${fosa.toInt()} mm", style = MaterialTheme.typography.bodySmall)
             Slider(value = fosa, onValueChange = { fosa = it; save() }, valueRange = 15f..35f)
+            PlainLabelBlock(spec = FusedControlSpecs.pinnaMetrics)
             Button(onClick = {
                 val m = HrtfSubjectSelector.PinnaMetrics(concha, helix, fosa)
                 matched = HrtfSubjectSelector.findBestMatch(context, m)

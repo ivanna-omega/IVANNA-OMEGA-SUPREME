@@ -310,26 +310,33 @@ fun EscuchaMagistralScreen(
         }
         MagistralAnimatedCard(visible = visible, index = 1) {
             MagistralSectionTitle("4 MAESTROS")
+            // LEGACY (Fase 2 UI, mapa §B.2): resumen duplicado exacto de
+            // FUSIÓN; la canónica es FusedOperatorsScreen.
+            LegacyBanner("FUSIÓN · 7 operadores (FusedOperatorsScreen)")
             AuroraSlider(
                 "ORBE · Ω", controls.spatial.amount, 0f..1f,
                 spec = FusedControlSpecs.orbeAmount, showSpecInline = true,
                 displayValue = { "%.2f".format(it) }
             ) { update(controls.copy(spatial = controls.spatial.copy(amount = it))) }
+            PlainLabelBlock(spec = FusedControlSpecs.orbeAmount)
             AuroraSlider(
                 "HOLOS · Ω", controls.field.amount, 0f..1f,
                 spec = FusedControlSpecs.holosAmount, showSpecInline = true,
                 displayValue = { "%.2f".format(it) }
             ) { update(controls.copy(field = controls.field.copy(amount = it))) }
+            PlainLabelBlock(spec = FusedControlSpecs.holosAmount)
             AuroraSlider(
                 "Φ · HIPER-OPERADOR", controls.field.phiAmount, 0f..1f,
                 spec = FusedControlSpecs.phiAmount, showSpecInline = true,
                 displayValue = { "%.2f".format(it) }
             ) { update(controls.copy(field = controls.field.copy(phiAmount = it))) }
+            PlainLabelBlock(spec = FusedControlSpecs.phiAmount)
             AuroraSlider(
                 "VOLTERRA · Ω", controls.transducer.correction, 0f..1f,
                 spec = FusedControlSpecs.volterraCorrection, showSpecInline = true,
                 displayValue = { "%.2f".format(it) }
             ) { update(controls.copy(transducer = controls.transducer.copy(correction = it))) }
+            PlainLabelBlock(spec = FusedControlSpecs.volterraCorrection)
         }
         MagistralAnimatedCard(visible = visible, index = 2) {
             Row(
