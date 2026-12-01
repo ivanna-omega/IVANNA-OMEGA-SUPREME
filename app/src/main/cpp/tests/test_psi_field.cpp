@@ -172,13 +172,13 @@ TEST(PsiField, BioControlLossZeroIsIdenticalToLegacy) {
 }
 
 TEST(PsiField, BioControlLossLowersEquilibrium) {
-    // η* = 0.9, τ = 2 s, L = 1.0, λ = 0.1 → equilibrio 0.9 − 0.1·1·2 = 0.7.
+    // η* = 0.9, τ = 4 s (§18-8), L = 1.0, λ = 0.1 → equilibrio 0.9 − 0.1·1·4 = 0.5.
     Ivanna::BioControl5D c(0.5, 2.0);
     c.setSensorPresent(true);
-    for (int i = 0; i < 2000; ++i) {  // 20 s = 10τ: convergido
+    for (int i = 0; i < 2000; ++i) {  // 20 s = 5τ: convergido
         c.update(0.01, 0.9, 1.0, 0.1);
     }
-    EXPECT_NEAR(c.eta(), 0.7, 0.02);
+    EXPECT_NEAR(c.eta(), 0.5, 0.02);
     // Sin pérdida, el mismo controlador llega a 0.9.
     Ivanna::BioControl5D d(0.5, 2.0);
     d.setSensorPresent(true);
@@ -241,8 +241,8 @@ TEST(PsiFieldRuntime, GammaIsOneWithoutSensor) {
 TEST(PsiFieldRuntime, EtaTracksWithSensorAndLoss) {
     ivanna::psi::PsiFieldRuntime rt;
     rt.setSensorPresent(true);
-    for (int i = 0; i < 2000; ++i) rt.update(0.01, 0.9, 1.0, 0.1);
-    // Equilibrio 0.9 − 0.1·1·2 = 0.7 (misma EDO que BioControl5D).
+    for (int i = 0; i < 2000; ++i) rt.update(0.01, 0.9, 1.0, 0.05);
+    // Equilibrio 0.9 − 0.05·1·4 = 0.7 (misma EDO que BioControl5D, τ = 4 s).
     EXPECT_NEAR(rt.eta(), 0.7, 0.02);
     // η por encima de la basal → Γ > 1.
     EXPECT_GT(rt.gamma(), 1.0f);

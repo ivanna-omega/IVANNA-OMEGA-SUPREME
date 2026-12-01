@@ -55,7 +55,7 @@ TEST(FiveDPhase0, EtaConvergesWithoutOvershoot) {
     BioControl5D c(0.5, 2.0);
     c.setSensorPresent(true);
     double prev = c.eta();
-    for (int i = 0; i < 1000; ++i) {  // 10 s, η* = 0.9
+    for (int i = 0; i < 2000; ++i) {  // 20 s = 5τ (τ_η = 4 s, §18-8)
         c.update(0.01, 0.9);
         EXPECT_GE(c.eta(), prev - 1e-12) << "η no debe bajar subiendo a 0.9";
         EXPECT_LE(c.eta(), 0.9 + 1e-12) << "η no debe sobrepasar η*";
@@ -66,29 +66,27 @@ TEST(FiveDPhase0, EtaConvergesWithoutOvershoot) {
 
 TEST(FiveDPhase0, EtaTimeConstantTau) {
     // Tras t = τ_η, η debe haber recorrido (1 − 1/e) ≈ 63.2 % del salto.
-    BioControl5D c(0.5, 2.0);
+    // §18-8: τ_η = 4.0 s FIJO (τ=2 s PROHIBIDO, τ=1 s inestable).
+    BioControl5D c(0.5, 2.0);  // 2.0 pedido → 4.0 aplicado
     c.setSensorPresent(true);
-    DriveEta(c, 0.9, 2.0);  // exactamente τ_η = 2 s
+    DriveEta(c, 0.9, 4.0);  // exactamente τ_η = 4 s
     const double expected = 0.5 + 0.4 * (1.0 - 1.0 / std::exp(1.0));
-    EXPECT_NEAR(c.eta(), expected, 0.01) << "τ_η = 2.0 s";
-    // Y con τ_η = 1 s la convergencia es el doble de rápida: en 5 s
-    // (5τ) el residuo es e⁻⁵ ≈ 0.7 %.
-    BioControl5D fast(0.5, 1.0);
-    fast.setSensorPresent(true);
-    DriveEta(fast, 0.9, 5.0);
-    EXPECT_NEAR(fast.eta(), 0.9, 0.01);
+    EXPECT_NEAR(c.eta(), expected, 0.01) << "τ_η = 4.0 s";
+    // Y en 20 s (5τ) el residuo es e⁻⁵ ≈ 0.7 %.
+    DriveEta(c, 0.9, 16.0);
+    EXPECT_NEAR(c.eta(), 0.9, 0.01);
 }
 
 TEST(FiveDPhase0, EtaClampedToUnitInterval) {
     BioControl5D c(0.5, 2.0);
     c.setSensorPresent(true);
-    for (int i = 0; i < 3000; ++i) {  // 30 s = 15τ → residuo ~1.5e-7
+    for (int i = 0; i < 6000; ++i) {  // 60 s = 15τ → residuo ~1.5e-7
         c.update(0.01, 2.0);  // η* fuera de rango
         EXPECT_GE(c.eta(), 0.0);
         EXPECT_LE(c.eta(), 1.0);
     }
     EXPECT_NEAR(c.eta(), 1.0, 1e-6);
-    for (int i = 0; i < 3000; ++i) {
+    for (int i = 0; i < 6000; ++i) {
         c.update(0.01, -5.0);
         EXPECT_GE(c.eta(), 0.0);
         EXPECT_LE(c.eta(), 1.0);
@@ -133,11 +131,11 @@ TEST(FiveDPhase0, GammaSlewRate) {
     DriveEta(c, 0.9, 10.0);
     const double g0 = c.gammaB(1.0, 1.0, 0.01);  // snap inicial ≈ 1.35
     EXPECT_NEAR(g0, 1.35, 1e-9);
-    // η cae de golpe a 0.1: con dt = 0.1 s el slew permite solo 0.05 dB.
+    // η cae de golpe a 0.1: con dt = 0.1 s el slew permite solo 0.1 dB (§18-8: 1.0 dB/s).
     DriveEta(c, 0.1, 10.0);
     const double g1 = c.gammaB(1.0, 1.0, 0.1);
     const double dbMoved = std::abs(20.0 * std::log10(g1) - 20.0 * std::log10(g0));
-    EXPECT_LE(dbMoved, 0.05 + 1e-9) << "|dΓ_b/dt| ≤ 0.5 dB/s";
+    EXPECT_LE(dbMoved, 0.1 + 1e-9) << "|dΓ_b/dt| ≤ 1.0 dB/s";
     EXPECT_GT(g1, 1.3) << "apenas se ha movido en 0.1 s";
     // Con tiempo suficiente, llega al objetivo clampado (−3 dB).
     for (int i = 0; i < 200; ++i) c.gammaB(1.0, 1.0, 0.1);
@@ -197,13 +195,13 @@ TEST(FiveDPhase0, FailClosedWithoutSensor) {
 TEST(FiveDPhase0, SensorLostFadesToDefaults) {
     BioControl5D c(0.5, 2.0);
     c.setSensorPresent(true);
-    DriveEta(c, 0.9, 10.0);
+    DriveEta(c, 0.9, 20.0);  // 20 s = 5τ (τ_η = 4 s)
     EXPECT_NEAR(c.eta(), 0.9, 0.01);
     c.onSensorLost();
     EXPECT_FALSE(c.isFiveDActive());
     EXPECT_NEAR(c.eta(), 0.9, 0.01) << "congela: no salta a defaults";
     // η* se ignora aunque el "sensor" siga reportando 0.9.
-    for (int i = 0; i < 300; ++i) c.update(0.1, 0.9);  // 30 s = 15τ
+    for (int i = 0; i < 600; ++i) c.update(0.1, 0.9);  // 60 s = 15τ
     EXPECT_NEAR(c.eta(), 0.5, 1e-6) << "desvanece a η₀ con τ_η";
     EXPECT_FALSE(c.state().fading);
     // Las salidas del lazo desvanecen con η (dt grande = slew completo).
@@ -219,16 +217,16 @@ TEST(FiveDPhase0, ToneAmplitudeFollowsEta) {
     BioControl5D c(0.5, 2.0);
     c.setSensorPresent(true);
     EXPECT_NEAR(c.emergentToneAmplitude(kA4, kR), kA4 * kR, 1e-12);
-    DriveEta(c, 0.9, 30.0);
+    DriveEta(c, 0.9, 60.0);  // 60 s = 15τ (τ_η = 4 s)
     EXPECT_NEAR(c.emergentToneAmplitude(kA4, kR), kA4 * kR * 1.2, 1e-6)
         << "η=0.9 → ×(1+0.5·0.4) = ×1.2";
-    DriveEta(c, 0.1, 30.0);
+    DriveEta(c, 0.1, 60.0);
     EXPECT_NEAR(c.emergentToneAmplitude(kA4, kR), kA4 * kR * 0.8, 1e-6)
         << "η=0.1 → ×(1−0.5·0.4) = ×0.8";
     // Correlación amplitud–η ≈ 1 en un barrido (predicción P5, §6).
     std::vector<double> etas, amps;
     for (double target = 0.1; target <= 0.91; target += 0.1) {
-        DriveEta(c, target, 20.0);
+        DriveEta(c, target, 30.0);  // 7.5τ por escalón
         etas.push_back(c.eta());
         amps.push_back(c.emergentToneAmplitude(kA4, kR));
     }
@@ -360,6 +358,38 @@ TEST(FiveDPhase0, UpdateIgnoresNonPositiveDtAndTauClamped) {
     c.update(-1.0, 0.9);
     EXPECT_DOUBLE_EQ(c.eta(), 0.5);
     EXPECT_DOUBLE_EQ(BioControl5D(0.5, 10.0).tauEta(), 4.0);
-    EXPECT_DOUBLE_EQ(BioControl5D(0.5, 0.1).tauEta(), 1.0);
-    EXPECT_DOUBLE_EQ(BioControl5D(0.5, 2.0).tauEta(), 2.0);
+    EXPECT_DOUBLE_EQ(BioControl5D(0.5, 0.1).tauEta(), 4.0);
+    EXPECT_DOUBLE_EQ(BioControl5D(0.5, 2.0).tauEta(), 4.0);
+}
+
+// Guardas de estabilidad §18-8 (v2.5.517): τ_η = 4.0 s fijo, actuador
+// >0.75 dB/s (3 dB en <4 s) y η en [0,1] ────────────────────────────────────
+TEST(FiveDPhase0, StabilityGuards517) {
+    // τ_η: cualquier valor pedido (1 s inestable, 2 s prohibido, 8 s fuera
+    // de rango) colapsa a 4.0 s, el único valor estable de la propuesta.
+    EXPECT_DOUBLE_EQ(BioControl5D(0.5, 1.0).tauEta(), 4.0);
+    EXPECT_DOUBLE_EQ(BioControl5D(0.5, 2.0).tauEta(), 4.0);
+    EXPECT_DOUBLE_EQ(BioControl5D(0.5, 8.0).tauEta(), 4.0);
+    BioControl5D c(0.5, 2.0);
+    c.setTau(1.0);
+    EXPECT_DOUBLE_EQ(c.tauEta(), 4.0);
+    EXPECT_DOUBLE_EQ(BioControl5D().tauEta(), 4.0);  // default también 4.0
+    // Actuador: recorre 3 dB en 3.0 s (< 4 s). Con el slew viejo (0.5 dB/s)
+    // en 3 s solo recorrería 1.5 dB y este assert fallaría.
+    c.setSensorPresent(true);
+    DriveEta(c, 0.9, 20.0);              // η ≈ 0.9 → Γ_b ≈ +2.6 dB
+    const double startDb = 20.0 * std::log10(c.gammaB(1.0, 1.0, 0.01));
+    EXPECT_NEAR(startDb, 20.0 * std::log10(1.35), 1e-9);
+    DriveEta(c, 0.1, 20.0);              // η ≈ 0.1 → objetivo −3 dB
+    const double g = c.gammaB(1.0, 1.0, 3.0);  // un paso de 3.0 s
+    EXPECT_NEAR(20.0 * std::log10(g), startDb - 3.0, 1e-9) << "3 dB en 3 s";
+    // η clip [0,1]: η* = ±5 no saca a η del intervalo (ni siquiera un paso).
+    BioControl5D d(0.5, 4.0);
+    d.setSensorPresent(true);
+    for (int i = 0; i < 1000; ++i) {
+        d.update(0.01, 5.0);
+        EXPECT_LE(d.eta(), 1.0);
+        d.update(0.01, -5.0);
+        EXPECT_GE(d.eta(), 0.0);
+    }
 }
