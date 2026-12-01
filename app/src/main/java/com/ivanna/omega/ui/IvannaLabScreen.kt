@@ -9,7 +9,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -23,20 +25,23 @@ import com.ivanna.omega.ui.theme.*
 
 // Umbrales de alerta pedidos en el brief: THD>1% = rojo, SNR<60dB = amarillo.
 private fun thdColor(thd: Float) = when {
-    thd < 0f -> TextMuted
+    thd < 0f -> IvannaColors().textSecondary
     thd > 1f -> CoralWarn
     thd > 0.3f -> AmberSignal
     else -> PhosphorGreen
 }
 private fun snrColor(snr: Float) = when {
     snr < 0f && snr != -1f -> PhosphorGreen
-    snr == -1f -> TextMuted
+    snr == -1f -> IvannaColors().textSecondary
     snr < 60f -> AmberSignal
     else -> PhosphorGreen
 }
 
 @Composable
 fun IvannaLabScreen(modifier: Modifier = Modifier) {
+    val haptics = LocalHapticFeedback.current
+    val medirSource = remember { MutableInteractionSource() }
+    val medirScale = IvannaMotion.rememberPressScale(IvannaMotion.rememberIvannaPressed(medirSource))
     val snapshot by IvannaLabMonitor.snapshot.collectAsState()
     val autoActive by IvannaLabMonitor.autoMeasureActive.collectAsState()
 
@@ -45,8 +50,8 @@ fun IvannaLabScreen(modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxSize().background(ObsidianVoid).padding(16.dp)
             .verticalScroll(rememberScrollState())
     ) {
-        Text("IVANNA LAB", color = AuroraCyan, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-        Text("THD · IMD · LUFS · SNR · Peak · True Peak", color = TextMuted, fontSize = 11.sp)
+        Text("IVANNA LAB", color = AuroraCyan, style = IvannaType.SectionTitle, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+        Text("THD · IMD · LUFS · SNR · Peak · True Peak", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
         Spacer(Modifier.height(16.dp))
 
         Row(
@@ -54,23 +59,25 @@ fun IvannaLabScreen(modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Button(
-                onClick = { IvannaLabMonitor.measureNow() },
-                colors = ButtonDefaults.buttonColors(containerColor = AuroraCyan, contentColor = ObsidianDeep),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f)
-            ) { Text("MEDIR AHORA", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                onClick = { with(IvannaMotion) { haptics.ivannaTick() }; IvannaLabMonitor.measureNow() },
+                colors = IvannaComponents.primaryButtonColors(),
+                interactionSource = medirSource,
+                modifier = with(IvannaMotion) { Modifier.weight(1f).ivannaPressScale(medirScale) },
+                shape = RoundedCornerShape(10.dp)
+            ) { Text("MEDIR AHORA", fontWeight = FontWeight.Bold, style = IvannaType.ControlLabel) }
 
             OutlinedButton(
-                onClick = { IvannaLabMonitor.resetAndStart() },
+                onClick = { with(IvannaMotion) { haptics.ivannaTick() }; IvannaLabMonitor.resetAndStart() },
                 shape = RoundedCornerShape(10.dp)
-            ) { Text("RESET", fontSize = 12.sp) }
+            ) { Text("RESET", style = IvannaType.ControlLabel) }
         }
 
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Auto-medición cada 30s", color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text("Auto-medición cada 30s", color = TextPrimary, style = IvannaType.BodySmall, modifier = Modifier.weight(1f))
             Switch(
                 checked = autoActive,
+                colors = IvannaComponents.switchColors(),
                 onCheckedChange = { on ->
                     if (on) IvannaLabMonitor.startAutoMeasure() else IvannaLabMonitor.stopAutoMeasure()
                 }
@@ -84,7 +91,7 @@ fun IvannaLabScreen(modifier: Modifier = Modifier) {
 
         if (snapshot == null) {
             Text("Sin mediciones todavía — pulsa MEDIR AHORA o activa auto-medición.",
-                color = TextMuted, fontSize = 12.sp)
+                color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.ControlLabel)
         } else {
             val s = snapshot!!
             LabMetricRow("THD", s.thd, "%", thdColor(s.thd))
@@ -101,9 +108,9 @@ fun IvannaLabScreen(modifier: Modifier = Modifier) {
                     Modifier.fillMaxWidth().border(1.dp, ObsidianEdge, RoundedCornerShape(10.dp))
                         .background(ObsidianSoft, RoundedCornerShape(10.dp)).padding(12.dp)
                 ) {
-                    Text("REPORTE", color = AuroraCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("REPORTE", color = AuroraCyan, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Spacer(Modifier.height(6.dp))
-                    Text(s.report, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+                    Text(s.report, color = TextSecondary, style = IvannaType.MicroLabel, lineHeight = 15.sp)
                 }
             }
         }
@@ -113,13 +120,13 @@ fun IvannaLabScreen(modifier: Modifier = Modifier) {
         // monitor del ecualizador FIR evolutivo de 512 bandas — su sitio es
         // el laboratorio, junto a las mediciones de la cadena.
         Spacer(Modifier.height(16.dp))
-        Text("EQ EVOLUTIVO · CMA-ES", color = AuroraCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text("EQ EVOLUTIVO · CMA-ES", color = AuroraCyan, style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(6.dp))
         Text(
             "El motor genoma evolutivo (LM-CMA-ES) prueba muchas soluciones y se " +
                 "queda con la mejor. El paso σ es la distancia de mutación por " +
                 "generación: menor valor = calibración de mayor precisión.",
-            color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp
+            color = TextSecondary, style = IvannaType.MicroLabel, lineHeight = 15.sp
         )
         Spacer(Modifier.height(8.dp))
         CmaEsFitnessPanel()
@@ -133,10 +140,10 @@ private fun LabMetricRow(label: String, value: Float, unit: String, color: Color
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = TextSecondary, fontSize = 13.sp)
+        Text(label, color = TextSecondary, style = IvannaType.BodySmall)
         Text(
             if (value == -1f) "—" else "%.2f %s".format(value, unit),
-            color = color, fontSize = 14.sp, fontWeight = FontWeight.Bold
+            color = color, style = IvannaType.Body, fontWeight = FontWeight.Bold
         )
     }
 }
