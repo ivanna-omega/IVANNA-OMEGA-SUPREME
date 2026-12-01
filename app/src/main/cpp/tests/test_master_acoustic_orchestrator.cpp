@@ -32,8 +32,8 @@ TEST(MasterAcousticOrchestratorTest, UnifiedArchitecture_ZeroAllocationsAndPOD) 
     static_assert(sizeof(RawAudioMetrics) % sizeof(uint32_t) == 0,
                   "RawAudioMetrics debe ser múltiplo de 4 bytes para seqlock atómico");
 
-    // Verificar que OmegaDspSnapshot respeta el presupuesto máximo de ABI (<= 856 bytes; v18 = 856 B).
-    EXPECT_LE(sizeof(OmegaDspSnapshot), 856u);
+    // Verificar que OmegaDspSnapshot respeta el presupuesto máximo de ABI (<= 888 bytes; v19 = 888 B: fused_* + hmac[32], omega_control_bus.h).
+    EXPECT_LE(sizeof(OmegaDspSnapshot), 888u);
 }
 
 // ── FASE 1: Estabilidad de Referencia — Robustez Numérica y Cero NaN ─────────

@@ -558,7 +558,8 @@ TEST(FusionButton, HolosDiffusePasaEnGeneziYNoEnSpeakers) {
 // ── Check 2a: el trim APLICADO en GENEZI (desbloqueo 2026-12-01) ──────
 // applyCompiledExperience aplica los amounts Y el trim recomputado con
 // la tabla nominal DEL MODO vigente: en GENEZI +5.149 dB (tabla GENEZI
-// 518-V1), en HEADPHONES +6.689 dB (tabla HEADPHONES 518-V1). El bloqueo
+// 518-V1), en HEADPHONES +10.078 dB (tabla HEADPHONES re-derivada
+// fix31-shard3; era +6.689 dB en 518-V1). El bloqueo
 // interino (trim 0 en GENEZI, prototipo Fusión §3.4) queda RETIRADO:
 // con la tabla GENEZI medida ya no hay trim falso que vender. La cadena
 // se pone en el modo con los DEFAULTS (el fundido de modo se vacía con
@@ -620,8 +621,9 @@ TEST(FusionButton, TrimAplicadoEnGenezi) {
     EXPECT_NEAR(gotH.tonal.trimDb, expectedH, 1e-4);
     EXPECT_NEAR(expectedG, 5.149, 1e-3)
         << "el trim GENEZI en all-1.0 debe ser +5.149 dB (tabla 518-V1)";
-    EXPECT_NEAR(expectedH, 6.689, 1e-3)
-        << "el trim HEADPHONES en all-1.0 debe ser +6.689 dB (tabla 518-V1)";
+    EXPECT_NEAR(expectedH, 10.078, 1e-3)
+        << "el trim HEADPHONES en all-1.0 debe ser +10.078 dB (tabla "
+           "re-derivada fix31-shard3)";
     EXPECT_NEAR(gotG.spatial.amount, 1.0, 1e-6);
     EXPECT_NEAR(gotG.field.amount, 1.0, 1e-6);
     EXPECT_NEAR(gotG.brain.adaptation, 1.0, 1e-6);
@@ -710,15 +712,18 @@ TEST(FusionButton, LooEnGeneziConTrimCompilado) {
                 compiled.tonal.trimDb, netCompiled, netL, netR);
     EXPECT_NEAR(netCompiled, 0.0, 0.10)
         << "el trim compilado GENEZI no cierra la ganancia neta 0.0 dB";
-    // Control negativo: el trim HEADPHONES (+6.689 dB) en GENEZI NO
-    // cierra (medido ≈ +0.76 dB — el trim es solo ~50% efectivo en el
-    // punto compilado, D5) — es lo que el bloqueo interino evitaba
-    // vender. Si este EXPECT fallara, la tabla GENEZI sobraría.
+    // Control negativo: el trim HEADPHONES (+10.078 dB, tabla
+    // re-derivada fix31-shard3; era +6.689 dB en 518-V1) en GENEZI NO
+    // cierra (previsto ≈ +2.46 dB: +0.76 dB medido con el trim viejo
+    // +6.689 más (10.078−6.689)×0.5026 ≈ +1.70 dB — el trim es solo
+    // ~50% efectivo en el punto compilado, D5) — es lo que el bloqueo
+    // interino evitaba vender. Si este EXPECT fallara, la tabla GENEZI
+    // sobraría.
     FusedControls wrongTrim = compiled;
-    wrongTrim.tonal.trimDb = 6.689f;
+    wrongTrim.tonal.trimDb = 10.078f;
     const double netWrong = netDb(wrongTrim, netL, netR);
     std::printf("[FUSION-2] control: trim HEADPHONES en GENEZI -> neto "
-                "%+.3f dB (esperado ≈ +0.76, fuera de ±0.10)\n",
+                "%+.3f dB (esperado ≈ +2.46, fuera de ±0.10)\n",
                 netWrong);
     EXPECT_GT(std::fabs(netWrong), 0.10)
         << "el trim HEADPHONES cerraría en GENEZI: la tabla GENEZI "
