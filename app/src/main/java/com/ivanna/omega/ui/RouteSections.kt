@@ -125,10 +125,10 @@ fun RouteSectionHeader(section: RouteSection, modifier: Modifier = Modifier) {
             )
             Text(
                 section.tag, color = TextPrimary,
-                fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, letterSpacing = 1.2.sp
+                style = IvannaType.BodySmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
             )
         }
-        Text(section.description, color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp)
+        Text(section.description, color = TextSecondary, style = IvannaType.MicroLabel)
     }
 }
 
@@ -508,13 +508,13 @@ fun LegacyBanner(canonical: String, modifier: Modifier = Modifier) {
     ) {
         Text(
             "LEGACY — VÍA DUPLICADA", color = AmberSignal,
-            fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp
+            style = IvannaType.MicroLabel.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
         )
         Text(
             "La vía canónica es: $canonical. Estos controles se mantienen por " +
                 "compatibilidad y no se borran, pero lo que muevas aquí tiene su " +
                 "control canónico en otro sitio.",
-            color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp
+            color = TextSecondary, style = IvannaType.MicroLabel
         )
     }
 }

@@ -1973,34 +1973,6 @@ object FusedControlSpecs {
         whenUse = "Apagado por defecto (OFF): el árbitro es fail-closed, solo actúa si lo enciendes.",
         whenAvoid = "No lo enciendas si estás midiendo el sonido puro sin procesar."
     )
-    val consvAmount = SpecInfo(
-        title = "Conservación · Cantidad",
-        what = "Cuánto aplica el árbitro de conservación perceptual (0 = apagado, bit-exacto).",
-        purpose = "Que el sonido no se degrade al aplicar los efectos.",
-        whenUse = "Apagado por defecto (0.0): el árbitro es fail-closed, solo actúa si lo pides.",
-        whenAvoid = "No lo enciendas esperando «más conservación» sin comparar: 0 es el bypass bit-exacto."
-    )
-    val consvEnergyCap = SpecInfo(
-        title = "Conservación · Techo de energía",
-        what = "Cuánta energía por banda se permite (0-1).",
-        purpose = "Poner un tope a la energía de cada banda.",
-        whenUse = "1.0 es sin techo, el valor por defecto.",
-        whenAvoid = "No bajes el techo sin medir: recortar energía es recortar música."
-    )
-    val consvPhaseCoherence = SpecInfo(
-        title = "Conservación · Coherencia de fase",
-        what = "Lo suave que cambia la ganancia (0-1).",
-        purpose = "Que los cambios de ganancia no se oigan como saltos.",
-        whenUse = "0.5 es el valor por defecto.",
-        whenAvoid = "No la bajes buscando cambios más rápidos: los saltos se oyen."
-    )
-    val consvInertia = SpecInfo(
-        title = "Conservación · Inercia",
-        what = "Lo continuo que es el estado del campo en el tiempo (0-0.99).",
-        purpose = "Que el campo no salte de un estado a otro.",
-        whenUse = "0.82 es el valor por defecto.",
-        whenAvoid = "No la subas buscando estabilidad: demasiada inercia deja el campo dormido."
-    )
     // ── A.11 FOTOHOLO / COCLEAR / PINNA ──
 
     val fotoholoEnable = SpecInfo(

@@ -548,7 +548,7 @@ fun FusedOperatorsScreen(
                     ) { update(controls.copy(spatial = s.copy(parallaxAmount = it))) }
                     Text(
                         "Radio de cabeza: ${"%.4f".format(s.headRadiusM)} m (foto medida · default KEMAR 0.0875 m)",
-                        color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                        color = ivannaColors.textSecondary, style = IvannaType.Telemetry
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -656,7 +656,7 @@ fun FusedOperatorsScreen(
                         "Corrección de sala por banda (10 bandas, solo corte −12..0 dB). " +
                             "En 0.0 dB en las 10 bandas manda la medición guardada; " +
                             "al mover una banda, manda tu ajuste.",
-                        color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                        color = ivannaColors.textSecondary, style = IvannaType.Telemetry
                     )
                     // Fase 2 UI: controles nuevos (§C.1 del mapa). Las 10
                     // bandas son las de RoomProbe (31.5 Hz–16 kHz, una
@@ -733,7 +733,7 @@ fun FusedOperatorsScreen(
                         SpecInfoButtonSmall(spec = FusedControlSpecs.salaSweep)
                         Text(
                             sweepSummary,
-                            color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                            color = ivannaColors.textSecondary, style = IvannaType.Telemetry
                         )
                     }
                 }
@@ -838,7 +838,7 @@ fun FusedOperatorsScreen(
                     if (!RouteBDeviceGate.fusionAllowed(usbDacPresent, fusionOverride)) {
                         Text(
                             "FUSIÓN requiere DAC USB conectado (o el override manual de abajo).",
-                            color = TextMuted, fontSize = 11.sp,
+                            color = ivannaColors.textSecondary, style = IvannaType.BodySmall,
                         )
                     }
                     // Override manual explícito de FUSIÓN (§3.5.1): solo
