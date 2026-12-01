@@ -1,6 +1,7 @@
 package com.ivanna.omega.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -110,6 +112,7 @@ fun MagiskStatusPanel(
     var moduleActive    by remember { mutableStateOf(false) }
     var moduleVersion   by remember { mutableStateOf("") }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val haptics = LocalHapticFeedback.current
     var daemonRunning   by remember { mutableStateOf(false) }
     // Senal REAL del efecto en audioserver (beacon de omega_effect), no solo "el daemon vive".
     var effectState     by remember { mutableStateOf(DSPBridge.EffectState.UNAVAILABLE) }
@@ -198,11 +201,11 @@ fun MagiskStatusPanel(
                     color = AuroraCyan,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
+                    style = IvannaType.Body,
                     letterSpacing = 1.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable { onBack() }
+                        .clickable { with(IvannaMotion) { haptics.ivannaTick() }; onBack() }
                         .padding(vertical = 8.dp, horizontal = 4.dp)
                 )
             }
@@ -223,7 +226,7 @@ fun MagiskStatusPanel(
                 color = MagistralGoldHi,
                 fontFamily = MagistralSerif,
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
+                style = IvannaType.Body,
                 letterSpacing = 2.sp
             )
             SpecInfoButton(routeABSpec)
@@ -264,7 +267,7 @@ fun MagiskStatusPanel(
                     "/ivanna_omega_supreme_v${com.ivanna.omega.BuildConfig.VERSION_NAME}.zip",
                     color = AmberSignal,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
+                    style = IvannaType.Telemetry,
                     modifier = Modifier.padding(10.dp)
                 )
             }
@@ -289,7 +292,7 @@ fun MagiskStatusPanel(
             color = MagistralGoldHi,
             fontFamily = MagistralSerif,
             fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
+            style = IvannaType.BodySmall,
             letterSpacing = 2.sp
         )
         Text(
@@ -307,11 +310,11 @@ fun MagiskStatusPanel(
             },
             color = when (effectState) {
                 DSPBridge.EffectState.PROCESSING -> PhosphorGreen
-                DSPBridge.EffectState.UNAVAILABLE -> TextMuted
+                DSPBridge.EffectState.UNAVAILABLE -> IvannaDesignSystem.colors.textSecondary
                 else -> TextPrimary.copy(alpha = 0.85f)
             },
             fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
+            style = IvannaType.Telemetry,
             fontWeight = FontWeight.Bold
         )
         val ev = routeBEvidence
@@ -327,14 +330,14 @@ fun MagiskStatusPanel(
             },
             color = TextSecondary,
             fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp
+            style = IvannaType.Telemetry
         )
         Text(
             text = "Regla: frames del beacon avanzando = Ruta B procesando. " +
                 "enabled_count / consumer_gen no aplican en este HAL.",
-            color = TextMuted,
+            color = IvannaDesignSystem.colors.textSecondary,
             fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp
+            style = IvannaType.Telemetry
         )
 
         Spacer(Modifier.height(6.dp))
@@ -345,7 +348,7 @@ fun MagiskStatusPanel(
             color = MagistralGoldHi,
             fontFamily = MagistralSerif,
             fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
+            style = IvannaType.Body,
             letterSpacing = 2.sp
         )
 
@@ -357,11 +360,11 @@ fun MagiskStatusPanel(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("SOCKET", color = TextPrimary.copy(alpha = 0.5f),
-                    fontFamily = FontFamily.Monospace, fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace, style = IvannaType.Telemetry,
                     modifier = Modifier.width(82.dp))
-                Box(Modifier.size(8.dp).clip(CircleShape).background(TextMuted))
-                Text("N/A (sin módulo Magisk)", color = TextMuted,
-                    fontFamily = FontFamily.Monospace, fontSize = 12.sp,
+                Box(Modifier.size(8.dp).clip(CircleShape).background(IvannaDesignSystem.colors.textSecondary))
+                Text("N/A (sin módulo Magisk)", color = IvannaDesignSystem.colors.textSecondary,
+                    fontFamily = FontFamily.Monospace, style = IvannaType.ControlLabel,
                     fontWeight = FontWeight.Bold)
             }
         } else {
@@ -373,7 +376,7 @@ fun MagiskStatusPanel(
                     "Fallback legacy:   /data/pf/pf.sock",
             color = TextSecondary,
             fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp
+            style = IvannaType.Telemetry
         )
 
         Spacer(Modifier.height(6.dp))
@@ -390,7 +393,7 @@ fun MagiskStatusPanel(
         ) {
             Text(
                 "ACCIONES", color = MagistralGoldHi, fontFamily = MagistralSerif,
-                fontWeight = FontWeight.Bold, fontSize = 13.sp, letterSpacing = 2.sp
+                fontWeight = FontWeight.Bold, style = IvannaType.BodySmall, letterSpacing = 2.sp
             )
             SpecInfoButton(permissionsSpec)
         }
@@ -488,12 +491,12 @@ fun MagiskStatusPanel(
         if (lastCommandOutput.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Text("Última respuesta del daemon:", color = TextSecondary,
-                fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                fontFamily = FontFamily.Monospace, style = IvannaType.Telemetry)
             Text(
                 text = lastCommandOutput.take(400),
                 color = PhosphorGreen,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
+                style = IvannaType.Telemetry,
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(ObsidianSoft.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
@@ -511,7 +514,7 @@ fun MagiskStatusPanel(
                         "La app también procesa su propia salida local vía DSPBridge.",
                 color = TextSecondary,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp
+                style = IvannaType.Telemetry
             )
         }
     }
@@ -522,12 +525,12 @@ private fun StatusRow(label: String, active: Boolean, activeText: String, inacti
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(label, color = TextPrimary.copy(alpha = 0.5f), fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp, modifier = Modifier.width(82.dp))
+            style = IvannaType.Telemetry, modifier = Modifier.width(82.dp))
         Box(Modifier.size(8.dp).clip(CircleShape)
             .background(if (active) PhosphorGreen else CoralWarn))
         Text(if (active) activeText else inactiveText,
             color = if (active) PhosphorGreen else CoralWarn,
-            fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            fontFamily = FontFamily.Monospace, style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -538,15 +541,20 @@ private fun ActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressScale = IvannaMotion.rememberPressScale(IvannaMotion.rememberIvannaPressed(interactionSource))
+    val pressModifier = with(IvannaMotion) { Modifier.ivannaPressScale(pressScale) }
     val containerColor = if (enabled) AuroraCyan.copy(alpha = 0.18f) else ObsidianEdge.copy(alpha = 0.4f)
     val borderColor    = if (enabled) AuroraCyan else ObsidianEdge
-    val textColor      = if (enabled) AuroraCyan else TextMuted
+    val textColor      = if (enabled) AuroraCyan else IvannaDesignSystem.colors.textSecondary
     Box(
-        modifier = modifier
+        modifier = modifier.then(pressModifier)
             .clip(RoundedCornerShape(8.dp))
             .background(containerColor)
             .border(1.dp, borderColor, RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, interactionSource = interactionSource,
+                onClick = { with(IvannaMotion) { haptics.ivannaTick() }; onClick() })
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -554,7 +562,7 @@ private fun ActionButton(
             text = label,
             color = textColor,
             fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
+            style = IvannaType.Telemetry,
             fontWeight = FontWeight.Bold,
             maxLines = 1,                   // FIX: evita apilado vertical de letras
             softWrap = false,               // FIX: nunca parte el label
@@ -573,20 +581,20 @@ private fun InstallHelp() {
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text("MÓDULO NO DETECTADO", color = AmberSignal, fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            style = IvannaType.Telemetry, fontWeight = FontWeight.Bold)
         Text("Para procesar el audio de TODAS las apps del sistema:",
-            color = TextSecondary, fontSize = 11.sp)
+            color = TextSecondary, style = IvannaType.MicroLabel)
         Text(
             "1. Flashea magisk_module/ desde Magisk Manager\n" +
                     "2. Reinicia el dispositivo\n" +
                     "3. Verifica persist.ivanna.magisk_active=1\n" +
                     "   desde Termux: getprop persist.ivanna.magisk_active",
-            color = TextPrimary.copy(alpha = 0.8f), fontFamily = FontFamily.Monospace, fontSize = 10.sp
+            color = TextPrimary.copy(alpha = 0.8f), fontFamily = FontFamily.Monospace, style = IvannaType.Telemetry
         )
         Text(
             "⚠ Sin el módulo el socket muestra N/A — esto es normal.\n" +
                     "El DSP local de la app sigue activo vía DSPBridge (AudioEffect sessions).",
-            color = TextSecondary, fontSize = 10.sp
+            color = TextSecondary, style = IvannaType.MicroLabel
         )
     }
 }
