@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -30,6 +31,7 @@ fun OemAiScreen(
     onBack: () -> Unit,
     onSetAdaptEnabled: (Boolean) -> Unit = {}
 ) {
+    val haptics = LocalHapticFeedback.current
     Column(
         Modifier.fillMaxSize().background(ObsidianVoid)
             .windowInsetsPadding(WindowInsets.systemBars)
@@ -41,10 +43,10 @@ fun OemAiScreen(
             }
             Column(Modifier.weight(1f)) {
                 Text("IA ADAPTATIVA", color = NeonMagenta, fontWeight = FontWeight.ExtraBold,
-                    fontSize = 12.sp, letterSpacing = 1.5.sp)
-                Text("Clasificador · Decisiones · Aprendizaje", color = TextMuted, fontSize = 9.sp)
+                    style = IvannaType.ControlLabel, letterSpacing = 1.5.sp)
+                Text("Clasificador · Decisiones · Aprendizaje", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
             }
-            PulseDot(if (state.adaptiveRunning) NeonMagenta else TextMuted)
+            PulseDot(if (state.adaptiveRunning) NeonMagenta else IvannaDesignSystem.colors.textSecondary)
         }
 
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
@@ -54,14 +56,14 @@ fun OemAiScreen(
             OemCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("CLASIFICADOR DE CONTENIDO", color = TextMuted, fontSize = 8.sp,
+                    Text("CLASIFICADOR DE CONTENIDO", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Surface(shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier.clickable { onSetAdaptEnabled(!state.adaptiveRunning) },
+                        modifier = Modifier.clickable { with(IvannaMotion) { haptics.ivannaTick() }; onSetAdaptEnabled(!state.adaptiveRunning) },
                         color = if (state.adaptiveRunning) NeonMagenta.copy(0.15f) else ObsidianEdge) {
                         Text(if (state.adaptiveRunning) "ADAPTANDO" else "FALLBACK",
-                            color = if (state.adaptiveRunning) NeonMagenta else TextMuted,
-                            fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                            color = if (state.adaptiveRunning) NeonMagenta else IvannaDesignSystem.colors.textSecondary,
+                            style = IvannaType.MicroLabel, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                     }
                 }
@@ -74,18 +76,18 @@ fun OemAiScreen(
                 Spacer(Modifier.height(5.dp))
                 ClassBar("BAJOS",  state.probBass,    AmberSignal,   state.dominantClass == 2)
                 Spacer(Modifier.height(5.dp))
-                ClassBar("SILENCIO",state.probSilence,TextMuted,     state.dominantClass == 3)
+                ClassBar("SILENCIO",state.probSilence,IvannaDesignSystem.colors.textSecondary,     state.dominantClass == 3)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Clase dominante:", color = TextMuted, fontSize = 9.sp)
+                    Text("Clase dominante:", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
                     Text(state.dominantLabel, color = NeonMagenta, fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                        style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
                 }
             }
 
             // Decisiones IA
             OemCard(Modifier.fillMaxWidth()) {
-                Text("AJUSTES AUTOMÁTICOS ACTIVOS", color = TextMuted, fontSize = 8.sp,
+                Text("AJUSTES AUTOMÁTICOS ACTIVOS", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
                 TelRow("Ancho espacial IA", "${"%.2f".format(state.spatialWidth)}×", NeonMagenta)
@@ -93,7 +95,7 @@ fun OemAiScreen(
                     if (state.exciterRed > 0.5f) AmberSignal else PhosphorGreen)
                 TelRow("Compresor adaptativo", "${"%.0f".format(state.compAmount * 100)}%", AuroraCyan)
                 TelRow("Voz protegida", if (state.voiceProtect > 0.5f) "Sí" else "No",
-                    if (state.voiceProtect > 0.5f) PhosphorGreen else TextMuted)
+                    if (state.voiceProtect > 0.5f) PhosphorGreen else IvannaDesignSystem.colors.textSecondary)
                 TelRow("Margen de seguridad",
                     if (state.signalActive) "${"%.0f".format(state.safetyMargin * 100)}%" else "Sin señal",
                     PhosphorGreen)
@@ -102,20 +104,20 @@ fun OemAiScreen(
             // Evolutionary EQ
             if (expertMode) {
                 OemCard(Modifier.fillMaxWidth()) {
-                    Text("EVOLUTIONARY EQ (CMA-ES)", color = TextMuted, fontSize = 8.sp,
+                    Text("EVOLUTIONARY EQ (CMA-ES)", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Spacer(Modifier.height(8.dp))
                     TelRow("Mejor fitness", "${"%.4f".format(state.evoBestFitness)}", AuroraCyan)
                     TelRow("Generación", "${state.evoGeneration}", NeonMagenta)
                     Text("El EQ evolutivo optimiza los coeficientes de filtro minimizando " +
                          "la desviación perceptual desde la respuesta de referencia HRTF.",
-                        color = TextMuted, fontSize = 8.sp, lineHeight = 12.sp)
+                        color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel, lineHeight = 12.sp)
                 }
             }
 
             // Learning mode info
             OemCard(Modifier.fillMaxWidth()) {
-                Text("APRENDIZAJE · BIAS EMA", color = TextMuted, fontSize = 8.sp,
+                Text("APRENDIZAJE · BIAS EMA", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -123,7 +125,7 @@ fun OemAiScreen(
                     "el sistema registra la corrección en learning_bias.jsonl. La próxima vez " +
                     "que detecte el mismo contenido, incorpora el sesgo aprendido. Sin modelo " +
                     "TFLite externo: todo el aprendizaje ocurre on-device.",
-                    color = TextSecondary, fontSize = 9.sp, lineHeight = 14.sp
+                    color = TextSecondary, style = IvannaType.MicroLabel
                 )
             }
 
@@ -136,7 +138,7 @@ fun OemAiScreen(
                         Icon(Icons.Default.Warning, null, tint = AmberSignal, modifier = Modifier.size(16.dp))
                         Text("Motor adaptativo en modo fallback. Activa el módulo Magisk " +
                              "para habilitar el pipeline completo.",
-                            color = AmberSignal, fontSize = 9.sp)
+                            color = AmberSignal, style = IvannaType.MicroLabel)
                     }
                 }
             }
@@ -148,7 +150,7 @@ fun OemAiScreen(
 private fun ClassBar(label: String, value: Float, color: Color, dominant: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, color = if (dominant) color else TextMuted, fontSize = 8.sp,
+        Text(label, color = if (dominant) color else IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel,
             fontWeight = if (dominant) FontWeight.Bold else FontWeight.Normal,
             modifier = Modifier.width(52.dp))
         Box(Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp)).background(ObsidianEdge)) {
@@ -157,7 +159,7 @@ private fun ClassBar(label: String, value: Float, color: Color, dominant: Boolea
                 .background(if (dominant) color else color.copy(alpha = 0.4f)))
         }
         Text("${"%.0f".format(value * 100)}%",
-            color = if (dominant) color else TextMuted, fontSize = 8.sp,
+            color = if (dominant) color else IvannaDesignSystem.colors.textSecondary, style = IvannaType.Telemetry,
             fontFamily = FontFamily.Monospace, modifier = Modifier.width(34.dp))
     }
 }
