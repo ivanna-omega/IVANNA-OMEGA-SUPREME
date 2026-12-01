@@ -12,7 +12,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,6 +83,7 @@ private val headTrackingSpec = SpecInfo(
 @Composable
 fun SpatialControlPanel(onBack: () -> Unit = {}) {
     val context = LocalContext.current
+    val colors = IvannaDesignSystem.colors
     var cfg by remember { mutableStateOf(SpatialControlStore.load(context)) }
     var adaptivePrefs by remember { mutableStateOf(AdaptiveControlsPrefs.load(context)) }
     var hybridTele by remember { mutableStateOf(NativeBridge.safeGetHybridMagistralTelemetry()) }
@@ -240,10 +240,11 @@ fun SpatialControlPanel(onBack: () -> Unit = {}) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("CONTROL ESPACIAL", color = MagistralGoldHi, fontFamily = MagistralSerif,
-                fontWeight = FontWeight.Bold, fontSize = 14.sp, letterSpacing = 2.sp,
+            Text("CONTROL ESPACIAL", color = MagistralGoldHi,
+                style = IvannaType.SectionTitle.copy(fontFamily = MagistralSerif, fontWeight = FontWeight.Bold),
+                letterSpacing = 2.sp,
                 modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = onBack) { Text("← VOLVER", fontSize = 10.sp) }
+            OutlinedButton(onClick = onBack) { Text("← VOLVER", style = IvannaType.MicroLabel) }
         }
 
         // ── Ficha del entorno · Spatial (Pantalla VI del prototipo) ────────
@@ -252,27 +253,24 @@ fun SpatialControlPanel(onBack: () -> Unit = {}) {
         // ── HRTF ──
         PanelCard("HRTF — ${if (metrics.hrtfActive) "ACTIVO" else "OFF"}", spec = hrtfSpec) {
             ToggleRow("Activar HRTF", cfg.hrtfEnabled) { apply(cfg.copy(hrtfEnabled = it)) }
-            Text("Sujeto:", color = TextSecondary, fontSize = 11.sp)
+            Text("Sujeto:", color = TextSecondary, style = IvannaType.MicroLabel)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SpatialControlStore.SUBJECTS.forEach { s ->
-                    val sel = cfg.hrtfSubject == s
-                    Text(s, color = if (sel) AuroraCyan else TextMuted, fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier
-                            .border(1.dp, if (sel) AuroraCyan else ObsidianEdge, RoundedCornerShape(6.dp))
-                            .clickable {
-                                apply(cfg.copy(hrtfSubject = s))
-                                hrtfSubjectReply = "Sujeto anclado: $s"
-                            }
-                            .padding(horizontal = 8.dp, vertical = 4.dp))
+                    SpatialChip(
+                        label = s,
+                        selected = cfg.hrtfSubject == s,
+                        onClick = {
+                            apply(cfg.copy(hrtfSubject = s))
+                            hrtfSubjectReply = "Sujeto anclado: $s"
+                        }
+                    )
                 }
             }
             Text(
                 if (ihr1 != null) "Dataset: ${ihr1.name} (${ihr1.length() / 1024} KB)"
                 else "Dataset: FALLBACK sintético (módulo no instalado)",
-                color = if (ihr1 != null) PhosphorGreen else AmberSignal, fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace)
-            if (hrtfSubjectReply.isNotBlank()) Text(hrtfSubjectReply, color = TextMuted, fontSize = 10.sp)
+                color = if (ihr1 != null) PhosphorGreen else AmberSignal, style = IvannaType.Telemetry)
+            if (hrtfSubjectReply.isNotBlank()) Text(hrtfSubjectReply, color = colors.textSecondary, style = IvannaType.MicroLabel)
         }
 
         // ── RIR ──
@@ -286,24 +284,24 @@ fun SpatialControlPanel(onBack: () -> Unit = {}) {
                 "Reflexiones: dist=${"%.2f".format(IvannaSpatialEngine.distanceMeters)} m · " +
                 "delay=${"%.1f".format(IvannaSpatialEngine.reflectionDelayMs)} ms · " +
                 "gain=${"%.2f".format(IvannaSpatialEngine.reflectionGain)}",
-                color = AuroraCyan, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                color = AuroraCyan, style = IvannaType.Telemetry
             )
             if (rooms.isNotEmpty()) {
-                Text("Sala (${rooms.size} medidas):", color = TextSecondary, fontSize = 11.sp)
+                Text("Sala (${rooms.size} medidas):", color = TextSecondary, style = IvannaType.MicroLabel)
                 val room = rooms[cfg.rirRoom.coerceIn(0, rooms.size - 1)]
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = {
                         apply(cfg.copy(rirRoom = (cfg.rirRoom - 1 + rooms.size) % rooms.size))
-                    }) { Text("◀", fontSize = 12.sp) }
+                    }) { Text("◀", style = IvannaType.ControlLabel) }
                     Text("${room.first} · RT60 nominal ${"%.2f".format(room.second)}s",
-                        color = AuroraCyan, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        color = AuroraCyan, style = IvannaType.Telemetry)
                     TextButton(onClick = {
                         apply(cfg.copy(rirRoom = (cfg.rirRoom + 1) % rooms.size))
-                    }) { Text("▶", fontSize = 12.sp) }
+                    }) { Text("▶", style = IvannaType.ControlLabel) }
                 }
             } else {
                 Text(if (!roomsChecked) "IR: cargando dataset…" else "IR: dataset no disponible — usando síntesis algorítmica",
-                    color = AmberSignal, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                    color = AmberSignal, style = IvannaType.Telemetry)
             }
         }
 
@@ -319,14 +317,14 @@ fun SpatialControlPanel(onBack: () -> Unit = {}) {
                     "SAF_model.json no desplegado"
                 },
                 color = if (model?.exists() == true) PhosphorGreen else AmberSignal,
-                fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                style = IvannaType.Telemetry)
         }
 
         // ── DATASETS (v2.5.31): SOFA / HRTF / RIR / SAF desplegados y verificados ──
         PanelCard("DATASETS — DESPLIEGUE") {
             val st = dsStatus
             if (st == null) {
-                Text("Comprobando datasets…", color = AmberSignal, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text("Comprobando datasets…", color = AmberSignal, style = IvannaType.Telemetry)
             } else {
                 listOf(st.sofa, st.hrtf, st.rir, st.saf).forEach { d ->
                     val origen = when (d.source) {
@@ -339,15 +337,15 @@ fun SpatialControlPanel(onBack: () -> Unit = {}) {
                     Text(
                         "${if (d.complete) "✓" else "…"} ${d.name}: $cuenta · ${d.bytes / 1024 / 1024} MB · $origen",
                         color = if (d.complete) PhosphorGreen else AmberSignal,
-                        fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        style = IvannaType.Telemetry)
                 }
                 if (st.extracting) {
                     Text("Extrayendo datasets del APK en segundo plano…", color = AmberSignal,
-                        fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        style = IvannaType.Telemetry)
                 }
                 TextButton(onClick = {
                     Thread({ IvannaAssetProvider.redeploy(context) }, "IvannaRedeploy").start()
-                }) { Text("RE-DESPLEGAR DATASETS", fontSize = 10.sp) }
+                }) { Text("RE-DESPLEGAR DATASETS", style = IvannaType.MicroLabel) }
             }
         }
 
@@ -356,19 +354,13 @@ fun SpatialControlPanel(onBack: () -> Unit = {}) {
             ToggleRow("Activar Upmixer Neural (Crossfade Atómico)", cfg.upmixerEnabled) {
                 apply(cfg.copy(upmixerEnabled = it))
             }
-            Text("Stem activo:", color = TextSecondary, fontSize = 11.sp)
+            Text("Stem activo:", color = TextSecondary, style = IvannaType.MicroLabel)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SpatialControlStore.STEMS.forEachIndexed { idx, label ->
-                    val sel = cfg.selectedStem == idx
-                    Text(
-                        label,
-                        color = if (sel) AuroraCyan else TextMuted,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier
-                            .border(1.dp, if (sel) AuroraCyan else ObsidianEdge, RoundedCornerShape(6.dp))
-                            .clickable { apply(cfg.copy(selectedStem = idx)) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    SpatialChip(
+                        label = label,
+                        selected = cfg.selectedStem == idx,
+                        onClick = { apply(cfg.copy(selectedStem = idx)) }
                     )
                 }
             }
@@ -395,7 +387,7 @@ fun SpatialControlPanel(onBack: () -> Unit = {}) {
                 com.ivanna.omega.spatial.IvannaSpatialManager.reset()
                 apply(SpatialControlStore.SpatialConfig())
             }) {
-                Text("REINICIAR ESCENA 3D / STEMS", color = AuroraCyan, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text("REINICIAR ESCENA 3D / STEMS", color = AuroraCyan, style = IvannaType.Telemetry)
             }
         }
 
@@ -429,7 +421,7 @@ fun SpatialControlPanel(onBack: () -> Unit = {}) {
                 "El=${hybridTele.getOrNull(3)?.takeIf { it.isFinite() }?.let { "%.1f".format(it) } ?: "N/D"}° · " +
                 "Sala=${hybridTele.getOrNull(4)?.takeIf { it.isFinite() }?.let { "%.2f".format(it) } ?: "N/D"} · " +
                 "Damp=${hybridTele.getOrNull(6)?.takeIf { it.isFinite() }?.let { "%.2f".format(it) } ?: "N/D"}",
-                color = AuroraCyan, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                color = AuroraCyan, style = IvannaType.Telemetry
             )
         }
 
@@ -438,7 +430,7 @@ fun SpatialControlPanel(onBack: () -> Unit = {}) {
             Text("SR ${metrics.sampleRate / 1000} kHz · RMS ${"%.3f".format(metrics.rmsLevel)} · " +
                  "HRTF ${if (metrics.hrtfActive) "ON" else "OFF"} · " +
                  "daemon ${if (MagiskBridge.isDaemonRunning) "ONLINE" else "OFFLINE"}",
-                color = TextPrimary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                color = TextPrimary, style = IvannaType.Telemetry)
         }
     }
 }
@@ -464,8 +456,9 @@ private fun PanelCard(title: String, spec: SpecInfo? = null,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = MagistralGoldHi, fontFamily = MagistralSerif,
-                fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.5.sp,
+            Text(title, color = MagistralGoldHi,
+                style = IvannaType.CardTitle.copy(fontFamily = MagistralSerif, fontWeight = FontWeight.Bold),
+                letterSpacing = 1.5.sp,
                 modifier = Modifier.weight(1f))
             if (spec != null) SpecInfoButton(spec)
         }
@@ -477,8 +470,8 @@ private fun PanelCard(title: String, spec: SpecInfo? = null,
 private fun ToggleRow(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = MagistralMuted, fontSize = 11.sp)
-        Switch(checked = value, onCheckedChange = onChange)
+        Text(label, color = MagistralMuted, style = IvannaType.ControlLabel)
+        Switch(checked = value, onCheckedChange = onChange, colors = IvannaComponents.switchColors())
     }
     ControlHelpText(label)
 }
@@ -488,11 +481,29 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
                       onChange: (Float) -> Unit) {
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = MagistralMuted, fontSize = 11.sp)
-            Text("%.2f".format(value), color = AuroraCyan, fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace)
+            Text(label, color = MagistralMuted, style = IvannaType.ControlLabel)
+            Text("%.2f".format(value), color = AuroraCyan, style = IvannaType.ControlValue)
         }
-        Slider(value = value, onValueChange = onChange, valueRange = range)
+        Slider(value = value, onValueChange = onChange, valueRange = range, colors = IvannaComponents.safmusSliderColors())
         ControlHelpText(label)
     }
+}
+
+/** Chip seleccionable (sujeto HRTF / stem 3D) con press 0.97 + tick háptico. */
+@Composable
+private fun SpatialChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val press = rememberIvannaPressState()
+    Text(
+        label,
+        color = if (selected) AuroraCyan else IvannaDesignSystem.colors.textSecondary,
+        style = IvannaType.Telemetry,
+        modifier = Modifier
+            .border(1.dp, if (selected) AuroraCyan else ObsidianEdge, RoundedCornerShape(6.dp))
+            .ivannaPress(press.scale)
+            .clickable(
+                interactionSource = press.interactionSource,
+                onClick = { press.tick(); onClick() }
+            )
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    )
 }
