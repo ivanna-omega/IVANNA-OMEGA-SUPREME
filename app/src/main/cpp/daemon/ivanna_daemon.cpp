@@ -461,6 +461,18 @@ int main() {
     }
     ivanna::daemon::CommandPlaneState cmdState;
     cmdState.startMs.store(monotonicMs(), std::memory_order_relaxed);
+    // H4b (auditoría 39): secreto HMAC del plano de control. Se carga (o
+    // genera) ANTES de arrancar el hilo de comandos: sin él, SET_* solo
+    // exige UID (comportamiento 512). Si no se pudo cargar ni generar, se
+    // loguea y se sigue (fail-open con log: bloquear todos los SET_* por un
+    // fichero que no se pudo crear dejaría a la app sin control).
+    cmdState.authSecretHex =
+        ivanna::daemon::loadOrGenerateAuthSecret(ivanna::daemon::kDaemonAuthSecretPath);
+    if (cmdState.authSecretHex.empty()) {
+        logLine("WARN: HMAC del plano de control NO configurado (SET_* solo por UID; revisar daemon_auth.secret)");
+    } else {
+        logLine("HMAC del plano de control configurado (secreto en daemon_auth.secret)");
+    }
     std::thread cmdThread;
     if (sockFd >= 0) {
         logLine("socket @omega_daemon_socket bindeado");
@@ -828,7 +840,26 @@ int main() {
             {
                 ivanna::daemon::PendingPerceptual pending;
                 if (ivanna::daemon::takePendingPerceptual(cmdState, pending)) {
+                    // M1 (auditoría 39): si el modo EFECTIVO cambió al
+                    // aplicar el pending, re-sembrar lo deseado acumulado.
+                    // La puerta M1 neutralizó los montos en el snapshot
+                    // durante el modo restrictivo (SPEAKERS/GENEZI) y
+                    // desiredPerceptual los conserva crudos; sin el
+                    // re-seed, al volver a audífonos los montos seguirían
+                    // en 0 hasta que la app re-enviara. Re-sembrar es
+                    // seguro en ambos sentidos: si el modo nuevo es
+                    // restrictivo, la puerta vuelve a neutralizar.
+                    const auto modeBefore =
+                        ivanna::omega_output_mode_decode(lastSnap.temporal_field);
                     ivanna::daemon::applyPendingPerceptual(lastSnap, pending);
+                    const auto modeAfter =
+                        ivanna::omega_output_mode_decode(lastSnap.temporal_field);
+                    if (modeAfter != modeBefore) {
+                        ivanna::daemon::PendingPerceptual desired;
+                        if (ivanna::daemon::copyDesiredPerceptual(cmdState, desired)) {
+                            ivanna::daemon::applyPendingPerceptual(lastSnap, desired);
+                        }
+                    }
                     dirtySnap = true;
                 }
             }

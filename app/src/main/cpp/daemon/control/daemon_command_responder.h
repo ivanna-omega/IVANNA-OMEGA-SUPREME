@@ -63,23 +63,34 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <limits>
 #include <mutex>
 #include <string>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <unordered_map>
+#include <utility>
 
+#include "../daemon_paths.h"  // ruta relativa a control/: resuelve en el
+// build del daemon, de la app y de los tests host (el include pelado
+// "daemon_paths.h" NO resuelve aquí: ni control/ ni -I cpp/ lo contienen;
+// lo introdujo el fix H4b y el build host lo delató).
 #include "include/asrc_state_bridge.hpp"
 #include "include/ivanna_fusion_state.h"
 #include "include/omega_effect_beacon.h"
 #include "include/omega_effect_evidence.h"
+#include "include/omega_hmac_sha256.h"
 #include "include/write_stage_asrc_telemetry.hpp"
 #include "ivanna_hires_config.hpp"
 #include "peer_auth.hpp"
@@ -91,6 +102,18 @@ namespace ivanna::daemon {
 // del CommandServer viejo (command_server.h). La app exige proto >= 2
 // (MIN_PROTO_VERSION en OmegaEngineBridge.kt).
 inline constexpr uint32_t kDaemonProtoVersion = 3u;
+
+// H4b (auditoría 39): autenticación por desafío. El daemon autentica el PID
+// del peer (no el UID): la app es un proceso y sus conexiones son efímeras
+// (una por comando). TTL 120 s; la app lo refresca con su keepalive HELLO
+// cada 5 s (OmegaEngineBridge.probeSocket).
+inline constexpr int kDaemonAuthTtlSeconds = 120;
+// L6 (auditoría 39): límite de conexiones por UID en el hilo de comandos
+// (ventana fija). La app normal hace ~1 comando por acción + HELLO cada
+// 5 s: muy por debajo. Un proceso local en bucle no puede saturar el hilo
+// secuencial y dejar a la app sin comandos.
+inline constexpr int kControlRateLimitMax = 30;
+inline constexpr int kControlRateLimitWindowSeconds = 10;
 
 // Estado vivo que el hilo de comandos lee. El bucle principal del daemon
 // lo actualiza cada iteración con stores atómicos; el hilo solo lee.
@@ -136,6 +159,33 @@ struct CommandPlaneState {
     // "neutro porque la app no publicó".
     mutable std::atomic<uint64_t> perceptualGen{0};
 
+    // H5 (auditoría 39): uid/pid del peer que envió el último comando que
+    // stasheó estado perceptual (cualquier SET_* que pase por
+    // stashPendingPerceptual). -1 = nadie escribió aún: GET_STATUS omite
+    // los campos (la app los parsea como null si no vienen). `mutable`:
+    // stashPendingPerceptual recibe `const CommandPlaneState&` (como el
+    // resto del estado que escribe: perceptualGen, pendingMutex).
+    mutable std::atomic<int32_t> lastWriterUid{-1};
+    mutable std::atomic<int32_t> lastWriterPid{-1};
+
+    // H4b (auditoría 39): secreto HMAC del plano de control (64 hex =
+    // 32 bytes), cargado por main() en arranque con loadOrGenerateAuthSecret.
+    // Vacío = HMAC no configurado (solo tests host / daemon viejo): el gate
+    // de mutación queda inactivo y manda solo el UID (comportamiento 512).
+    // Se escribe una sola vez antes de arrancar el hilo de comandos.
+    std::string authSecretHex;
+
+    // H4b: PIDs autenticados por HELLO+HMAC (pid -> expiración). Protegido
+    // por authMutex (el hilo de comandos escribe; handleCommand lee).
+    mutable std::mutex authMutex;
+    mutable std::unordered_map<int32_t, std::chrono::steady_clock::time_point> authenticatedPids;
+
+    // L6: conexiones por UID en la ventana vigente (ventana fija: inicio +
+    // contador). Protegido por rateMutex.
+    mutable std::mutex rateMutex;
+    mutable std::unordered_map<uint32_t,
+        std::pair<std::chrono::steady_clock::time_point, uint32_t>> rateWindow;
+
     // Último snapshot publicado al SHM (lo escribe el bucle principal).
     // orbe/holos == 0 con perceptualGen == 0 significa "la app nunca
     // publicó su estado"; con perceptualGen > 0 significa "la app lo
@@ -173,7 +223,8 @@ inline void copyDiscoveredSessionPackages(const CommandPlaneState& st,
     fg = st.foregroundPackage;
 }
 inline uint64_t stashPendingPerceptual(const CommandPlaneState& st,
-                                       const PendingPerceptual& p) noexcept {
+                                       const PendingPerceptual& p,
+                                       int peerUid = -1, int peerPid = -1) noexcept {
     std::lock_guard<std::mutex> lk(st.pendingMutex);
     st.pendingPerceptual.merge(p);
     st.desiredPerceptual.merge(p);
@@ -181,7 +232,133 @@ inline uint64_t stashPendingPerceptual(const CommandPlaneState& st,
         st.perceptualGen.fetch_add(1, std::memory_order_relaxed) + 1;
     st.pendingPerceptual.gen = g;
     st.desiredPerceptual.gen = g;
+    // H5: registrar quién escribió (solo si el peer es conocido).
+    if (peerPid > 0) {
+        st.lastWriterUid.store(peerUid, std::memory_order_relaxed);
+        st.lastWriterPid.store(peerPid, std::memory_order_relaxed);
+    }
     return g;
+}
+
+// ── H4b: autenticación por desafío (HELLO + HMAC-SHA256) ────────────────────
+// Protocolo (ver VERIFICACION-DAEMON-512.md, § Protocolo HMAC):
+//   secreto: 32 B (64 hex) en daemon_auth.secret, 0600 root:root.
+//   HELLO: {"action":"HELLO","proto":3,"nonce":"<32 hex>","hmac":"<64 hex>"}
+//   hmac = hex(HMAC-SHA256(secreto_bytes, nonce_ascii)).
+//   El daemon registra el PID del peer como autenticado 120 s; todo SET_* /
+//   SEND_* / PUSH_* (JSON y texto) exige PID autenticado, salvo UID 0
+//   (root ya posee el secreto; exigirlo rompería service.sh, que corre
+//   ivanna_client como root). Las lecturas siguen solo con UID.
+
+// Carga el secreto si existe y es válido (64 hex); si no, lo genera (32 B
+// de /dev/urandom) y lo guarda 0600. Devuelve "" si no se pudo cargar ni
+// generar (el gate queda inactivo, con log en el llamador). O_EXCL: si otro
+// proceso lo creó entre medias, se carga ese.
+inline std::string loadOrGenerateAuthSecret(const std::string& path) {
+    const auto readValid = [&path]() -> std::string {
+        FILE* f = std::fopen(path.c_str(), "r");
+        if (!f) return std::string();
+        char buf[128] = {};
+        const std::size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+        std::fclose(f);
+        std::string s(buf, n);
+        while (!s.empty() && (s.back() == '\n' || s.back() == '\r' ||
+                              s.back() == ' ' || s.back() == '\t')) {
+            s.pop_back();
+        }
+        if (s.size() != 64) return std::string();
+        uint8_t raw[32];
+        if (!ivanna::crypto::fromHex(s.data(), s.size(), raw, 32)) return std::string();
+        return s;
+    };
+    const std::string existing = readValid();
+    if (!existing.empty()) return existing;
+    uint8_t raw[32];
+    const int ur = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (ur < 0) return std::string();
+    ssize_t got = 0;
+    while (got < 32) {
+        const ssize_t n = ::read(ur, raw + got, 32 - static_cast<size_t>(got));
+        if (n <= 0) break;
+        got += n;
+    }
+    ::close(ur);
+    if (got != 32) return std::string();
+    const std::string hex = ivanna::crypto::toHex(raw, 32);
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        if (errno == EEXIST) return readValid();
+        return std::string();
+    }
+    (void)::fchmod(fd, 0600);
+    ssize_t written = 0;
+    while (written < 64) {
+        const ssize_t n = ::write(fd, hex.data() + written, 64 - static_cast<size_t>(written));
+        if (n <= 0) break;
+        written += n;
+    }
+    ::close(fd);
+    if (written != 64) return std::string();
+    return hex;
+}
+
+// Registra un PID como autenticado durante `ttlSeconds` (0 = expira ya;
+// útil para probar la expiración sin esperar 120 s).
+inline void registerAuthenticatedPid(const CommandPlaneState& st, int32_t pid,
+                                     int ttlSeconds = kDaemonAuthTtlSeconds) {
+    if (pid <= 0) return;
+    const auto until = std::chrono::steady_clock::now() +
+                       std::chrono::seconds(ttlSeconds);
+    std::lock_guard<std::mutex> lk(st.authMutex);
+    // Poda de expirados en cada inserción (el mapa no crece sin cota).
+    for (auto it = st.authenticatedPids.begin(); it != st.authenticatedPids.end();) {
+        if (it->second <= std::chrono::steady_clock::now()) it = st.authenticatedPids.erase(it);
+        else ++it;
+    }
+    st.authenticatedPids[pid] = until;
+}
+
+// true si el PID está autenticado y vigente (poda el expirado al pasar).
+inline bool isAuthenticatedPid(const CommandPlaneState& st, int32_t pid) noexcept {
+    if (pid <= 0) return false;
+    std::lock_guard<std::mutex> lk(st.authMutex);
+    const auto it = st.authenticatedPids.find(pid);
+    if (it == st.authenticatedPids.end()) return false;
+    if (it->second <= std::chrono::steady_clock::now()) {
+        st.authenticatedPids.erase(it);
+        return false;
+    }
+    return true;
+}
+
+// Verifica un HELLO (nonce 32 hex + hmac 64 hex) contra el secreto.
+// Comparación en tiempo constante; false si el secreto no está configurado.
+inline bool verifyHelloHmac(const std::string& secretHex, const std::string& nonce,
+                            const std::string& hmacHex) noexcept {
+    if (secretHex.size() != 64 || nonce.size() != 32 || hmacHex.size() != 64) return false;
+    uint8_t secret[32], provided[32], expected[32];
+    if (!ivanna::crypto::fromHex(secretHex.data(), secretHex.size(), secret, 32)) return false;
+    if (!ivanna::crypto::fromHex(hmacHex.data(), hmacHex.size(), provided, 32)) return false;
+    ivanna::crypto::hmacSha256(secret, 32,
+        reinterpret_cast<const uint8_t*>(nonce.data()), nonce.size(), expected);
+    return ivanna::crypto::constTimeEqual(expected, provided, 32);
+}
+
+// L6: true si el UID puede abrir otra conexión (ventana fija de 10 s, 30
+// conexiones). Al agotar la ventana, la conexión se cierra sin leer.
+inline bool controlPeerRateOk(const CommandPlaneState& st, uint32_t uid) noexcept {
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lk(st.rateMutex);
+    auto& slot = st.rateWindow[uid];
+    if (slot.second == 0 ||
+        now - slot.first >= std::chrono::seconds(kControlRateLimitWindowSeconds)) {
+        slot.first = now;
+        slot.second = 1;
+        return true;
+    }
+    if (slot.second >= static_cast<uint32_t>(kControlRateLimitMax)) return false;
+    ++slot.second;
+    return true;
 }
 
 // Vacía el pendiente (el bucle principal lo aplica al snapshot). false =
@@ -342,15 +519,18 @@ inline bool jsonFloatArray(const std::string& req, const char* key, float* out,
 // Respuesta HELLO. Misma forma que el servidor viejo (command, proto,
 // compatible, status); sin shm_version/ctrl_version: el cerebro v2 no es
 // dueño de esos layouts. La app solo exige proto >= 2.
-inline std::string buildHelloReply(uint32_t clientProto) {
+// H4b: `authenticated` indica si este HELLO autenticó el PID del peer
+// (campo aditivo; el parse Kotlin lo ignora si no lo lee).
+inline std::string buildHelloReply(uint32_t clientProto, bool authenticated = false) {
     const bool compatible = clientProto >= 1 && clientProto <= kDaemonProtoVersion;
     char buf[256];
     std::snprintf(buf, sizeof(buf),
         "{\"ok\":true,\"command\":\"HELLO\",\"proto\":%u,\"daemon\":\"ivanna_daemon_v2\","
-        "\"compatible\":%s,\"status\":\"%s\"}",
+        "\"compatible\":%s,\"status\":\"%s\",\"authenticated\":%s}",
         kDaemonProtoVersion,
         compatible ? "true" : "false",
-        compatible ? "ready" : "proto_mismatch");
+        compatible ? "ready" : "proto_mismatch",
+        authenticated ? "true" : "false");
     return std::string(buf);
 }
 
@@ -385,6 +565,9 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
     const uint64_t percGen = st.perceptualGen.load(std::memory_order_relaxed);
     const float orbeAmt = st.snapshotOrbeAmount.load(std::memory_order_relaxed);
     const float holosAmt = st.snapshotHolosAmount.load(std::memory_order_relaxed);
+    // H5: último escritor del estado perceptual (-1 = nadie escribió aún).
+    const int32_t lwUid = st.lastWriterUid.load(std::memory_order_relaxed);
+    const int32_t lwPid = st.lastWriterPid.load(std::memory_order_relaxed);
     uint64_t dspFrames = 0, dspAppliedGen = 0;
     const EffectBeaconState beacon =
         readEffectBeacon(2000ull, beaconPath, &dspFrames, &dspAppliedGen);
@@ -416,7 +599,18 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
         (unsigned long long)snapGen, (unsigned long long)percGen,
         static_cast<double>(orbeAmt), static_cast<double>(holosAmt),
         (unsigned long long)uptime, (unsigned long long)clients);
-    return std::string(buf);
+    std::string reply(buf);
+    // H5: emitir last_writer_uid/pid SOLO cuando hay un escritor registrado
+    // (la app los parsea como null si no vienen; -1 no se emite).
+    if (lwUid >= 0 && lwPid >= 0) {
+        reply.pop_back();  // quita la '}' de cierre
+        char extra[128];
+        std::snprintf(extra, sizeof(extra),
+            ",\"last_writer_uid\":%d,\"last_writer_pid\":%d}",
+            static_cast<int>(lwUid), static_cast<int>(lwPid));
+        reply += extra;
+    }
+    return reply;
 }
 
 // GET_TELEMETRY (texto, panel Magisk + OmegaDaemon): sin fuente viva para
@@ -520,17 +714,29 @@ inline bool applyPresetToPending(PendingPerceptual& p, const std::string& name) 
 // Magisk y OmegaDaemon los recibían como error). Se despachan aquí.
 // Devuelve "" si el texto no es un comando conocido (sin respuesta,
 // fail-closed; el test "petición no-JSON -> sin respuesta" lo exige).
-inline std::string handleTextCommand(const std::string& req, const CommandPlaneState& st) {
+inline std::string handleTextCommand(const std::string& req, const CommandPlaneState& st,
+                                     int peerUid = -1, int peerPid = -1) {
     std::string t = req;
     while (!t.empty() && (t.back() == ' ' || t.back() == '\t' || t.back() == '\r' || t.back() == '\n')) t.pop_back();
     std::string upper = t;
     for (char& c : upper) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    // H4b: los comandos de texto mutantes (SET_BYPASS / SET_PF_* /
+    // SET_PRESET) exigen PID autenticado, salvo UID 0 (root). Las lecturas
+    // (STATUS / GET_TELEMETRY / RELOAD_PARAMS) siguen solo con UID. Sin
+    // secreto configurado, el gate está inactivo (comportamiento 512).
+    const bool textMutating =
+        (t.rfind("SET_BYPASS:", 0) == 0) || (t.rfind("SET_PF_", 0) == 0) ||
+        (upper.rfind("SET_PRESET:", 0) == 0);
+    if (textMutating && !st.authSecretHex.empty() && peerUid != 0 &&
+        !(peerPid > 0 && isAuthenticatedPid(st, peerPid))) {
+        return std::string("{\"ok\":false,\"error\":\"auth_required\"}");
+    }
     if (t.rfind("SET_BYPASS:", 0) == 0) {
         const float v = static_cast<float>(std::strtod(t.c_str() + 11, nullptr));
         const bool on = std::isfinite(v) && v > 0.5f;
         PendingPerceptual p;
         p.masterBypass = on ? 1.f : 0.f;
-        const uint64_t g = stashPendingPerceptual(st, p);
+        const uint64_t g = stashPendingPerceptual(st, p, peerUid, peerPid);
         char buf[192];
         std::snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"command\":\"SET_BYPASS\",\"bypass\":%s,\"generation\":%llu}",
@@ -554,7 +760,7 @@ inline std::string handleTextCommand(const std::string& req, const CommandPlaneS
         PendingPerceptual p;
         p.pfSingleIdx = idx;
         p.pfSingleValue = v;
-        const uint64_t g = stashPendingPerceptual(st, p);
+        const uint64_t g = stashPendingPerceptual(st, p, peerUid, peerPid);
         char buf[192];
         std::snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"pf_%s\":%.3f,\"generation\":%llu}",
@@ -581,7 +787,7 @@ inline std::string handleTextCommand(const std::string& req, const CommandPlaneS
         if (!applyPresetToPending(p, name)) {
             return std::string("{\"ok\":false,\"error\":\"preset desconocido\"}");
         }
-        const uint64_t g = stashPendingPerceptual(st, p);
+        const uint64_t g = stashPendingPerceptual(st, p, peerUid, peerPid);
         char buf[256];
         std::snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"preset\":\"%s\",\"gen\":%llu}",
@@ -603,13 +809,35 @@ inline std::string handleTextCommand(const std::string& req, const CommandPlaneS
 // se despacha el protocolo completo del servidor viejo. Las claves JSON son
 // las del servidor viejo (command_server.cpp); donde Gemini propuso otra
 // clave se aceptan ambas (vieja primero).
-inline std::string handleCommand(const std::string& req, const CommandPlaneState& st) {
+inline std::string handleCommand(const std::string& req, const CommandPlaneState& st,
+                                 int peerUid = -1, int peerPid = -1) {
     std::string action;
     if (!extractAction(req, action)) return std::string("{\"ok\":false,\"error\":\"bad_request\"}");
+    // H4b: todo SET_* / SEND_* / PUSH_* exige PID autenticado, salvo UID 0
+    // (root ya posee el secreto). Las lecturas (HELLO / PING / GET_*)
+    // siguen solo con UID. Sin secreto configurado, el gate está inactivo
+    // (comportamiento 512: los tests host sin secreto no se ven afectados).
+    const bool mutating =
+        action.rfind("SET_", 0) == 0 || action.rfind("SEND_", 0) == 0 ||
+        action.rfind("PUSH_", 0) == 0;
+    if (mutating && !st.authSecretHex.empty() && peerUid != 0 &&
+        !(peerPid > 0 && isAuthenticatedPid(st, peerPid))) {
+        return std::string("{\"ok\":false,\"error\":\"auth_required\"}");
+    }
     if (action == "HELLO") {
         const float proto = jsonNumber(req, "proto", 0.0f);
         const uint32_t p = (proto < 0.0f) ? 0u : static_cast<uint32_t>(proto);
-        return buildHelloReply(p);
+        // H4b: HELLO con nonce+hmac válido autentica el PID del peer 120 s.
+        // Un HELLO sin hmac (o con hmac inválido) sigue respondiendo ok
+        // (probe de vida), solo no autentica.
+        bool authed = false;
+        std::string nonce, hmac;
+        if (peerPid > 0 && jsonString(req, "nonce", nonce) &&
+            jsonString(req, "hmac", hmac)) {
+            authed = verifyHelloHmac(st.authSecretHex, nonce, hmac);
+            if (authed) registerAuthenticatedPid(st, peerPid);
+        }
+        return buildHelloReply(p, authed);
     }
     if (action == "PING") {
         return std::string("{\"ok\":true,\"command\":\"PING\",\"daemon\":\"ivanna_daemon_v2\"}");
@@ -889,7 +1117,7 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         if (!applyPresetToPending(p, name)) {
             return std::string("{\"ok\":false,\"command\":\"SET_PRESET\",\"error\":\"unknown_preset\"}");
         }
-        const uint64_t g = stashPendingPerceptual(st, p);
+        const uint64_t g = stashPendingPerceptual(st, p, peerUid, peerPid);
         char buf[256];
         std::snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"command\":\"SET_PRESET\",\"status\":\"accepted_pending_consumer\","
@@ -931,7 +1159,7 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         p.supremePinnaConchaDepth = norm(concha, 18.f, 10.f);
         p.supremePinnaHelixCurl = norm(helix, 60.f, 25.f);
         p.supremePinnaHeadWidth = norm(fosa, 15.f, 10.f);
-        const uint64_t g = stashPendingPerceptual(st, p);
+        const uint64_t g = stashPendingPerceptual(st, p, peerUid, peerPid);
         char buf[384];
         std::snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"action\":\"SET_PINNA_METRICS\",\"generation\":%llu,"
@@ -1063,7 +1291,7 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
                 (unsigned long long)st.perceptualGen.load(std::memory_order_relaxed));
             return std::string(buf);
         }
-        stashPendingPerceptual(st, p);
+        stashPendingPerceptual(st, p, peerUid, peerPid);
         char buf[256];
         std::snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"command\":\"%s\",\"status\":\"accepted_pending_consumer\",\"generation\":%llu}",
@@ -1306,7 +1534,7 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
             handled = true;
         }
         if (handled) {
-            const uint64_t g = p.any() ? stashPendingPerceptual(st, p)
+            const uint64_t g = p.any() ? stashPendingPerceptual(st, p, peerUid, peerPid)
                                        : st.perceptualGen.load(std::memory_order_relaxed);
             char buf[384];
             std::snprintf(buf, sizeof(buf),
@@ -1336,42 +1564,61 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
 // Los comandos de texto se despachan por línea (o al timeout, sin '\n').
 inline void handleCommandConnection(int cfd, CommandPlaneState& st,
                                     bool enforcePeerAuth) noexcept {
-    if (enforcePeerAuth && !ivanna::security::isAuthorizedControlPeer(cfd)) {
-        // HALLAZGO-02 (513): el rechazo era MUDO (close sin responder y
-        // sin loguear): indistinguible del bug accept()+close() de la
-        // v2.5.401-439. Eso es lo que midió T02: el probe corría con UID
-        // Termux 10385 (no autorizado) y el RESET se leyó como "el daemon
-        // no responde", cuando el responder funciona para peers
-        // autorizados (root/app). Se loguea limitado (1ª vez + cada 1000,
-        // como el servidor viejo) con el UID; se sigue sin responder.
-        if (ivanna::security::shouldLogRejectedPeer()) {
-            struct RejectedPeerCreds { pid_t pid; uid_t uid; gid_t gid; } peer{};
-            socklen_t peerLen = sizeof(peer);
-            uid_t uid = static_cast<uid_t>(-1);
-            if (::getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &peer, &peerLen) == 0 &&
-                peerLen == sizeof(peer)) uid = peer.uid;
-            OMEGA_CTRL_LOGW("rechazo peer no autorizado en @omega_daemon_socket (uid=%u)",
-                            static_cast<unsigned>(uid));
+    // H3/L6 (auditoría 39): las credenciales del peer se leen UNA vez
+    // (antes se leía SO_PEERCRED dos veces: en isAuthorizedControlPeer y
+    // para appPid). La misma lectura alimenta la auth, el rate-limit, el
+    // registro de appPid y el gate HMAC (H4b/H5).
+    struct PeerCreds { pid_t pid; uid_t uid; gid_t gid; } peer{};
+    socklen_t peerLen = sizeof(peer);
+    const bool haveCreds =
+        (::getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &peer, &peerLen) == 0 &&
+         peerLen == sizeof(peer));
+    if (enforcePeerAuth) {
+        const bool authorized =
+            haveCreds &&
+            ivanna::security::isAuthorizedControlUid(
+                peer.uid, ivanna::security::cachedIvannaAppUids());
+        if (!authorized) {
+            // HALLAZGO-02 (513): el rechazo era MUDO (close sin responder
+            // y sin loguear): indistinguible del bug accept()+close() de
+            // la v2.5.401-439. Eso es lo que midió T02: el probe corría
+            // con UID Termux 10385 (no autorizado) y el RESET se leyó como
+            // "el daemon no responde", cuando el responder funciona para
+            // peers autorizados (root/app). Se loguea limitado (1ª vez +
+            // cada 1000, como el servidor viejo) con uid/pid; se sigue sin
+            // responder. El contador clientsServed NO crece (antes se
+            // contaba antes de la auth).
+            if (ivanna::security::shouldLogRejectedPeer()) {
+                OMEGA_CTRL_LOGW("rechazo peer no autorizado en @omega_daemon_socket (uid=%d pid=%d)",
+                                haveCreds ? static_cast<int>(peer.uid) : -1,
+                                haveCreds ? static_cast<int>(peer.pid) : -1);
+            }
+            ::close(cfd);
+            return;
         }
+    }
+    // L6: límite de conexiones por UID (DoS local por saturación del hilo
+    // secuencial). Se aplica también con enforcePeerAuth=false (el gate
+    // HMAC no limita el ritmo). Un peer rechazado por auth no llega aquí,
+    // así que no consume presupuesto de ritmo.
+    if (haveCreds && !controlPeerRateOk(st, static_cast<uint32_t>(peer.uid))) {
         ::close(cfd);
         return;
     }
+    // H3: clientsServed solo tras pasar la autenticación y el rate-limit
+    // (antes se contaba en serveCommandSocket ANTES de la auth: los
+    // rechazados lo inflaban; el contrato L6 lo exige: 40 conexiones
+    // rápidas -> clientsServed == 30).
+    st.clientsServed.fetch_add(1, std::memory_order_relaxed);
     // Fallo 2: registrar el PID de la app que conecta (peer creds). El
     // bucle principal vigila si muere y limpia desiredPerceptual.
     // Solo se registra si el peer es la app IVANNA (UID en
     // cachedIvannaAppUids); root/shell (ivanna_client efímero) NO: cuando
     // el cliente sale, el daemon no debe creer que "la app murió".
-    // (peer_auth.hpp no expone controlPeerPid/kIvannaAppUid: se lee
-    // SO_PEERCRED directo, igual que isAuthorizedControlPeer.)
-    {
-        struct PeerCreds { pid_t pid; uid_t uid; gid_t gid; } peer{};
-        socklen_t peerLen = sizeof(peer);
-        if (::getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &peer, &peerLen) == 0 &&
-            peerLen == sizeof(peer) && peer.pid > 0) {
-            const auto appUids = ivanna::security::cachedIvannaAppUids();
-            if (std::find(appUids.begin(), appUids.end(), peer.uid) != appUids.end()) {
-                st.appPid.store(static_cast<int32_t>(peer.pid), std::memory_order_relaxed);
-            }
+    if (haveCreds && peer.pid > 0) {
+        const auto appUids = ivanna::security::cachedIvannaAppUids();
+        if (std::find(appUids.begin(), appUids.end(), peer.uid) != appUids.end()) {
+            st.appPid.store(static_cast<int32_t>(peer.pid), std::memory_order_relaxed);
         }
     }
     struct timeval rcvTv{0, 150000};
@@ -1426,10 +1673,16 @@ inline void handleCommandConnection(int cfd, CommandPlaneState& st,
     (void)started;
     if (!req.empty()) {
         std::string reply;
+        // H4b/H5: el despacho recibe las credenciales del peer (uid/pid):
+        // el gate HMAC y el registro del último escritor las necesitan.
+        // Sin credenciales (-1), un SET_* con secreto configurado se
+        // rechaza (fail-closed); sin secreto, manda solo el UID (512).
+        const int peerUid = haveCreds ? static_cast<int>(peer.uid) : -1;
+        const int peerPid = haveCreds ? static_cast<int>(peer.pid) : -1;
         if (isJson) {
-            if (complete) reply = handleCommand(req, st);
+            if (complete) reply = handleCommand(req, st, peerUid, peerPid);
         } else {
-            reply = handleTextCommand(req, st);
+            reply = handleTextCommand(req, st, peerUid, peerPid);
         }
         if (!reply.empty()) {
             (void)::send(cfd, reply.data(), reply.size(), MSG_NOSIGNAL);
@@ -1456,7 +1709,10 @@ inline void serveCommandSocket(int listenFd, CommandPlaneState& st,
             if (!FD_ISSET(listenFd, &rfds)) continue;
             const int cfd = ::accept(listenFd, nullptr, nullptr);
             if (cfd < 0) continue;
-            st.clientsServed.fetch_add(1, std::memory_order_relaxed);
+            // H3: clientsServed se incrementa en handleCommandConnection
+            // SOLO tras pasar la autenticación y el rate-limit (antes se
+            // contaba aquí, antes de la auth: los rechazados inflaban el
+            // contador).
             handleCommandConnection(cfd, st, enforcePeerAuth);
         }
     } catch (...) {
