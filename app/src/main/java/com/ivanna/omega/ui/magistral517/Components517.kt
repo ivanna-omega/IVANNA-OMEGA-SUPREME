@@ -506,8 +506,8 @@ fun QuickLinkCard517(
     subtitle: String,
     icon: ImageVector,
     accent: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
