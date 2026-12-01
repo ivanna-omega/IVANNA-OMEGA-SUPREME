@@ -237,6 +237,7 @@ fun AdaptiveControlsCard(
 
         AuroraSlider(
             label = "Intensity",
+            spec = FusedControlSpecs.adaptiveIntensity,
             value = intensity,
             range = 0f..100f,
             unit = "%",
@@ -250,6 +251,7 @@ fun AdaptiveControlsCard(
         // paralelo, el control que ya existía, expuesto acá también.
         AuroraSlider(
             label = "Spatial Control",
+            spec = FusedControlSpecs.adaptiveCardSpatial,
             value = spatialControlPercent,
             range = 0f..150f,
             unit = "%",

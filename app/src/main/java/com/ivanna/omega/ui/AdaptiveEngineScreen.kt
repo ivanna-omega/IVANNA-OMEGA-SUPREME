@@ -241,6 +241,8 @@ internal fun AdaptiveEngineScreen(
                 )
             }
         ) {
+            // Señalización magistral: etiqueta llana del interruptor (rightSlot).
+            PlainLabelBlock(spec = FusedControlSpecs.adaptiveVoiceProtection)
             StatusPill(
                 text = if (voiceActive) "PROTEGIDO" else "SIN PROTECCIÓN",
                 accent = if (voiceActive) NeonMagenta else TextMuted
@@ -298,6 +300,7 @@ internal fun AdaptiveEngineScreen(
             PlainLabelBlock(spec = FusedControlSpecs.adaptMode)
             AuroraSlider(
                 label = "Intensidad",
+                spec = FusedControlSpecs.adaptiveIntensity,
                 value = audioState.adaptiveIntensity,
                 range = 0f..1f,
                 displayValue = { "%.0f%%".format(it * 100f) },
@@ -372,6 +375,7 @@ internal fun AdaptiveEngineScreen(
                 // Compresor
                 AuroraSlider(
                     label = "Umbral (dB)",
+                    spec = FusedControlSpecs.adaptiveComp,
                     value = audioState.compressorThreshold,
                     range = CanonicalRanges.compressorThresholdDb,
                     displayValue = { "%.0f dB".format(it) },
@@ -383,6 +387,7 @@ internal fun AdaptiveEngineScreen(
                 PlainLabelBlock(spec = FusedControlSpecs.adaptThreshold)
                 AuroraSlider(
                     label = "Ratio",
+                    spec = FusedControlSpecs.adaptiveComp,
                     value = audioState.compressorRatio,
                     range = CanonicalRanges.compressorRatio,
                     displayValue = { "%.1f:1".format(it) },
@@ -394,6 +399,7 @@ internal fun AdaptiveEngineScreen(
                 PlainLabelBlock(spec = FusedControlSpecs.adaptRatio)
                 AuroraSlider(
                     label = "Ataque (ms)",
+                    spec = FusedControlSpecs.adaptiveAttackRelease,
                     value = audioState.compressorAttack,
                     range = CanonicalRanges.compressorAttackMs,
                     displayValue = { "%.0f ms".format(it) },
@@ -405,6 +411,7 @@ internal fun AdaptiveEngineScreen(
                 PlainLabelBlock(spec = FusedControlSpecs.adaptAttack)
                 AuroraSlider(
                     label = "Liberación (ms)",
+                    spec = FusedControlSpecs.adaptiveAttackRelease,
                     value = audioState.compressorRelease,
                     range = CanonicalRanges.compressorReleaseMs,
                     displayValue = { "%.0f ms".format(it) },
@@ -421,6 +428,7 @@ internal fun AdaptiveEngineScreen(
                     color = AuroraCyan, fontWeight = FontWeight.SemiBold)
                 AuroraSlider(
                     label = "Graves (dB)",
+                    spec = FusedControlSpecs.tonalEq,
                     value = audioState.eqBass,
                     range = CanonicalRanges.eqBandDb,
                     displayValue = { "%+.1f dB".format(it) },
@@ -432,6 +440,7 @@ internal fun AdaptiveEngineScreen(
                 PlainLabelBlock(spec = FusedControlSpecs.adaptEqBass)
                 AuroraSlider(
                     label = "Medios (dB)",
+                    spec = FusedControlSpecs.tonalEq,
                     value = audioState.eqMid,
                     range = CanonicalRanges.eqBandDb,
                     displayValue = { "%+.1f dB".format(it) },
@@ -443,6 +452,7 @@ internal fun AdaptiveEngineScreen(
                 PlainLabelBlock(spec = FusedControlSpecs.adaptEqMid)
                 AuroraSlider(
                     label = "Agudos (dB)",
+                    spec = FusedControlSpecs.tonalEq,
                     value = audioState.eqTreble,
                     range = CanonicalRanges.eqBandDb,
                     displayValue = { "%+.1f dB".format(it) },
@@ -456,6 +466,7 @@ internal fun AdaptiveEngineScreen(
                 // Exciter y espacial
                 AuroraSlider(
                     label = "Exciter",
+                    spec = FusedControlSpecs.adaptiveExciter,
                     value = audioState.exciterAmount,
                     range = 0f..1f,
                     displayValue = { "%.0f%%".format(it * 100f) },
@@ -468,6 +479,7 @@ internal fun AdaptiveEngineScreen(
                 PlainLabelBlock(spec = FusedControlSpecs.adaptExciter)
                 AuroraSlider(
                     label = "Ancho estéreo",
+                    spec = FusedControlSpecs.adaptiveWidth,
                     value = audioState.spatialWidth,
                     range = 0f..2f,
                     displayValue = { "%.2f".format(it) },
@@ -480,6 +492,7 @@ internal fun AdaptiveEngineScreen(
                 PlainLabelBlock(spec = FusedControlSpecs.adaptWidth)
                 AuroraSlider(
                     label = "Ganancia master",
+                    spec = FusedControlSpecs.adaptiveMasterGain,
                     value = audioState.masterGain,
                     range = 0.1f..2f,
                     displayValue = { "%.2fx".format(it) },
