@@ -440,6 +440,32 @@ public:
         telemetry_.cpuUsPerHop = 0.9f * telemetry_.cpuUsPerHop + 0.1f * (us * kHopSize / std::max(n, 1));
     }
 
+    // ── Ley térmica de la bobina (§18-1, v2.5.517) ─────────────────────────
+    // Rama PRETENDIDA (documentada; antes implícita y discontinua):
+    //   · tempC ≤ 115 °C: la ganancia SUBE con la temperatura (R de la
+    //     bobina sube con T; 1 + 0.00393·dTv·0.5) hasta el pico exacto en
+    //     la rodilla: 1 + 0.00393·90·0.5 = 1.17685 (+1.41 dB). El clamp
+    //     viejo 1.18 era INALCANZABLE (la rama baja llega solo a 1.17685);
+    //     el techo ahora es el pico exacto, no 1.18.
+    //   · tempC > 115 °C: protección por derating, la ganancia CAE con la
+    //     misma pendiente de antes (−0.5 por cada 20 °C sobre la rodilla),
+    //     desde el pico (no desde 1.0) hasta el suelo 0.35.
+    // La curva es CONTINUA en la rodilla 115 °C (antes saltaba −1.41 dB,
+    // de 1.17685 a 1.00000, justo donde el estacionario a plena escala
+    // continua se asienta, 114.5 °C). Queda un codo (derivada discontinua)
+    // en la rodilla, inaudible: las constantes térmicas son de segundos.
+    // Función pura y pública para poder testearla en host sin estado.
+    static float thermalGain(double dTv) noexcept {
+        constexpr double ambC = 25.0, kneeC = 115.0;
+        constexpr double kPeak = 1.0 + 0.00393 * 90.0 * 0.5; // 1.17685
+        const double tempC = ambC + dTv;
+        if (tempC <= kneeC) {
+            return static_cast<float>(std::clamp(1.0 + 0.00393 * dTv * 0.5, 1.0, kPeak));
+        }
+        const double over = (tempC - kneeC) / 20.0;
+        return static_cast<float>(std::clamp(kPeak - 0.5 * over, 0.35, kPeak));
+    }
+
 private:
     struct Mat2x2 {
         std::complex<float> m00{1.0f, 0.0f}, m01{0.0f, 0.0f};
@@ -949,15 +975,7 @@ private:
         dTm = std::max(0.0, dTm + (fluxVm - dTm / rTm) * (dt / cTm));
     }
 
-    float thermalGain(double dTv) const noexcept {
-        constexpr double ambC = 25.0, maxC = 135.0;
-        const double tempC = ambC + dTv;
-        if (tempC < maxC - 20.0) {
-            return static_cast<float>(std::clamp(1.0 + 0.00393 * dTv * 0.5, 1.0, 1.18));
-        }
-        const double over = (tempC - (maxC - 20.0)) / 20.0;
-        return static_cast<float>(std::clamp(1.0 - 0.5 * over, 0.35, 1.0));
-    }
+    // thermalGain vive en la sección pública (ley pura, §18-1).
 
     // ── FFTs iterativas cero-malloc (512 y 256) ────────────────────────────────
     void fft512(std::complex<float>* x, bool inverse) const noexcept {
