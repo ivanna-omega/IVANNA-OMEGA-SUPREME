@@ -1123,6 +1123,7 @@ fun IvannaControlPanel(
                 })
             }
             Spacer(modifier = Modifier.height(8.dp))
+            PlainLabelBlock(spec = FusedControlSpecs.outputMode)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1135,10 +1136,12 @@ fun IvannaControlPanel(
                 })
             }
         }
+            PlainLabelBlock(spec = FusedControlSpecs.systemCapture)
 
         // C3 · Volumen maestro (dB, un solo sitio).
         GlassCard(title = "VOLUMEN MAESTRO", accent = AmberSignal, subtitle = "Un solo sitio para el volumen", rightSlot = { SpecInfoButton(spec = FusedControlSpecs.masterVolume) }) {
             AuroraSlider("MASTER", masterDb, -24f..12f, unit = "dB") { masterDb = it; onMasterChange(it) }
+            PlainLabelBlock(spec = FusedControlSpecs.masterVolume)
         }
 
         // C8 · Indicadores fusionados, solo lectura (tap → FUSIÓN, donde se
@@ -1177,12 +1180,19 @@ fun IvannaControlPanel(
             // compatibilidad; no se borran.
             LegacyBanner("FUSIÓN · ARMONÍA / PULSO (FusedOperatorsScreen)")
             AuroraSlider("EXCITER", exciter, 0f..1f, unit = "×", spec = FusedControlSpecs.dynExciter, showSpecInline = true) { exciter = it; onExciterChange(it) }
+            PlainLabelBlock(spec = FusedControlSpecs.dynExciter)
             AuroraSlider("GRAVES", tonalLow, CanonicalRanges.eqBandDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalLow = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
+            PlainLabelBlock(spec = FusedControlSpecs.tonalEq)
             AuroraSlider("MEDIOS", tonalMid, CanonicalRanges.eqBandDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalMid = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
+            PlainLabelBlock(spec = FusedControlSpecs.tonalEq)
             AuroraSlider("AGUDOS", tonalHigh, CanonicalRanges.eqBandDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalHigh = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
+            PlainLabelBlock(spec = FusedControlSpecs.tonalEq)
             AuroraSlider("PRESENCIA", tonalPresence, CanonicalRanges.eqPresenceDb, unit = "dB", spec = FusedControlSpecs.tonalEq, showSpecInline = true) { tonalPresence = it; onTonalEqChange(tonalLow, tonalMid, tonalHigh, tonalPresence) }
+            PlainLabelBlock(spec = FusedControlSpecs.tonalEq)
             AuroraSlider("TRIM · CIERRE LUFS", tonalTrim, -6f..6f, unit = "dB", spec = FusedControlSpecs.tonalTrim, showSpecInline = true) { tonalTrim = it; onTonalTrimChange(it) }
+            PlainLabelBlock(spec = FusedControlSpecs.tonalTrim)
             AuroraSlider("STEREO WIDTH", width, 0f..1.5f, unit = "γ", spec = FusedControlSpecs.dynWidth) { width = it; onWidthChange(it) }
+            PlainLabelBlock(spec = FusedControlSpecs.dynWidth)
             // MEZCLA CAPTURA (v2.5.412): cuánto del procesado se reinyecta
             // frente al original de Tidal, que suena al 100% (no hay API
             // pública para silenciarlo). En captura los efectos SÍ corren;
@@ -1196,6 +1206,7 @@ fun IvannaControlPanel(
                 captureMix = it
                 com.ivanna.omega.audio.PlaybackCaptureService.setCaptureMixGain(context, it)
             }
+            PlainLabelBlock(spec = FusedControlSpecs.captureMix)
             if (captureMix > 0.50f) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -1214,10 +1225,12 @@ fun IvannaControlPanel(
                 displayValue = { "%.1f dB".format(it) }) {
                 compThresholdDb = it; onCompThresholdChange(it)
             }
+            PlainLabelBlock(spec = FusedControlSpecs.dynComp)
             AuroraSlider("RATIO", compRatioValue, CanonicalRanges.compressorRatio, spec = FusedControlSpecs.dynComp, showSpecInline = true,
                 displayValue = { "%.1f:1".format(it) }) {
                 compRatioValue = it; onCompRatioChange(it)
             }
+            PlainLabelBlock(spec = FusedControlSpecs.dynComp)
         }
 
         SectionLabel("ESPACIAL Y NEUROMÓRFICO", MagistralGold)
@@ -1242,6 +1255,7 @@ fun IvannaControlPanel(
                 "Cruce 80–120 Hz y coherencia: valores del perfil de transductor (Genezi), no un slider (§2.2).",
                 style = MaterialTheme.typography.labelSmall, color = TextMuted
             )
+            PlainLabelBlock(spec = FusedControlSpecs.auxField)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1274,6 +1288,7 @@ fun IvannaControlPanel(
             }
         ) {
             if (roomBusy) {
+            PlainLabelBlock(spec = FusedControlSpecs.salaCorrection)
                 LinearProgressIndicator(progress = { roomProgress }, modifier = Modifier.fillMaxWidth())
             }
             if (roomGains != null && !roomBusy) {

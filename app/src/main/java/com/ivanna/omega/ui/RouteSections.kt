@@ -196,6 +196,13 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         dynUpmixImmersivity -> PlainLabel(COM, null) // SIN DEFINIR (§C.1)
         brainMode -> PlainLabel(COM, "AUTO")
         brainAdaptation -> PlainLabel(COM, "0.5 (referencia); el código trae 1.0; en MANUAL se fuerza a 0")
+        // ── Re-señalización A.2 (CONTROL) ──
+        systemCapture -> PlainLabel(COM, "OFF si no se usa")
+        masterVolume -> PlainLabel(COM, "0 dB (neutro)")
+        captureMix -> PlainLabel(COM, "0.60 (valor vivo); la propia spec prohíbe pasar de 0.50 (contradicción del mapa, §B.5.5)")
+        salaCorrection -> PlainLabel(DOS, "ON con medición; OFF sin medición")
+        auxField -> PlainLabel(DOS, "OFF si no se usa AUX")
+        organismMaster -> PlainLabel(COM, null) // SIN DEFINIR (§A.2): sin nivel recomendable en el código
         else -> null
     }
 }

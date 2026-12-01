@@ -40,6 +40,24 @@ object FusedControlSpecs {
         whenUse = "Actívala solo cuando vayas a escuchar fuera de la app; te pedirá el permiso de captura.",
         whenAvoid = "No la dejes encendida siempre: captura todo lo que suena en el teléfono."
     )
+    // ── Re-señalización A.2 (CONTROL, 2026-11-30) ────────────────────────
+    // Fichas nuevas para controles de CONTROL sin ficha propia. Niveles
+    // literales del mapa; sin nivel definible, la entrada plainLabelFor
+    // lleva null + motivo (no se inventa).
+    val auxField = SpecInfo(
+        title = "MODO AUX · Altavoces",
+        what = "Graves en fase y misma presión en ambos lados por AUX/amplificador (Linkwitz-Riley 4º orden).",
+        purpose = "Que los graves suenen coherentes por el amplificador; la HRTF, el HOA y el WFS binaural quedan en pausa.",
+        whenUse = "Solo con salida por AUX/amplificador; apagado, el audio queda intacto.",
+        whenAvoid = "No lo enciendas con audífonos: es un modo de altavoces por AUX."
+    )
+    val organismMaster = SpecInfo(
+        title = "Organismo automático",
+        what = "El micrófono escucha la sala y la sesión viaja sola al organismo perceptual.",
+        purpose = "Medir la sala en vivo y alimentar al DSP con lo que el mic oye.",
+        whenUse = "Enciéndelo cuando quieras que la app escuche la sala; apagarlo corta todo envío.",
+        whenAvoid = "No lo dejes encendido si no quieres que el mic escuche: corta el envío apagándolo."
+    )
     val orbeAmount = SpecInfo(
         title = "ORBE · Cantidad",
         what = "Intensidad del campo cercano esférico (0 = apagado, 1 = pleno).",
