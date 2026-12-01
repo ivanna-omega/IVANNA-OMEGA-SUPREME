@@ -17,6 +17,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,7 +29,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
+import com.ivanna.omega.audio.AdaptiveBackend
+import com.ivanna.omega.audio.toSnapshot
+import com.ivanna.omega.ui.AdaptiveEngineStatusCard
 import com.ivanna.omega.ui.DevMode
+import com.ivanna.omega.ui.FftOscilloscopePanel
+import com.ivanna.omega.ui.HarmonicExciterPanel
+import com.ivanna.omega.ui.NeuroLoopPanel
+import com.ivanna.omega.ui.OmegaControlCard
+import com.ivanna.omega.ui.SpatialAudioPanel
+import com.ivanna.omega.ui.SpatialControlPanel
+import com.ivanna.omega.ui.TinyMlClassifierPanel
 import com.ivanna.omega.ui.ToggleSwitch
 import com.ivanna.omega.ui.theme.AuroraCyan
 import com.ivanna.omega.ui.theme.MagistralGold
@@ -49,11 +61,139 @@ import com.ivanna.omega.ui.theme.TextSecondary
  * PANELES CLÁSICOS (legacy): la ruta vive en feature/ui-rutas-senalizadas
  * y NO existe en esta rama; se lista como pendiente de integración SIN
  * navegar (navegar a una ruta inexistente rompería la app).
+ *
+ * T5 (2026-11-30, Frente 5): sección «PANELES MONTADOS · T5» con los 8
+ * paneles huérfanos rescatados (Spatial ×2, Ω, Neuro, Exciter, TinyML,
+ * FFT, Adaptive-telemetría). Se montan inline con estado local (sin rutas
+ * nuevas: el NavHost vive en MainActivity, fuera del alcance de T5) y tras
+ * el mismo interruptor de modo desarrollador que los 26 destinos (sin él,
+ * solo se muestra el aviso). `AdaptiveControlsCard` NO se monta: es
+ * duplicado exacto de AdaptiveEngineScreen y quedó LEGACY en su archivo.
  */
+/**
+ * Panel huérfano rescatado por T5 (Frente 5): qué se monta y en qué grupo.
+ * El hogar canónico de Ω / Neuro / Exciter es su grupo Nivel 2 en FUSIÓN
+ * (Física Nueva / Inteligencia / Dinámica); mientras el frente que posee
+ * FusedOperatorsScreen no los reubique, viven aquí, alcanzables y
+ * nombrados, en vez de invisibles.
+ */
+private enum class PanelOrfano(
+    val titulo: String,
+    val subtitulo: String,
+    val grupo: String,
+) {
+    SPATIAL_AUDIO(
+        "SPATIAL AUDIO · PINN + FOTOHOLO",
+        "HRTF · RIR · SAF · híbrido · Cochlear · FotoHolo · 5 Ejes",
+        "Espacial",
+    ),
+    SPATIAL_CONTROL(
+        "CONTROL ESPACIAL · HRTF/RIR/SAF",
+        "Salas RIR medidas · datasets · upmixer 4-stems 3D",
+        "Espacial",
+    ),
+    OMEGA(
+        "Ω · UNIVERSAL",
+        "Equipo · firma Harman · pre-compensación ILD",
+        "Física Nueva",
+    ),
+    NEURO_LOOP(
+        "NEURO-ACÚSTICA · BUCLE CERRADO",
+        "Micrófono del teléfono o sensor UDP externo",
+        "Inteligencia",
+    ),
+    EXCITER(
+        "EXCITADOR ARMÓNICO",
+        "Saturación tanh 2ª/3ª + anti-Dolby, con BYPASS",
+        "Dinámica",
+    ),
+    TINYML(
+        "CLASIFICADOR DE ESCENA · TINYML",
+        "Voz/Música/Bajos/Silencio + Fatigue Index",
+        "Inteligencia",
+    ),
+    FFT(
+        "GENERADOR + OSCILOSCOPIO + FFT",
+        "Señal de prueba · osciloscopio 1024 · espectro 64 bandas",
+        "Validación",
+    ),
+    ADAPTIVE_STATUS(
+        "ADAPTIVE ENGINE · TELEMETRÍA",
+        "RMS/Peak/GR/ganancia/compresión/exciter/espacial/voz/margen",
+        "Motores",
+    ),
+}
+
+/** Host inline de las tarjetas huérfanas (las pantallas completas Spatial* se renderizan directas). */
+@Composable
+private fun PanelOrfanoHost(panel: PanelOrfano, onBack: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().background(ObsidianVoid)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", tint = AuroraCyan)
+            }
+            Text(
+                panel.titulo, color = TextPrimary,
+                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Text(
+            "${panel.grupo} · ${panel.subtitulo}",
+            color = TextSecondary, style = MaterialTheme.typography.bodyMedium
+        )
+        when (panel) {
+            PanelOrfano.OMEGA -> OmegaControlCard()
+            PanelOrfano.NEURO_LOOP -> NeuroLoopPanel()
+            PanelOrfano.EXCITER -> HarmonicExciterPanel()
+            PanelOrfano.TINYML -> TinyMlClassifierPanel()
+            PanelOrfano.FFT -> FftOscilloscopePanel()
+            PanelOrfano.ADAPTIVE_STATUS -> AdaptiveStatusHost()
+            PanelOrfano.SPATIAL_AUDIO, PanelOrfano.SPATIAL_CONTROL -> Unit
+        }
+    }
+}
+
+/** Telemetría adaptativa en vivo para AdaptiveEngineStatusCard. */
+@Composable
+private fun AdaptiveStatusHost() {
+    val context = LocalContext.current
+    val backend = remember { AdaptiveBackend(context) }
+    val telemetry by backend.telemetry.collectAsState()
+    DisposableEffect(Unit) {
+        backend.startTelemetry()
+        onDispose { backend.stopTelemetry() }
+    }
+    AdaptiveEngineStatusCard(telemetry = telemetry.toSnapshot())
+}
+
 @Composable
 fun LaboratorioScreen(outerNav: NavHostController, onBack: () -> Unit) {
     val context = LocalContext.current
     var devEnabled by remember { mutableStateOf(DevMode.isEnabled(context)) }
+    var panelAbierto by remember { mutableStateOf<PanelOrfano?>(null) }
+    // Panel T5 abierto: se renderiza en lugar de la lista (su propio onBack
+    // vuelve aquí). Sin rutas nuevas: el NavHost es de MainActivity.
+    when (panelAbierto) {
+        PanelOrfano.SPATIAL_AUDIO -> {
+            SpatialAudioPanel(onBack = { panelAbierto = null })
+            return
+        }
+        PanelOrfano.SPATIAL_CONTROL -> {
+            SpatialControlPanel(onBack = { panelAbierto = null })
+            return
+        }
+        null -> Unit
+        else -> {
+            PanelOrfanoHost(panel = panelAbierto!!, onBack = { panelAbierto = null })
+            return
+        }
+    }
     Column(
         modifier = Modifier.fillMaxSize().background(ObsidianVoid)
             .verticalScroll(rememberScrollState())
@@ -95,6 +235,31 @@ fun LaboratorioScreen(outerNav: NavHostController, onBack: () -> Unit) {
                     }
                 }
             }
+        }
+        Text(
+            "PANELES MONTADOS · T5 (HUÉRFANOS RESCATADOS)",
+            color = MagistralGold, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold
+        )
+        if (devEnabled) {
+            for (panel in PanelOrfano.entries) {
+                OutlinedButton(
+                    onClick = { panelAbierto = panel },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(panel.titulo, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${panel.grupo} · ${panel.subtitulo}",
+                            color = TextSecondary, style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        } else {
+            Text(
+                "8 paneles con controles reales (Spatial ×2, Ω, Neuro, Exciter, TinyML, FFT, Adaptive) viven aquí. Activa el modo desarrollador para abrirlos.",
+                color = TextSecondary, style = MaterialTheme.typography.bodySmall
+            )
         }
         Text(
             "PANELES CLÁSICOS (LEGACY) — pendiente de integración: la ruta vive en la rama feature/ui-rutas-senalizadas y aún no está en main. Cuando el coordinador de integración la fusione, aparecerá aquí con su nombre.",
