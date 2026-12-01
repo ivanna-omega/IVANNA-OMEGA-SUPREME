@@ -70,6 +70,8 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                 )
                 PlainLabelBlock(spec = FusedControlSpecs.miScene)
             }
+            // Señalización magistral: etiqueta llana del interruptor.
+            PlainLabelBlock(spec = FusedControlSpecs.miScene)
 
             Spacer(Modifier.height(10.dp))
 
@@ -162,6 +164,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     )
                 }
             }
+            // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.miStyle)
 
             Spacer(Modifier.height(10.dp))
@@ -271,6 +274,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                 // Switch 1: Lebart/Habets Statistical Dereverb vs WPE Legacy
                 EngineToggleRow(
                     title = "De-Reverberación Estadística (Lebart/Habets M5)",
+                    spec = FusedControlSpecs.miDereverb,
                     subtitle = if (snap.useStatDereverb) "ACTIVO: Partición 3 polos 250 Hz + supresión de cola >50 ms"
                                else "FALLBACK: Predictor WPE Legacy",
                     checked = snap.useStatDereverb,
@@ -281,6 +285,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                 // Switch 2: Physical Early Reflections (6 Image Sources) vs Legacy Taps
                 EngineToggleRow(
                     title = "Reflexiones Tempranas Físicas 3D (6 Fuentes Imagen M7)",
+                    spec = FusedControlSpecs.miEarlyReflections,
                     subtitle = if (snap.usePhysicalEr) "ACTIVO: Sabine-Eyring + paredes L/R/F/B + suelo/techo"
                                else "FALLBACK: EarlyReflectionCluster Legacy",
                     checked = snap.usePhysicalEr,
@@ -291,6 +296,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                 // Switch 3: Chebyshev T2+T3 Shaper vs SoftClip Padé Legacy
                 EngineToggleRow(
                     title = "Excitador Armónico Polinomial Chebyshev T2+T3 (M9)",
+                    spec = FusedControlSpecs.miShaper,
                     subtitle = if (snap.shaperMode == 1) "ACTIVO: Armónico par T2 (triodo) + impar T3 (cinta) + Anti-IMD"
                                else "FALLBACK: SoftClip Padé [3/2] Legacy",
                     checked = snap.shaperMode == 1,
@@ -301,6 +307,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                 // Switch 4: Auto-Apply WFS / Harmonic Gain
                 EngineToggleRow(
                     title = "Acoplamiento Automático a WFS Spread & Ganancia Armónica",
+                    spec = FusedControlSpecs.miWfsCoupling,
                     subtitle = "Sincroniza la apertura de campo de ondas con el arquetipo activo",
                     checked = autoApply,
                     onCheckedChange = {
@@ -342,7 +349,8 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     valueRange = 0f..1f,
                     colors = SliderDefaults.colors(thumbColor = gold, activeTrackColor = gold)
                 )
-                PlainLabelBlock(spec = FusedControlSpecs.miWarmth)
+            // Señalización magistral: etiqueta llana del control.
+            PlainLabelBlock(spec = FusedControlSpecs.miWarmth)
 
                 // Slider de Techo de Supresión de Cola Difusa (maxInvGain M4)
                 Text(

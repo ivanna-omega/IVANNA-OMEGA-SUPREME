@@ -134,7 +134,8 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
                 )
                 PlainLabelBlock(spec = FusedControlSpecs.consvOn)
             }
-
+            // Señalización magistral: etiqueta llana del interruptor.
+            PlainLabelBlock(spec = FusedControlSpecs.consvEnabled)
             Spacer(Modifier.height(10.dp))
 
             Row(
@@ -189,6 +190,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
                     push()
                 }
             )
+            // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.consvAmount)
 
             // Techo de energía (0..1, default 1.0 = sin techo)
@@ -204,6 +206,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
                     push()
                 }
             )
+            // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.consvEnergyCap)
 
             // Coherencia de fase (0..1, default 0.5)
@@ -219,6 +222,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
                     push()
                 }
             )
+            // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.consvPhaseCoherence)
 
             // Inercia (0..0.99, default 0.82)
@@ -234,6 +238,7 @@ fun ConservationPanel(modifier: Modifier = Modifier) {
                     push()
                 }
             )
+            // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.consvInertia)
         }
     }

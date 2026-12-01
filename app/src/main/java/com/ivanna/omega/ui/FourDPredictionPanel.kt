@@ -136,6 +136,8 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                 )
             PlainLabelBlock(spec = FusedControlSpecs.wfs4dOn)
             }
+            // Señalización magistral: etiqueta llana del interruptor.
+            PlainLabelBlock(spec = FusedControlSpecs.fourDEnabled)
 
             Spacer(Modifier.height(10.dp))
 
@@ -192,6 +194,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetLeadMs(it)
                 }
             )
+            // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.wfs4dLead)
 
             // Profundidad
@@ -205,6 +208,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetDepth(it)
                 }
             )
+            // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.wfs4dDepth)
 
             // Arco narrativo (escala de segundos): subida, hueco de tensión e impacto del drop.
@@ -234,6 +238,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     )
                 }
             }
+            // Señalización magistral: etiqueta llana del interruptor.
             PlainLabelBlock(spec = FusedControlSpecs.wfs4dArc)
             Text("Profundidad del arco", color = TextPrimary, fontSize = 11.sp)
             Slider(
@@ -245,6 +250,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetArcDepth(it)
                 }
             )
+            // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.wfs4dArcDepth)
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -256,6 +262,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                 Spacer(Modifier.width(8.dp))
                 Text("Háptica multibanda predictiva", color = TextPrimary, fontSize = 12.sp)
             }
+            // Señalización magistral: etiqueta llana del interruptor.
             PlainLabelBlock(spec = FusedControlSpecs.fdHaptics)
             Text("Escala háptica", color = TextPrimary, fontSize = 11.sp)
             Slider(
@@ -266,6 +273,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetHapticScale(it)
                 }
             )
+            // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.fdHapticScale)
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -278,6 +286,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                 Spacer(Modifier.width(8.dp))
                 Text("Cancelación transaural (solo bocinas externas declaradas)", color = TextPrimary, fontSize = 12.sp)
             }
+            // Señalización magistral: etiqueta llana del interruptor.
             PlainLabelBlock(spec = FusedControlSpecs.fdCrosstalk)
 
             Spacer(Modifier.height(6.dp))
@@ -315,6 +324,7 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetOutputLatencyMs(it)
                 }
             )
+            // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.fdLatency)
             Text("Calibración dosímetro: %.0f dB SPL a fondo de escala".format(dosCal), color = TextPrimary, fontSize = 11.sp)
             Slider(
