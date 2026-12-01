@@ -133,6 +133,7 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
                 Text(if (subEnvironmentOpen) "Cerrar subentorno" else "Abrir subentorno 3D", color = AuroraCyan)
             }
         }
+        // Señalización magistral: etiqueta llana del desplegable de escena.
         PlainLabelBlock(spec = FusedControlSpecs.fotoholoScene)
         Text("Vista paramétrica seleccionada: $selectedScene", color = TextSecondary, fontSize = 11.sp)
         TextButton(onClick = { context.startActivity(Intent(context, RoomArCaptureActivity::class.java)) }) {
@@ -196,13 +197,14 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
         PlainLabelBlock(spec = FusedControlSpecs.fotoholoEnabled)
         }
         // Señalización magistral: etiqueta llana del interruptor.
-        PlainLabelBlock(spec = FusedControlSpecs.fotoHoloEnabled)
+        PlainLabelBlock(spec = FusedControlSpecs.fotoholoEnable)
         Text("Intensidad: ${(intensity * 100).toInt()} %  (±${(FotoHoloMath.MAX_OFFSET * intensity * 100).toInt()} % de ancho como máximo)", color = TextSecondary, fontSize = 11.sp)
         Slider(
             value = intensity,
             onValueChange = { intensity = it; FotoHoloEngine.setIntensity(context, it) },
             valueRange = 0f..1f
         )
+        // Señalización magistral: etiqueta llana de la intensidad.
         PlainLabelBlock(spec = FusedControlSpecs.fotoholoIntensity)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Bypass A/B (oír sin modular)", color = MagistralText, fontSize = 12.sp)
@@ -210,7 +212,7 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
         PlainLabelBlock(spec = FusedControlSpecs.fotoholoBypass)
         }
         // Señalización magistral: etiqueta llana del bypass.
-        PlainLabelBlock(spec = FusedControlSpecs.fotoHoloBypass)
+        PlainLabelBlock(spec = FusedControlSpecs.fotoholoBypass)
 
         val status = when {
             tel.nativeWriteError != null -> "ERROR DE CONTROL: ${tel.nativeWriteError}"

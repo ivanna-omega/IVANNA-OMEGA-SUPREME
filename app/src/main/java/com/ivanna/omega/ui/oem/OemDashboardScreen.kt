@@ -85,6 +85,7 @@ fun OemDashboardScreen(
                 Icons.Default.Speaker, AmberSignal,
                 indicator = if (state.auxOn) "ACTIVO" else "APAGADO",
                 indicatorOk = state.auxOn, onClick = onToggleAux)
+            // Señalización magistral: etiqueta llana del modo AUX.
             PlainLabelBlock(spec = FusedControlSpecs.oemAux)
 
             NavModuleCard("ACÚSTICA · SAF · RIR",

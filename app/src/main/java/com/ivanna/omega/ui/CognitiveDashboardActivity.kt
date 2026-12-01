@@ -205,7 +205,8 @@ fun CognitiveDashboardScreen(vm: PerceptualViewModel = viewModel()) {
                     valueRange = 0.0f..1.0f,
                     colors = SliderDefaults.colors(thumbColor = AuroraCyan, activeTrackColor = AuroraCyan)
                 )
-                PlainLabelBlock(spec = FusedControlSpecs.cogAggressiveness)
+            // Señalización magistral: etiqueta llana del control.
+            PlainLabelBlock(spec = FusedControlSpecs.cognitiveAggressiveness)
             }
         }
 

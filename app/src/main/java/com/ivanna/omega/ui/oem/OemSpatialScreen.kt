@@ -81,6 +81,7 @@ fun OemSpatialScreen(
                         )
                     }
                 }
+                // Señalización magistral: etiqueta llana del chip HRTF.
                 PlainLabelBlock(spec = FusedControlSpecs.oemHrtf)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -133,7 +134,7 @@ fun OemSpatialScreen(
                 com.ivanna.omega.ui.LegacyBanner("FUSIÓN · ORBE (FusedOperatorsScreen)")
 
                 var width by remember { mutableFloatStateOf(state.spatialWidth.coerceIn(0f, 2f)) }
-                OemSliderRow("Anchura espacial", width, 0f, 2f, "${"%.2f".format(width)}×", spec = FusedControlSpecs.oemSpatialWidth) {
+                OemSliderRow("Anchura espacial", width, 0f, 2f, "${"%.2f".format(width)}×", spec = FusedControlSpecs.oemWidth) {
                     width = it; onSetWidth(it)
                 }
                 PlainLabelBlock(spec = FusedControlSpecs.oemWidth)
@@ -146,7 +147,7 @@ fun OemSpatialScreen(
                     var angle by remember {
                         mutableFloatStateOf(readSavedAngleDeg(ctx))
                     }
-                    OemSliderRow("Ángulo (°)", angle, CanonicalRanges.binauralAzimuthDeg.start, CanonicalRanges.binauralAzimuthDeg.endInclusive, "${"%.0f".format(angle)}°", spec = FusedControlSpecs.oemSpatialAngle) {
+                    OemSliderRow("Ángulo (°)", angle, CanonicalRanges.binauralAzimuthDeg.start, CanonicalRanges.binauralAzimuthDeg.endInclusive, "${"%.0f".format(angle)}°", spec = FusedControlSpecs.oemAngle) {
                         angle = it; onSetAngle(it)
                     }
                 PlainLabelBlock(spec = FusedControlSpecs.oemAngle)

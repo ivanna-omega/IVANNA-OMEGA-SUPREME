@@ -179,7 +179,7 @@ internal fun TinyMlClassifierPanel(modifier: Modifier = Modifier) {
                     PlainLabelBlock(spec = FusedControlSpecs.mlFatigue)
                 }
             // Señalización magistral: etiqueta llana del control.
-            PlainLabelBlock(spec = FusedControlSpecs.miscFatigue)
+            PlainLabelBlock(spec = FusedControlSpecs.tinyMlFatigue)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     Column {

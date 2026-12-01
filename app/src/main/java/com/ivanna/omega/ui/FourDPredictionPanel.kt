@@ -335,7 +335,8 @@ fun FourDPredictionPanel(modifier: Modifier = Modifier) {
                     if (Ivanna4DNative.isAvailable) Ivanna4DNative.nativeFourDSetDosimeterCalibration(it)
                 }
             )
-            PlainLabelBlock(spec = FusedControlSpecs.fdDosimeter)
+            // Señalización magistral: etiqueta llana del control.
+            PlainLabelBlock(spec = FusedControlSpecs.fourDDosimeter)
         }
     }
 }

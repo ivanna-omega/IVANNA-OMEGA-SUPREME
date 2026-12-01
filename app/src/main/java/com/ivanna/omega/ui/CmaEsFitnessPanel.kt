@@ -210,7 +210,8 @@ internal fun CmaEsFitnessPanel(popSize: Int = 4, modifier: Modifier = Modifier) 
                         valueRange = 0.01f..0.5f,
                         colors = SliderDefaults.colors(thumbColor = AuroraCyan,
                             activeTrackColor = AuroraCyan, inactiveTrackColor = ObsidianEdge))
-                    PlainLabelBlock(spec = FusedControlSpecs.cmaStepSize)
+            // Señalización magistral: etiqueta llana del control.
+            PlainLabelBlock(spec = FusedControlSpecs.cmaStepSize)
                     Text("Menor valor = calibración acústica de mayor precisión",
                         color = TextMuted, fontSize = 9.sp)
                 }

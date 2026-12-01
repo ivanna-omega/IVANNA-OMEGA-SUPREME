@@ -93,7 +93,7 @@ fun CochlearInverseCard(
         }
     ) {
         // Señalización magistral: etiqueta llana del interruptor (rightSlot).
-        PlainLabelBlock(spec = FusedControlSpecs.cochlearEnabled)
+        PlainLabelBlock(spec = FusedControlSpecs.cochlearEnable)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 
             // ── Badge técnico / estado ─────────────────────────────────────────

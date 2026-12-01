@@ -65,6 +65,7 @@ fun OemAiScreen(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                     }
                 }
+                // Señalización magistral: etiqueta llana del chip de adaptación.
                 PlainLabelBlock(spec = FusedControlSpecs.oemAdapt)
                 Spacer(Modifier.height(10.dp))
                 ClassBar("VOZ",    state.probVoice,   AuroraCyan,    state.dominantClass == 0)

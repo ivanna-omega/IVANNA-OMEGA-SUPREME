@@ -78,7 +78,7 @@ fun IvannaLabScreen(modifier: Modifier = Modifier) {
             PlainLabelBlock(spec = FusedControlSpecs.labAutoMeasure)
         }
             // Señalización magistral: etiqueta llana del interruptor.
-            PlainLabelBlock(spec = FusedControlSpecs.miscLabAuto)
+            PlainLabelBlock(spec = FusedControlSpecs.labAutoMeasure)
 
         Spacer(Modifier.height(20.dp))
 

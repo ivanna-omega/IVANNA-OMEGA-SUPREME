@@ -122,6 +122,7 @@ fun Phase7Screen(onBack: () -> Unit) {
                 )
                 Text("Activar Calibración ($profile)", color = Color.White, fontWeight = FontWeight.Bold)
             }
+            // Señalización magistral: etiqueta llana de la calibración.
             PlainLabelBlock(spec = FusedControlSpecs.phase7Eq)
             Text(
                 when {

@@ -111,7 +111,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                 // LEGACY (Fase 2 UI, mapa §B.2): Nivel / Tamaño duplican
                 // FUSIÓN · SALA VIVA; Difusión ahora también vive en HOLOS.
                 com.ivanna.omega.ui.LegacyBanner("FUSIÓN · SALA VIVA / HOLOS (FusedOperatorsScreen)")
-                OemSliderRow("Nivel de sala", roomWet, 0f, 1f, "${"%.0f".format(roomWet*100)}%", spec = FusedControlSpecs.oemRoomWet) {
+                OemSliderRow("Nivel de sala", roomWet, 0f, 1f, "${"%.0f".format(roomWet*100)}%", spec = FusedControlSpecs.oemRoomLevel) {
                     roomWet = it
                     runCatching { IvannaNativeLib.nativeSetSpatialWet(it) }
                     runCatching { com.ivanna.omega.ui.SpatialAudioPrefs.save(appContext, savedRoom.copy(rirWet = it)) }

@@ -227,7 +227,7 @@ fun NewPhysicsControlCard(
                 "Σ Distancia / Escala (${"%.2f".format(state.sigmaDistanceM)} m)",
                 state.sigmaDistanceM, 0.15f..5.0f, "%.2f",
                 helpLabel = "sigma distancia",
-                spec = FusedControlSpecs.npSigmaDistance
+                spec = FusedControlSpecs.npDistanceScale
             ) { apply(state.copy(sigmaDistanceM = it)) }
             PlainLabelBlock(spec = FusedControlSpecs.npSigmaDist)
             NpSlider(
@@ -235,10 +235,10 @@ fun NewPhysicsControlCard(
                 state.splEstimateDb, 65f..115f, "%.0f",
                 spec = FusedControlSpecs.npSplEstimate
             ) { apply(state.copy(splEstimateDb = it)) }
-            NpSlider("Genezi Volterra Laguerre H2", state.volterraMix, 0f..1f, "%.2f", spec = FusedControlSpecs.npVolterra) {
+            NpSlider("Genezi Volterra Laguerre H2", state.volterraMix, 0f..1f, "%.2f", spec = FusedControlSpecs.npGeneziH2) {
                 apply(state.copy(volterraMix = it))
             }
-            NpSlider("Lazo F (heurística MOC + onsets)", state.freeEnergyMix, 0f..1f, "%.2f", spec = FusedControlSpecs.npFreeEnergy) {
+            NpSlider("Lazo F (heurística MOC + onsets)", state.freeEnergyMix, 0f..1f, "%.2f", spec = FusedControlSpecs.npLoopF) {
                 apply(state.copy(freeEnergyMix = it))
             }
             PlainLabelBlock(spec = FusedControlSpecs.npFreeEnergy)

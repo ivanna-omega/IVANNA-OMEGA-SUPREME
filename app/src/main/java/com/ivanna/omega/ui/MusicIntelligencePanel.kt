@@ -285,7 +285,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                 // Switch 2: Physical Early Reflections (6 Image Sources) vs Legacy Taps
                 EngineToggleRow(
                     title = "Reflexiones Tempranas Físicas 3D (6 Fuentes Imagen M7)",
-                    spec = FusedControlSpecs.miEarlyReflections,
+                    spec = FusedControlSpecs.miPhysicalEr,
                     subtitle = if (snap.usePhysicalEr) "ACTIVO: Sabine-Eyring + paredes L/R/F/B + suelo/techo"
                                else "FALLBACK: EarlyReflectionCluster Legacy",
                     checked = snap.usePhysicalEr,
@@ -307,7 +307,7 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                 // Switch 4: Auto-Apply WFS / Harmonic Gain
                 EngineToggleRow(
                     title = "Acoplamiento Automático a WFS Spread & Ganancia Armónica",
-                    spec = FusedControlSpecs.miWfsCoupling,
+                    spec = FusedControlSpecs.miWfsCouple,
                     subtitle = "Sincroniza la apertura de campo de ondas con el arquetipo activo",
                     checked = autoApply,
                     onCheckedChange = {
@@ -366,7 +366,8 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     valueRange = 0.10f..0.45f,
                     colors = SliderDefaults.colors(thumbColor = emerald, activeTrackColor = emerald)
                 )
-                PlainLabelBlock(spec = FusedControlSpecs.miCeilingGain)
+            // Señalización magistral: etiqueta llana del control.
+            PlainLabelBlock(spec = FusedControlSpecs.miInvGainMax)
 
                 // Slider de Techo de Proyección Espacial 3D (maxProjWet M4)
                 Text(
@@ -382,7 +383,8 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                     valueRange = 0.08f..0.40f,
                     colors = SliderDefaults.colors(thumbColor = cyan, activeTrackColor = cyan)
                 )
-                PlainLabelBlock(spec = FusedControlSpecs.miCeilingWet)
+            // Señalización magistral: etiqueta llana del control.
+            PlainLabelBlock(spec = FusedControlSpecs.miProjWetMax)
             }
         }
     }
