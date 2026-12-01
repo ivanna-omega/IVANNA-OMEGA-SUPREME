@@ -178,6 +178,8 @@ internal fun TinyMlClassifierPanel(modifier: Modifier = Modifier) {
                             activeTrackColor = AmberSignal, inactiveTrackColor = ObsidianEdge))
                     PlainLabelBlock(spec = FusedControlSpecs.mlFatigue)
                 }
+            // Señalización magistral: etiqueta llana del control.
+            PlainLabelBlock(spec = FusedControlSpecs.miscFatigue)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     Column {

@@ -207,6 +207,8 @@ fun IvannaAssistantScreen(
                     )
                     PlainLabelBlock(spec = FusedControlSpecs.asstOmniRoute)
                 }
+            // Señalización magistral: etiqueta llana del interruptor.
+            PlainLabelBlock(spec = FusedControlSpecs.miscOmniRoute)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "Gateway de IA gratis en tu propio servidor. Sin cuentas de " +
