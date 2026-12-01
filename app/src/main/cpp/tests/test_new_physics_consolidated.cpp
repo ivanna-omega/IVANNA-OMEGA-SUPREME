@@ -603,4 +603,26 @@ TEST(NewPhysicsConsolidated, ThermalGainContinuousAtKnee517) {
     EXPECT_NEAR(E::thermalGain(110.0), 1.17685 - 0.5, 1e-6);
 }
 
+// 13 ── §18-2 (v2.5.517): punto de calibración de la doble ley de nivel ─────
+// La ley canónica es la del engine (klippelSplScale): a 85 dB da 1.0 exacto
+// (kernel tal como se ajustó). La standalone (levelScale) da 0.464 a 85 dB.
+TEST(NewPhysicsConsolidated, LevelLawCalibrationPoint517) {
+    using E = NewPhysicsEngine;
+    // Punto de calibración: 85 dB SPL, nivel de referencia del ajuste.
+    EXPECT_FLOAT_EQ(E::klippelSplScale(85.0f), 1.0f);
+    EXPECT_NEAR(LaguerreVolterraH2::levelScale(85.0f), 13.0f / 28.0f, 1e-7);
+    // Divergencia documentada a 100 dB (§18-2): H2 5.62×, H3 31.62×.
+    const float s100 = E::klippelSplScale(100.0f);
+    const float l100 = LaguerreVolterraH2::levelScale(100.0f);
+    EXPECT_NEAR(s100, 5.623413f, 1e-5);
+    EXPECT_FLOAT_EQ(l100, 1.0f);
+    EXPECT_NEAR(s100 / l100, 5.623413, 1e-5);        // H2: engine/standalone
+    EXPECT_NEAR((s100 * s100) / l100, 31.622777, 1e-4); // H3: engine/standalone
+    // Abajo (72 dB) casi coinciden; la divergencia crece con el nivel.
+    EXPECT_NEAR(E::klippelSplScale(72.0f), 0.223872f, 1e-5);
+    EXPECT_FLOAT_EQ(LaguerreVolterraH2::levelScale(72.0f), 0.25f);
+    EXPECT_LT(E::klippelSplScale(85.0f) / LaguerreVolterraH2::levelScale(85.0f),
+              s100 / l100);
+}
+
 } // namespace

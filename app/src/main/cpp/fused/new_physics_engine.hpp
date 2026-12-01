@@ -466,6 +466,28 @@ public:
         return static_cast<float>(std::clamp(kPeak - 0.5 * over, 0.35, kPeak));
     }
 
+    // ── Ley de nivel canónica ξ(L) (§18-2, v2.5.517) ────────────────────────
+    // RUTA DE PRODUCCIÓN: esta es la ley que decide cuánto H2/H3 se aplica.
+    //   splScale = 10^((SPL−85)/20), SPL clampado a [65, 115] dB.
+    //   H2 ∝ splScale, H3 ∝ splScale² (ver evalKlippelChannel).
+    // PUNTO DE CALIBRACIÓN: a 85 dB SPL (nivel de referencia del ajuste
+    // Klippel, tools/genezi_calibrate.py) splScale = 1.0 EXACTO: el kernel
+    // se aplica tal como se ajustó. Esa es la razón por la que esta ley es
+    // la canónica y no la de la clase standalone (ver abajo).
+    // DIVERGENCIA DOCUMENTADA con LaguerreVolterraH2::levelScale (clase
+    // standalone, NO ruta de producción: su único uso es el test
+    // LaguerreVolterra68Hz): a 100 dB el engine aplica 5.62× más H2 y
+    // 31.62× más H3 que la clase standalone; a 85 dB, 2.15×. La clase
+    // standalone es una aproximación legacy (M1 de Σ) que infra-aplica el
+    // kernel justo en su nivel de ajuste (0.464 a 85 dB). NO se unifica por
+    // la fuerza: decidir cuál ley es la física exige medir ξ(L) — protocolo
+    // en laguerre_volterra_h2.hpp. Hasta entonces, el engine manda y la
+    // divergencia queda fijada por el test LevelLawCalibrationPoint517.
+    // Ver también §18-7 (tope de splScale a 115 dB).
+    static float klippelSplScale(float splDb) noexcept {
+        return std::pow(10.0f, (std::clamp(splDb, 65.0f, 115.0f) - 85.0f) / 20.0f);
+    }
+
 private:
     struct Mat2x2 {
         std::complex<float> m00{1.0f, 0.0f}, m01{0.0f, 0.0f};
@@ -887,7 +909,7 @@ private:
     }
 
     float processKlippelBlock(float* L, float* R, int n, float mix, float splDb, bool thermalActive) noexcept {
-        const float splScale = std::pow(10.0f, (std::clamp(splDb, 65.0f, 115.0f) - 85.0f) / 20.0f);
+        const float splScale = klippelSplScale(splDb); // ley canónica §18-2
         const float gThL = thermalActive ? thermalGain(dTvL_) : 1.0f;
         const float gThR = thermalActive ? thermalGain(dTvR_) : 1.0f;
 

@@ -1,9 +1,29 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // laguerre_volterra_h2.hpp — Física 4: Volterra Laguerre H2 (P=6, α=0.92).
 // Resuelve la sintonía a 68.5 Hz (14.6 ms) del Genezi en tiempo real con solo
-// 6 filtros IIR de Laguerre (α = 0.92 → ~25 ms) y una matriz simétrica de 6×6
-// (21 coeficientes activos, ~35 MAC/muestra). Paquete
+// 6 filtros IIR de Laguerre (α = 0.92 → ~25 ms) y una matriz simétrica de 6×6 (21 coeficientes activos, ~35 MAC/muestra). Paquete
 // FISICA_NUEVA_CONSOLIDADA (Esse, 2026-11-18). Header-only, RT-safe.
+//
+// §18-2 (v2.5.517) — ESTA CLASE NO ES RUTA DE PRODUCCIÓN. La ruta de
+// producción es NewPhysicsEngine::processKlippelBlock (ley canónica
+// klippelSplScale). El único uso de esta clase fuera del header es el test
+// LaguerreVolterra68Hz (test_new_physics_consolidated.cpp:99): aquí vive
+// como referencia/test, no como camino de audio.
+// DOBLE LEY DOCUMENTADA: levelScale = clamp((SPL−72)/28, 0.25, 1.35)
+// diverge de la ley canónica del engine (10^((SPL−85)/20), H2 ∝ s,
+// H3 ∝ s²): a 100 dB el engine aplica 5.62× más H2 y 31.62× más H3 que
+// esta clase; a 85 dB, 2.15×. PUNTO DE CALIBRACIÓN que decide: a 85 dB SPL
+// (nivel de referencia del ajuste Klippel) la ley del engine da 1.0 exacto
+// —el kernel tal como se ajustó— mientras esta ley da 0.464 (infra-aplica
+// el kernel en su propio nivel de ajuste). Por eso el engine es canónico.
+// PROTOCOLO PARA DECIDIR LA LEY FÍSICA ξ(L) (pendiente de medición, sin
+// él NO se unifica por la fuerza): señal = tono 68.5 Hz a amplitud
+// conocida; SPL = 72/85/100 dB medidos en el punto de escucha (3 m,
+// Genezi); criterio = H2 medido (2º armónico re fundamental) en dB re
+// fondo de escala frente a la predicción de cada ley; gana la ley con
+// error < 1 dB en los tres niveles. Sin esa medición, ambas leyes quedan
+// como están y la divergencia queda fijada por LevelLawCalibrationPoint517.
+//
 // NOTA DE CONSISTENCIA: la recurrencia del banco (u[m] = α·(u[m]−u[m−1]) +
 // u[m−1] previo) es LA MISMA que usa tools/genezi_calibrate.py al ajustar
 // los 21 coeficientes — el fit y el runtime comparten la base exacta; no
@@ -72,14 +92,20 @@ public:
 
     bool hasKernel() const noexcept { return hasKernel_; }
 
+    // Ley de nivel legacy de esta clase (NO canónica, §18-2): factor de
+    // excursión ξ(L) aproximado (M1 de Σ). La ley canónica de producción
+    // es NewPhysicsEngine::klippelSplScale. Ver cabecera del archivo.
+    static float levelScale(float splDb) noexcept {
+        return std::clamp((splDb - 72.0f) / 28.0f, 0.25f, 1.35f);
+    }
+
     // Procesa in-place un bloque estéreo. Con mix<=0 o sin kernel es no-op bit-exacto.
     float processBlock(float* L, float* R, int n, float mix, float splDb) noexcept {
         if (!hasKernel_ || mix <= 1e-6f || n <= 0) return 0.0f;
         mix = std::clamp(mix, 0.0f, 1.0f);
 
         // Escalamiento físico con nivel (M1 de Σ): la excursión ξ(L) crece sobre ~78 dB SPL
-        const float levelScale = std::clamp((splDb - 72.0f) / 28.0f, 0.25f, 1.35f);
-        const float effMix = mix * levelScale;
+        const float effMix = mix * levelScale(splDb);
 
         float peakCorr = 0.0f;
         float* chans[2] = {L, R};
