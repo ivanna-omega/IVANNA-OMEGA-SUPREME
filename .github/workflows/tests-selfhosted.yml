@@ -94,13 +94,13 @@ jobs:
       # La caché es un acelerador, no una puerta: si el servicio de
       # caché falla, el job sigue (continue-on-error) y reconstruye.
       - name: Cache pip (h5py, numpy)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         continue-on-error: true
         with:
           path: ~/.cache/pip
           key: pip-${{ runner.os }}-${{ hashFiles('.github/workflows/tests-selfhosted.yml') }}
       - name: Cache dir de build CTest
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         continue-on-error: true
         with:
           path: build-tests
