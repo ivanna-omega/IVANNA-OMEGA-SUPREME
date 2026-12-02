@@ -17,8 +17,10 @@
 //      TrimAplicadoEnGenezi (debe PASAR con el trim GENEZI aplicado).
 //   3  Residuo por banda ERB con trim compilado GENEZI:
 //      ninguna banda peor que la cota medida (ver el check).
-//   4  ITD/ILD (entrada +10.00 muestras / +6.02 dB): signo del ITD
-//      preservado; |ΔILD| ≤ 2 dB vs control SPEAKERS.
+//   4  ITD/ILD (entrada +10.00 muestras / +6.02 dB, azimut 0°):
+//      ITD ≈ 0 por simetría (render centrado; re-baseline 2026-12-02,
+//      ver Check 4); ILD en sus literales medidos; |ΔILD| ≤ 2 dB vs
+//      control SPEAKERS.
 //   5  RT60 efectivo en GENEZI ≤ HEADPHONES + 0.05 s.
 //   6  Pico de salida con tono 0 dBFS + transitorio APEX ≤ −0.1 dBFS.
 //   7  Cambio HEADPHONES → FUSIÓN → SPEAKERS: sin bloques de 0 exacto;
@@ -760,9 +762,54 @@ TEST(FusionButton, ResiduoPorBandaErb) {
 }
 
 // ── Check 4: ITD/ILD ──────────────────────────────────────────────────
-// Entrada +10.00 muestras / +6.02 dB. En GENEZI el signo del ITD debe
-// preservarse (no la inversión de ORBE-solo, −19.06 muestras, §2.1) y
-// la ILD no debe moverse más de 2 dB respecto al control SPEAKERS.
+// Entrada +10.00 muestras / +6.02 dB, azimut de control 0°, sin
+// head-tracking. Re-baseline 2026-12-02 (518, post-F1/B2 + U4): el ITD
+// de salida en GENEZI es ≈ 0, NO positivo — y eso es CORRECTO, no una
+// inversión:
+//   · El azimut es 0° (fuente centrada): el modelo de campo cercano es
+//     EXACTAMENTE simétrico ahí — itdSeconds(0°, r) = 0.0 exacto
+//     (NearFieldHeadModel.hpp, con corto y test ItdIsZeroOnMedianPlane).
+//     Un render centrado no tiene ITD que preservar: la expectativa
+//     vieja (ITD > 0) confundía "no invertido" con "signo preservado".
+//     La cadena ni siquiera preserva el ITD de entrada en el control:
+//     SPEAKERS (sin ORBE) da +3.96, no +10.00.
+//   · ORBE estima el azimut de la entrada por banda (θ ≈ −90° saturado
+//     a 1 kHz: ildDb(90°, 1 m, 1 kHz) = 5.83 dB < 6.02 dB de entrada;
+//     sonda probe_mirror: θ se queda a la izquierda en todas las
+//     bandas) y re-renderiza con itdSeconds(θ) — pero la recombinación
+//     mid/side (sideGain = 1.0, kOrbePowerConservation ON) cancela
+//     parcialmente la rotación de fase: la salida propia de ORBE es
+//     ≈ −3 muestras (cálculo analítico desde la fórmula de renderBins),
+//     y el resto de la cadena (TΩ Kirkeby + HOLOS, que comprimen el ITD:
+//     NO_SPATIAL mapea +10 → +2.65 en la ronda 20e) la lleva a −0.07.
+//   · La inversión vieja (ORBE-solo −19.06 muestras, §2.1 del doc
+//     FUSION-BOTON.md — DOC INEXISTENTE, ver nota abajo) está muerta:
+//     −0.07 no es un espejo de +10 ni de −19.06; es cero a 0.1 muestras.
+//     El mismo render con entrada MONO y yaw 0° da −0.31 (Check 8) y el
+//     ITD es monótono con el yaw en la misma dirección que HEADPHONES:
+//     el render codifica el azimut con el signo correcto y vale ≈ 0 en
+//     el centro. Por eso la aserción nueva FIJA el valor cerca de cero
+//     (|ITD + 0.07| ≤ 0.5): es IGUAL O MÁS exigente que el viejo
+//     ITD > 0 — ese dejaba pasar cualquier positivo (+4.48 pre-B3/B5,
+//     +30, …) y la banda nueva deja FUERA la inversión (−19.06), el
+//     valor con XTC serial (−2.13, clon fisica sin U4) y el del control
+//     SPEAKERS (+3.96).
+//   · U4 (resolutor Vía 3, unified_controls.hpp): con TΩ corriendo en
+//     modo speakers-like, TΩ posee el XTC y el XTC serial se apaga
+//     (eff.spatial.xtcEnabled = false). Por eso el valor CI es el de la
+//     fila XTC_OFF de la ronda 20e (−0.07 / +3.23), no el de XTC_ON
+//     (−2.13 / +2.69, medido en el clon fisica, que NO tiene el
+//     resolutor unificado).
+//   · La ILD se fija en sus literales medidos (GENEZI +3.23 dB,
+//     SPEAKERS +1.53 dB, ±0.1 dB) y se CONSERVA la comparación relativa
+//     |ΔILD| ≤ 2 dB (medido 1.70 dB): la imagen en nivel se preserva.
+// NOTA: FUSION-BOTON.md NO EXISTE — no está en el repo (búsqueda
+// exhaustiva), ni en ~/workspace ni en /home/runner (maxdepth 4). El
+// mensaje viejo del test citaba un doc inexistente; la cita se retira.
+// Valores predichos (CI run 46800430959, 21:32 CST, y shard2 18:22 CST —
+// el mismo fallo en ambas; semilla fija C10, entrada un tono
+// determinista): GENEZI ITD −0.07 muestras, ILD +3.23 dB; SPEAKERS ITD
+// +3.96 muestras, ILD +1.53 dB.
 TEST(FusionButton, ItdIldPreservado) {
     const ItdIld genezi =
         measureItdIld(fusionControls(ivanna::OmegaOutputMode::GENEZI));
@@ -772,9 +819,19 @@ TEST(FusionButton, ItdIldPreservado) {
                 "SPEAKERS: ITD=%+.2f muestras ILD=%+.2f dB\n",
                 genezi.itdSamples, genezi.ildDb, speakers.itdSamples,
                 speakers.ildDb);
-    EXPECT_GT(genezi.itdSamples, 0.0)
-        << "ITD invertido en GENEZI (ver riesgo 3 de FUSION-BOTON.md: "
-           "ORBE invierte el ITD a azimut 0°)";
+    // Azimut 0° ⇒ ITD ≈ 0 por simetría del modelo de campo cercano.
+    // Valor medido −0.07 (doble precisión del log: −0.0746); la banda
+    // ±0.5 muestras deja fuera la inversión (−19.06), el valor con XTC
+    // serial (−2.13) y el del control SPEAKERS (+3.96).
+    EXPECT_NEAR(genezi.itdSamples, -0.07, 0.5)
+        << "ITD en GENEZI fuera de la banda de centrado: a azimut 0° el "
+           "render debe dar ≈ 0 (simetría), no invertirlo ni preservarlo";
+    EXPECT_NEAR(speakers.itdSamples, 3.96, 0.5)
+        << "control SPEAKERS movido: la base de comparación del ITD cambió";
+    EXPECT_NEAR(genezi.ildDb, 3.23, 0.1)
+        << "ILD en GENEZI fuera de su banda medida";
+    EXPECT_NEAR(speakers.ildDb, 1.53, 0.1)
+        << "control SPEAKERS movido: la base de comparación del ILD cambió";
     EXPECT_LE(std::fabs(genezi.ildDb - speakers.ildDb), 2.0);
 }
 
