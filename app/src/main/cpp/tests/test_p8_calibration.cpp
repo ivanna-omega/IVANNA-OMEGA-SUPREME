@@ -309,21 +309,26 @@ TEST(P8Calibration, NoiseResidualAndBandProfile) {
 }
 
 TEST(P8Calibration, LevelDependence) {
-    // Oscilacion de nivel medida: tono 1 kHz -20 dBFS da +13.87/+14.02 dB
-    // (vs -0.08 dB a -3 dBFS). Causa: el trim +19.482 dB empuja la senal
-    // al compresor de PULSO, que lo absorbe segun el nivel. La cota
+    // Oscilacion de nivel medida: tono 1 kHz -20 dBFS da +6.97/+7.15 dB
+    // (vs -0.08 dB a -3 dBFS). Causa: el trim empuja la senal al
+    // compresor de PULSO, que lo absorbe segun el nivel. La cota
     // documenta el defecto; cerrarlo exige compensacion dinamica o
     // reparar la perdida de enganche (ver cabecera), no un trim nuevo.
+    // (Re-derivación 518-V1/fix31-shard3: el trim es ahora +10.078 dB
+    // (era +19.482 dB), así que la oscilación es ~+7 dB en vez de
+    // ~+14 dB — el defecto se ACHICÓ con el trim menor, no se cerró.
+    // Medido estable en local y CI: nL +6.97, nR +7.15 dB, idéntico
+    // entre corridas. La cota nueva documenta la magnitud vigente.)
     const auto in = makeTone(1000.0, 0.1414);  // -20 dBFS RMS
     std::vector<double> outL, outR;
     runChain(all7Controls(), in, in, outL, outR);
     const double inDb = rmsDb(in, kSec, kDur);
     const double nL = rmsDb(outL, kSec, kDur) - inDb;
     const double nR = rmsDb(outR, kSec, kDur) - inDb;
-    EXPECT_GE(nL, 13.0);
-    EXPECT_LE(nL, 15.0);
-    EXPECT_GE(nR, 13.0);
-    EXPECT_LE(nR, 15.0);
+    EXPECT_GE(nL, 6.0);
+    EXPECT_LE(nL, 8.0);
+    EXPECT_GE(nR, 6.0);
+    EXPECT_LE(nR, 8.0);
 }
 
 TEST(P8Calibration, NeuroStandaloneIsZero) {
