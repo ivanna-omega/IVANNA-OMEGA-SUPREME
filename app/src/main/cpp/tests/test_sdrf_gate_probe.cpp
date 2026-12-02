@@ -1,34 +1,21 @@
 // test_sdrf_gate_probe.cpp — SONDA TEMPORAL (fix Grupo B 518, 2026-12-02).
 //
-// Qué mide: qué está alimentando la puerta de silencio SDRF en la cadena
-// completa, con evidencia. La puerta cierra solo si su entrada (el seco que
-// alimenta SALA VIVA, salida de NEURO→ORBE→HOLOS) se mantiene por debajo
-// de -80 dBFS (pico) 5 ms seguidos TRAS 100 ms de entrada sostenida
-// (armado). P1AdversarialMatrix.Bass (-88.82 dBFS) y HotMix (-83.98 dBFS)
-// fallan la guarda de silencio residual (-90 dBFS) solo en la config
-// `ivanna`; la cola solo puede venir del SDRF (única memoria larga), así
-// que la pregunta es si la puerta cierra, cuándo, y con qué entrada.
-//
-// Por hop (128 muestras) registra: pico de entrada a la puerta
-// (sdrfGateInputPeakHop), ganancia de puerta, armado, temporizador de
-// silencio, cierres acumulados y energía almacenada; y el RMS/pico de la
-// salida de la cadena. Al final, el residual en la ventana P1 (misma
-// definición que measure(): RMS desde last+4800 hasta el fin) y el
-// cross-check con measure().
-//
-// Configs por caso (bass_01, hotmix_01):
-//   ivanna           — cadena completa (la que falla)
-//   op_sala_viva     — SALA VIVA sola (+ limiter)
-//   ivanna_sin_sala  — ivanna con roomWet=0 (la cola seca D(t) sin SDRF)
-//   sala+neuro       — SALA VIVA + NEURO
-//   sala+holos       — SALA VIVA + HOLOS
-//   sala+orbe        — SALA VIVA + ORBE
+// RONDA 2 — ablaciones. La ronda 1 (commit 3b0cea0) REFUTÓ la hipótesis
+// SDRF: la puerta SÍ cierra (1 cierre, gateInVentana -125.4 dBFS bass /
+// -113.2 dBFS hotmix) y SIN sala el residual SIGUE fallando
+// (ivanna_sin_sala: bass -89.551, hotmix -83.328 dBFS; guarda -90).
+// La cola es el SECO de la cadena completa (NEURO→ORBE→HOLOS→VOLTERRA→
+// ARMONÍA→PULSO), no el SDRF: la salida en ventana es bit-idéntica con y
+// sin SDRF. Esta ronda aísla QUÉ operador(es) producen la cola seca:
+// cadena completa menos un operador (ablación), el upstream solo
+// (NEURO+ORBE+HOLOS), el downstream solo (VOLTERRA+ARMONÍA+PULSO) y los
+// pares neuro+holos y orbe+holos. Además la config ivanna imprime cada 4
+// hops en la ventana (resolución fina de la caída).
 //
 // El test FALLA A PROPÓSITO (ver FAIL() al final): la CI corre ctest con
 // --output-on-failure, así que solo un test que falla publica su stdout en
-// ctest_last.log. Sin el fallo, las mediciones serían invisibles. Es
-// diagnóstico temporal: se revierte entero con el fix (junto con los
-// accesores de la puerta en sdrf_diffuse_field.hpp y
+// ctest_last.log. Es diagnóstico temporal: se revierte entero con el fix
+// (junto con los accesores de la puerta en sdrf_diffuse_field.hpp y
 // fused_listener_room.hpp). NO toca ningún test existente ni ninguna guarda.
 #include <algorithm>
 #include <cmath>
@@ -80,54 +67,76 @@ FusedControls engagedControls() {
     return c;
 }
 
-// Solo el operador `op` activo (0 NEURO .. 6 PULSO); el resto neutro.
-// Copia de test_p1_adversarial_matrix::operatorOnlyControls().
-FusedControls operatorOnlyControls(int op) {
-    FusedControls c;
-    c.setNeutral();
+// Neutraliza el operador `op` (0 NEURO .. 6 PULSO) en `c`, con las mismas
+// asignaciones que FusedControls::setNeutral() para ese operador. PULSO
+// (op 6) apaga solo la compresión (compRatio 1.0) y DEJA safety=1.0: el
+// limiter es la última barrera y siempre está encendido (como en P1).
+void neutralizeOp(FusedControls& c, int op) {
     switch (op) {
         case 0:  // NEURO·Ω (brain)
-            c.brain.mode = 0;
-            c.brain.adaptation = 1.0f;
+            c.brain.mode = 1;
+            c.brain.adaptation = 0.0f;
             break;
         case 1:  // ORBE·Ω (spatial)
-            c.spatial.amount = 1.0f;
-            c.spatial.azimuthDeg = 30.0f;
-            c.spatial.distanceM = 1.0f;
-            c.spatial.hrtfWet = 0.5f;
+            c.spatial.amount = 0.0f;
+            c.spatial.wfsSpread = 0.0f;
+            c.spatial.width = 1.0f;
+            c.spatial.hrtfWet = 0.0f;
+            c.spatial.xtcEnabled = false;
+            c.spatial.upmixEnabled = false;
+            c.spatial.upmixImmersivity = 0.0f;
+            c.spatial.auxEnabled = false;
             break;
         case 2:  // HOLOS·Ω (field)
-            c.field.amount = 0.5f;
-            c.field.omniAmount = 0.5f;
-            c.field.phiAmount = 0.5f;
+            c.field.amount = 0.0f;
+            c.field.phiAmount = 0.0f;
+            c.field.omniAmount = 0.0f;
             break;
         case 3:  // SALA VIVA (listenerRoom)
-            c.listenerRoom.roomWet = 0.22f;
+            c.listenerRoom.roomWet = 0.0f;
+            c.listenerRoom.hearingProfile = 0;
+            c.listenerRoom.signatureRoom = 0;
+            c.listenerRoom.modalPeakProminenceDb = 0.0f;
+            for (int i = 0; i < 10; ++i) c.listenerRoom.roomCorrDb[i] = 0.0f;
             break;
         case 4:  // VOLTERRA·Ω (transducer)
-            c.transducer.correction = 1.0f;
+            c.transducer.correction = 0.0f;
+            c.transducer.temporalAmount = 0.0f;
             break;
         case 5:  // ARMONÍA (tonal)
-            c.tonal.curve = 1;
-            c.tonal.lowDb = 2.0f;
+            c.tonal.curve = 0;
+            c.tonal.trimDb = 0.0f;
+            c.tonal.lowDb = 0.0f;
+            c.tonal.midDb = 0.0f;
+            c.tonal.highDb = 0.0f;
+            c.tonal.presenceDb = 0.0f;
             break;
-        case 6:  // PULSO (dynamics)
-            c.dynamics.compRatio = 2.0f;
-            c.dynamics.compThresholdDb = -12.0f;
+        case 6:  // PULSO (dynamics): sin compresión, limiter ON.
+            c.dynamics.punch = 0.0f;
+            c.dynamics.width = 1.0f;
+            c.dynamics.compRatio = 1.0f;
+            c.dynamics.exciter = 0.0f;
+            c.dynamics.voice = 0.0f;
+            c.dynamics.upmixImmersivity = 0.0f;
+            c.dynamics.safety = 1.0f;
             break;
         default:
             break;
     }
-    c.dynamics.safety = 1.0f;  // limiter siempre activo (ver P1)
     c.clamp();
+}
+
+// IVANNA completa menos el operador `op`.
+FusedControls ablationControls(int op) {
+    FusedControls c = engagedControls();
+    neutralizeOp(c, op);
     return c;
 }
 
-// SALA VIVA + operador `op` (0 NEURO, 1 ORBE, 2 HOLOS).
-FusedControls salaPlusControls(int op) {
-    FusedControls c = operatorOnlyControls(op);
-    c.listenerRoom.roomWet = 0.22f;
-    c.clamp();
+// IVANNA completa menos los operadores de `ops` (lista terminada en -1).
+FusedControls minusControls(const int* ops) {
+    FusedControls c = engagedControls();
+    for (int i = 0; ops[i] >= 0; ++i) neutralizeOp(c, ops[i]);
     return c;
 }
 
@@ -167,7 +176,7 @@ struct ProbeResult {
 };
 
 ProbeResult runProbe(const std::string& caseId, const FusedControls& c,
-                     const char* label) {
+                     const char* label, bool fine) {
     GenOptions opt;
     opt.seed = 0;
     opt.variant = Variant::Mono;
@@ -175,7 +184,8 @@ ProbeResult runProbe(const std::string& caseId, const FusedControls& c,
     const size_t n = ref.frames();
     const size_t winStart = residualWindowStart(ref);
     // Resumen denso desde 2 s antes de la ventana (la cola es lo que
-    // importa); antes, un resumen cada 1 s.
+    // importa); antes, un resumen cada 1 s. Con fine, cada 4 hops en
+    // la zona densa (resolución ~10.7 ms de la caída).
     const size_t denseStart = (winStart > 96000) ? winStart - 96000 : 0;
 
     FusedChain chain;
@@ -222,7 +232,7 @@ ProbeResult runProbe(const std::string& caseId, const FusedControls& c,
             prevClosed = closed;
         }
         const bool dense = off >= denseStart;
-        const size_t period = dense ? 48 : 384;
+        const size_t period = dense ? (fine ? 4 : 48) : 384;
         if (hop % period == 0 || hop + 1 == nHops) {
             std::printf(
                 "[PROBE] %s/%s t=%.3fs hop=%zu gateIn=%.1f dBFS gate=%.3f "
@@ -265,47 +275,51 @@ ProbeResult runProbe(const std::string& caseId, const FusedControls& c,
 }
 
 void probeCase(const std::string& caseId) {
-    std::printf("[PROBE] ===== caso %s =====\n", caseId.c_str());
-    const ProbeResult ivanna = runProbe(caseId, engagedControls(), "ivanna");
-    const ProbeResult sala = runProbe(caseId, operatorOnlyControls(3), "op_sala_viva");
-    FusedControls noRoom = engagedControls();
-    noRoom.listenerRoom.roomWet = 0.0f;
-    noRoom.clamp();
-    const ProbeResult dry = runProbe(caseId, noRoom, "ivanna_sin_sala");
-    const ProbeResult sn = runProbe(caseId, salaPlusControls(0), "sala+neuro");
-    const ProbeResult sh = runProbe(caseId, salaPlusControls(2), "sala+holos");
-    const ProbeResult so = runProbe(caseId, salaPlusControls(1), "sala+orbe");
+    std::printf("[PROBE] ===== caso %s (RONDA 2: ablaciones) =====\n",
+                caseId.c_str());
+    const ProbeResult ivanna = runProbe(caseId, engagedControls(), "ivanna", true);
+    const ProbeResult sNeuro = runProbe(caseId, ablationControls(0), "sin_neuro", false);
+    const ProbeResult sOrbe = runProbe(caseId, ablationControls(1), "sin_orbe", false);
+    const ProbeResult sHolos = runProbe(caseId, ablationControls(2), "sin_holos", false);
+    const ProbeResult sSala = runProbe(caseId, ablationControls(3), "sin_sala", false);
+    const ProbeResult sVolt = runProbe(caseId, ablationControls(4), "sin_volterra", false);
+    const ProbeResult sArm = runProbe(caseId, ablationControls(5), "sin_armonia", false);
+    const ProbeResult sPulso = runProbe(caseId, ablationControls(6), "sin_pulso", false);
+    // Upstream solo (NEURO+ORBE+HOLOS): sin sala, volterra, armonía, pulso.
+    const int upOps[] = {3, 4, 5, 6, -1};
+    const ProbeResult upstream = runProbe(caseId, minusControls(upOps), "upstream", false);
+    // Downstream solo (VOLTERRA+ARMONÍA+PULSO): sin neuro, orbe, holos, sala.
+    const int downOps[] = {0, 1, 2, 3, -1};
+    const ProbeResult downstream = runProbe(caseId, minusControls(downOps), "downstream", false);
+    // Pares: neuro+holos y orbe+holos (sin orbe / sin neuro, sin sala/downstream).
+    const int nhOps[] = {1, 3, 4, 5, 6, -1};
+    const ProbeResult neuroHolos = runProbe(caseId, minusControls(nhOps), "neuro+holos", false);
+    const int ohOps[] = {0, 3, 4, 5, 6, -1};
+    const ProbeResult orbeHolos = runProbe(caseId, minusControls(ohOps), "orbe+holos", false);
     std::printf(
-        "[PROBE] %s COMPARACION residuales: ivanna=%.3f sala=%.3f "
-        "sin_sala=%.3f sala+neuro=%.3f sala+holos=%.3f sala+orbe=%.3f "
-        "(guarda -90 dBFS)\n",
-        caseId.c_str(), ivanna.residualDb, sala.residualDb, dry.residualDb,
-        sn.residualDb, sh.residualDb, so.residualDb);
-    std::printf(
-        "[PROBE] %s COMPARACION cierres: ivanna=%llu sala=%llu "
-        "sala+neuro=%llu sala+holos=%llu sala+orbe=%llu "
-        "(gateInVentana ivanna=%.1f dBFS, umbral -80)\n",
-        caseId.c_str(),
-        static_cast<unsigned long long>(ivanna.closedCount),
-        static_cast<unsigned long long>(sala.closedCount),
-        static_cast<unsigned long long>(sn.closedCount),
-        static_cast<unsigned long long>(sh.closedCount),
-        static_cast<unsigned long long>(so.closedCount),
-        ivanna.gateInPeakWindowDb);
+        "[PROBE] %s ABLACIONES residuales: ivanna=%.3f sin_neuro=%.3f "
+        "sin_orbe=%.3f sin_holos=%.3f sin_sala=%.3f sin_volterra=%.3f "
+        "sin_armonia=%.3f sin_pulso=%.3f upstream=%.3f downstream=%.3f "
+        "neuro+holos=%.3f orbe+holos=%.3f (guarda -90 dBFS)\n",
+        caseId.c_str(), ivanna.residualDb, sNeuro.residualDb,
+        sOrbe.residualDb, sHolos.residualDb, sSala.residualDb,
+        sVolt.residualDb, sArm.residualDb, sPulso.residualDb,
+        upstream.residualDb, downstream.residualDb, neuroHolos.residualDb,
+        orbeHolos.residualDb);
 }
 
 }  // namespace
 
 TEST(SdrfGateProbe, Bass) {
     probeCase("bass_01");
-    FAIL() << "SONDA-DIAGNOSTICO: este test falla a proposito para que CTest "
-              "(--output-on-failure) publique sus mediciones en "
+    FAIL() << "SONDA-DIAGNOSTICO R2: este test falla a proposito para que "
+              "CTest (--output-on-failure) publique sus mediciones en "
               "ctest_last.log; se revierte entero con el fix.";
 }
 
 TEST(SdrfGateProbe, HotMix) {
     probeCase("hotmix_01");
-    FAIL() << "SONDA-DIAGNOSTICO: este test falla a proposito para que CTest "
-              "(--output-on-failure) publique sus mediciones en "
+    FAIL() << "SONDA-DIAGNOSTICO R2: este test falla a proposito para que "
+              "CTest (--output-on-failure) publique sus mediciones en "
               "ctest_last.log; se revierte entero con el fix.";
 }
