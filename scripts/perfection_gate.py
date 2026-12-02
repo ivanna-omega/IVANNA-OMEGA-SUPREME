@@ -156,8 +156,13 @@ THRESHOLDS = {
     # (ABI v19, M1, M4, F1/B2). El umbral sigue la medición real: el total
     # es 1991 y el objetivo es 1991 en verde; la Puerta queda en rojo en
     # "passed" hasta que los 19 ítems documentados se resuelvan.
-    "ctest_expected_total": 1991,
-    "ctest_expected_passed": 1991,
+    # 2026-12-02 (518/opción C, PR #26): la suite crece de 1991 a 2001
+    # (+10: test_armonia_zero_ringing). Medido por la propia Puerta en
+    # el PR #26: CTest 2001/2001, 0 fallos. El umbral sigue la medición
+    # real, no se baja para dar cero; si la suite pierde tests, la
+    # Puerta lo caza.
+    "ctest_expected_total": 2001,
+    "ctest_expected_passed": 2001,
     "sofa_expected_total": 694,
 }
 

@@ -8,19 +8,18 @@
  * "@omega_daemon_socket" y suplantar al daemon (el abstract namespace no
  * tiene control de acceso por nombre).
  *
- * Kotlin puro, sin C++: android.system.Os.getsockoptUcred(fd, SOL_SOCKET,
- * SO_PEERCRED) es API pública desde API 21 (precedente en el repo:
- * ShmManager.kt usa android.system.Os.fstat). Fail-closed: credenciales
- * no legibles = peer inválido, no se envía nada.
+ * Kotlin puro, sin C++: las credenciales se leen con
+ * android.net.LocalSocket.getPeerCredentials() (API pública, SO_PEERCRED
+ * por dentro). NO usar android.system.Os.getsockoptUcred /
+ * StructUcred: son APIs ocultas (@hide), no están en android.jar y el
+ * compilador no las resuelve (rompió compileReleaseKotlin en la 518).
+ * Fail-closed: credenciales no legibles = peer inválido, no se envía nada.
  */
 package com.ivanna.omega.magisk
 
-import android.system.ErrnoException
-import android.system.Os
-import android.system.OsConstants
-import android.system.StructUcred
+import android.net.Credentials
+import android.net.LocalSocket
 import android.util.Log
-import java.io.FileDescriptor
 
 /** Credenciales del peer leídas con SO_PEERCRED. */
 data class PeerCreds(val pid: Int, val uid: Int, val gid: Int)
@@ -57,35 +56,32 @@ object DaemonPeerValidator {
     }
 
     /**
-     * Lee las credenciales del peer de un socket conectado. null si el fd
-     * no es un socket válido o Os no está disponible (host de pruebas).
-     * Nunca lanza.
+     * Lee las credenciales del peer de un socket conectado, con la API
+     * pública LocalSocket.getPeerCredentials() (SO_PEERCRED por dentro).
+     * null si el socket no está conectado o la lectura falla (fail-closed
+     * arriba: sin credenciales no hay validación posible). Nunca lanza.
      */
-    fun readPeerCreds(fd: FileDescriptor): PeerCreds? {
+    fun readPeerCreds(socket: LocalSocket): PeerCreds? {
         return try {
-            val ucred: StructUcred = Os.getsockoptUcred(fd, OsConstants.SOL_SOCKET, OsConstants.SO_PEERCRED)
-            PeerCreds(pid = ucred.pid, uid = ucred.uid, gid = ucred.gid)
-        } catch (e: ErrnoException) {
-            Log.w(TAG, "getsockoptUcred falló: ${e.message}")
-            null
-        } catch (_: Throwable) {
-            // Stub de unit test en host (Os no disponible) u otro fallo:
-            // sin credenciales no hay validación posible (fail-closed arriba).
+            val creds: Credentials = socket.peerCredentials
+            PeerCreds(pid = creds.pid, uid = creds.uid, gid = creds.gid)
+        } catch (e: Throwable) {
+            Log.w(TAG, "getPeerCredentials falló: ${e.message}")
             null
         }
     }
 
     /**
-     * Valida el peer de un fd. El lector es inyectable para tests
-     * (el lector real es [readPeerCreds]). Un lector que lanza o que
-     * devuelve null es Invalid, sin propagar (fail-closed).
+     * Valida el peer de un LocalSocket conectado. El lector es inyectable
+     * para tests (el lector real es [readPeerCreds]). Un lector que lanza
+     * o que devuelve null es Invalid, sin propagar (fail-closed).
      */
     fun validatePeer(
-        fd: FileDescriptor,
-        reader: (FileDescriptor) -> PeerCreds? = ::readPeerCreds
+        socket: LocalSocket,
+        reader: (LocalSocket) -> PeerCreds? = ::readPeerCreds
     ): PeerValidation {
         val creds = try {
-            reader(fd)
+            reader(socket)
         } catch (e: Throwable) {
             Log.w(TAG, "lector de credenciales del peer falló: ${e.message}")
             null

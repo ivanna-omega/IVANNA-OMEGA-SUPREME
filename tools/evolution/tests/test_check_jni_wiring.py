@@ -62,6 +62,17 @@ EXPECTED_DEFERRED = {
     "com.ivanna.omega.core.IvannaNativeLib.nativeSetHolosEq",
     "com.ivanna.omega.core.IvannaNativeLib.nativeGetAdaptiveLambdaT",
     "com.ivanna.omega.audio.FusedControlsBridge.nativeSetFusedControlsRamped",
+    # 5 más (v2.5.518, merge PR #25): diferidas intencionales ya
+    # registradas en knowledge/deferred_jni_api.json con reason +
+    # unlocks_when; el EXPECTED_DEFERRED no se actualizó con la 518 y
+    # la Puerta quedó roja en main. 24 + 5 = 29 (el registro trae 29;
+    # el script reporta 28 diferidas sin llamador: nativeSetFusedControlsRamped
+    # está en el registro pero el script no la reporta).
+    "com.ivanna.omega.core.IvannaNativeLib.nativeGetAdaptiveParameters",
+    "com.ivanna.omega.core.IvannaNativeLib.nativePredictSamples",
+    "com.ivanna.omega.core.IvannaNativeLib.nativeSetExperienceTarget",
+    "com.ivanna.omega.core.IvannaNativeLib.nativeGetExperienceStatus",
+    "com.ivanna.omega.core.IvannaNativeLib.nativeInitPILSTM",
 }
 
 
@@ -113,7 +124,7 @@ class TestCheckJniWiringIntegration(unittest.TestCase):
             capture_output=True, text=True, timeout=300)
         self.assertEqual(p.returncode, 0, p.stdout[-2000:] + p.stderr[-2000:])
         self.assertIn("[PASS] 0 hallazgos de cableado JNI.", p.stdout)
-        self.assertIn("[DEFERRED] APIs JNI diferidas sin llamador (24", p.stdout)
+        self.assertIn("[DEFERRED] APIs JNI diferidas sin llamador (28", p.stdout)
 
 
 if __name__ == "__main__":

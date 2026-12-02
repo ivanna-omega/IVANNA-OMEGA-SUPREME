@@ -234,7 +234,7 @@ val isDaemonRunning: Boolean
                 // bindeando el abstracto es suplantación. Sin validación
                 // no se envía nada (fail-closed, mismo validador que
                 // OmegaEngineBridge.exchange y que isOmegaSocketAvailable).
-                val peer = DaemonPeerValidator.validatePeer(sock.fileDescriptor)
+                val peer = DaemonPeerValidator.validatePeer(sock)
                 if (peer is PeerValidation.Invalid) {
                     logDaemonOfflineThrottled("H3: peer del socket rechazado (${peer.reason}) — comando NO enviado")
                     return null
@@ -355,7 +355,7 @@ val isDaemonRunning: Boolean
                 )
                 sock.soTimeout = SOCKET_READ_TIMEOUT_MS
                 // H3 — el probe solo vale si el peer es el daemon root.
-                val peer = DaemonPeerValidator.validatePeer(sock.fileDescriptor)
+                val peer = DaemonPeerValidator.validatePeer(sock)
                 if (peer is PeerValidation.Invalid) {
                     Log.w(TAG, "H3: peer del socket rechazado en probe (${peer.reason})")
                     false

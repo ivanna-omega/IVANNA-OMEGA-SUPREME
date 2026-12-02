@@ -958,7 +958,7 @@ object OmegaEngineBridge {
             // daemon. Solo UID 0 (root) es el daemon legítimo. Ante peer
             // inválido: no se envía nada, Exchange(false, null) e
             // isConnected=false (lo ponen los llamadores con ex.reached).
-            when (val peer = DaemonPeerValidator.validatePeer(sock.fileDescriptor)) {
+            when (val peer = DaemonPeerValidator.validatePeer(sock)) {
                 is PeerValidation.Valid -> {
                     lastValidatedPeerPid = peer.pid
                     lastPeerValidationFailure = null

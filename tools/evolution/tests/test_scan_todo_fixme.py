@@ -95,11 +95,11 @@ class TestScanTodoFixme(unittest.TestCase):
         self.assertEqual(r["total"], 1)
         self.assertEqual(r["items"][0]["file"],
                          "app/src/main/cpp/jni/ivanna_omega_jni.cpp")
-        # Línea 2289 (antes 2244): la 510 añadió 45 líneas netas antes del
-        # TODO en ivanna_omega_jni.cpp y el pin no se actualizó (Puerta
-        # roja en main desde la 510). El TODO es el mismo
+        # Línea 2325 (antes 2289): la 518 añadió 36 líneas netas antes
+        # del TODO en ivanna_omega_jni.cpp y el pin no se actualizó
+        # (Puerta roja en main desde la 518). El TODO es el mismo
         # (route-arbiter-v2); el pin sigue la línea real, no la histórica.
-        self.assertEqual(r["items"][0]["line"], 2289)
+        self.assertEqual(r["items"][0]["line"], 2325)
 
 
 if __name__ == "__main__":
