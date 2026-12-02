@@ -1,16 +1,23 @@
 // test_sdrf_gate_probe.cpp — SONDA TEMPORAL (fix Grupo B 518, 2026-12-02).
 //
-// RONDA 2 — ablaciones. La ronda 1 (commit 3b0cea0) REFUTÓ la hipótesis
-// SDRF: la puerta SÍ cierra (1 cierre, gateInVentana -125.4 dBFS bass /
-// -113.2 dBFS hotmix) y SIN sala el residual SIGUE fallando
-// (ivanna_sin_sala: bass -89.551, hotmix -83.328 dBFS; guarda -90).
-// La cola es el SECO de la cadena completa (NEURO→ORBE→HOLOS→VOLTERRA→
-// ARMONÍA→PULSO), no el SDRF: la salida en ventana es bit-idéntica con y
-// sin SDRF. Esta ronda aísla QUÉ operador(es) producen la cola seca:
-// cadena completa menos un operador (ablación), el upstream solo
-// (NEURO+ORBE+HOLOS), el downstream solo (VOLTERRA+ARMONÍA+PULSO) y los
-// pares neuro+holos y orbe+holos. Además la config ivanna imprime cada 4
-// hops en la ventana (resolución fina de la caída).
+// RONDA 3 — sub-ablaciones de ARMONÍA. La ronda 2 (commit e30aebaf)
+// aisló el culpable: ARMONÍA. Quitarla sola arregla ambos casos con
+// margen enorme (hotmix -83.979 → -125.287; bass -88.821 → -138.759);
+// el upstream solo (NEURO+ORBE+HOLOS) pasa (-130.375 / -143.299) y el
+// downstream solo pasa (-96.992 / -99.866); sin_neuro EMPEORA (-80.685 /
+// -86.159: NEURO ayuda, NO es el culpable); sin_volterra es idéntico
+// (VOLTERRA no aporta nada). La cola es un ringing resonante ~20-30 Hz
+// no monótono que cae ~60 dB en ~100 ms.
+//
+// ARMONÍA tiene 3 sub-procesos en serie (fused_tonal.cpp):
+//   1. Psychoacoustics (si loudnessComp) — envolventes IIR.
+//   2. EvolutionaryEQ (si curve != 0) — FIR de 256 taps = 5.33 ms
+//      (demasiado corto para explicar una cola de ~100 ms).
+//   3. RoomCorrectionEq, 10 biquads peaking RBJ (31.5 Hz…16 kHz, Q=1.41)
+//      — el biquad de 31.5 Hz con +2 dB (lowDb) tiene polo r=0.9987,
+//      ~60 dB de caída en ~110 ms y ringing a 31.5 Hz: candidato
+//      principal por cálculo. Esta ronda lo confirma o refuta:
+//   ivanna, armonia_solo_evo, armonia_solo_roomeq, armonia_sin_psycho.
 //
 // El test FALLA A PROPÓSITO (ver FAIL() al final): la CI corre ctest con
 // --output-on-failure, así que solo un test que falla publica su stdout en
@@ -67,76 +74,19 @@ FusedControls engagedControls() {
     return c;
 }
 
-// Neutraliza el operador `op` (0 NEURO .. 6 PULSO) en `c`, con las mismas
-// asignaciones que FusedControls::setNeutral() para ese operador. PULSO
-// (op 6) apaga solo la compresión (compRatio 1.0) y DEJA safety=1.0: el
-// limiter es la última barrera y siempre está encendido (como en P1).
-void neutralizeOp(FusedControls& c, int op) {
-    switch (op) {
-        case 0:  // NEURO·Ω (brain)
-            c.brain.mode = 1;
-            c.brain.adaptation = 0.0f;
-            break;
-        case 1:  // ORBE·Ω (spatial)
-            c.spatial.amount = 0.0f;
-            c.spatial.wfsSpread = 0.0f;
-            c.spatial.width = 1.0f;
-            c.spatial.hrtfWet = 0.0f;
-            c.spatial.xtcEnabled = false;
-            c.spatial.upmixEnabled = false;
-            c.spatial.upmixImmersivity = 0.0f;
-            c.spatial.auxEnabled = false;
-            break;
-        case 2:  // HOLOS·Ω (field)
-            c.field.amount = 0.0f;
-            c.field.phiAmount = 0.0f;
-            c.field.omniAmount = 0.0f;
-            break;
-        case 3:  // SALA VIVA (listenerRoom)
-            c.listenerRoom.roomWet = 0.0f;
-            c.listenerRoom.hearingProfile = 0;
-            c.listenerRoom.signatureRoom = 0;
-            c.listenerRoom.modalPeakProminenceDb = 0.0f;
-            for (int i = 0; i < 10; ++i) c.listenerRoom.roomCorrDb[i] = 0.0f;
-            break;
-        case 4:  // VOLTERRA·Ω (transducer)
-            c.transducer.correction = 0.0f;
-            c.transducer.temporalAmount = 0.0f;
-            break;
-        case 5:  // ARMONÍA (tonal)
-            c.tonal.curve = 0;
-            c.tonal.trimDb = 0.0f;
-            c.tonal.lowDb = 0.0f;
-            c.tonal.midDb = 0.0f;
-            c.tonal.highDb = 0.0f;
-            c.tonal.presenceDb = 0.0f;
-            break;
-        case 6:  // PULSO (dynamics): sin compresión, limiter ON.
-            c.dynamics.punch = 0.0f;
-            c.dynamics.width = 1.0f;
-            c.dynamics.compRatio = 1.0f;
-            c.dynamics.exciter = 0.0f;
-            c.dynamics.voice = 0.0f;
-            c.dynamics.upmixImmersivity = 0.0f;
-            c.dynamics.safety = 1.0f;
-            break;
-        default:
-            break;
-    }
+// Variante tonal sobre la config ivanna: fija curve, lowDb y loudnessComp
+// (el resto de ARMONÍA queda como en engagedControls: mid/high/presence/
+// trim en 0, amount 1.0).
+FusedControls tonalVariant(int curve, float lowDb, bool loudnessComp) {
+    FusedControls c = engagedControls();
+    c.tonal.curve = curve;
+    c.tonal.lowDb = lowDb;
+    c.tonal.midDb = 0.0f;
+    c.tonal.highDb = 0.0f;
+    c.tonal.presenceDb = 0.0f;
+    c.tonal.trimDb = 0.0f;
+    c.tonal.loudnessComp = loudnessComp;
     c.clamp();
-}
-
-// IVANNA completa menos el operador `op`.
-FusedControls ablationControls(int op) {
-    FusedControls c = engagedControls();
-    neutralizeOp(c, op);
-    return c;
-}
-
-// IVANNA completa menos los operadores de `ops` (lista terminada en -1).
-FusedControls minusControls(const int* ops) {
-    FusedControls c = engagedControls();
-    for (int i = 0; ops[i] >= 0; ++i) neutralizeOp(c, ops[i]);
     return c;
 }
 
@@ -275,51 +225,37 @@ ProbeResult runProbe(const std::string& caseId, const FusedControls& c,
 }
 
 void probeCase(const std::string& caseId) {
-    std::printf("[PROBE] ===== caso %s (RONDA 2: ablaciones) =====\n",
+    std::printf("[PROBE] ===== caso %s (RONDA 3: sub-ARMONIA) =====\n",
                 caseId.c_str());
     const ProbeResult ivanna = runProbe(caseId, engagedControls(), "ivanna", true);
-    const ProbeResult sNeuro = runProbe(caseId, ablationControls(0), "sin_neuro", false);
-    const ProbeResult sOrbe = runProbe(caseId, ablationControls(1), "sin_orbe", false);
-    const ProbeResult sHolos = runProbe(caseId, ablationControls(2), "sin_holos", false);
-    const ProbeResult sSala = runProbe(caseId, ablationControls(3), "sin_sala", false);
-    const ProbeResult sVolt = runProbe(caseId, ablationControls(4), "sin_volterra", false);
-    const ProbeResult sArm = runProbe(caseId, ablationControls(5), "sin_armonia", false);
-    const ProbeResult sPulso = runProbe(caseId, ablationControls(6), "sin_pulso", false);
-    // Upstream solo (NEURO+ORBE+HOLOS): sin sala, volterra, armonía, pulso.
-    const int upOps[] = {3, 4, 5, 6, -1};
-    const ProbeResult upstream = runProbe(caseId, minusControls(upOps), "upstream", false);
-    // Downstream solo (VOLTERRA+ARMONÍA+PULSO): sin neuro, orbe, holos, sala.
-    const int downOps[] = {0, 1, 2, 3, -1};
-    const ProbeResult downstream = runProbe(caseId, minusControls(downOps), "downstream", false);
-    // Pares: neuro+holos y orbe+holos (sin orbe / sin neuro, sin sala/downstream).
-    const int nhOps[] = {1, 3, 4, 5, 6, -1};
-    const ProbeResult neuroHolos = runProbe(caseId, minusControls(nhOps), "neuro+holos", false);
-    const int ohOps[] = {0, 3, 4, 5, 6, -1};
-    const ProbeResult orbeHolos = runProbe(caseId, minusControls(ohOps), "orbe+holos", false);
+    // Solo EvoEQ (curve=1, sin lowDb, sin psico).
+    const ProbeResult soloEvo =
+        runProbe(caseId, tonalVariant(1, 0.0f, false), "armonia_solo_evo", false);
+    // Solo RoomCorrectionEq (curve=0, lowDb=+2.0, sin psico).
+    const ProbeResult soloRoom =
+        runProbe(caseId, tonalVariant(0, 2.0f, false), "armonia_solo_roomeq", false);
+    // EvoEQ + RoomEq, sin psico.
+    const ProbeResult sinPsycho =
+        runProbe(caseId, tonalVariant(1, 2.0f, false), "armonia_sin_psycho", false);
     std::printf(
-        "[PROBE] %s ABLACIONES residuales: ivanna=%.3f sin_neuro=%.3f "
-        "sin_orbe=%.3f sin_holos=%.3f sin_sala=%.3f sin_volterra=%.3f "
-        "sin_armonia=%.3f sin_pulso=%.3f upstream=%.3f downstream=%.3f "
-        "neuro+holos=%.3f orbe+holos=%.3f (guarda -90 dBFS)\n",
-        caseId.c_str(), ivanna.residualDb, sNeuro.residualDb,
-        sOrbe.residualDb, sHolos.residualDb, sSala.residualDb,
-        sVolt.residualDb, sArm.residualDb, sPulso.residualDb,
-        upstream.residualDb, downstream.residualDb, neuroHolos.residualDb,
-        orbeHolos.residualDb);
+        "[PROBE] %s SUB-ARMONIA residuales: ivanna=%.3f solo_evo=%.3f "
+        "solo_roomeq=%.3f sin_psycho=%.3f (guarda -90 dBFS)\n",
+        caseId.c_str(), ivanna.residualDb, soloEvo.residualDb,
+        soloRoom.residualDb, sinPsycho.residualDb);
 }
 
 }  // namespace
 
 TEST(SdrfGateProbe, Bass) {
     probeCase("bass_01");
-    FAIL() << "SONDA-DIAGNOSTICO R2: este test falla a proposito para que "
+    FAIL() << "SONDA-DIAGNOSTICO R3: este test falla a proposito para que "
               "CTest (--output-on-failure) publique sus mediciones en "
               "ctest_last.log; se revierte entero con el fix.";
 }
 
 TEST(SdrfGateProbe, HotMix) {
     probeCase("hotmix_01");
-    FAIL() << "SONDA-DIAGNOSTICO R2: este test falla a proposito para que "
+    FAIL() << "SONDA-DIAGNOSTICO R3: este test falla a proposito para que "
               "CTest (--output-on-failure) publique sus mediciones en "
               "ctest_last.log; se revierte entero con el fix.";
 }
