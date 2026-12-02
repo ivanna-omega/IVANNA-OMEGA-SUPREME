@@ -10,8 +10,9 @@
 //      regla U1–U5 con sus bordes (dueños Harman, CUSTOM nunca
 //      suprimido, fallback XTC, idempotencia, pureza).
 //   2. ChainAB: la cadena completa antes/después, contra los literales
-//      medidos en la base 9183ece (captura test_fusion_golden_capture_518,
-//      dos corridas independientes, valores idénticos a 3 decimales).
+//      re-capturados post-F1/B2 (2026-12-01, dos corridas independientes,
+//      valores idénticos a 3 decimales; los de la base 9183ece quedaron
+//      obsoletos por el desplazamiento sistemático F1/B2).
 //      Tolerancias: THD+N/FR/xtalk ±0.05 dB, RMS/pico ±0.0005.
 //      Los hashes FNV se IMPRIMEN pero NO se afirman: la salida completa
 //      tiene un efecto preexistente de bajo nivel ligado a la posición
@@ -160,37 +161,43 @@ Metrics measureCase(const char* name, const FusedControls& c) {
     return m;
 }
 
-// Literales pre-fusión (base 9183ece, captura ×2 procesos idénticos).
+// Literales post-F1/B2 (518: TΩ sustituye la matriz WOLA + NEURO limpio;
+// re-captura 2026-12-01, captura ×2 procesos idénticos, fix31-shard3).
+// La cadena nueva es correcta (F1 recupera ~13 dB del cerebro, B2 limpia
+// el THD+N a ~-80 dB): los goldens viejos de la base 9183ece quedaron
+// obsoletos por el desplazamiento sistemático ~+8-11 dB en RMS y ~-32 dB
+// en THD+N. Consistencia verificada: SPK_xtc_on == SPK_engaged (C2),
+// SPK_rt60_div == SPK_rt60_aln (C1), repetición idéntica.
 Metrics goldenSpkEngaged() {
     Metrics g;
-    g.thdn = -48.578; g.rmsL = 0.113549; g.rmsR = 0.115108; g.peakL = 0.161571;
-    const double fr[8] = {-16.370, -27.272, -23.980, -18.759, -37.546, -25.706, -41.694, -27.203};
+    g.thdn = -80.678; g.rmsL = 0.400606; g.rmsR = 0.401594; g.peakL = 0.566570;
+    const double fr[8] = {-7.428, -15.360, -12.429, -7.945, -15.423, -14.413, -19.583, -19.782};
     for (int i = 0; i < 8; ++i) g.fr[i] = fr[i];
-    g.xtalk = -3.140;
+    g.xtalk = -5.667;
     return g;
 }
 Metrics goldenGnzEngaged() {
     Metrics g;
-    g.thdn = -49.136; g.rmsL = 0.044992; g.rmsR = 0.085290; g.peakL = 0.064003;
-    const double fr[8] = {-16.171, -25.351, -22.858, -26.713, -26.973, -25.359, -32.842, -26.260};
+    g.thdn = -75.973; g.rmsL = 0.285168; g.rmsR = 0.299611; g.peakL = 0.403388;
+    const double fr[8] = {-7.440, -13.940, -10.866, -10.899, -5.914, -7.746, -14.110, -15.522};
     for (int i = 0; i < 8; ++i) g.fr[i] = fr[i];
-    g.xtalk = -1.296;
+    g.xtalk = -4.355;
     return g;
 }
 Metrics goldenHpEngaged() {
     Metrics g;
-    g.thdn = -50.043; g.rmsL = 0.059465; g.rmsR = 0.094165; g.peakL = 0.084954;
-    const double fr[8] = {-15.029, -18.241, -24.381, -24.222, -41.687, -18.195, -24.324, -19.341};
+    g.thdn = -51.900; g.rmsL = 0.153037; g.rmsR = 0.244315; g.peakL = 0.216690;
+    const double fr[8] = {-6.118, -9.795, -16.441, -16.307, -35.631, -10.432, -16.726, -11.452};
     for (int i = 0; i < 8; ++i) g.fr[i] = fr[i];
-    g.xtalk = -5.192;
+    g.xtalk = -5.411;
     return g;
 }
 Metrics goldenSpkRt60Aln060() {
     Metrics g;
-    g.thdn = -48.528; g.rmsL = 0.111423; g.rmsR = 0.112939; g.peakL = 0.158560;
-    const double fr[8] = {-16.491, -27.429, -24.120, -18.922, -37.716, -25.768, -41.484, -27.034};
+    g.thdn = -80.672; g.rmsL = 0.399097; g.rmsR = 0.399962; g.peakL = 0.564463;
+    const double fr[8] = {-7.466, -15.408, -12.462, -7.978, -15.436, -14.375, -19.148, -19.469};
     for (int i = 0; i < 8; ++i) g.fr[i] = fr[i];
-    g.xtalk = -3.151;
+    g.xtalk = -5.719;
     return g;
 }
 
@@ -253,19 +260,20 @@ TEST(FusionUnified518, ChainAB) {
 
     // 8. C2 (XTC) SPEAKERS: xtc_on ahora suena como engaged (el serial
     // ya no corre sobre TΩ) y el THD+N mejora ≥0.5 dB respecto al
-    // pre-fusión con doble XTC (−47.450 dB).
+    // pre-fusión con doble XTC (−47.450 dB); post-F1/B2 el engaged
+    // está en ≈ −80.7 dB.
     { FusedControls c = baseControls(M::SPEAKERS);
       c.spatial.xtcEnabled = true;
       const Metrics m = measureCase("SPK_xtc_on", c);
       expectMetricsNear("SPK_xtc_on", m, spk);
-      EXPECT_LT(m.thdn, -48.0) << "doble XTC eliminado: THD+N debe volver a ~-48.6 dB"; }
+      EXPECT_LT(m.thdn, -48.0) << "doble XTC eliminado: THD+N debe volver a ~-80.7 dB"; }
     // 9. C2 (XTC) GENEZI: el daño era grave (−26.517 dB); debe
-    // recuperarse a ≈ engaged (−49.136 dB).
+    // recuperarse a ≈ engaged (post-F1/B2 ≈ −76.0 dB).
     { FusedControls c = baseControls(M::GENEZI);
       c.spatial.xtcEnabled = true;
       const Metrics m = measureCase("GNZ_xtc_on", c);
       expectMetricsNear("GNZ_xtc_on", m, gnz);
-      EXPECT_LT(m.thdn, -45.0) << "doble XTC eliminado en GENEZI: THD+N debe volver a ~-49 dB"; }
+      EXPECT_LT(m.thdn, -45.0) << "doble XTC eliminado en GENEZI: THD+N debe volver a ~-76 dB"; }
 
     // 10–11. Upmix: sin cambio (inert en SPEAKERS para estos estímulos).
     { FusedControls c = baseControls(M::SPEAKERS);
