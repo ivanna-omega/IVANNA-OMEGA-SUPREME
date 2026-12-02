@@ -182,6 +182,12 @@ jobs:
       # infla el CPU 2-3x; mide seguridad de memoria, no rendimiento).
       # Se pone igual por uniformidad con el job plano.
       IVANNA_CPU_GATE_HARD: '1'
+      # 2026-12-02 (PR #26): LeakSanitizer muere al arrancar en el runner
+      # (fatal error + aviso de ptrace) antes de correr ningun test;
+      # preexistente en main desde 2026-12-01, no lo causa la opcion C.
+      # detect_leaks=0 deja que ASan+UBSan midan; los leaks se cubren
+      # por el job plano y la revision posterior del entorno del runner.
+      LSAN_OPTIONS: 'detect_leaks=0'
     steps:
       # Sin actions/checkout: mismo motivo que el job plano (scrub de
       # hatch-git). Mismo clon anónimo + checkout del SHA del run, con el
