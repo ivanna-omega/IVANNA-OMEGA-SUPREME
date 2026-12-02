@@ -3734,6 +3734,25 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_p1_adversarial_matrix PROPERTIES LABELS slow-a)
 
+# ── Sonda SDRF (fix Grupo B 518, TEMPORAL) ─────────────────────────────────
+# Diagnóstico de la puerta de silencio SDRF en la cadena completa (ver
+# test_sdrf_gate_probe.cpp): mide qué alimenta la puerta, si cierra y
+# cuándo. El test falla a propósito para que CTest (--output-on-failure)
+# publique sus mediciones. Se revierte entero con el fix.
+add_executable(test_sdrf_gate_probe
+  test_sdrf_gate_probe.cpp
+  ${FUSED_CHAIN_SOURCES}
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../tests/adversarial/src/adversarial_core.cpp
+)
+target_include_directories(test_sdrf_gate_probe PRIVATE .. ../include ../neuromorphic ../dsp host_stubs ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../tests/adversarial/src)
+target_compile_options(test_sdrf_gate_probe PRIVATE -Wall -Wextra)
+target_link_libraries(test_sdrf_gate_probe PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_sdrf_gate_probe PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_sdrf_gate_probe PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_sdrf_gate_probe PROPERTIES LABELS slow-a)
+
 # ── P0 (2026-11-22): referencia congelada REFERENCE_LOCKED ───────────────
 # WAV de referencia fijo (10 s, 6 segmentos) + configuración IVANNA fija,
 # con niveles, latencia, true peak, THD+N, IMD, CPU y xruns congelados en

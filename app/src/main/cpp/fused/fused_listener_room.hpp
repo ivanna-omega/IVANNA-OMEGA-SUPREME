@@ -92,6 +92,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -148,6 +149,14 @@ public:
     float effectiveRoomWet() const noexcept { return effectiveWet_; }
     float schroederFrequencyHz() const noexcept { return schroederHz_; }
     double bioEta() const noexcept { return bio_.eta(); }
+    // Sonda de la puerta SDRF (fix Grupo B 518, TEMPORAL): solo lectura,
+    // reenvía los accesores de SdrfDiffuseField. Se revierte con el fix.
+    double sdrfGateGain() const noexcept { return diffuse_.gateGain(); }
+    bool sdrfGateArmed() const noexcept { return diffuse_.gateArmed(); }
+    int sdrfGateSilenceTimer() const noexcept { return diffuse_.gateSilenceTimer(); }
+    double sdrfGateInputPeakHop() const noexcept { return diffuse_.gateInputPeakHop(); }
+    std::uint64_t sdrfGateClosedCount() const noexcept { return diffuse_.gateClosedCount(); }
+    double sdrfStoredEnergy() const noexcept { return diffuse_.storedEnergy(); }
 
 private:
     void applyControls() noexcept;

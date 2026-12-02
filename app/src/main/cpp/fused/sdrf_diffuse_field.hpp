@@ -83,6 +83,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 namespace ivanna::fused {
 
@@ -163,6 +164,8 @@ public:
         armed_ = false;
         gateGain_ = 1.0;
         gateDrained_ = false;
+        inputPeakHop_ = 0.0;
+        gateClosedCount_ = 0;
     }
 
     // RT60 del decaimiento del lazo. rt60Sec <= 0 → difusión pura (g=1,
@@ -194,6 +197,7 @@ public:
     void process(const double* inL, const double* inR, double* outL,
                  double* outR, int frames) noexcept {
         if (!prepared_ || !inL || !inR || !outL || !outR || frames <= 0) return;
+        inputPeakHop_ = 0.0;  // sonda (temporal): pico del hop en curso
         for (int i = 0; i < frames; ++i) {
             double oL = 0.0, oR = 0.0;
             processOne(inL[i], inR[i], oL, oR);
@@ -222,6 +226,14 @@ public:
     int waveguideLength(int k) const noexcept {
         return (k >= 0 && k < kWgCount) ? wgLengths_[k] : 0;
     }
+    // ── Sonda de la puerta de silencio (fix Grupo B 518, TEMPORAL) ──────
+    // Solo lectura; no cambia el comportamiento (los dos contadores son
+    // estado nuevo que solo se lee desde tests). Se revierte con el fix.
+    double gateGain() const noexcept { return gateGain_; }
+    bool gateArmed() const noexcept { return armed_; }
+    int gateSilenceTimer() const noexcept { return silenceTimer_; }
+    double gateInputPeakHop() const noexcept { return inputPeakHop_; }
+    std::uint64_t gateClosedCount() const noexcept { return gateClosedCount_; }
 
 private:
     // Valores verificados de producción (defaults del kernel PROD).
@@ -302,6 +314,7 @@ private:
         // toca). La puerta solo actúa en silencio real tras audio real,
         // nunca sobre el carácter difuso audible.
         const double inAbs = std::max(std::fabs(xL), std::fabs(xR));
+        inputPeakHop_ = std::max(inputPeakHop_, inAbs);  // sonda (temporal)
         if (inAbs < kSilenceThreshold) {
             if (silenceTimer_ < silenceHold_) ++silenceTimer_;
         } else {
@@ -314,6 +327,7 @@ private:
             if (gateGain_ <= 0.0 && !gateDrained_) {
                 drainState();
                 gateDrained_ = true;
+                ++gateClosedCount_;  // sonda (temporal)
                 armed_ = false;
                 activeTimer_ = 0;
             }
@@ -518,6 +532,10 @@ private:
     bool armed_ = false;
     double gateGain_ = 1.0;
     bool gateDrained_ = false;
+    // Sonda (temporal, fix Grupo B 518): pico de entrada del hop en curso
+    // y cierres de puerta acumulados desde el último reset().
+    double inputPeakHop_ = 0.0;
+    std::uint64_t gateClosedCount_ = 0;
 };
 
 }  // namespace ivanna::fused
