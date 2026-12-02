@@ -43,6 +43,15 @@ public:
         z1_ = z2_ = out1_ = out2_ = 0.0;
     }
 
+    // DRENAJE C (518, ARMONÍA ZERO-RINGING): escala el estado interno por
+    // g (0 < g <= 1; g = 1 es no-op). El estado ES la memoria del filtro:
+    // escalarlo escala la cola de forma continua — la salida no da ningún
+    // salto (solo cambia su velocidad de caída). Es la primitiva que
+    // RoomCorrectionEq usa para drenar el ringing durante silencio real.
+    void damp(double g) noexcept {
+        z1_ *= g; z2_ *= g; out1_ *= g; out2_ *= g;
+    }
+
 private:
     BiquadCoeffs coeffs_;
     double z1_ = 0.0, z2_ = 0.0;
@@ -55,6 +64,7 @@ public:
     
     void init(float sampleRate) {
         sampleRate_ = sampleRate;
+        dampL_ = dampR_ = 1.0;
         for(int i=0; i<kMaxBands; ++i) {
             filtersL_[i].reset();
             filtersR_[i].reset();
@@ -64,6 +74,21 @@ public:
     void setEnabled(bool enabled) {
         enabled_ = enabled;
     }
+
+    // DRENAJE C (518): factor de drenaje por muestra y por canal
+    // (1.0 = sin drenaje, sin coste: solo una rama predecible por muestra;
+    // < 1.0 = el estado de cada biquad de ese canal se escala por g tras
+    // cada muestra, es decir, sus polos se amortiguan y la cola decae
+    // exponencialmente sin salto en la salida). Lo fija el dueño
+    // (RoomCorrectionEq) según su detector de silencio. Por defecto 1.0:
+    // sin cambio de comportamiento para ningún otro usuario (el renderer
+    // de objetos nunca lo toca).
+    void setDampFactors(double gL, double gR) noexcept {
+        dampL_ = (gL > 0.0 && gL <= 1.0) ? gL : 1.0;
+        dampR_ = (gR > 0.0 && gR <= 1.0) ? gR : 1.0;
+    }
+    double dampFactorL() const noexcept { return dampL_; }
+    double dampFactorR() const noexcept { return dampR_; }
     
     // Configures a peaking EQ band. Q = center_freq / bandwidth
     // Coeficientes calculados en float64 (Fase 4, Ley 3).
@@ -100,6 +125,10 @@ public:
             }
             left[i] = sL;
             right[i] = sR;
+            // DRENAJE C: amortiguar el estado tras la muestra (la cola
+            // decae sin salto: la salida de esta muestra ya está escrita).
+            if (dampL_ < 1.0) for (int b = 0; b < kMaxBands; ++b) filtersL_[b].damp(dampL_);
+            if (dampR_ < 1.0) for (int b = 0; b < kMaxBands; ++b) filtersR_[b].damp(dampR_);
         }
     }
 
@@ -115,12 +144,16 @@ public:
             }
             left[i] = sL;
             right[i] = sR;
+            if (dampL_ < 1.0) for (int b = 0; b < kMaxBands; ++b) filtersL_[b].damp(dampL_);
+            if (dampR_ < 1.0) for (int b = 0; b < kMaxBands; ++b) filtersR_[b].damp(dampR_);
         }
     }
 
 private:
     float sampleRate_ = 48000.f;
     std::atomic<bool> enabled_{false};
+    // DRENAJE C: factor por muestra y por canal (1.0 = sin drenaje).
+    double dampL_ = 1.0, dampR_ = 1.0;
     std::array<BiquadFilter, kMaxBands> filtersL_;
     std::array<BiquadFilter, kMaxBands> filtersR_;
 };

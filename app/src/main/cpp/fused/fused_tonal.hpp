@@ -105,6 +105,14 @@ public:
     float lufs() const noexcept { return static_cast<float>(meter_.lufs()); }
     bool evoReady() const noexcept { return evoEq_.isReady(); }
     float fatigueIndex() const noexcept { return psycho_.fatigueIndex(); }
+    // Observabilidad del drenaje C (518): ¿está drenando el RoomEq ahora?
+    // ¿Cuántas veces se ha enganchado? (solo lectura, sin tocar el audio).
+    bool roomEqDrainActive() const noexcept {
+        return roomEq_.drainActiveL() || roomEq_.drainActiveR();
+    }
+    long roomEqDrainEngagedCount() const noexcept {
+        return roomEq_.drainEngagedCount();
+    }
 
 private:
     // Reaplica trim + objetivos de 10 bandas a los motores (tras

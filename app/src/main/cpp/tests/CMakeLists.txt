@@ -3734,6 +3734,27 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_p1_adversarial_matrix PROPERTIES LABELS slow-a)
 
+# ── OPERACIÓN 518 (opción C, ARMONÍA ZERO-RINGING) ────────────────────────
+# Drenaje inteligente del estado de los biquads en silencio real: AFIRMA
+# que la cola se drena, que el tono queda bit-exacto durante señal activa,
+# que no hay clics al entrar/salir del silencio, que el drenaje es por
+# canal, que el umbral está en su sitio, y que Bass/HotMix quedan bajo la
+# guarda P1 (≤ -90 dBFS) en la cadena completa. slow-a: corre en el shard-3
+# con P1 (es la validación del defecto del Grupo B).
+add_executable(test_armonia_zero_ringing
+  test_armonia_zero_ringing.cpp
+  ${FUSED_CHAIN_SOURCES}
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../tests/adversarial/src/adversarial_core.cpp
+)
+target_include_directories(test_armonia_zero_ringing PRIVATE .. ../include ../neuromorphic ../dsp host_stubs ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../tests/adversarial/src)
+target_compile_options(test_armonia_zero_ringing PRIVATE -Wall -Wextra)
+target_link_libraries(test_armonia_zero_ringing PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_armonia_zero_ringing PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_armonia_zero_ringing PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_armonia_zero_ringing PROPERTIES LABELS slow-a)
+
 # ── P0 (2026-11-22): referencia congelada REFERENCE_LOCKED ───────────────
 # WAV de referencia fijo (10 s, 6 segmentos) + configuración IVANNA fija,
 # con niveles, latencia, true peak, THD+N, IMD, CPU y xruns congelados en
