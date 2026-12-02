@@ -3,10 +3,15 @@
 //
 // Causa raíz que cierra: libomega_effect.so corre en audioserver/HAL con UID
 // no-root y NO PUEDE crear archivos en /data/local/tmp/ (0771 root:shell, cero
-// reglas SELinux). El demonio (root) debe pre-crear con 0666 el archivo de
+// reglas SELinux). El demonio (root) debe pre-crear con 0664 el archivo de
 // control y el beacon en cada arranque. Este test fija el contrato de
 // ivanna::precreateLocalFile() (daemon/effect_local_files.h):
-//   1. Archivo inexistente => se crea con modo 0666 y tamaño exacto.
+//   1. Archivo inexistente => se crea con modo 0664 y tamaño exacto.
+// M4 (auditoría 39, 2026-12-01): antes 0666 world-writable — cualquier app
+// podía escribir el bus local de telemetría y el daemon republicaba esa
+// telemetría forjada en el snapshot autoritativo. Ahora 0664 root:
+// audioserver (audioserver escribe por grupo, la app solo lee por «other»,
+// el daemon por dueño).
 //   2. Archivo existente con tamaño correcto y contenido => NO se toca
 //      (ni truncado ni reescrito): el efecto puede estar usándolo.
 //   3. Archivo existente vacío (tamaño 0) => se dimensiona al tamaño pedido.
@@ -50,7 +55,7 @@ static bool readAll(const std::string& path, std::string& out) {
 }
 
 int main() {
-    // 1. Inexistente => creado con 0666 y tamaño exacto (contenido a ceros).
+    // 1. Inexistente => creado con 0664 y tamaño exacto (contenido a ceros).
     {
         const std::string p = tmpPath("missing");
         ::unlink(p.c_str());
@@ -58,7 +63,7 @@ int main() {
         CHECK(r.ok, "inexistente -> ok");
         struct stat st {};
         CHECK(::stat(p.c_str(), &st) == 0 && st.st_size == 4096, "inexistente -> tamaño 4096");
-        CHECK(::stat(p.c_str(), &st) == 0 && (st.st_mode & 0777) == 0666, "inexistente -> modo 0666");
+        CHECK(::stat(p.c_str(), &st) == 0 && (st.st_mode & 0777) == 0664, "inexistente -> modo 0664");
         std::string content;
         CHECK(readAll(p, content) && content.size() == 4096 &&
                   content.find_first_not_of('\0') == std::string::npos,
@@ -163,8 +168,8 @@ int main() {
         struct stat st {};
         CHECK(::stat(p.c_str(), &st) == 0 && st.st_size == 4096,
               "relabel en host -> precreate dejó tamaño 4096");
-        CHECK((st.st_mode & 0777) == 0666,
-              "relabel en host -> precreate dejó modo 0666");
+        CHECK((st.st_mode & 0777) == 0664,
+              "relabel en host -> precreate dejó modo 0664");
         {
             FILE* f = std::fopen(p.c_str(), "r+b");
             const std::string marker(8, 'Z');
