@@ -605,9 +605,10 @@ TEST(EvolGenezi, EngageNotchAttribution977) {
     const ToneResult p0 = runTone(p0EngagedControls(), 977.0);
     const double p0m = meanLr(p0.netL, p0.netR);
     std::printf("[NOTCH] P0-engaged 977 Hz: netL=%+.3f netR=%+.3f media=%+.3f "
-                "(ref re-baseline ORBE headTracking ON 2026-11-30: -16.214)\n", p0.netL, p0.netR, p0m);
-    // Re-baseline ORBE 2026-11-30 (headTracking ON): medido -16.214 en run1/run2.
-    EXPECT_NEAR(p0m, -16.214, 1.0);
+                "(ref re-baseline F1/B2 2026-12-01: -8.056; antes -16.214)\n", p0.netL, p0.netR, p0m);
+    // Re-baseline F1/B2 2026-12-01: cadena ~+8.2 dB mas fuerte (F1) y THD+N ~-32 dB mas limpio (B2);
+    // el notch relativo no cambio, solo el nivel absoluto. Medido -8.056 en run1/run2.
+    EXPECT_NEAR(p0m, -8.056, 1.0);
 
     // ARMONÍA plana (curva 0, low/mid/high 0) sobre base P0: ref −17.231
     // (re-baseline ORBE 2026-11-30, headTracking ON; antes −15.846).
@@ -620,15 +621,15 @@ TEST(EvolGenezi, EngageNotchAttribution977) {
     const ToneResult flatRes = runTone(flat, 977.0);
     const double flatM = meanLr(flatRes.netL, flatRes.netR);
     std::printf("[NOTCH] P0 + ARMONIA plana 977 Hz: media=%+.3f "
-                "(ref re-baseline ORBE headTracking ON 2026-11-30: -17.231)\n", flatM);
-    // Re-baseline ORBE 2026-11-30 (headTracking ON): medido -17.231 en run1/run2.
-    EXPECT_NEAR(flatM, -17.231, 1.0);
+                "(ref re-baseline F1/B2 2026-12-01: -9.091; antes -17.231)\n", flatM);
+    // Re-baseline F1/B2 2026-12-01: medido -9.091 en run1/run2.
+    EXPECT_NEAR(flatM, -9.091, 1.0);
 
     // Atribución sobre ALL7 a 977 Hz (ref ablación ALL7: −14.150 media).
     const ToneResult all7 = runTone(all7Controls(), 977.0);
     const double all7m = meanLr(all7.netL, all7.netR);
-    std::printf("[NOTCH] ALL7 977 Hz: media=%+.3f (ref: -14.150)\n", all7m);
-    EXPECT_NEAR(all7m, -14.150, 1.0);
+    std::printf("[NOTCH] ALL7 977 Hz: media=%+.3f (ref F1/B2 2026-12-01: -5.263; antes -14.150)\n", all7m);
+    EXPECT_NEAR(all7m, -5.263, 1.0);
 
     ChainToggles noApex; noApex.apex = false;
     const ToneResult rNoApex = runTone(all7Controls(), 977.0, kAmp, noApex);
@@ -666,9 +667,9 @@ TEST(EvolGenezi, EngageNotchAttribution977) {
                 "(delta TΩ %+.3f dB)\n",
                 mSpk, mSpkNoVol, mSpk - mSpkNoVol);
 
-    // El notch lo domina NEURO (marginal ≈ −11.2 dB a 977 Hz); APEX, D10
-    // y safety mueven <0.5 dB cada uno; la TΩ en SPEAKERS se mide aparte.
-    EXPECT_NEAR(all7m - mNoNeuro, -11.160, 1.0);
+    // El notch lo domina NEURO (marginal ≈ −2.3 dB a 977 Hz post-B2; era −11.2 dB);
+    // APEX, D10 y safety mueven <0.5 dB cada uno; la TΩ en SPEAKERS se mide aparte.
+    EXPECT_NEAR(all7m - mNoNeuro, -2.274, 1.0);
     EXPECT_LT(std::abs(mNoApex - all7m), 0.5)
         << "APEX mueve el notch más de lo esperado";
     EXPECT_LT(std::abs(mNoD10 - all7m), 0.5)
@@ -697,8 +698,8 @@ TEST(EvolGenezi, Interaction11500Attribution) {
     const ToneResult all7 = runTone(all7Controls(), kF);
     const double all7m = meanLr(all7.netL, all7.netR);
     std::printf("[11K5] ALL7 11500 Hz: netL=%+.3f netR=%+.3f media=%+.3f "
-                "(ref ablación: -13.764)\n", all7.netL, all7.netR, all7m);
-    EXPECT_NEAR(all7m, -13.764, 1.0);
+                "(ref ablación F1/B2 2026-12-01: -4.989; antes -13.764)\n", all7.netL, all7.netR, all7m);
+    EXPECT_NEAR(all7m, -4.989, 1.0);
 
     // Solos (un operador a 1.0, resto 0) y pares clave.
     auto solo = [&](std::size_t op) {
@@ -758,7 +759,7 @@ TEST(EvolGenezi, Interaction11500Attribution) {
     }
     const double interaction = all7m - sumLoo;
     std::printf("[11K5] suma marginales=%+.3f total=%+.3f interacción=%+.3f dB "
-                "(ref re-baseline ORBE headTracking ON 2026-11-30: -17.466 dB; con tracking ON la\n"
+                "(ref re-baseline F1/B2 2026-12-01: -13.354 dB; antes -17.466; con tracking ON la\n"
                 "excepción de la puerta HRTF mantiene hrtfWet=1.0 con amount=0 y el\n"
                 "LOO no limpio vuelve a medir la HRTF de reserva, como antes -17.35 dB)\n", sumLoo, all7m, interaction);
     // Tras la puerta HRTF (phone-loop) la interacción no limpia colapsó
@@ -767,11 +768,11 @@ TEST(EvolGenezi, Interaction11500Attribution) {
     // con headTracking el HRTF SÍ es la escena) ya no cierra hrtfWet
     // cuando amount=0, así que el LOO sin-ORBE vuelve a renderizar la
     // HRTF de reserva y la interacción vuelve a ≈ -17.47 dB (medido
-    // -17.466 en run1/run2, ≈ el -17.35 pre-puerta). El LOO LIMPIO
-    // (-3.81 dB, sin mover) sigue siendo el que valida el veredicto
+    // -13.354 en run1/run2 (era -17.466 pre-F1/B2). El LOO LIMPIO
+    // (-2.060 dB post-B2; era -3.81) sigue siendo el que valida el veredicto
     // «la interacción es la HRTF de reserva»; este valor solo fija el
     // LOO no limpio bajo el nuevo default. Tolerancia sin cambio (3.0).
-    EXPECT_NEAR(interaction, -17.466, 3.0);
+    EXPECT_NEAR(interaction, -13.354, 3.0);
 
     // ── VEREDICTO (corrida 8): la "interacción" es la etapa HRTF de
     // reserva. Quitar ORBE (amount=0) con hrtfWet=1.0 (default) NO lo
@@ -804,7 +805,7 @@ TEST(EvolGenezi, Interaction11500Attribution) {
     // ganancia se reajusta al quitar cada operador, así que los
     // marginales LOO no suman). Prueba: el mismo LOO limpio en MANUAL
     // (cerebro neutro, sin AGC) debe dar interacción ≈ 0.
-    EXPECT_NEAR(interactionClean, -3.81, 1.0);
+    EXPECT_NEAR(interactionClean, -2.060, 1.0);
     {
         FusedControls all7mnl = all7Controls();
         all7mnl.brain.mode = 1;  // MANUAL: sin AGC
