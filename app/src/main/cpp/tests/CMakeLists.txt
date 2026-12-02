@@ -3679,6 +3679,16 @@ target_compile_definitions(test_fusion_unified_518 PRIVATE
 )
 target_compile_options(test_fusion_unified_518 PRIVATE -Wall -Wextra)
 target_link_libraries(test_fusion_unified_518 PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+# 2026-12-02 (518, PR #26): este target es el UNICO que enlaza
+# ivanna_dsp_under_test (instrumentada con sanitizer) sin el bloque
+# IVANNA_SAN_FLAGS - el link ASan+UBSan moria con undefined reference
+# a __asan_report_* / __ubsan_handle_* (el workaround LSAN lo destapo:
+# antes el job moria en LSan al 8-9% sin llegar al link). Mismo bloque
+# que test_fusion_button y los otros 167 targets.
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_fusion_unified_518 PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_fusion_unified_518 PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
 gtest_discover_tests(test_fusion_unified_518 PROPERTIES LABELS fused)
 
 # ── Botón FUSIÓN (FUSION-BOTON.md §3.6, Fase 4; tabla GENEZI P8) ─────────
