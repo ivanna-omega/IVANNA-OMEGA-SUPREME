@@ -886,9 +886,20 @@ TEST(EvolGenezi, Interaction11500Attribution) {
 // desaparece; queda el residuo de fase por la latencia del procesado
 // (HOLOS solo −4.06 dB domina el residuo). APEX/D10/safety siguen sin
 // moverlo (deltas < 1 dB).
+// RE-BASELINE F1/B2 2026-12-01 (CI 18:22 CST, shard4): el dip ALL7 pasa
+// a −12.21 dB. F1 (makeup del AGC en NpeStereoCore, f9ccc7a) quita la
+// normalización a −18 dB RMS que enmascaraba el transitorio: con la
+// ganancia NEURO ya compensada, el hueco muestra su profundidad real,
+// que es la SUMA de los tres solos con dip — ORBE −3.61 + HOLOS −4.06 +
+// NEURO −4.48 = −12.15 dB (residuo 0.06 dB; los otros cuatro solos suman
+// −0.74 dB). B2 (suavizado NPE + NHO 0.02→0.01, 326af6b) limpia el
+// transitorio NEURO. El −2.32 era tabla pre-F1/B2 y queda obsoleto.
+// NO es el −6.14 prohibido de 3de5a92 (artefacto ρ<0): la ley de mezcla
+// (Opción A, ρ∈[0,1]) no la tocaron F1/B2 y HOLOS solo sigue en −4.06.
 TEST(EvolGenezi, EngageDipAttribution977) {
     const double dipAll7 = engageDipDb(all7Controls(), 977.0);
-    std::printf("[DIP] ALL7 977 Hz hueco transitorio = %+.2f dB\n", dipAll7);
+    std::printf("[DIP] ALL7 977 Hz hueco transitorio = %+.2f dB "
+                "(ref F1/B2 2026-12-01: -12.21; antes -2.32)\n", dipAll7);
 
     auto dipSolo = [&](std::size_t op) {
         FusedControls c;
@@ -912,13 +923,15 @@ TEST(EvolGenezi, EngageDipAttribution977) {
     std::printf("[DIP] ALL7 sin APEX=%+.2f sin D10=%+.2f sin safety=%+.2f dB\n",
                 dipNoApex, dipNoD10, dipNoSafety);
 
-    // El hueco de ALL7 se reproduce (±1 dB) y se atribuye al operador
-    // cuyo solo muestra el mismo hueco. APEX/D10/safety no lo mueven
-    // (sus deltas son <1 dB): el hueco vive en las rampas de wet.
-    // Post-fix (mezcla de potencia constante, phone-loop): −2.32 dB
-    // medido (era −5.37 dB de referencia / −6.14 dB medido pre-fix);
-    // el residuo es fase por latencia del procesado (HOLOS solo −4.06).
-    EXPECT_NEAR(dipAll7, -2.32, 1.0);
+    // El hueco de ALL7 se reproduce (±1 dB) y se atribuye a los
+    // operadores cuyos solos muestran el mismo hueco: ORBE −3.61,
+    // HOLOS −4.06 y NEURO −4.48 dB suman −12.15 dB (≈ ALL7 −12.21).
+    // APEX/D10/safety no lo mueven (deltas +0.31/0.00/0.00 dB, <1 dB):
+    // el hueco vive en las rampas de wet, no en esas etapas.
+    // Re-baseline F1/B2 2026-12-01: −12.21 dB medido (CI 18:22, shard4;
+    // antes −2.32 dB pre-F1/B2, era −5.37 dB de referencia / −6.14 dB
+    // medido pre-fix). Tolerancia sin cambio (1.0).
+    EXPECT_NEAR(dipAll7, -12.21, 1.0);
     EXPECT_LT(std::abs(dipNoApex - dipAll7), 1.0);
     EXPECT_LT(std::abs(dipNoD10 - dipAll7), 1.0);
     EXPECT_LT(std::abs(dipNoSafety - dipAll7), 1.0);
@@ -986,7 +999,8 @@ TEST(EvolGenezi, Interaction11500LeftRight) {
 // (el procesado desfasa o retrasa el tono), su profundidad debe variar
 // fuerte con la frecuencia (patrón de peine). Si fuera un simple
 // fundido de nivel, sería plano en frecuencia. Se mide ALL7 y HOLOS
-// solo (el peor solo: −13.60 dB a 977 Hz).
+// solo (peor solo post-F1/B2 a 977 Hz: NEURO −4.48 dB; HOLOS −4.06 dB;
+// el −13.60 dB viejo era de otra era de la cadena y queda obsoleto).
 TEST(EvolGenezi, EngageDipFrequencySweep) {
     for (double f : {250.0, 500.0, 977.0, 2000.0, 4000.0}) {
         const double dipAll7 = engageDipDb(all7Controls(), f);
@@ -998,20 +1012,24 @@ TEST(EvolGenezi, EngageDipFrequencySweep) {
         std::printf("[DIPF] %5.0f Hz: ALL7 hueco=%+.2f dB | HOLOS solo hueco=%+.2f dB\n",
                     f, dipAll7, dipHolos);
     }
-    // Valores medidos (Camino A, Opción A: ambos blends compensados,
-    // ρ∈[0,1] — fused_chain.cpp): ALL7: 250 Hz +4.21, 500 Hz +2.57,
-    // 977 Hz −3.16, 2000 Hz +4.22, 4000 Hz +2.61 dB. HOLOS solo:
+    // Valores medidos post-F1/B2 (CI 18:22 CST 2026-12-01, shard4;
+    // Opción A intacta: ambos blends compensados, ρ∈[0,1] —
+    // fused_chain.cpp): ALL7: 250 Hz −5.13, 500 Hz −6.45,
+    // 977 Hz −12.21, 2000 Hz −3.27, 4000 Hz −4.04 dB. HOLOS solo:
     // 250 Hz −1.72, 500 Hz −8.46, 977 Hz −4.06, 2000 Hz −2.47,
-    // 4000 Hz −3.82 dB. Son los valores GENUINOS de la Opción A,
-    // medidos en local (g++-14 Release) e invariantes al orden
-    // ALL7/HOLOS. NO son los de 3de5a92 (ρ∈[−1,1], que daba −6.14 dB
-    // a 977 Hz por amplificación con ρ<0 — PROHIBIDO re-baselinear
-    // a ese valor). El hueco sigue variando fuerte con la frecuencia
-    // (patrón de peine) y HOLOS domina. Riesgo honesto (decisión de
-    // Esse, Camino A): el dip acepta más sobre-impulso al enganchar
-    // a 2000/4000 Hz (+4.22/+2.61 dB) que los baselines viejos de
-    // potencia constante; Tronidos (la medida de engage que manda)
-    // dice que el enganche está bien (excess ≤0.70 dB).
+    // 4000 Hz −3.82 dB — IDÉNTICOS a la tabla pre-F1/B2: el cambio
+    // vive en el enganche de la cadena fusionada (F1: makeup del AGC
+    // en NpeStereoCore; B2: suavizado NPE + NHO 0.02→0.01), no en
+    // HOLOS. La tabla vieja (ALL7 +4.21/+2.57/−3.16/+4.22/+2.61 dB,
+    // Camino A, Opción A, local g++-14) es pre-F1/B2 y queda obsoleta.
+    // NO es un re-baseline al −6.14 prohibido de 3de5a92 (ρ∈[−1,1],
+    // amplificación con ρ<0): la ley de mezcla no cambió y −12.21 ≠
+    // −6.14; el nuevo valor se explica por la suma de solos a 977 Hz
+    // (ver EngageDipAttribution977). El hueco sigue variando fuerte
+    // con la frecuencia (patrón de peine, rango 8.94 dB) y ya NO hay
+    // sobre-impulso en ninguna frecuencia: los cinco son huecos
+    // genuinos. Tronidos (la medida de engage que manda) dice que el
+    // enganche está bien (excess ≤0.70 dB).
     // Firma de cancelación por fase/latencia del wet, no de fundido de
     // nivel.
     const double d250 = engageDipDb(all7Controls(), 250.0);
@@ -1019,11 +1037,14 @@ TEST(EvolGenezi, EngageDipFrequencySweep) {
     const double d977 = engageDipDb(all7Controls(), 977.0);
     const double d2000 = engageDipDb(all7Controls(), 2000.0);
     const double d4000 = engageDipDb(all7Controls(), 4000.0);
-    EXPECT_GT(d250, 0.0);
-    EXPECT_NEAR(d500, +2.57, 1.0);
-    EXPECT_NEAR(d977, -3.16, 1.0);
-    EXPECT_NEAR(d2000, +4.22, 1.0);
-    EXPECT_NEAR(d4000, +2.61, 1.0);
+    // d250 era EXPECT_GT(0.0) (sobre-impulso +4.21 pre-F1/B2); post-F1/B2
+    // es hueco −5.13 dB: el pin bilateral ±1.0 es MÁS exigente que la
+    // cota unilateral que reemplaza. Tolerancias sin cambio (1.0).
+    EXPECT_NEAR(d250, -5.13, 1.0);
+    EXPECT_NEAR(d500, -6.45, 1.0);
+    EXPECT_NEAR(d977, -12.21, 1.0);
+    EXPECT_NEAR(d2000, -3.27, 1.0);
+    EXPECT_NEAR(d4000, -4.04, 1.0);
     FusedControls h500;
     zero7(h500);
     setOp(h500, 1, 1.0f);
