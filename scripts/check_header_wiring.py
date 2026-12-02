@@ -217,6 +217,18 @@ STANDALONE_HEADERS = {
     # para fijar el contrato entre ambas. Se QUITA de esta lista cuando
     # un caller de producción en C++ lo incluya.
     "include/fotoholo_session_policy.hpp",
+    # --- ASRC revival 518 (2026-12-01, release 2.5.518): 1 huérfano
+    # clasificado. ---
+    # Puerta de salida de BYPASS 0033 con reloj válido (Bug #4, release
+    # 513; ALBA #14): decideAsrcRevival() es la decisión pura, testeable
+    # en host, sin tocar el camino de audio. Su único consumidor hoy es
+    # el test host test_asrc_revival.cpp (TU de tests/, excluida del
+    # grafo por diseño). NO va en la ruta PCM del APK: la reactivación
+    # exige decisión explícita de Esse + ABX y la llamada
+    # RouteAAsrc.tryReviveIfClockValid() NO existe hoy en BridgePlayer.
+    # Este header es la puerta, no la apertura. Se QUITA de esta lista
+    # cuando un caller de producción en C++ lo incluya.
+    "dsp/asrc_revival.hpp",
 }
 
 INCLUDE_DIRS = [
