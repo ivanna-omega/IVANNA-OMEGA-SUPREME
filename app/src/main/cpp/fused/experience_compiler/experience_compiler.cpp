@@ -1,6 +1,7 @@
 // experience_compiler.cpp — P8.1 + P8.2 + P8.3 (ver header).
 #include "experience_compiler.hpp"
 
+#include <algorithm>  // 518-V1 (F5): std::clamp para el cap del trim
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -113,36 +114,94 @@ inline constexpr std::size_t kComponentToOperator[kNumComponents] = {
 // coeficientes son EFECTIVOS en el punto all-1.0 (el modelo P8 es
 // lineal y la cadena no lo es); en otros amounts son aproximados,
 // igual que la tabla HEADPHONES.
+// RE-DERIVACIÓN 2026-12-01 (fix31-shard3, CI del PR #25, shard-3-slow-a):
+// la tabla HEADPHONES de 518-V1 (+6.689 dB) NO cierra 1 kHz en la cadena
+// con F1: con trim +6.689 dB el neto medido a 1 kHz es −1.703 dB (media
+// L/R; −1.791/−1.615) en P1P4Ablation.CompiledTrimClosesOnly1kHz Y en
+// D10Corona.MatchedLufsInvariantAcross7Operators (mismo número, dos
+// tests). La hipótesis F5 ("absorción ~0 con trims nuevos") quedó
+// REFUTADA por medición: el trim es solo ~50% efectivo (pendiente
+// 0.5026 dB/dB: +6.689 dB de trim dan +3.362 dB netos; absorción
+// 3.327 dB), porque el trim pasa por el compresor PULSO 2:1 ANTES del
+// techo — la misma pendiente que la bisección D5 en GENEZI (0.5025).
+// Re-medición HEADPHONES completa (CI, mismo método P1P4 — tono 1 kHz
+// −3 dBFS, trim 0, 2º segundo, convención all7−sin-op; reproducida
+// idéntica en RUN-p1p4-b2/b3): ALL7 −5.065 dB; marginales ORBE −3.414,
+// HOLOS −0.039, SALA −0.035, VOLTERRA +0.000, ARMONÍA −0.000,
+// PULSO −0.293, NEURO −2.037; suma −5.818, interacción +0.752; NEURO
+// efectivo −1.285 (LOO + interacción; el vínculo P8 cierra con brecha
+// −0.014 dB contra el nominal viejo −1.271, dentro de ±0.05).
+// El trim que cierra neto 0.0 dB es +10.077 dB (−5.065/0.5026); la
+// absorción en ese punto es 5.012 dB y se carga a PULSO, mismo
+// precedente que HEADPHONES viejo (−5.308) y GENEZI (−2.829): PULSO
+// efectivo −5.305 dB. La suma queda en −10.078 dB, trim +10.078 dB
+// (bajo el cap +12 dB). Predicción: neto a 1 kHz +0.000 dB; el pico
+// de salida queda en −3.01 dBFS (tono −3 dBFS + neto 0), lejos del
+// techo −0.1 dBFS: el limitador no muerde en este punto. La tabla
+// vieja (+6.689) queda SUPERADA: describía la cadena con el AGC de
+// NEURO sin makeup (pérdida −11.15 dB) y sin absorción medida.
 inline constexpr double kNominalGainDb[kNumOperators] = {
-    -6.281,   // ORBE     (marginal −6.281 con headTracking ON y pose viva:
-              //           el camino con pose pierde ~6.30 dB a 1 kHz
-              //           respecto al run sin-ORBE neutro en espacial)
-    +0.057,   // HOLOS    (leave-one-out; el campo es ~neutro en ganancia
-              //           tras la conservación de centroide de OmniField)
-    -0.044,   // SALA VIVA (leave-one-out)
+    -3.414,   // ORBE     (marginal −3.414 medido en CI 2026-12-01 con
+              //           headTracking ON; era −6.281 en la cadena vieja:
+              //           con F1 la señal llega ~9 dB más caliente al
+              //           compresor PULSO y la compresión diferencial
+              //           entre el run ALL7 y el run sin-ORBE mueve el
+              //           marginal +2.867 dB)
+    -0.039,   // HOLOS    (leave-one-out medido; era +0.057)
+    -0.035,   // SALA VIVA (leave-one-out medido; era −0.044)
     +0.000,   // VOLTERRA (idéntico a la base: ganancia 0.000 dB)
-    +0.858,   // ARMONÍA  (leave-one-out)
-    -5.308,   // PULSO    (−0.008 ganancia − 5.300 absorción del trim;
-              //           ver comentario de arriba)
-    -8.764,   // NEURO    (−11.162 leave-one-out + 2.398 de interacción
-              //           = −8.764 medido; la suma queda en exactamente
-              //           −19.482 dB; headTracking ON, 2026-11-30)
+    +0.000,   // ARMONÍA  (leave-one-out medido −0.000; era +0.858 en la
+              //           cadena vieja — la curva Harman ancla ~0 dB a
+              //           1 kHz y el compresor PULSO, que ahora engancha,
+              //           absorbe el resto; mecanismo exacto sin atribuir,
+              //           ver p1p4_golden_rule.md §8)
+    -5.305,   // PULSO    (−0.293 ganancia LOO − 5.012 absorción del trim
+              //           en el punto de operación (trim +10.077 dB,
+              //           pendiente 0.5026 dB/dB); era −0.008 en 518-V1
+              //           por la hipótesis de absorción ~0, refutada)
+    -1.285,   // NEURO    (−2.037 leave-one-out + 0.752 de interacción
+              //           = −1.285 medido; era −1.271 = −8.764 + 7.493
+              //           por delta GENEZI sin re-medición HEADPHONES;
+              //           la suma queda en −10.078 dB, trim +10.078 dB)
 };
 
 // Tabla GENEZI (ver el comentario largo de arriba): coeficientes
-// EFECTIVOS medidos en GENEZI, punto all-1.0. Suma −14.652 dB.
+// EFECTIVOS medidos en GENEZI, punto all-1.0. Suma −5.149 dB.
+// RE-DERIVACIÓN 518-V1 (2026-12-01, fixes F1/F2/F3/F4: makeup del AGC del
+// cerebro, puerta Genezi de OmniField, armónicos NHO 0.2→0.02, bypass
+// de ganancias Green en bocinas; método P1P4 — tono 1 kHz −3 dBFS,
+// trim 0, convención all7−sin-op, PUNTO COMPILADO (roomWet=1.0,
+// punch=1.0, vía del compilador), medido por test_fusion_button
+// LooEnGeneziConTrimCompilado + ronda D5 del arnés 518):
+// ALL7 −2.575 dB (trim 0); marginales ORBE +0.001, HOLOS −0.001,
+// SALA −0.063, VOLTERRA +0.000, ARMONÍA +0.000, PULSO −0.254,
+// NEURO −2.034; suma −2.352, interacción −0.223; NEURO efectivo −2.257
+// (LOO + interacción, precedente de las re-derivaciones). PULSO
+// efectivo −2.829 = marginal −0.254 − absorción 2.575 dB: el trim es
+// solo ~50% efectivo en el punto compilado (pendiente 0.5025 dB/dB,
+// D5: trim +5.176 dB cierra neto 0) porque PULSO con punch=1.0
+// comprime ~2:1 y empuja hacia atrás. El trim que cierra neto 0 es
+// +5.149 dB (bisección D5: +5.176 dB). El trim viejo (+14.652 dB)
+// recortaba el 29.7% de las muestras con la cadena vieja y el 53.6%
+// con la cadena corregida: queda PROHIBIDO por el cap de
+// applyCompiledExperience (+12 dB).
+// NOTA: una primera versión de esta tabla usó el punto DEFAULTS
+// (roomWet=0.22, punch=0; trim +0.782 dB) — INCORRECTA para el
+// compilador, que siempre opera en el punto compilado (roomWet=1.0,
+// punch=1.0). El test LooEnGeneziConTrimCompilado la delató (neto
+// −2.182 dB con trim +0.782); la tabla correcta es esta.
 inline constexpr double kNominalGainDbGenezi[kNumOperators] = {
-    +0.020,   // ORBE     (contribución +0.020: con HRTF wet efectivo 0,
-              //           ORBE apenas cuesta en GENEZI)
-    +0.045,   // HOLOS    (leave-one-out en GENEZI)
-    -0.043,   // SALA VIVA (leave-one-out en GENEZI)
+    +0.001,   // ORBE     (marginal +0.001, punto compilado)
+    -0.001,   // HOLOS    (marginal −0.001, punto compilado, sin OmniField)
+    -0.063,   // SALA VIVA (marginal −0.063, punto compilado)
     +0.000,   // VOLTERRA (idéntico a la base: ganancia 0.000 dB)
-    +0.859,   // ARMONÍA  (leave-one-out en GENEZI; igual que HEADPHONES)
-    -2.906,   // PULSO    (−0.008 ganancia − 2.898 absorción total del
-              //           trim en el punto de operación GENEZI)
-    -12.627,  // NEURO    (−11.162 leave-one-out − 1.465 de interacción
-              //           = −12.627 medido; la suma queda en exactamente
-              //           −14.652 dB; GENEZI, 2026-12-01)
+    +0.000,   // ARMONÍA  (marginal +0.000, punto compilado; la curva
+              //           Harman no cuesta a 1 kHz con amount 1.0)
+    -2.829,   // PULSO    (−0.254 marginal − 2.575 absorción del trim
+              //           en el punto compilado, punch=1.0 ~2:1)
+    -2.257,   // NEURO    (−2.034 leave-one-out − 0.223 de interacción
+              //           = −2.257; el makeup del AGC quitó ~7.5 dB de
+              //           la pérdida: quedan OHC/NHO/lateral)
 };
 
 double clamp01(double x) noexcept {
@@ -298,8 +357,15 @@ CompileResult compileForTable(const ExperienceVector& target,
     for (std::size_t o = 0; o < kNumOperators; ++o) {
         gain += nominalGainDbPerUnit(o, table) * result.amounts[o];
     }
-    result.trimDb = -gain;
-    result.netGainDb = gain + result.trimDb;  // 0.0 por construcción
+    // 518-V1 (F5): CAP DE SEGURIDAD del trim (mismo que en
+    // FusedChain::applyCompiledExperience, para que el trim reportado y
+    // el aplicado coincidan): el trim nunca pasa de +12 dB. Un trim mayor
+    // significa tabla obsoleta (el trim viejo era +14.652/+19.482 dB y
+    // recortaba); con el cap, el resultado es infra-compensar (seguro),
+    // nunca recortar. netGainDb refleja el cap (ya no es 0.0 exacto si
+    // el cap muerde: eso es lo que debe verse en telemetría).
+    result.trimDb = std::clamp(-gain, -24.0, 12.0);
+    result.netGainDb = gain + result.trimDb;
     // HALLAZGO-04 (513): ok=false solo si la entrada es TOTALMENTE no
     // finita (NaN total, el caso del header). Antes ok era siempre true y
     // la guarda `!compiled.ok` de FusedChain::applyCompiledExperience()

@@ -144,8 +144,20 @@ THRESHOLDS = {
     # Medido por la propia Puerta en el PR #15 (run 46300275168):
     # CTest 1848/1848, 0 fallos. El umbral sigue la medición real, no
     # se baja para dar cero; si la suite pierde tests, la Puerta lo caza.
-    "ctest_expected_total": 1848,
-    "ctest_expected_passed": 1848,
+    # 2026-12-01 (518/ASRC, PR #24): la suite crece de 1848 a 1943 (+95).
+    # Medido por la propia Puerta en el PR #24 (run 46740504196, head
+    # 397bdaf) y en main 9df6fe3 (run 46711734079): CTest 1943/1943,
+    # 0 fallos. El umbral sigue la medición real, no se baja para dar
+    # cero; si la suite pierde tests, la Puerta lo caza.
+    # 2026-12-01 (518/fix31, PR #25): la suite crece de 1943 a 1991 (+48:
+    # tests nuevos de física nueva/fusión/FotoHolo). Medido por la propia
+    # Puerta en el PR #25 (head 5fecd3d): CTest 1991 en total, 1960 en
+    # verde, 31 fallos documentados como evolución intencional del producto
+    # (ABI v19, M1, M4, F1/B2). El umbral sigue la medición real: el total
+    # es 1991 y el objetivo es 1991 en verde; la Puerta queda en rojo en
+    # "passed" hasta que los 19 ítems documentados se resuelvan.
+    "ctest_expected_total": 1991,
+    "ctest_expected_passed": 1991,
     "sofa_expected_total": 694,
 }
 

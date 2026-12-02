@@ -1,0 +1,114 @@
+Running main() from /home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/third_party/googletest/googletest/src/gtest_main.cc
+[==========] Running 7 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 7 tests from Measure518
+[ RUN      ] Measure518.Tone1kHz
+
+=== 518 FISICA NUEVA 2.0+ — MEDICION HOST (FusedChain real, fs=48k) ===
+Sala ref: Genezi 2.0+sub, 4.0x7.0 m, escucha 3 m. Kappa sala k=0.3, Dmax=10.46 dB. Techo 0.9885531.
+[1kHz -3dBFS] NEUTRAL          THD+N L -153.04 dB  R -153.04 dB | ganancia  -0.00 dB | rizado375  0.00 dB | monoMax 0.00e+00 | pico 0.7071 | techoHits 0 | xRT 24.38
+[1kHz -3dBFS] GENEZI_ATR       THD+N L  -81.46 dB  R  -81.50 dB | ganancia  -1.94 dB | rizado375  0.00 dB | monoMax 1.40e-03 | pico 0.7535 | techoHits 0 | xRT 2.21
+[1kHz -3dBFS] GENEZI_ATR_T     THD+N L  -14.87 dB  R  -14.85 dB | ganancia  +4.32 dB | rizado375  0.00 dB | monoMax 2.38e-03 | pico 0.9886 | techoHits 71346 | xRT 3.53
+[1kHz -3dBFS] GENEZI_LIVE      THD+N L  -81.31 dB  R  -81.35 dB | ganancia  -1.94 dB | rizado375  0.00 dB | monoMax 1.40e-03 | pico 0.7598 | techoHits 0 | xRT 3.02
+[1kHz -3dBFS] GENEZI_LIVE_T    THD+N L  -14.87 dB  R  -14.85 dB | ganancia  +4.32 dB | rizado375  0.00 dB | monoMax 2.38e-03 | pico 0.9886 | techoHits 71357 | xRT 3.81
+[1kHz -3dBFS] SPEAKERS_ATR     THD+N L  -81.20 dB  R  -81.24 dB | ganancia  -1.94 dB | rizado375  0.00 dB | monoMax 1.40e-03 | pico 0.6721 | techoHits 0 | xRT 6.09
+[1kHz -3dBFS] ABL_NO_SPATIAL   THD+N L  -81.35 dB  R  -81.39 dB | ganancia  -1.94 dB | rizado375  0.00 dB | monoMax 1.40e-03 | pico 0.8227 | techoHits 0 | xRT 3.74
+[1kHz -3dBFS] ABL_NO_FIELD     THD+N L  -81.77 dB  R  -81.82 dB | ganancia  -1.27 dB | rizado375  0.00 dB | monoMax 1.51e-03 | pico 0.8467 | techoHits 0 | xRT 5.48
+[1kHz -3dBFS] ABL_NO_OMNI      THD+N L  -81.46 dB  R  -81.50 dB | ganancia  -1.94 dB | rizado375  0.00 dB | monoMax 1.40e-03 | pico 0.7535 | techoHits 0 | xRT 3.71
+[1kHz -3dBFS] ABL_NO_PHI       THD+N L  -82.01 dB  R  -82.06 dB | ganancia  -1.27 dB | rizado375  0.00 dB | monoMax 1.51e-03 | pico 0.7857 | techoHits 0 | xRT 3.99
+[1kHz -3dBFS] ABL_NO_ROOM      THD+N L  -80.98 dB  R  -80.98 dB | ganancia  -2.28 dB | rizado375  0.00 dB | monoMax 8.88e-16 | pico 0.7242 | techoHits 0 | xRT 2.73
+[1kHz -3dBFS] ABL_NO_TONAL     THD+N L  -83.45 dB  R  -83.50 dB | ganancia  -2.66 dB | rizado375  0.00 dB | monoMax 1.28e-03 | pico 0.7184 | techoHits 0 | xRT 2.29
+[1kHz -3dBFS] ABL_NO_BRAIN     THD+N L  -82.82 dB  R  -82.84 dB | ganancia  +1.87 dB | rizado375  0.00 dB | monoMax 2.17e-03 | pico 0.8784 | techoHits 0 | xRT 2.03
+[1kHz -3dBFS] ABL_NO_SAFETY    THD+N L  -81.46 dB  R  -81.50 dB | ganancia  -1.94 dB | rizado375  0.00 dB | monoMax 1.40e-03 | pico 0.7535 | techoHits 0 | xRT 2.36
+[1kHz -3dBFS] ABL_NO_APEX      THD+N L  -81.51 dB  R  -81.55 dB | ganancia  -1.94 dB | rizado375  0.00 dB | monoMax 1.40e-03 | pico 0.7548 | techoHits 0 | xRT 2.28
+[1kHz -3dBFS] ABL_NO_TOMEGA    THD+N L  -79.65 dB  R  -79.74 dB | ganancia  -4.41 dB | rizado375  0.00 dB | monoMax 2.94e-03 | pico 0.6721 | techoHits 0 | xRT 2.64
+[1kHz -3dBFS] WHATIF_XTC_ON    THD+N L  -80.48 dB  R  -80.48 dB | ganancia  -2.98 dB | rizado375  0.00 dB | monoMax 1.24e-03 | pico 0.7188 | techoHits 0 | xRT 2.25
+[       OK ] Measure518.Tone1kHz (22411 ms)
+[ RUN      ] Measure518.Tone100HzAnd8kHz
+
+--- Tonos 100 Hz / 8 kHz (-3 dBFS) ---
+[  100 Hz] NEUTRAL          THD+N -151.58 dB | ganancia  -0.00 dB | pico 0.7071 | techoHits 0
+[  100 Hz] GENEZI_ATR       THD+N  -71.69 dB | ganancia  -3.66 dB | pico 0.6780 | techoHits 0
+[  100 Hz] GENEZI_ATR_T     THD+N  -16.35 dB | ganancia  +3.27 dB | pico 0.9886 | techoHits 242
+[  100 Hz] GENEZI_LIVE      THD+N  -71.64 dB | ganancia  -3.66 dB | pico 0.6782 | techoHits 0
+[  100 Hz] GENEZI_LIVE_T    THD+N  -16.35 dB | ganancia  +3.27 dB | pico 0.9886 | techoHits 244
+[  100 Hz] SPEAKERS_ATR     THD+N  -71.85 dB | ganancia  -3.66 dB | pico 0.6164 | techoHits 0
+[  100 Hz] ABL_NO_BRAIN     THD+N  -82.23 dB | ganancia  -0.31 dB | pico 0.7103 | techoHits 0
+[  100 Hz] ABL_NO_FIELD     THD+N  -71.85 dB | ganancia  -3.23 dB | pico 0.6711 | techoHits 0
+[ 8000 Hz] NEUTRAL          THD+N -220.50 dB | ganancia  +0.00 dB | pico 0.6124 | techoHits 0
+[ 8000 Hz] GENEZI_ATR       THD+N  -77.66 dB | ganancia -13.56 dB | pico 0.6075 | techoHits 0
+[ 8000 Hz] GENEZI_ATR_T     THD+N  -17.29 dB | ganancia  -5.78 dB | pico 0.7509 | techoHits 0
+[ 8000 Hz] GENEZI_LIVE      THD+N  -77.60 dB | ganancia -13.56 dB | pico 0.6075 | techoHits 0
+[ 8000 Hz] GENEZI_LIVE_T    THD+N  -17.29 dB | ganancia  -5.78 dB | pico 0.7504 | techoHits 0
+[ 8000 Hz] SPEAKERS_ATR     THD+N  -77.57 dB | ganancia -13.56 dB | pico 0.6075 | techoHits 0
+[ 8000 Hz] ABL_NO_BRAIN     THD+N  -72.12 dB | ganancia  -9.84 dB | pico 0.6075 | techoHits 0
+[ 8000 Hz] ABL_NO_FIELD     THD+N  -76.95 dB | ganancia -13.26 dB | pico 0.6075 | techoHits 0
+[       OK ] Measure518.Tone100HzAnd8kHz (17722 ms)
+[ RUN      ] Measure518.BandGain
+
+--- Ganancia por banda (multitono, pico -3 dBFS), dB vs entrada ---
+config               40     50     63     80    100    125    160    200    250    315    400    500    630    800   1000   1250   1600   2000   2500   3150   4000   5000   6300   8000  10000  12500  16000 | media min max
+NEUTRAL           +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00 |  +0.00  +0.00  +0.00
+GENEZI_ATR        -1.79  -1.90  -2.17  -2.90  -3.32  -4.65  -7.10  -9.73  -9.88  -8.73  -8.39  -5.77  -2.57  +0.17  -0.80  -4.52  -7.56  -8.30  -7.17  +0.62  -7.42  -3.23 -10.52 -13.01 -15.31 -13.19 -11.59 |  -6.32 -15.31  +0.62
+GENEZI_ATR_T      +8.22  +8.14  +7.92  +7.23  +6.72  +5.39  +2.95  +0.40  +0.15  +1.34  +1.71  +4.38  +7.57 +10.35  +9.37  +5.52  +2.56  +1.74  +2.86 +10.84  +2.71  +6.91  -0.47  -2.91  -5.26  -3.18  -1.48 |  +3.77  -5.26 +10.84
+GENEZI_LIVE       -1.79  -1.90  -2.17  -2.90  -3.32  -4.65  -7.10  -9.73  -9.88  -8.73  -8.39  -5.77  -2.57  +0.17  -0.80  -4.52  -7.56  -8.30  -7.17  +0.62  -7.42  -3.23 -10.52 -13.01 -15.31 -13.19 -11.59 |  -6.32 -15.31  +0.62
+GENEZI_LIVE_T     +8.22  +8.14  +7.92  +7.23  +6.72  +5.39  +2.95  +0.40  +0.15  +1.34  +1.71  +4.38  +7.57 +10.35  +9.37  +5.52  +2.56  +1.74  +2.86 +10.84  +2.71  +6.91  -0.47  -2.91  -5.26  -3.18  -1.48 |  +3.77  -5.26 +10.84
+SPEAKERS_ATR      -1.79  -1.90  -2.17  -2.90  -3.32  -4.65  -7.10  -9.73  -9.88  -8.73  -8.39  -5.77  -2.57  +0.17  -0.80  -4.52  -7.56  -8.30  -7.17  +0.62  -7.42  -3.23 -10.52 -13.01 -15.31 -13.19 -11.59 |  -6.32 -15.31  +0.62
+ABL_NO_BRAIN      +1.61  +1.50  +1.23  +0.50  +0.08  -1.25  -3.68  -6.32  -6.45  -5.30  -4.96  -2.33  +0.87  +3.61  +2.65  -1.08  -4.11  -4.85  -3.72  +4.08  -3.97  +0.22  -7.07  -9.56 -11.86  -9.74  -8.14 |  -2.89 -11.86  +4.08
+ABL_NO_FIELD      -1.75  -1.81  -1.95  -2.27  -2.91  -4.13  -6.58  -9.00  -9.45  -8.25  -7.83  -5.15  -2.08  +0.48  -0.66  -4.50  -7.55  -8.30  -7.17  +0.63  -7.42  -3.23 -10.51 -13.00 -15.30 -12.58 -11.59 |  -6.07 -15.30  +0.63
+ABL_NO_SPATIAL    -1.79  -1.90  -2.17  -2.90  -3.32  -4.65  -7.10  -9.73  -9.88  -8.73  -8.39  -5.77  -2.57  +0.17  -0.80  -4.52  -7.56  -8.30  -7.17  +0.62  -7.42  -3.23 -10.52 -13.01 -15.31 -13.19 -11.59 |  -6.32 -15.31  +0.62
+ABL_NO_TONAL      -3.05  -3.16  -3.49  -4.58  -4.63  -5.83  -7.90 -10.32  -9.54  -7.90  -7.53  -5.65  -3.41  -0.95  -0.92  -4.28  -9.15 -10.97  -7.99  -3.67 -11.74  -4.65 -12.92 -14.30 -15.00 -14.42 -10.44 |  -7.35 -15.00  -0.92
+ABL_NO_APEX       -1.79  -1.90  -2.17  -2.90  -3.32  -4.65  -7.10  -9.73  -9.88  -8.73  -8.39  -5.77  -2.57  +0.17  -0.80  -4.52  -7.56  -8.30  -7.17  +0.62  -7.42  -3.23 -10.52 -13.01 -15.31 -13.19 -11.59 |  -6.32 -15.31  +0.62
+ABL_NO_TOMEGA     -1.79  -1.90  -2.08  -2.58  -2.55  -2.93  -3.35  -4.04  -4.23  -4.97  -5.03  -4.51  -3.25  -2.61  -3.26  -3.42  -1.61  -0.61  -2.53  +0.74  +0.40  -3.01  -2.85  -5.00  -7.32  -5.15  -4.39 |  -3.10  -7.32  +0.74
+[       OK ] Measure518.BandGain (13412 ms)
+[ RUN      ] Measure518.IldThroughRoom
+
+--- ILD 1 kHz: entrada -> cadena -> percibido (kappa=0.3) ---
+config             ILD_in  ILD_out ILD_perc err_perc     Dmax
+  [ILD_in = 6 dB]
+NEUTRAL              6.00     6.00     3.14    -2.86    10.46
+GENEZI_ATR           6.00     7.77     4.00    -2.00    10.46
+GENEZI_LIVE          6.00     4.84     2.85    -3.15    10.46
+SPEAKERS_ATR         6.00     1.95     1.05    -4.95    10.46
+WHATIF_XTC_ON        6.00     6.00     3.39    -2.61    10.46
+  [ILD_in = 12 dB]
+NEUTRAL             12.00    12.00     5.81    -6.19    10.46
+GENEZI_ATR          12.00     5.94     3.14    -8.86    10.46
+GENEZI_LIVE         12.00     5.84     3.16    -8.84    10.46
+SPEAKERS_ATR        12.00     3.34     1.79   -10.21    10.46
+WHATIF_XTC_ON       12.00     6.38     3.41    -8.59    10.46
+[       OK ] Measure518.IldThroughRoom (9990 ms)
+[ RUN      ] Measure518.MusicLike
+
+--- Musica-like (12 senos + AM 0.5 Hz, pico -3 dBFS) ---
+[musica] NEUTRAL          LUFS -11.36 -> -11.36 (d +0.00) | crest +11.57 -> +11.57 dB | IMD    6.22 dB | pico 0.7071 | techoHits 0 | xRT 30.59
+[musica] GENEZI_ATR       LUFS -11.36 -> -17.14 (d -5.78) | crest +11.57 -> +11.38 dB | IMD    0.41 dB | pico 0.4419 | techoHits 0 | xRT 3.01
+[musica] GENEZI_ATR_T     LUFS -11.36 ->  -6.70 (d +4.65) | crest +11.57 -> +10.01 dB | IMD    6.59 dB | pico 0.9886 | techoHits 198 | xRT 3.10
+[musica] GENEZI_LIVE      LUFS -11.36 -> -16.99 (d -5.63) | crest +11.57 -> +10.99 dB | IMD    1.61 dB | pico 0.4409 | techoHits 0 | xRT 3.04
+[musica] GENEZI_LIVE_T    LUFS -11.36 ->  -6.54 (d +4.82) | crest +11.57 -> +9.75 dB | IMD    5.63 dB | pico 0.9886 | techoHits 207 | xRT 2.99
+[musica] SPEAKERS_ATR     LUFS -11.36 -> -16.84 (d -5.48) | crest +11.57 -> +10.41 dB | IMD   -2.90 dB | pico 0.4036 | techoHits 0 | xRT 5.73
+[musica] ABL_NO_BRAIN     LUFS -11.36 -> -13.96 (d -2.60) | crest +11.57 -> +11.18 dB | IMD   13.58 dB | pico 0.5663 | techoHits 0 | xRT 2.94
+[musica] ABL_NO_APEX      LUFS -11.36 -> -17.14 (d -5.78) | crest +11.57 -> +11.38 dB | IMD    0.40 dB | pico 0.4372 | techoHits 0 | xRT 3.05
+[musica] ABL_NO_TOMEGA    LUFS -11.36 -> -14.07 (d -2.72) | crest +11.57 -> +11.36 dB | IMD   -0.21 dB | pico 0.4870 | techoHits 0 | xRT 2.59
+[       OK ] Measure518.MusicLike (10152 ms)
+[ RUN      ] Measure518.LatencyAndCpu
+
+--- Latencia y CPU ---
+[cpu] NEUTRAL          latencia   +0.00 ms (0 muestras) | 0.093 ms/hop (presupuesto 2.67 ms) | xRT 28.66
+[cpu] GENEZI_ATR       latencia   +0.04 ms (2 muestras) | 0.868 ms/hop (presupuesto 2.67 ms) | xRT 3.07
+[cpu] GENEZI_LIVE      latencia   +0.04 ms (2 muestras) | 0.880 ms/hop (presupuesto 2.67 ms) | xRT 3.03
+[cpu] SPEAKERS_ATR     latencia   +0.04 ms (2 muestras) | 0.558 ms/hop (presupuesto 2.67 ms) | xRT 4.78
+[       OK ] Measure518.LatencyAndCpu (4063 ms)
+[ RUN      ] Measure518.FullScaleMusic
+
+--- Musica-like a 0 dBFS de pico (prueba de techo) ---
+[0dBFS] NEUTRAL          pico 1.0000 | techoHits 4 / 144000 (0.003%) | xRT 25.85
+[0dBFS] GENEZI_ATR       pico 0.6197 | techoHits 0 / 144000 (0.000%) | xRT 2.24
+[0dBFS] GENEZI_ATR_T     pico 0.9886 | techoHits 1683 / 144000 (1.169%) | xRT 3.09
+[0dBFS] GENEZI_LIVE_T    pico 0.9886 | techoHits 1574 / 144000 (1.093%) | xRT 3.05
+[       OK ] Measure518.FullScaleMusic (4499 ms)
+[----------] 7 tests from Measure518 (82254 ms total)
+
+[----------] Global test environment tear-down
+[==========] 7 tests from 1 test suite ran. (82278 ms total)
+[  PASSED  ] 7 tests.

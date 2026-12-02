@@ -53,6 +53,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "omega_hmac_sha256.h"  // HMAC-SHA256 (H4b/H6, auditoría 39; ABI v19)
+
 namespace ivanna::ipc {
 enum class ReceiveFdResult { kOk, kRecvError, kBadPayloadLength, kTruncated, kMissingRights, kMalformedControl, kWrongDescriptorCount };
 
@@ -259,7 +261,19 @@ constexpr uint32_t OMEGA_CTRL_MAGIC   = 0x4F4D4543u; // "OMEC"
 // (omega_apply_snapshot). Compatibilidad de prefijo: un lector v17 puede
 // leer los primeros 808 bytes de un snapshot v18 y seguir viendo sus
 // campos en su sitio; solo ignora la cola fused_* y rechaza la versión.
-constexpr uint16_t OMEGA_CTRL_VERSION = 18u;  // v18: fused_* (SET_PERCEPTUAL_STATE, campos fusionados F-6) en el snapshot.
+// ABI v19 (2026-12-01, Fase 0 de la 518: reconciliación ABI v18
+// colisionada): fused_* de la 517 + HMAC-SHA256 de la auditoría 39
+// (512). Se añade hmac[32] DESPUÉS de crc32: 32 bytes. sizeof 856 ->
+// 888, crc32 sigue en 852, hmac en 856..887, static_assert pasa a
+// <= 888. El CRC cubre [magic..crc32) sin cambio; el HMAC cubre
+// [magic..hmac) (todo incluido crc32, excluido el propio hmac).
+// hmac en ceros = "sin estampar". Mismo contrato que v9..v18: el bump
+// invalida snapshots viejos; el reader cae a defaults hasta que el
+// daemon publique con la ABI nueva. Compatibilidad de prefijo: un
+// lector v18 puede leer los primeros 856 bytes de un snapshot v19 y
+// seguir viendo sus campos en su sitio; solo ignora la cola hmac y
+// rechaza la versión.
+constexpr uint16_t OMEGA_CTRL_VERSION = 19u;  // v19: fused_* (517) + hmac[32] (auditoría 39 H6) en el snapshot.
 constexpr int      OMEGA_CTRL_EQ_BANDS = 10;
 constexpr int      OMEGA_CTRL_SAF_Q    = 7;   // Dim del morph vector Φ_SAF
 constexpr int      OMEGA_CTRL_WFS_SPEAKERS = 7; // FL,FR,SL,SR,TL,TR,SW
@@ -898,6 +912,17 @@ struct OmegaDspSnapshot {
     // ── Integridad ────────────────────────────────────────────────────────────
     uint32_t crc32;            // CRC32 de bytes [magic .. crc32) (todo el struct salvo crc32)
 
+    // ── Autenticidad (ABI v19, auditoría 39 H6) ──────────────────────────
+    // HMAC-SHA256(clave_snapshot, bytes [magic .. hmac)) — todo el struct
+    // incluido crc32, excluido el propio hmac. Lo estampa publish() (el
+    // writer tiene la clave); lo verifica readLatest() antes de aceptar.
+    // hmac en ceros = "sin estampar" (writer sin clave: daemon viejo, o el
+    // efecto publicando telemetría en el bus local antes de cargar la clave).
+    // La clave vive en SNAPSHOT_HMAC_KEY_PATH (32 bytes crudos, 0640
+    // root:audioserver); la genera el daemon en openWriter() y la lee el
+    // efecto en openReader(). Ver OmegaControlBus::loadHmacKey.
+    uint8_t  hmac[32];         // HMAC-SHA256 de bytes [magic .. hmac)
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     static OmegaDspSnapshot makeDefault() noexcept {
@@ -1206,6 +1231,32 @@ struct OmegaDspSnapshot {
         crc32 = omega_crc32(this, offsetof(OmegaDspSnapshot, crc32));
     }
 
+    // Calcula y escribe el HMAC sobre bytes [magic .. hmac) (incluido
+    // crc32). LLAMAR DESPUÉS DE stampCrc(): el HMAC cubre el crc32.
+    // Sin clave no se llama: hmac queda en ceros ("sin estampar").
+    void stampHmac(const uint8_t key[32]) noexcept {
+        uint8_t digest[32];
+        crypto::hmacSha256(key, 32,
+            reinterpret_cast<const uint8_t*>(this),
+            offsetof(OmegaDspSnapshot, hmac), digest);
+        std::memcpy(hmac, digest, 32);
+    }
+
+    // true si hmac trae algo distinto de ceros (estampado por algún writer).
+    bool hasHmac() const noexcept {
+        for (int i = 0; i < 32; ++i) if (hmac[i] != 0) return true;
+        return false;
+    }
+
+    // Verifica el HMAC contra `key` (comparación en tiempo constante).
+    bool isHmacValid(const uint8_t key[32]) const noexcept {
+        uint8_t digest[32];
+        crypto::hmacSha256(key, 32,
+            reinterpret_cast<const uint8_t*>(this),
+            offsetof(OmegaDspSnapshot, hmac), digest);
+        return crypto::constTimeEqual(digest, hmac, 32);
+    }
+
     bool isMagicValid()   const noexcept { return magic == OMEGA_CTRL_MAGIC; }
     bool isVersionValid() const noexcept { return version == OMEGA_CTRL_VERSION; }
     bool isCrcValid()     const noexcept {
@@ -1221,8 +1272,8 @@ struct OmegaDspSnapshot {
 };
 
 // Validar tamaño en tiempo de compilación (host + ARM64)
-static_assert(sizeof(OmegaDspSnapshot) <= 856,
-    "OmegaDspSnapshot supera 856 bytes — revisar campos o padding");
+static_assert(sizeof(OmegaDspSnapshot) <= 888,
+    "OmegaDspSnapshot supera 888 bytes — revisar campos o padding");
 static_assert(std::is_trivially_copyable<OmegaDspSnapshot>::value,
     "OmegaDspSnapshot debe ser trivialmente copiable (POD) para seqlock + mmap");
 
@@ -1252,7 +1303,11 @@ static_assert(std::is_trivially_copyable<OmegaDspSnapshot>::value,
 // fused_trim_db en 828, fused_loudness_comp en 832, fused_dyn_safety en
 // 836, fused_dyn_voice en 840, fused_transducer_correction en 844,
 // fused_hrtf_wet en 848.
-static_assert(sizeof(OmegaDspSnapshot) == 856, "ABI v18: sizeof debe ser 856");
+// ABI v19 (HMAC-SHA256, auditoría 39 H6, 2026-12-01): añade hmac[32]
+// DESPUÉS de crc32: 32 bytes. v18 era 856 (crc32 en 852); v19 es 888
+// (crc32 sigue en 852, hmac en 856..887). El CRC cubre [magic..crc32)
+// sin cambio; el HMAC cubre [magic..hmac).
+static_assert(sizeof(OmegaDspSnapshot) == 888, "ABI v19: sizeof debe ser 888");
 static_assert(offsetof(OmegaDspSnapshot, effect_frames) == 440, "ABI: effect_frames se movió");
 static_assert(offsetof(OmegaDspSnapshot, raw_rms) == 412, "ABI: raw_rms se movió");
 static_assert(offsetof(OmegaDspSnapshot, raw_peak) == 416, "ABI: raw_peak se movió");
@@ -1309,6 +1364,7 @@ static_assert(offsetof(OmegaDspSnapshot, fused_dyn_voice) == 840, "ABI v18: fuse
 static_assert(offsetof(OmegaDspSnapshot, fused_transducer_correction) == 844, "ABI v18: fused_transducer_correction");
 static_assert(offsetof(OmegaDspSnapshot, fused_hrtf_wet) == 848, "ABI v18: fused_hrtf_wet");
 static_assert(offsetof(OmegaDspSnapshot, crc32) == 852, "ABI v18: crc32");
+static_assert(offsetof(OmegaDspSnapshot, hmac) == 856, "ABI v19: hmac");
 
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -1344,6 +1400,30 @@ public:
     static constexpr const char* DEFAULT_PATH =
         "/data/adb/ivanna_omega/omega_control_snapshot";
     static constexpr size_t REGION_SIZE = 4096; // una página
+
+    // Clave HMAC del snapshot (ABI v19, auditoría 39 H6): 32 bytes crudos.
+    // La genera el daemon en openWriter() (root) y la lee el efecto en
+    // openReader() (grupo audioserver, 0640). Sin clave, el bus opera en
+    // modo CRC-only (degradación documentada: el lector de confianza —el
+    // efecto— siempre tiene clave tras el arranque del daemon; el proceso
+    // app nunca puede leerla por DAC y queda en CRC-only).
+    static constexpr const char* SNAPSHOT_HMAC_KEY_PATH =
+        "/data/adb/ivanna_omega/snapshot_hmac.key";
+
+    // Carga la clave de 32 bytes desde `keyPath` (estado perezoso del bus:
+    // método const, la clave se cachea en miembros mutable). false si no
+    // existe, no se puede leer o no tiene 32 bytes exactos. No fatal.
+    bool loadHmacKey(const char* keyPath = SNAPSHOT_HMAC_KEY_PATH) const noexcept;
+
+    // Genera la clave si no existe (o es inválida) y la carga; si ya existe
+    // y es válida, solo la carga (clave por instalación: rota al borrar el
+    // fichero). La crea 0640 root:audioserver (fchown a gid 1041; si falla,
+    // 0644 + warning — el HMAC sigue protegiendo la autenticidad). Solo el
+    // daemon (root) puede crearla: el efecto la lee pero no la genera (el
+    // directorio no es grabable para audioserver).
+    bool generateHmacKey(const char* keyPath = SNAPSHOT_HMAC_KEY_PATH) noexcept;
+
+    bool hasHmacKey() const noexcept { return m_hasHmacKey; }
 
     OmegaControlBus() = default;
     ~OmegaControlBus() { close(); }
@@ -1391,10 +1471,40 @@ public:
     void close() noexcept;
 
 private:
+    // Copia consistente del snapshot bajo seqlock (sin checks de generación
+    // ni de HMAC): para el log de attach de openWriter/openReader, que no
+    // debe leer m_region->snapshot directo (auditoría 39, snapshot H6).
+    bool snapshotCopyLocked(OmegaDspSnapshot& out) const noexcept;
+
+    // Reintento espaciado (<= 1/s) de la carga de la clave cuando el fichero
+    // aún no existe (el daemon no lo creó todavía). Un EACCES es permanente
+    // (este proceso nunca podrá leerla: la app) y no se reintenta jamás.
+    void ensureHmacKey() const noexcept;
+
     SharedControlRegion* m_region     = nullptr;
     int                  m_fd         = -1;
     bool                 m_isWriter   = false;
     uint64_t             m_lastGeneration = 0;
+    // Ruta a la que está ligado este bus (H7/M8): religar a OTRA ruta
+    // devuelve false + log; la misma ruta devuelve true como antes.
+    char                 m_path[256]  = {};
+    // Identidad del fichero mapeado (H3-replay): se registra en openReader().
+    // Un cambio de identidad + timestamp más viejo que la base es un replay
+    // (fail-closed: se rechaza; el daemon nuevo nunca publica timestamps
+    // viejos porque CLOCK_MONOTONIC solo crece).
+    mutable uint64_t     m_fileIno    = 0;
+    mutable int64_t      m_fileMtime  = 0;
+    // Clave HMAC del snapshot (estado perezoso, mutable: se carga bajo
+    // demanda desde readLatest()/publish() sin cambiar la firma const).
+    mutable uint8_t      m_hmacKey[32] = {};
+    mutable bool         m_hasHmacKey = false;
+    mutable uint64_t     m_hmacKeyMtime = 0;
+    // Timestamp del último snapshot aceptado (H3-replay): readLatest()
+    // exige timestamp_ms >= este valor (monótono). Se resetea en openReader().
+    mutable uint64_t     m_lastAcceptedTimestampMs = 0;
+    mutable bool         m_hmacNoKeyWarned = false;
+    mutable uint64_t     m_lastKeyRetryMs = 0;
+    mutable bool         m_hmacKeyDenied = false;
 };
 
 // ── Singleton del daemon (writer) ──────────────────────────────────────────

@@ -1385,17 +1385,23 @@ TEST(FusedChainCoronaWiring, P8FlagOnAppliesWithZeroNetNominal) {
     EXPECT_FLOAT_EQ(c.dynamics.punch, 0.5f);       // PULSO (pegada)
     EXPECT_FLOAT_EQ(c.brain.adaptation, 0.5f);     // NEURO
     // Trim recomputado solo sobre lo aplicado:
-    // (−6.281 + 0.057 − 0.044 + 0.000 + 0.858 − 5.308 − 8.764) * 0.5
-    // = −19.482 * 0.5 = −9.741 -> trim +9.741.
-    // (Re-derivación 2026-11-30, headTracking ON: ORBE +0.022 → −6.281 y
-    // NEURO −15.067 → −8.764; la suma sigue en −19.482 dB, así que el
-    // trim a 0.5 sigue siendo +9.741 dB.)
+    // (−3.414 − 0.039 − 0.035 + 0.000 + 0.000 − 5.305 − 1.285) * 0.5
+    // = −10.078 * 0.5 = −5.039 -> trim +5.039.
+    // (Re-derivación fix31-shard3, 2026-12-01, post-F1: la tabla
+    // HEADPHONES se re-midió completa en CI — ORBE −3.414 (era −6.281:
+    // con F1 la señal llega ~9 dB más caliente al compresor PULSO),
+    // PULSO −5.305 (absorción del trim 5.012 dB), NEURO −1.285
+    // (era −8.764: el makeup del AGC quitó ~7.5 dB de pérdida).
+    // La suma queda en −10.078 dB, trim +10.078 dB a 1.0.
+    // El literal viejo (+9.741, suma −19.482) describía la tabla
+    // pre-F1 y quedó SUPERADO por la re-derivación; el trim que
+    // se afirma aquí es el de la tabla vigente, no un umbral.)
     // (Fix #1432, 2026-11-25: coeficientes NOMINALES sustituidos por los
     // MEDIDOS en la cadena real — antes la suma era +0.29 y el trim
-    // −0.145; la suma medida es −19.482 dB a 1.0 (incluye la absorción
-    // del trim por PULSO), así que el trim a 0.5 es +9.741 dB. El clamp
+    // −0.145; la suma medida es −10.078 dB a 1.0 (incluye la absorción
+    // del trim por PULSO), así que el trim a 0.5 es +5.039 dB. El clamp
     // del trim es ±24 dB para que quepa.)
-    EXPECT_NEAR(c.tonal.trimDb, 9.741, 1e-6);
+    EXPECT_NEAR(c.tonal.trimDb, 5.039, 1e-6);
     // Ganancia neta NOMINAL de lo aplicado: 0.0 dB (Regla de Oro).
     // Tolerancia 1e-6, no 1e-9: el trim vive en tonal.trimDb (float32)
     // y su redondeo al almacenar 9.741 ya mete ~2e-9 dB. La garantía

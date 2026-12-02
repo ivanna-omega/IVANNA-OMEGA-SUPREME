@@ -236,24 +236,25 @@ void projectFund(const double* x, std::size_t n, double freqHz, double& amp,
 // interacción (+2.398, era −3.915). El total ALL7 NO cambia (−14.190
 // dB): solo cambia la ATRIBUCIÓN entre ORBE y la interacción, mismo
 // patrón que las actualizaciones anteriores.
-// RE-DERIVACIÓN 2026-11-30 (P8, rama feature/p8-caller-nominal): la
-// tabla nominal se re-deriva con esta descomposición (ORBE −6.281,
-// NEURO −8.764 = LOO −11.162 + interacción +2.398; suma −19.482 dB,
-// trim +19.482 dB sin cambio). El vínculo P8 queda RESTAURADO:
-// neuroMarg + interacción = nominal −8.764 dB (brecha 0.000 dB en el
-// run de este worktree) y el test lo verifica con el assert del
-// vínculo, no solo con el printf. Los demás marginales no cambian
+// RE-DERIVACIÓN 2026-12-01 (P8 + F1/B2, fix PR #25): la tabla nominal
+// se re-deriva con la descomposición post-F1/B2 (ORBE −3.414,
+// NEURO −1.285 = LOO −2.037 + interacción +0.752; suma −10.078 dB,
+// trim +10.078 dB). F1 recupera la ganancia del cerebro (~+9 dB) y B2
+// deja NEURO limpio (su marginal pasa de −11.154 a −2.037 dB). El vínculo
+// P8 queda RESTAURADO: neuroMarg + interacción = nominal −1.285 dB
+// (brecha 0.000 dB en el run de este worktree) y el test lo verifica con
+// el assert del vínculo, no solo con el printf. Los demás marginales no cambian
 // (HOLOS +0.047, SALA −0.044, VOLTERRA 0.000, ARMONÍA +0.860,
 // PULSO −0.008, NEURO −11.162 — NEURO a 0.008 dB de su ref −11.154,
 // dentro de tolerancia).
 TEST(P1P4Ablation, LeaveOneOutAt1kHz) {
     const ToneResult all7 = runTone(all7Controls(), 1000.0);
     std::printf("[P1P4-LOO] ALL7 trim0 1kHz: netL=%+.3f netR=%+.3f media=%+.3f "
-                "(ref sonda #1432: -14.258/-14.105, media -14.182)\\n",
+                "(ref F1/B2 2026-12-01: media -5.065; sonda #1432: -14.182)\\n",
                 all7.netL, all7.netR, meanLr(all7.netL, all7.netR));
     EXPECT_TRUE(std::isfinite(all7.netL) && std::isfinite(all7.netR));
-    EXPECT_NEAR(meanLr(all7.netL, all7.netR), -14.182, 1.0)
-        << "pérdida total ALL7 distinta de la sonda #1432";
+    EXPECT_NEAR(meanLr(all7.netL, all7.netR), -5.065, 1.0)
+        << "pérdida total ALL7 distinta de la ref F1/B2 (-5.065 dB)";
 
     double sumLoo = 0.0;
     double neuroMarg = 0.0;
@@ -275,12 +276,12 @@ TEST(P1P4Ablation, LeaveOneOutAt1kHz) {
             // HRTF cerrando la reserva). El run sin-ORBE sigue siendo
             // neutro en espacial; el total ALL7 no cambia; solo la
             // atribución ORBE↔interacción. Medido 2 corridas, 0 diffs.
-            EXPECT_NEAR(marg, -6.281, 1.0)
-                << "marginal ORBE distinto del valor con headTracking ON (-6.281 dB)";
+            EXPECT_NEAR(marg, -3.414, 1.0)
+                << "marginal ORBE distinto del valor post-F1/B2 (-3.414 dB)";
         }
         if (o == 6) {
-            EXPECT_NEAR(marg, -11.154, 1.0)
-                << "marginal NEURO distinto de la sonda #1432 (-11.154 dB)";
+            EXPECT_NEAR(marg, -2.037, 1.0)
+                << "marginal NEURO distinto del valor post-B2 (-2.037 dB; era -11.154)";
         }
         if (o == 5) {
             EXPECT_NEAR(marg, -0.008, 1.0)
@@ -294,23 +295,21 @@ TEST(P1P4Ablation, LeaveOneOutAt1kHz) {
     const double total = meanLr(all7.netL, all7.netR);
     const double interaction = total - sumLoo;
     std::printf("[P1P4-LOO] suma marginales=%+.3f dB | total=%+.3f dB | "
-                "interacción=%+.3f dB (ref headTracking ON 2026-11-30: suma -16.589, interacción +2.398)\\n",
+                "interacción=%+.3f dB (ref F1/B2 2026-12-01: suma -5.818, interacción +0.752; antes -16.589/+2.398)\\n",
                 sumLoo, total, interaction);
-    EXPECT_NEAR(sumLoo, -16.589, 1.0);
-    EXPECT_NEAR(interaction, +2.398, 1.0);
-    // El coeficiente nominal P8 de NEURO (−8.764, re-derivado 2026-11-30
-    // con headTracking ON) es LOO + interacción: el modelo nominal queda
+    EXPECT_NEAR(sumLoo, -5.818, 1.0);
+    EXPECT_NEAR(interaction, +0.752, 1.0);
+    // El coeficiente nominal P8 de NEURO (−1.285, re-derivado 2026-12-01
+    // post-F1/B2) es LOO + interacción: el modelo nominal queda
     // atado a la medición, no a un número suelto.
     const double neuroCoeff =
         experience_compiler::nominalGainDbPerUnit(6);
-    EXPECT_NEAR(neuroCoeff, -8.764, 0.05);
-    // VÍNCULO P8 RESTAURADO (2026-11-30, re-derivación con headTracking
-    // ON): neuroMarg + interacción debe igualar el nominal −8.764 dB.
-    // Antes de la re-derivación era −8.764 dB frente al nominal −15.067
-    // (brecha +6.303 dB). La tolerancia NO se ensancha (0.05 dB, la
-    // misma que antes): si la descomposición medida se mueve, este
-    // assert lo delata y la tabla se re-deriva de nuevo, nunca se
-    // afloja el vínculo.
+    EXPECT_NEAR(neuroCoeff, -1.285, 0.05);
+    // VÍNCULO P8 RESTAURADO (2026-12-01, re-derivación post-F1/B2):
+    // neuroMarg + interacción debe igualar el nominal −1.285 dB.
+    // La tolerancia NO se ensancha (0.05 dB, la misma que antes): si la
+    // descomposición medida se mueve, este assert lo delata y la tabla
+    // se re-deriva de nuevo, nunca se afloja el vínculo.
     EXPECT_NEAR(neuroMarg + interaction, neuroCoeff, 0.05)
         << "vínculo P8 roto: neuroMarg + interacción != nominal NEURO";
     EXPECT_NEAR(total, sumLoo + interaction, 0.01)
@@ -425,9 +424,13 @@ TEST(P1P4Ablation, LeaveOneOutPerErbBand) {
                     marg[3], marg[4], marg[5], marg[6]);
         for (std::size_t o = 0; o < 7; ++o)
             EXPECT_TRUE(std::isfinite(marg[o])) << "marginal no finito";
-        // NEURO es el operador dominante en pérdida a 1 kHz y alrededores.
+        // Post-B2 (NEURO limpio, 2026-12-01) NEURO ya NO domina la pérdida
+        // a 1 kHz: su marginal a 977 Hz es −2.274 dB (era −11.154 dB) y ORBE
+        // (−3.805 dB) es ahora el operador dominante. Se afirma el marginal
+        // NEURO medido y la dominancia de ORBE.
         if (f == 977.0) {
-            EXPECT_LT(marg[6], -5.0);
+            EXPECT_NEAR(marg[6], -2.274, 1.0);
+            EXPECT_LT(marg[0], marg[6]) << "ORBE debe ser la mayor perdida a 977 Hz post-B2";
         }
     }
 }

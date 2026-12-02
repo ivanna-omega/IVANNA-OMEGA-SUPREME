@@ -150,13 +150,16 @@ TEST(P8Caller, FirstTargetAppliesInGeneziWithGeneziTrim) {
     const double want[7] = {0.5, 0.9, 0.8, 0.5, 0.5, 0.8, 0.5};
     expectAmounts(chain.controls(), want);
     // Neta NOMINAL con la tabla GENEZI: 0.0 dB. Con la tabla HEADPHONES
-    // la misma aplicación daría −3.131 dB: las tablas NO son
+    // la misma aplicación daría −3.214 dB: las tablas NO son
     // intercambiables y el llamador debe usar la del modo vigente.
     EXPECT_NEAR(nominalNetDbGenezi(chain.controls()), 0.0, 1e-6);
     EXPECT_GT(std::fabs(nominalNetDb(chain.controls())), 1.0);
-    // El trim aplicado en GENEZI para kSala es +8.193 dB (no +11.324,
+    // El trim aplicado en GENEZI para kSala es +3.4425 dB (no +6.657,
     // el de HEADPHONES) y coincide con el registrado (telemetría JNI).
-    EXPECT_NEAR(chain.controls().tonal.trimDb, 8.193, 1e-3);
+    // (Re-derivación 518-V1, tabla GENEZI suma −5.149 dB: el literal
+    // viejo +8.193 describía la tabla pre-F1, suma −14.652 dB, y quedó
+    // SUPERADO. El trim es el de la tabla vigente, no un umbral.)
+    EXPECT_NEAR(chain.controls().tonal.trimDb, 3.4425, 1e-3);
     EXPECT_NEAR(chain.experienceLastApplied().trimDb,
                 chain.controls().tonal.trimDb, 1e-6);
 }

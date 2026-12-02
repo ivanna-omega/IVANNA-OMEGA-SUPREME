@@ -45,7 +45,7 @@ internal fun TinyMlClassifierPanel(modifier: Modifier = Modifier) {
     // FIX (colisión entre paneles): los 6 parámetros restantes de
     // SEND_PERCEPTUAL_STATE iban hardcodeados, de modo que mover este
     // slider sobreescribía en el daemon la ganancia armónica / antiDolby
-    // que HarmonicExciterPanel sí persiste. Se leen de su propio store.
+    // que HarmonicExciterPanel (eliminado 518/D8) sí persistía. Se leen de su propio store.
     val exciterPrefs = remember {
         ctx.getSharedPreferences("harmonic_exciter_prefs", android.content.Context.MODE_PRIVATE)
     }

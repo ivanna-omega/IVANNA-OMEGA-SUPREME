@@ -206,6 +206,29 @@ STANDALONE_HEADERS = {
     # excluida del grafo por diseño). NO se borra. Se QUITA de esta
     # lista cuando un caller de producción lo instancie.
     "fused/human_twin/human_twin.hpp",
+    # --- FotoHolo 518 (2026-12-01, release 2.5.518): 1 huérfano
+    # clasificado. ---
+    # Contrato numérico de la sesión FotoHolo (tope de confianza RSSI
+    # 0.55, cadencia 45 s, umbrales 0.25/0.25, supresión 5 min): espejo
+    # en C++ de FotoHoloCallerPolicy.kt. Su único consumidor hoy es el
+    # test host test_fotoholo_session_policy.cpp (22/22, TU de tests/,
+    # excluida del grafo por diseño). NO va en la ruta PCM del APK: los
+    # números viven en la política Kotlin de la app; el header existe
+    # para fijar el contrato entre ambas. Se QUITA de esta lista cuando
+    # un caller de producción en C++ lo incluya.
+    "include/fotoholo_session_policy.hpp",
+    # --- ASRC revival 518 (2026-12-01, release 2.5.518): 1 huérfano
+    # clasificado. ---
+    # Puerta de salida de BYPASS 0033 con reloj válido (Bug #4, release
+    # 513; ALBA #14): decideAsrcRevival() es la decisión pura, testeable
+    # en host, sin tocar el camino de audio. Su único consumidor hoy es
+    # el test host test_asrc_revival.cpp (TU de tests/, excluida del
+    # grafo por diseño). NO va en la ruta PCM del APK: la reactivación
+    # exige decisión explícita de Esse + ABX y la llamada
+    # RouteAAsrc.tryReviveIfClockValid() NO existe hoy en BridgePlayer.
+    # Este header es la puerta, no la apertura. Se QUITA de esta lista
+    # cuando un caller de producción en C++ lo incluya.
+    "dsp/asrc_revival.hpp",
 }
 
 INCLUDE_DIRS = [

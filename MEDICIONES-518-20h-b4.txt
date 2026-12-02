@@ -1,0 +1,75 @@
+Running main() from /home/hatch/workspace/ivanna-518-fisica/app/src/main/cpp/tests/third_party/googletest/googletest/src/gtest_main.cc
+[==========] Running 6 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 6 tests from Measure518h
+[ RUN      ] Measure518h.RoomDirect
+
+=== Ronda H1: sala directa (sin cadena, sin TΩ) ===
+[H1] ROOM_NO_BRIR       rirLoaded=0 effWet=0.220
+[H1] ROOM_NO_BRIR       f=  100 THD+N  -92.75 dB | gan  +0.40 dB | fase +1.577 rad | pico 0.7417 | techo 0
+[H1] ROOM_NO_BRIR       f= 1000 THD+N  -90.52 dB | gan  +0.32 dB | fase +1.621 rad | pico 0.7404 | techo 0
+[H1] ROOM_NO_BRIR       f= 8000 THD+N  -85.54 dB | gan  -2.82 dB | fase +1.728 rad | pico 0.5319 | techo 0
+[H1] ROOM_NO_BRIR       multitono:  +0.41  +0.39  +0.41  +0.42  +0.40  +0.36  +0.32  +0.32  +0.41  +0.28  +0.41  +0.33  +0.33  +0.34  +0.32  +0.29  +0.26  +0.19  +0.11  -0.10  -0.46  -0.98  -1.81  -2.83  -3.53  -1.67  +0.24 | media  -0.18 min  -3.53 max  +0.42
+[H1] ROOM_BRIR0.34      rirLoaded=1 effWet=0.220
+[H1] ROOM_BRIR0.34      f=  100 THD+N  -88.09 dB | gan  -0.61 dB | fase +1.571 rad | pico 0.7009 | techo 0
+[H1] ROOM_BRIR0.34      f= 1000 THD+N  -73.95 dB | gan  +0.05 dB | fase +1.645 rad | pico 0.7735 | techo 0
+[H1] ROOM_BRIR0.34      f= 8000 THD+N  -91.11 dB | gan  -0.15 dB | fase +1.536 rad | pico 0.6999 | techo 0
+[H1] ROOM_BRIR0.34      multitono:  -0.92  -0.51  -0.37  -0.32  -0.58  -0.14  -0.22  +0.94  +0.02  -0.51  +0.78  -0.82  -0.80  -0.17  +0.07  -0.26  -0.97  -0.62  -0.26  -0.46  +0.43  -0.03  -0.05  -0.20  -0.03  -0.82  -0.31 | media  -0.26 min  -0.97 max  +0.94
+[       OK ] Measure518h.RoomDirect (2275 ms)
+[ RUN      ] Measure518h.SdrfDirect
+
+=== Ronda H2: campo difuso SDRF directo (rt60 0.34, rho 0.22) ===
+[H2] SDRF f=  100 |H|  -0.06 dB | fase +1.604 rad | THD+N  -78.00 dB
+[H2] SDRF f=  315 |H|  -0.79 dB | fase +1.686 rad | THD+N  -50.58 dB
+[H2] SDRF f=  630 |H|  -0.28 dB | fase +1.768 rad | THD+N  -70.68 dB
+[H2] SDRF f=  800 |H|  -0.12 dB | fase +1.836 rad | THD+N  -80.08 dB
+[H2] SDRF f= 1000 |H|  -0.21 dB | fase +1.853 rad | THD+N  -84.63 dB
+[H2] SDRF f= 3150 |H|  +0.01 dB | fase +2.464 rad | THD+N  -87.82 dB
+[H2] SDRF f= 8000 |H|  -0.63 dB | fase -2.238 rad | THD+N  -58.12 dB
+[H2] SDRF f=10000 |H|  -0.12 dB | fase -1.474 rad | THD+N  -76.27 dB
+[H2] SDRF impulso: energia 0.9676 | pico 0.5822 | |H(f)| por banda (dB): -87.55 -87.77 -87.56 -87.50 -87.64 -87.86 -88.25 -88.17 -87.58 -88.34 -87.53 -87.85 -87.80 -87.66 -87.74 -87.61 -87.53 -87.94 -87.50 -87.54 -87.78 -87.81 -87.50 -88.08 -87.77 -87.53 -87.79
+[H2] ROOM+BRIR impulso: energia 0.9595 | |Hwet(f)| por banda (dB, incl. mezcla): -88.52 -88.12 -87.95 -87.94 -88.19 -87.74 -87.83 -86.60 -87.52 -88.17 -86.82 -88.43 -88.41 -87.76 -87.54 -87.82 -88.58 -88.24 -87.86 -88.07 -87.18 -87.64 -87.68 -87.82 -87.61 -88.42 -87.91
+[H2] ROOM_SIN_BRIR impulso: energia 0.7710 | |Hwet(f)| por banda (dB): -87.18 -87.22 -87.19 -87.17 -87.20 -87.24 -87.31 -87.30 -87.19 -87.33 -87.19 -87.25 -87.25 -87.25 -87.27 -87.29 -87.33 -87.44 -87.48 -87.69 -88.05 -88.59 -89.43 -90.44 -91.12 -89.26 -87.35
+[       OK ] Measure518h.SdrfDirect (1117 ms)
+[ RUN      ] Measure518h.ChainSoloRoomBrir
+
+=== Ronda H3: cadena SOLO_ROOM @1 kHz -3 dBFS, con/sin BRIR ===
+[H3] SOLO_ROOM_SIN_BRIR     rirLoaded=0 THD+N -102.73 dB | gan  +2.41 dB | pico 0.9712 | techo 0 (s1/s2/s3 0/0/0)
+[H3] SOLO_ROOM_CON_BRIR     rirLoaded=1 THD+N  -74.71 dB | gan  +2.13 dB | pico 0.9485 | techo 0 (s1/s2/s3 0/0/0)
+[       OK ] Measure518h.ChainSoloRoomBrir (1351 ms)
+[ RUN      ] Measure518h.CompiledTransientRoomWet
+
+=== Ronda H4: transitorio s1 compilado (trim +5.149) vs roomWet ===
+[compilado] trim 5.149 roomWet 1.00 punch 1.00
+[H4] COMP_FULL        pk_s1 0.9886 pk_s2 0.7089 pk_s3 0.7088 techo_s1 21 techo_s2 0 techo_s3 0
+[H4] COMP_ROOM0       pk_s1 0.9886 pk_s2 0.7122 pk_s3 0.7122 techo_s1 9 techo_s2 0 techo_s3 0
+[H4] COMP_ROOM0.22    pk_s1 0.9886 pk_s2 0.7276 pk_s3 0.7276 techo_s1 40 techo_s2 0 techo_s3 0
+[H4] COMP_ROOM1.0     pk_s1 0.9886 pk_s2 0.7089 pk_s3 0.7088 techo_s1 21 techo_s2 0 techo_s3 0
+[H4] COMP_SOLO_ROOM   pk_s1 0.9404 pk_s2 0.8970 pk_s3 0.8969 techo_s1 0 techo_s2 0 techo_s3 0
+[       OK ] Measure518h.CompiledTransientRoomWet (6295 ms)
+[ RUN      ] Measure518h.BrirDistortionMechanism
+
+=== Ronda H5: mecanismo de distorsión de la sala CON BRIR @1 kHz ===
+[H5] ROOM_BRIR amp=0.7071 THD+N  -74.19 dB | gan  +0.05 dB | H2 -100.41 H3  -91.32 H5 -102.64 | f-375  -95.63 f+375 -104.41
+[H5] ROOM_BRIR amp=0.1778 THD+N  -74.27 dB | gan  +0.05 dB | H2 -100.17 H3 -115.60 H5 -102.84 | f-375  -95.59 f+375 -104.47
+[H5] ROOM_BRIR amp=0.0707 THD+N  -74.27 dB | gan  +0.05 dB | H2 -100.16 H3 -119.05 H5 -102.84 | f-375  -95.59 f+375 -104.48
+[H5] ROOM_BRIR 6s segundo 2 THD+N  -74.01 dB
+[H5] ROOM_BRIR 6s segundo 3 THD+N  -74.19 dB
+[H5] ROOM_BRIR 6s segundo 4 THD+N  -74.20 dB
+[H5] ROOM_BRIR 6s segundo 5 THD+N  -74.08 dB
+[H5] ROOM_BRIR 6s segundo 6 THD+N  -73.95 dB
+[H5] ROOM_BRIR fundido 0.5s THD+N  -74.19 dB (vs abrupto arriba)
+[H5] SDRF rt60=0.34 |H|  -0.21 dB THD+N  -84.63 dB | H2 -147.99 H3  -95.80 f-375 -144.14 f+375 -140.68 | storedE 3.7361
+[H5] SDRF rt60=0.00 |H|  -0.16 dB THD+N  -46.43 dB | H2 -103.01 H3  -98.63 f-375  -97.32 f+375 -105.54 | storedE 7.3590
+[       OK ] Measure518h.BrirDistortionMechanism (1570 ms)
+[ RUN      ] Measure518h.RoomTailRt60
+
+=== Ronda H6: cola de la sala por impulso (RT60 por pendiente -10..-40 dB) ===
+[H6] ROOM_NO_BRIR     RT60(pendiente) -1.000 s (n=0) | energia total 0.7710 | cola 1-2 s -218.6 dB rel. total | pico 0.8573
+[H6] ROOM_BRIR0.34    RT60(pendiente) 0.238 s (n=4) | energia total 0.9595 | cola 1-2 s -105.8 dB rel. total | pico 0.9756
+[       OK ] Measure518h.RoomTailRt60 (191 ms)
+[----------] 6 tests from Measure518h (12802 ms total)
+
+[----------] Global test environment tear-down
+[==========] 6 tests from 1 test suite ran. (12802 ms total)
+[  PASSED  ] 6 tests.

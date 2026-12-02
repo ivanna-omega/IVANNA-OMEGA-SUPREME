@@ -102,6 +102,13 @@ enum class RouteBGate {
      * plano de control (la app no envió SET_PERCEPTUAL_STATE).
      */
     SNAPSHOT_NEUTRAL,
+    /**
+     * M9 (auditoría 512) — el snapshot que el efecto APLICÓ (bus local,
+     * vía JNI readLatest) diverge del que el daemon PUBLICA (GET_STATUS):
+     * |Δorbe/holos| > 0.01 o |Δgeneración| > 2. Solo se reporta
+     * (REPORT_ONLY): es detección, no prevención.
+     */
+    SNAPSHOT_DIVERGED,
     /** GET_STATUS no responde: el daemon no está vivo o el socket está caído. */
     DAEMON_UNREACHABLE,
     /** Daemon vivo pero sin sesión descubierta (sin música o el descubrimiento falló). */
@@ -183,6 +190,17 @@ data class RouteBEvidence(
     val snapshotOrbeAmount: Float? = null,
     /** HOLOS amount del snapshot publicado (GET_STATUS holos_amount; null = sin dato). */
     val snapshotHolosAmount: Float? = null,
+    // M9 (auditoría 512) — lado ARCHIVO de la alerta de divergencia:
+    // snapshot APLICADO por el efecto, leído del bus local vía JNI
+    // (OmegaEngineBridge.readFileSnapshot). null = sin binding JNI aún
+    // o sin dato: sin dato no hay chequeo (fail-closed, la alerta no
+    // dispara). El doctor los recibe ya cableados desde el manager.
+    /** Generación del snapshot aplicado por el efecto (bus local; null = sin dato). */
+    val fileSnapshotGeneration: Long? = null,
+    /** ORBE amount del snapshot aplicado (bus local; null = sin dato). */
+    val fileSnapshotOrbeAmount: Float? = null,
+    /** HOLOS amount del snapshot aplicado (bus local; null = sin dato). */
+    val fileSnapshotHolosAmount: Float? = null,
     /**
      * FIX 4 (v2.5.465) — frames del beacon CRECIENDO entre el ciclo anterior
      * y este (el llamador lo calcula con su línea base; el doctor también
@@ -316,6 +334,39 @@ internal fun diagnoseRouteB(evidence: RouteBEvidence): RouteBDiagnosis {
     val beaconProcessing = evidence.effectState == DSPBridge.EffectState.PROCESSING ||
         evidence.beaconFramesGrowing
 
+    // M9 (auditoría 512) — divergencia archivo ↔ STATUS: el snapshot que
+    // el efecto APLICÓ (bus local, vía JNI readLatest) contradice al que
+    // el daemon PUBLICA (GET_STATUS). Va ANTES de SNAPSHOT_NEUTRAL: un
+    // neutro en STATUS con 0.9 en el archivo no es un neutro limpio, es
+    // divergencia. Un lado en null = sin dato, sin chequeo (sin binding
+    // JNI los file* son null y la alerta no dispara, fail-closed).
+    // Tolerancias: |Δorbe/holos| > 0.01, |Δgeneración| > 2 (margen de
+    // keepalive: el daemon republica y el efecto aplica con un ciclo de
+    // desfase). Solo se reporta (REPORT_ONLY en decideRouteBRepair).
+    if (beaconProcessing) {
+        val fileGen = evidence.fileSnapshotGeneration
+        val fileOrbe = evidence.fileSnapshotOrbeAmount
+        val fileHolos = evidence.fileSnapshotHolosAmount
+        val statusGen = evidence.snapshotGeneration
+        val statusOrbe = evidence.snapshotOrbeAmount
+        val statusHolos = evidence.snapshotHolosAmount
+        val genDiverged = statusGen != null && fileGen != null &&
+            kotlin.math.abs(statusGen - fileGen) > 2L
+        val orbeDiverged = statusOrbe != null && fileOrbe != null &&
+            kotlin.math.abs(statusOrbe - fileOrbe) > 0.01f
+        val holosDiverged = statusHolos != null && fileHolos != null &&
+            kotlin.math.abs(statusHolos - fileHolos) > 0.01f
+        if (genDiverged || orbeDiverged || holosDiverged) {
+            return diag(
+                RouteBGate.SNAPSHOT_DIVERGED,
+                "El snapshot del archivo (bus local, lo que el efecto APLICÓ) diverge del de STATUS " +
+                    "(lo que el daemon PUBLICA): generación STATUS=$statusGen archivo=$fileGen, " +
+                    "orbe STATUS=$statusOrbe archivo=$fileOrbe, " +
+                    "holos STATUS=$statusHolos archivo=$fileHolos. " +
+                    "Tolerancias: |Δgeneración| ≤ 2, |Δorbe/holos| ≤ 0.01. Solo se reporta: no se fuerza nada."
+            )
+        }
+    }
     // Procesa bloques pero con el snapshot NEUTRO: el daemon nunca recibió
     // el estado de la app (perceptualGeneration==0) y publica makeDefault()
     // (ORBE 0 / HOLOS 0). El beacon crece pero la salida es ≈ la entrada:
@@ -499,6 +550,7 @@ internal fun decideRouteBRepair(diagnosis: RouteBDiagnosis): RouteBRepair = when
     RouteBGate.ANTITAMPER_LOCKDOWN,
     RouteBGate.NOT_STEREO,
     RouteBGate.SNAPSHOT_NEUTRAL,
+    RouteBGate.SNAPSHOT_DIVERGED,
     RouteBGate.UNKNOWN -> RouteBRepair.REPORT_ONLY
 }
 
@@ -531,6 +583,9 @@ internal fun routeBDiagnosisToJson(evidence: RouteBEvidence, diagnosis: RouteBDi
         put("perceptualGeneration", evidence.perceptualGeneration?.toString() ?: "null")
         put("snapshotOrbeAmount", evidence.snapshotOrbeAmount?.toString() ?: "null")
         put("snapshotHolosAmount", evidence.snapshotHolosAmount?.toString() ?: "null")
+        put("fileSnapshotGeneration", evidence.fileSnapshotGeneration?.toString() ?: "null")
+        put("fileSnapshotOrbeAmount", evidence.fileSnapshotOrbeAmount?.toString() ?: "null")
+        put("fileSnapshotHolosAmount", evidence.fileSnapshotHolosAmount?.toString() ?: "null")
     }.toString()
 }
 
@@ -733,13 +788,15 @@ class RouteBDoctor(
         )
         var diagnosis = diagnoseRouteB(fullEvidence)
 
-        // 4b. La puerta cambió: el problema es otro — resetear los intentos
-        // de la reparación anterior (un fallo sistemático de permiso no debe
-        // quemar los 3 intentos de la puerta nueva).
+        // 4b. La puerta cambió: el problema es otro — actualizar la
+        // puerta registrada. L11 (auditoría 512): YA NO se resetean los
+        // intentos aquí: el clear() borraba TODAS las claves (no solo la
+        // de la puerta anterior) y un fallo sistemático que alternaba
+        // puertas nunca llegaba al tope de 3 intentos. El contador solo
+        // se resetea en sano (HEALTHY_PROCESSING, abajo).
         if (diagnosis.gate != lastDiagnosisGate) {
             if (lastDiagnosisGate != null) {
-                Log.i(tag, "Doctor: puerta cambió $lastDiagnosisGate→${diagnosis.gate} — intentos reseteados")
-                repairAttempts.clear()
+                Log.i(tag, "Doctor: puerta cambió $lastDiagnosisGate→${diagnosis.gate} (intentos conservados, L11)")
             }
             lastDiagnosisGate = diagnosis.gate
         }
@@ -807,7 +864,17 @@ class RouteBDoctor(
         }
         if (diagnosis.gate == RouteBGate.HEALTHY_PROCESSING) {
             // Sano: limpiar contadores de intentos (una reparación anterior funcionó).
+            // Desviación de 512 (F0 518): se limpia TAMBIÉN lastRepairMsByKey.
+            // En 512 solo se limpiaba repairAttempts y el cooldown por clave
+            // (60 s) del episodio anterior seguía vigente: ante una recaída
+            // inmediata la misma reparación salía NONE en vez de reintentarse,
+            // y el test staged healthyStillClearsRepairAttempts lo exige
+            // (el episodio anterior queda cerrado al verificarse sano; el
+            // cooldown solo tiene sentido dentro del mismo episodio).
+            // El README de prep ("no se toca lastRepairMsByKey") se refiere
+            // al cambio de puerta (L11, arriba), no al sano.
             repairAttempts.clear()
+            lastRepairMsByKey.clear()
         }
         return RouteBDoctorOutcome(diagnosis, repair, verified, failed)
     }

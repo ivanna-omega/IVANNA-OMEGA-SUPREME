@@ -43,7 +43,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,9 +69,7 @@ import com.ivanna.omega.ui.theme.ObsidianVoid
 import com.ivanna.omega.ui.theme.PhosphorGreen
 import com.ivanna.omega.ui.theme.TextPrimary
 import com.ivanna.omega.ui.theme.TextSecondary
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * Pantallas nuevas magistrales — Fase 2 de la refactorización visual
@@ -254,21 +251,7 @@ fun EscuchaMagistralScreen(
     val ivannaColors = IvannaDesignSystem.colors
     val context = LocalContext.current
     val fusedStore = remember { ParameterStore(context.applicationContext) }
-    var controls by remember { mutableStateOf(fusedStore.loadFusedControls()) }
-    val scope = rememberCoroutineScope()
-    var pushJob by remember { mutableStateOf<Job?>(null) }
-    fun pushSoon(next: com.ivanna.omega.audio.FusedControls) {
-        pushJob?.cancel()
-        pushJob = scope.launch {
-            delay(120L)
-            FusedControlsBridge.safeSetFusedControls(next)
-            fusedStore.saveFusedControls(next)
-        }
-    }
-    fun update(next: com.ivanna.omega.audio.FusedControls) {
-        controls = next.clamp()
-        pushSoon(controls)
-    }
+    val controls by remember { mutableStateOf(fusedStore.loadFusedControls()) }
     val omegaLabel = remember { fusedStore.getOmegaFileLabel() ?: "" }
     val profileId = remember { fusedStore.getCurrentAudioProfileId() ?: "rock_70s" }
     val posMs by player.currentPositionMs.collectAsState()
@@ -316,36 +299,6 @@ fun EscuchaMagistralScreen(
                 color = ivannaColors.textSecondary, style = IvannaType.BodySmall,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
-        }
-        MagistralAnimatedCard(visible = visible, index = 1) {
-            MagistralSectionTitle("4 MAESTROS")
-            // LEGACY (Fase 2 UI, mapa §B.2): resumen duplicado exacto de
-            // FUSIÓN; la canónica es FusedOperatorsScreen.
-            LegacyBanner("FUSIÓN · 7 operadores (FusedOperatorsScreen)")
-            AuroraSlider(
-                "ORBE · Ω", controls.spatial.amount, 0f..1f,
-                spec = FusedControlSpecs.orbeAmount, showSpecInline = true,
-                displayValue = { "%.2f".format(it) }
-            ) { update(controls.copy(spatial = controls.spatial.copy(amount = it))) }
-            PlainLabelBlock(spec = FusedControlSpecs.orbeAmount)
-            AuroraSlider(
-                "HOLOS · Ω", controls.field.amount, 0f..1f,
-                spec = FusedControlSpecs.holosAmount, showSpecInline = true,
-                displayValue = { "%.2f".format(it) }
-            ) { update(controls.copy(field = controls.field.copy(amount = it))) }
-            PlainLabelBlock(spec = FusedControlSpecs.holosAmount)
-            AuroraSlider(
-                "Φ · HIPER-OPERADOR", controls.field.phiAmount, 0f..1f,
-                spec = FusedControlSpecs.phiAmount, showSpecInline = true,
-                displayValue = { "%.2f".format(it) }
-            ) { update(controls.copy(field = controls.field.copy(phiAmount = it))) }
-            PlainLabelBlock(spec = FusedControlSpecs.phiAmount)
-            AuroraSlider(
-                "VOLTERRA · Ω", controls.transducer.correction, 0f..1f,
-                spec = FusedControlSpecs.volterraCorrection, showSpecInline = true,
-                displayValue = { "%.2f".format(it) }
-            ) { update(controls.copy(transducer = controls.transducer.copy(correction = it))) }
-            PlainLabelBlock(spec = FusedControlSpecs.volterraCorrection)
         }
         MagistralAnimatedCard(visible = visible, index = 2) {
             Row(

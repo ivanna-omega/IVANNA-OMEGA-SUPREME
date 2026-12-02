@@ -34,7 +34,6 @@ import com.ivanna.omega.audio.toSnapshot
 import com.ivanna.omega.ui.AdaptiveEngineStatusCard
 import com.ivanna.omega.ui.DevMode
 import com.ivanna.omega.ui.FftOscilloscopePanel
-import com.ivanna.omega.ui.HarmonicExciterPanel
 import com.ivanna.omega.ui.NeuroLoopPanel
 import com.ivanna.omega.ui.OmegaControlCard
 import com.ivanna.omega.ui.SpatialAudioPanel
@@ -58,21 +57,20 @@ import com.ivanna.omega.ui.theme.TextSecondary
  * interruptor explícito arriba, no un ritual: cada destino sigue detrás de
  * DevGate en MainActivity (defensa en profundidad, sin tocar).
  *
- * PANELES CLÁSICOS (legacy): la ruta vive en feature/ui-rutas-senalizadas
- * y NO existe en esta rama; se lista como pendiente de integración SIN
- * navegar (navegar a una ruta inexistente rompería la app).
+ * PANELES CLÁSICOS (legacy): la ruta se eliminó en la 518 (D9);
+ * los paneles que alojaba viven aquí (PanelOrfano) o se eliminaron (D8).
  *
- * T5 (2026-11-30, Frente 5): sección «PANELES MONTADOS · T5» con los 8
- * paneles huérfanos rescatados (Spatial ×2, Ω, Neuro, Exciter, TinyML,
+ * T5 (2026-11-30, Frente 5): sección «PANELES MONTADOS · T5» con los 7
+ * paneles huérfanos rescatados (Spatial ×2, Ω, Neuro, TinyML,
  * FFT, Adaptive-telemetría). Se montan inline con estado local (sin rutas
  * nuevas: el NavHost vive en MainActivity, fuera del alcance de T5) y tras
  * el mismo interruptor de modo desarrollador que los 26 destinos (sin él,
- * solo se muestra el aviso). `AdaptiveControlsCard` NO se monta: es
- * duplicado exacto de AdaptiveEngineScreen y quedó LEGACY en su archivo.
+ * solo se muestra el aviso). `AdaptiveControlsCard` se eliminó en la 518
+ * (D11): era duplicado exacto de AdaptiveEngineScreen.
  */
 /**
  * Panel huérfano rescatado por T5 (Frente 5): qué se monta y en qué grupo.
- * El hogar canónico de Ω / Neuro / Exciter es su grupo Nivel 2 en FUSIÓN
+ * El hogar canónico de Ω / Neuro es su grupo Nivel 2 en FUSIÓN
  * (Física Nueva / Inteligencia / Dinámica); mientras el frente que posee
  * FusedOperatorsScreen no los reubique, viven aquí, alcanzables y
  * nombrados, en vez de invisibles.
@@ -101,11 +99,6 @@ private enum class PanelOrfano(
         "NEURO-ACÚSTICA · BUCLE CERRADO",
         "Micrófono del teléfono o sensor UDP externo",
         "Inteligencia",
-    ),
-    EXCITER(
-        "EXCITADOR ARMÓNICO",
-        "Saturación tanh 2ª/3ª + anti-Dolby, con BYPASS",
-        "Dinámica",
     ),
     TINYML(
         "CLASIFICADOR DE ESCENA · TINYML",
@@ -150,7 +143,6 @@ private fun PanelOrfanoHost(panel: PanelOrfano, onBack: () -> Unit) {
         when (panel) {
             PanelOrfano.OMEGA -> OmegaControlCard()
             PanelOrfano.NEURO_LOOP -> NeuroLoopPanel()
-            PanelOrfano.EXCITER -> HarmonicExciterPanel()
             PanelOrfano.TINYML -> TinyMlClassifierPanel()
             PanelOrfano.FFT -> FftOscilloscopePanel()
             PanelOrfano.ADAPTIVE_STATUS -> AdaptiveStatusHost()
@@ -257,13 +249,9 @@ fun LaboratorioScreen(outerNav: NavHostController, onBack: () -> Unit) {
             }
         } else {
             Text(
-                "8 paneles con controles reales (Spatial ×2, Ω, Neuro, Exciter, TinyML, FFT, Adaptive) viven aquí. Activa el modo desarrollador para abrirlos.",
+                "7 paneles con controles reales (Spatial ×2, Ω, Neuro, TinyML, FFT, Adaptive) viven aquí. Activa el modo desarrollador para abrirlos.",
                 color = TextSecondary, style = MaterialTheme.typography.bodySmall
             )
         }
-        Text(
-            "PANELES CLÁSICOS (LEGACY) — pendiente de integración: la ruta vive en la rama feature/ui-rutas-senalizadas y aún no está en main. Cuando el coordinador de integración la fusione, aparecerá aquí con su nombre.",
-            color = TextSecondary, style = MaterialTheme.typography.bodySmall
-        )
     }
 }

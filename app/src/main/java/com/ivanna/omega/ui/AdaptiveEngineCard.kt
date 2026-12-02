@@ -1,6 +1,5 @@
 package com.ivanna.omega.ui
 
-import com.ivanna.omega.audio.AdaptiveMode
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -9,8 +8,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ivanna.omega.ui.theme.*
 
@@ -207,130 +203,3 @@ private fun AdaptiveLevelMeter(label: String, value: Float, accent: Color, modif
     }
 }
 
-// ── Tarjeta de controles (Fase 3) ────────────────────────────────────────────
-
-/**
- * LEGACY — RETIRADO (T5) — NO BORRAR: el archivo se conserva porque
- * [AdaptiveEngineStatusCard] (telemetría) SÍ se monta en Laboratorio.
- *
- * Esta tarjeta es un duplicado exacto de controles ya montados inline en
- * [AdaptiveEngineScreen] (ruta `adaptive`, pantalla viva):
- *   - Adaptive Mode (ModeChip) → FlagToggle por AdaptiveMode en
- *     AdaptiveEngineScreen ("Modo adaptativo").
- *   - Intensity (AuroraSlider 0..100, spec adaptiveIntensity) → el mismo
- *     control con el mismo spec en AdaptiveEngineScreen (rango 0..1 con
- *     display en %).
- *   - Spatial Control (AuroraSlider 0..150, spec adaptiveCardSpatial) →
- *     AuroraSlider "Ancho estéreo" en AdaptiveEngineScreen.
- *   - Voice Protection (ToggleSwitch) → ToggleSwitch + VoiceProtectionManager
- *     en AdaptiveEngineScreen ("Protección de voz").
- * Por eso no se monta en Laboratorio: montar la misma perilla dos veces es
- * el duplicado que la auditoría visual pedía retirar. Se conserva el código
- * (nunca se borra sin documentar) por si el coordinador decide reutilizarlo.
- */
-@Composable
-fun AdaptiveControlsCard(
-    mode: AdaptiveMode,
-    onModeChange: (AdaptiveMode) -> Unit,
-    intensity: Float,
-    onIntensityChange: (Float) -> Unit,
-    spatialControlPercent: Float,
-    onSpatialControlChange: (Float) -> Unit,
-    voiceProtectionEnabled: Boolean,
-    onVoiceProtectionChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = IvannaDesignSystem.colors
-    GlassCard(
-        title = "ADAPTIVE CONTROLS",
-        accent = AuroraCyan,
-        subtitle = "Ajustes del motor adaptativo"
-    ) {
-        Text("Adaptive Mode", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AdaptiveMode.values().forEach { m ->
-                ModeChip(
-                    label = m.label,
-                    selected = mode == m,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onModeChange(m) }
-                )
-            }
-        }
-        PlainLabelBlock(spec = FusedControlSpecs.adaptMode)
-        PendingBackendNote()
-
-        AuroraSlider(
-            label = "Intensity",
-            spec = FusedControlSpecs.adaptiveIntensity,
-            value = intensity,
-            range = 0f..100f,
-            unit = "%",
-            onValueChange = onIntensityChange
-        )
-        PlainLabelBlock(spec = FusedControlSpecs.adaptIntensity)
-        PendingBackendNote()
-
-        // REAL: mapea a ParameterStore.setSpatialWidth(), la misma ruta que
-        // ya consume el slider manual de ancho estéreo — no un motor
-        // paralelo, el control que ya existía, expuesto acá también.
-        AuroraSlider(
-            label = "Spatial Control",
-            spec = FusedControlSpecs.adaptiveCardSpatial,
-            value = spatialControlPercent,
-            range = 0f..150f,
-            unit = "%",
-            onValueChange = onSpatialControlChange
-        )
-        PlainLabelBlock(spec = FusedControlSpecs.adaptWidth)
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text("Voice Protection", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-                Text(
-                    "Real — VoiceProtectionController.enabled",
-                    style = MaterialTheme.typography.labelSmall, color = colors.textSecondary
-                )
-            }
-            ToggleSwitch(checked = voiceProtectionEnabled, onCheckedChange = onVoiceProtectionChange, accent = PhosphorGreen)
-        }
-        PlainLabelBlock(spec = FusedControlSpecs.adaptVoice)
-    }
-}
-
-@Composable
-private fun PendingBackendNote() {
-    Text(
-        "✅ IVANNA Adaptive Engine — Backend activo",
-        style = MaterialTheme.typography.labelSmall,
-        color = AmberSignal.copy(alpha = 0.85f)
-    )
-}
-
-@Composable
-private fun ModeChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) AuroraCyan.copy(alpha = 0.18f) else ObsidianEdge.copy(alpha = 0.35f))
-            .border(
-                1.dp,
-                if (selected) AuroraCyan.copy(alpha = 0.7f) else ObsidianEdge,
-                RoundedCornerShape(10.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) AuroraCyan else TextSecondary,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-        )
-    }
-}

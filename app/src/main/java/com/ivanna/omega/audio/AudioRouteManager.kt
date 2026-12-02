@@ -452,6 +452,11 @@ object AudioRouteManager {
         // ANTES del primer bloque de audio (y en cada cambio de salida física).
         appContextRef?.let { ctx ->
             runCatching { RouteDspCalibrator.onRouteChanged(ctx, route) }
+            // FotoHolo llamador (518, Vía 2): cambio de salida física —
+            // arranca el demonio de sensado al llegar a sala 2.0+ y lo
+            // para al salir de ella. Solo sala/bocinas; audífonos intactos.
+            runCatching { com.ivanna.omega.fotoholo.FotoHoloCaller.onOutputRouteChanged(ctx, route) }
+                .onFailure { Log.w(TAG, "FotoHoloCaller ruta: ${it.message}") }
             // Re-apply an explicitly locked AR room prior after route-specific DSP
             // selection, so Bluetooth/AUX/USB-C/speaker all use the same live route.
             runCatching {

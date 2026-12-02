@@ -45,7 +45,7 @@ public:
     bool open(const std::string& path);
     void close();
     bool write(double ratio, double ppm, uint32_t flags,
-               int64_t frames, int64_t ts_ns);
+               int64_t frames, int64_t ts_ns, uint32_t reserved = 0);
     const std::string& path() const { return path_; }
 private:
     int fd_ = -1;
@@ -74,11 +74,27 @@ public:
     // Lectura cruda validada (magic + seq par + crc). Se usa para la telemetría
     // de frames del efecto, que viaja en el mismo tipo de bloque.
     bool readBlock(Block* out) const;
+    // 518 — Diagnóstico CLASIFICADO del canal (el daemon lo publica en la
+    // telemetría viva y lo loguea con motivo distinto; readBlock() solo dice
+    // sí/no y eso escondía si el problema era archivo ausente, bloque
+    // inválido o seqlock inestable). kOk rellena *out como readBlock().
+    enum class Diag { kOk, kNoFile, kBadMagic, kSeqlockUnstable };
+    Diag diagnose(Block* out) const;
     const std::string& path() const { return path_; }
 private:
-    int fd_ = -1;
+    // 518 — reapertura PEREZOSA: open() una sola vez dejaba fd_=-1 para
+    // siempre si el archivo aún no existía (el daemon arranca antes de que
+    // el efecto cree frames.shm, o el puente antes de que el asrcd cree
+    // ratio.shm): el lector quedaba ciego hasta reiniciar el proceso
+    // aunque el archivo apareciera después. Ahora cada lectura reintenta
+    // el open (acotado a 1 intento cada 500 ms) si fd_ < 0. Sin archivo
+    // sigue siendo fallback 1.0, igual que antes; con archivo, se recupera
+    // solo. O_RDONLY, sin O_CREAT: el lector nunca crea nada.
+    mutable int fd_ = -1;
+    mutable int64_t last_open_attempt_ns_ = 0;
     std::string path_;
     int max_age_ms_ = 200;
+    bool ensureOpen() const;
     bool readRaw(Block* out) const;
 };
 

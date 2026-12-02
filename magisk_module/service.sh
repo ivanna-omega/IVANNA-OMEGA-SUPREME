@@ -46,6 +46,13 @@ chmod 0711 "$STATE" 2>/dev/null || echo "$(date) DAC-STATE: no se pudo chmod 071
 touch "$STATE/asrc_frames.shm" 2>/dev/null && chmod 0666 "$STATE/asrc_frames.shm" 2>/dev/null || echo "$(date) DAC-STATE: no se pudo pre-crear asrc_frames.shm 0666" >> "$LOG"
 touch "$STATE/agent_memory.bin" 2>/dev/null && chmod 0666 "$STATE/agent_memory.bin" 2>/dev/null || echo "$(date) DAC-STATE: no se pudo pre-crear agent_memory.bin 0666" >> "$LOG"
 [ -f "$STATE/asrc_ratio.shm" ] && chmod 0644 "$STATE/asrc_ratio.shm" 2>/dev/null
+# 518 — telemetría viva del ASRC (asrc_telemetry.shm): la crea el asrcd
+# (root) 0644 con O_TRUNC en su arranque; se pre-crea aquí para que exista
+# con el modo correcto desde el boot (mismo patrón que asrc_frames.shm,
+# pero 0644: solo el asrcd la escribe; la app la lee por JNI directo y
+# los scripts de salud la leen como shell). touch NO trunca: si el daemon
+# ya publicó, el bloque se conserva (magic+CRC lo validan).
+touch "$STATE/asrc_telemetry.shm" 2>/dev/null && chmod 0644 "$STATE/asrc_telemetry.shm" 2>/dev/null || echo "$(date) DAC-STATE: no se pudo pre-crear asrc_telemetry.shm 0644" >> "$LOG"
 
 # ═══════════════════════════════════════════════════════════════════════════
 # DAEMON ASRC (ivanna_asrcd) — v2.5.397
@@ -88,6 +95,7 @@ if [ -x "$ASRCD_BIN" ] && [ ! -f "$STATE/pal_asr.off" ]; then
             --ratio "$STATE/asrc_ratio.shm" \
             --frames "$STATE/asrc_frames.shm" \
             --kill "$STATE/pal_asr.off" \
+            --telemetry "$STATE/asrc_telemetry.shm" \
             --period-ms 20 >> "$STATE/asrcd.log" 2>&1 < /dev/null &
         sleep 1
         if pidof ivanna_asrcd >/dev/null 2>&1; then
@@ -422,6 +430,21 @@ if kill -0 "$PID" 2>/dev/null && [ "$SOCKET_READY" -eq 1 ]; then
                 fi
             fi
         done
+        # H6 (auditoría 39): el snapshot lleva su propio tipo
+        # (ivanna_snapshot_file, solo lectura para app/audioserver). El
+        # daemon también lo re-etiqueta tras su primer openWriter()
+        # (relabelFile): este bloque es cinturón + tirantes en boot,
+        # cuando el fichero ya existe. Si aún no existe (el daemon lo crea
+        # en su primera iteración del bucle), el re-etiquetado del daemon
+        # lo cubre. No fatal si falla: el doctor lo repara en vivo vía root.
+        if [ -e "$STATE/omega_control_snapshot" ]; then
+            chcon "u:object_r:ivanna_snapshot_file:s0" "$STATE/omega_control_snapshot" 2>/dev/null
+            if ls -Z "$STATE/omega_control_snapshot" 2>/dev/null | grep -q ivanna_snapshot_file; then
+                echo "$(date) SELINUX-BOOT: relabel snapshot OK ($STATE/omega_control_snapshot)" >> "$LOG"
+            else
+                echo "$(date) SELINUX-BOOT: FALLO relabel snapshot ($STATE/omega_control_snapshot sigue sin ivanna_snapshot_file)" >> "$LOG"
+            fi
+        fi
     fi
     # 0043: los archivos legacy de /data/local/tmp ya no los lee nadie (el
     # kernel los veía como unlabeled pese a chcon); se eliminan solo si los

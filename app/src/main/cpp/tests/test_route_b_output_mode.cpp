@@ -15,16 +15,22 @@
 //      el Genezi ya no codifica como bocina plana).
 //   2. Sin solape de máscaras con features HRTF/adaptive (16..17),
 //      FotoHolo (6..15), XTC (5) ni temporal (0..4).
-//   3. ABI v18 (fused_*): sizeof 856, VERSION 18, crc32 en 852
-//      (4 campos nuevos al final: consv_amount/energy_cap/
-//      phase_coherence/inertia; offsets viejos intactos).
+//   3. ABI v19 (fused_* + hmac[32]): sizeof 888, VERSION 19, crc32 en 852,
+//      hmac en 856 (4 campos nuevos al final: consv_amount/energy_cap/
+//      phase_coherence/inertia; offsets viejos intactos; v19 añade hmac
+//      tras crc32 sin mover nada — auditoría 39 H6).
 //      makeDefault()/makeNeutral() decodifican UNKNOWN.
 //   4. SET_PERCEPTUAL_STATE con orbeAmount 1.0 + outputMode 2 -> ok,
-//      generation 1; al aplicar a makeDefault(), orbe_amount == 1.0
-//      (el snapshot CONSERVA el monto del usuario: neutraliza el efecto,
-//      no el daemon) y el modo decodifica SPEAKERS.
+//      generation 1; al aplicar a makeDefault(), orbe_amount == 0.0
+//      (M1, auditoría 39, 2026-12-01: el daemon SÍ neutraliza en
+//      SPEAKERS — el contrato viejo "neutraliza el efecto, no el
+//      daemon" queda superseded; desiredPerceptual conserva el 1.0
+//      crudo para re-sembrar al volver a audífonos) y el modo
+//      decodifica SPEAKERS.
 //   5. Un segundo SET sin outputMode (solo holosAmount) CONSERVA el modo
-//      SPEAKERS (merge por NaN, como el resto de campos).
+//      SPEAKERS (merge por NaN, como el resto de campos) y holos_amount
+//      == 0.0 (la puerta M1 neutraliza en SPEAKERS aunque el campo no
+//      traiga modo).
 //   6. Un SET con solo outputMode cuenta como campo (any() true, la
 //      generación avanza): el modo puede publicarse solo.
 //   7. outputMode fuera de rango (9) -> UNKNOWN (fail-closed).
@@ -93,11 +99,13 @@ int main() {
               (OMEGA_OUTPUT_MODE_MASK & OMEGA_TEMPORAL_FIELD_XTC_BIT) == 0u,
           "mascaras: modo no solapa temporal/XTC");
 
-    // 3. Cero cambio de ABI salvo el bump intencionado (pin v18, fused_*:
-    //    12 campos nuevos al final; offsets viejos intactos).
-    check(sizeof(OmegaDspSnapshot) == 856, "abi: sizeof sigue 856 (v18)");
-    check(OMEGA_CTRL_VERSION == 18u, "abi: VERSION sigue 18 (v18)");
-    check(offsetof(OmegaDspSnapshot, crc32) == 852, "abi: crc32 sigue en 852 (v18)");
+    // 3. Cero cambio de ABI salvo el bump intencionado (pin v19, fused_* +
+    //    hmac[32]: 12 campos fused_* al final + hmac tras crc32; offsets
+    //    viejos intactos).
+    check(sizeof(OmegaDspSnapshot) == 888, "abi: sizeof sigue 888 (v19)");
+    check(OMEGA_CTRL_VERSION == 19u, "abi: VERSION sigue 19 (v19)");
+    check(offsetof(OmegaDspSnapshot, crc32) == 852, "abi: crc32 sigue en 852 (v19)");
+    check(offsetof(OmegaDspSnapshot, hmac) == 856, "abi: hmac sigue en 856 (v19)");
     check(omega_output_mode_decode(OmegaDspSnapshot::makeDefault().temporal_field) ==
               OmegaOutputMode::UNKNOWN,
           "abi: makeDefault decodifica UNKNOWN");
@@ -120,7 +128,11 @@ int main() {
         check(!std::isnan(p.outputMode) && p.outputMode == 2.0f, "responder: outputMode 2 parseado");
         OmegaDspSnapshot snap = OmegaDspSnapshot::makeDefault();
         applyPendingPerceptual(snap, p);
-        check(snap.orbe_amount == 1.0f, "apply: orbe_amount 1.0 conservado (no lo toca el daemon)");
+        check(snap.orbe_amount == 0.0f, "apply: orbe_amount 0.0 neutralizado por M1 en SPEAKERS");
+        // M1 conserva el crudo en desiredPerceptual (re-siembra al cambiar de modo).
+        PendingPerceptual desired;
+        check(copyDesiredPerceptual(st, desired) && desired.orbeAmount == 1.0f,
+              "apply: desiredPerceptual conserva orbeAmount 1.0 crudo");
         check(omega_output_mode_decode(snap.temporal_field) == OmegaOutputMode::SPEAKERS,
               "apply: modo SPEAKERS en temporal_field");
         // El bit HRTF de makeDefault (features bit 16) sobrevive al apply.
@@ -136,7 +148,7 @@ int main() {
         check(takePendingPerceptual(st, p2), "merge: take true");
         check(std::isnan(p2.outputMode), "merge: outputMode ausente = NaN");
         applyPendingPerceptual(snap, p2);
-        check(snap.holos_amount == 0.5f, "merge: holos_amount 0.5");
+        check(snap.holos_amount == 0.0f, "merge: holos_amount 0.0 neutralizado por M1 en SPEAKERS");
         check(omega_output_mode_decode(snap.temporal_field) == OmegaOutputMode::SPEAKERS,
               "merge: modo SPEAKERS conservado sin reenviarlo");
 

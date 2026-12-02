@@ -155,6 +155,10 @@ struct FieldControls {
     // (antes sí, porque lo seguía); pendiente de escucha en vivo.
     float omniAmount = 1.0f;  // OmniField amount 0..1 (1 = campo pleno).
     float diffuse = 0.85f;    // cola difusa HOLOS 0..1 (0.85 ATREVIDA 502).
+    // 518-V1-B3: spread del estimador de azimut θ de HOLOS (0..1.5,
+    // default 1.2 ATREVIDA 502). FusedField lo fuerza a 0 en bocinas
+    // (SPEAKERS/GENEZI, puerta como F2/F4); en audífonos sigue vivo.
+    float spread = 1.2f;
 
     void clamp() noexcept {
         amount = clampf(amount, 0.0f, 1.0f);
@@ -169,6 +173,7 @@ struct FieldControls {
         roomRt60 = clampf(roomRt60, 0.05f, 1.5f);
         omniAmount = clampf(omniAmount, 0.0f, 1.0f);
         diffuse = clampf(diffuse, 0.0f, 1.0f);
+        spread = clampf(spread, 0.0f, 1.5f);
         // GENEZI (evol-holos, 2026-11-26) es modo válido: NO se reescribe
         // a HEADPHONES (ver SpatialControls::clamp).
         if (mode != OmegaOutputMode::HEADPHONES && mode != OmegaOutputMode::SPEAKERS &&

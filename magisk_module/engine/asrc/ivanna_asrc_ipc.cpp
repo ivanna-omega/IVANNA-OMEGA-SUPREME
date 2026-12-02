@@ -58,7 +58,7 @@ bool Writer::writeRaw(const Block& b) {
 }
 
 bool Writer::write(double ratio, double ppm, uint32_t flags,
-                   int64_t frames, int64_t ts_ns) {
+                   int64_t frames, int64_t ts_ns, uint32_t reserved) {
     if (fd_ < 0) return false;
     if (!std::isfinite(ratio) || !std::isfinite(ppm)) return false;
 
@@ -70,6 +70,7 @@ bool Writer::write(double ratio, double ppm, uint32_t flags,
     b.ppm = ppm;
     b.frames = frames;
     b.ts_ns = ts_ns;
+    b.reserved = reserved;
     b.updates = ++updates_;
 
     b.seq = ++seq_;              // impar: escritura en curso
@@ -94,31 +95,46 @@ void Reader::close() {
     if (fd_ >= 0) { ::close(fd_); fd_ = -1; }
 }
 
+bool Reader::ensureOpen() const {
+    if (fd_ >= 0) return true;
+    const int64_t now = monotonicNs();
+    if (now - last_open_attempt_ns_ < 500'000'000LL) return false;
+    last_open_attempt_ns_ = now;
+    fd_ = ::open(path_.c_str(), O_RDONLY);
+    return fd_ >= 0;
+}
+
 bool Reader::readRaw(Block* out) const {
-    if (fd_ < 0) return false;
+    if (!ensureOpen()) return false;
     const ssize_t n = ::pread(fd_, out, sizeof(Block), 0);
     return n == static_cast<ssize_t>(sizeof(Block));
 }
 
 bool Reader::readBlock(Block* out) const {
     if (!out) return false;
+    return diagnose(out) == Diag::kOk;
+}
+
+Reader::Diag Reader::diagnose(Block* out) const {
+    if (!ensureOpen()) return Diag::kNoFile;
     for (int i = 0; i < 3; ++i) {
         Block a{}, b{};
-        if (!readRaw(&a)) return false;
-        if (a.magic != kShmMagic || a.version != kShmVersion) return false;
+        if (!readRaw(&a)) return Diag::kNoFile;
+        if (a.magic != kShmMagic || a.version != kShmVersion)
+            return Diag::kBadMagic;
         if (a.seq & 1u) continue;
-        if (!readRaw(&b)) return false;
+        if (!readRaw(&b)) return Diag::kNoFile;
         if (a.seq != b.seq) continue;
-        if (a.crc != crcOf(a)) return false;
-        *out = a;
-        return true;
+        if (a.crc != crcOf(a)) return Diag::kBadMagic;
+        if (out) *out = a;
+        return Diag::kOk;
     }
-    return false;
+    return Diag::kSeqlockUnstable;
 }
 
 ReadResult Reader::read() {
     ReadResult r;
-    if (fd_ < 0) { r.reason = "sin_canal"; return r; }
+    if (!ensureOpen()) { r.reason = "sin_canal"; return r; }
 
     Block a{}, b{};
     bool consistent = false;

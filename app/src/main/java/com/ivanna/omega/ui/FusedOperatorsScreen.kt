@@ -870,26 +870,6 @@ fun FusedOperatorsScreen(
                         hint = "Inmersividad 0..2",
                         spec = FusedControlSpecs.orbeUpmixImmersivity,
                     ) { update(controls.copy(spatial = s.copy(upmixImmersivity = it))) }
-                    FusedSliderRow(
-                        label = "Parallax (head-tracking)", value = s.parallaxAmount, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Parallax 0..1 (1 = el tracker mueve el sonido)",
-                        spec = FusedControlSpecs.orbeParallax,
-                    ) { update(controls.copy(spatial = s.copy(parallaxAmount = it))) }
-                    Text(
-                        "Radio de cabeza: ${"%.4f".format(s.headRadiusM)} m (foto medida · default KEMAR 0.0875 m)",
-                        color = ivannaColors.textSecondary, style = IvannaType.Telemetry
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SpecInfoButtonSmall(spec = FusedControlSpecs.orbeMeasureHead)
-                        FusedActionButton(label = "MEDIR CABEZA", enabled = true, modifier = Modifier.weight(1f)) {
-                        onOpenHeadMeasure()
-                    }
-                    }
                 }
                 OperatorCard(
                     title = "HOLOS·Ω",
@@ -985,106 +965,6 @@ fun FusedOperatorsScreen(
                         hint = "Difusión 0..1 (0.85 ATREVIDA 502)",
                         spec = FusedControlSpecs.holosDiffuse,
                     ) { update(controls.copy(field = f.copy(diffuse = it))) }
-                }
-            }
-
-            // ── Fila 2: SALA VIVA + VOLTERRA·Ω ───────────────────────────
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OperatorCard(
-                    title = "SALA VIVA",
-                    subtitle = "Oyente + sala",
-                    neutral = controls.listenerRoom.isNeutral(),
-                    modifier = Modifier.weight(1f),
-                    enterIndex = 2,
-                    initiallyExpanded = section == null || section == FusionSection.SALA,
-                    abActive = "sala" in abNeutralOps,
-                    onAbToggle = {
-                        toggleOperatorAb("sala") { c ->
-                            c.copy(listenerRoom = c.listenerRoom.copy(
-                                roomWet = 0.0f, hearingProfile = FusedHearingProfile.FLAT,
-                                signatureRoom = 0, roomCorrDb = List(10) { 0.0f },
-                            ))
-                        }
-                    }
-                ) {
-                    val r = controls.listenerRoom
-                    FusedSliderRow(
-                        label = "RT60 (s)", value = r.rt60Sec, range = 0.05f..1.5f,
-                        format = { "%.2f s".format(it) },
-                        hint = "RT60 0.05..1.5 s",
-                        spec = FusedControlSpecs.salaRoom,
-                    ) { update(controls.copy(listenerRoom = r.copy(rt60Sec = it))) }
-                    FusedSliderRow(
-                        label = "Tamaño de sala (m)", value = r.roomSizeM, range = 2f..12f,
-                        format = { "%.1f m".format(it) },
-                        hint = "Tamaño 2..12 m",
-                        spec = FusedControlSpecs.salaRoom,
-                    ) { update(controls.copy(listenerRoom = r.copy(roomSizeM = it))) }
-                    FusedSliderRow(
-                        label = "Wet RIR", value = r.roomWet, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Wet RIR 0..1",
-                        spec = FusedControlSpecs.salaRoom,
-                    ) { update(controls.copy(listenerRoom = r.copy(roomWet = it))) }
-                    FusedOptionRow(
-                        label = "Perfil auditivo",
-                        options = FusedHearingProfile.entries.map { it.label },
-                        selected = r.hearingProfile.ordinal,
-                        spec = FusedControlSpecs.salaHearing,
-                    ) {
-                        update(controls.copy(listenerRoom = r.copy(hearingProfile = FusedHearingProfile.entries[it])))
-                    }
-                    Text(
-                        "Corrección de sala (10 bandas, solo corte −12..0 dB): sin control " +
-                            "en esta pantalla — el JNI fusionado no tiene slot para ella.",
-                        color = ivannaColors.textSecondary, style = IvannaType.Telemetry
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SpecInfoButtonSmall(spec = FusedControlSpecs.salaSweep)
-                        Text(
-                            sweepSummary,
-                            color = TextSecondary, style = IvannaType.Telemetry
-                        )
-                    }
-                }
-                OperatorCard(
-                    title = "VOLTERRA·Ω",
-                    subtitle = "Corrector de transductor",
-                    neutral = controls.transducer.isNeutral(),
-                    modifier = Modifier.weight(1f),
-                    enterIndex = 3,
-                    initiallyExpanded = section == null || section == FusionSection.VOLTERRA,
-                    abActive = "volterra" in abNeutralOps,
-                    onAbToggle = {
-                        toggleOperatorAb("volterra") { c ->
-                            c.copy(transducer = c.transducer.copy(correction = 0.0f, temporalAmount = 0.0f))
-                        }
-                    }
-                ) {
-                    val t = controls.transducer
-                    FusedSliderRow(
-                        label = "Corrección", value = t.correction, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Corrección 0..1",
-                        spec = FusedControlSpecs.volterraCorrection,
-                    ) { update(controls.copy(transducer = t.copy(correction = it))) }
-                    FusedSliderRow(
-                        label = "Dinámica temporal", value = t.temporalAmount, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Dinámica espacial temporal 0..1",
-                        spec = FusedControlSpecs.volterraTemporal,
-                    ) { update(controls.copy(transducer = t.copy(temporalAmount = it))) }
-                    FusedSwitchRow(
-                        label = "Sensado Back-EMF", checked = t.emfEnabled,
-                        spec = FusedControlSpecs.volterraEmf,
-                    ) { update(controls.copy(transducer = t.copy(emfEnabled = it))) }
                 }
             }
 

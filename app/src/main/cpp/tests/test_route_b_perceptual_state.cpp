@@ -249,6 +249,15 @@ int main() {
     // default) — el contrato Kotlin ↔ daemon queda fijado aquí.
     // Además: los campos legacy que la pantalla fusionada NO controla
     // (orbeProximityDb, holosDistanceM) se conservan (merge parcial).
+    // MODO (M1, auditoría 39, 2026-12-01): el JSON lleva outputMode 3.0
+    // (GENEZI, el dispositivo real de Esse — la app estampa el modo al
+    // dispositivo RESUELTO, no al spatial.mode; con spatial.mode=
+    // SPEAKERS el push devolvería el daemon a SPEAKERS aunque el
+    // dispositivo fuera el Genezi). En GENEZI la puerta M1 deja pasar
+    // orbe/holos/spatialWidth/harmonicGain (el holograma del Genezi) y
+    // neutraliza solo lo general (compressor, upmixing, holosEq_*).
+    // El outputMode 2.0 (SPEAKERS, bocina plana) neutralizaría TODO
+    // (16 claves) — ese caso lo cubre test_route_b_output_mode §4-5.
     {
         CommandPlaneState st;
         ivanna::OmegaDspSnapshot snap = ivanna::OmegaDspSnapshot::makeNeutral();
@@ -266,7 +275,7 @@ int main() {
             check(snap.holos_distance_m == 0.35f, "fusion: siembra holosDistance 0.35");
         }
         // JSON exacto de buildFusedPerceptualFields (FusedControls con
-        // valores distintivos; modo SPEAKERS = outputMode 2).
+        // valores distintivos; modo GENEZI = outputMode 3 — ver M1 arriba).
         // Nota: holosGamma va a 0.75 (el daemon lo clampa a [0.5, 1.0] en
         // applyPendingPerceptual; el slider fusionado es 0..2, así que en
         // Ruta B gamma solo es efectivo en [0.5, 1.0] — límite del canal
@@ -274,7 +283,7 @@ int main() {
         const std::string r = handleCommand(
             "{\"action\":\"SET_PERCEPTUAL_STATE\","
             "\"orbeAmount\":1.0,\"orbeDistanceM\":1.0,\"orbeSpread\":1.5,"
-            "\"orbeHeadTracking\":0.0,\"outputMode\":2.0,"
+            "\"orbeHeadTracking\":0.0,\"outputMode\":3.0,"
             "\"upmixingEnabled\":0.0,\"upmixingImmersivity\":1.25,"
             "\"holosAmount\":0.5,\"holosHarmonics\":0.001,\"holosWarmth\":0.3,"
             "\"holosDynamics\":0.8,\"holosGamma\":0.75,\"holosRoomRt60\":0.5,"
@@ -292,10 +301,11 @@ int main() {
         check(snap.orbe_spread == 1.5f, "fusion: orbe_spread 1.5");
         check(snap.orbe_head_tracking == 0u, "fusion: orbeHeadTracking 0");
         check(ivanna::omega_output_mode_decode(snap.temporal_field) ==
-                  ivanna::OmegaOutputMode::SPEAKERS,
-              "fusion: outputMode SPEAKERS (bits 18..19)");
+                  ivanna::OmegaOutputMode::GENEZI,
+              "fusion: outputMode GENEZI (bits 18..19)");
         check(snap.upmixing_enabled == 0u, "fusion: upmixingEnabled 0");
-        check(snap.upmixing_immersivity == 1.25f, "fusion: upmixingImmersivity 1.25");
+        // M1 GENEZI: lo general se neutraliza (upmixing, holosEq_*, compressor).
+        check(snap.upmixing_immersivity == 0.0f, "fusion: upmixingImmersivity 0 (M1 GENEZI)");
         check(snap.holos_amount == 0.5f, "fusion: holos_amount 0.5");
         check(snap.holos_harmonics == 0.001f, "fusion: holos_harmonics 0.001");
         check(snap.holos_warmth == 0.3f, "fusion: holos_warmth 0.3");
@@ -308,11 +318,11 @@ int main() {
         check(snap.volterra_enabled == 1u, "fusion: volterra_enabled 1");
         check((snap.flags & ivanna::OMEGA_FLAG_VOLTERRA_ON) != 0u,
               "fusion: flag VOLTERRA_ON puesto");
-        check(snap.holos_eq_low == 2.0f, "fusion: holos_eq_low 2.0");
-        check(snap.holos_eq_mid == -1.0f, "fusion: holos_eq_mid -1.0");
-        check(snap.holos_eq_high == 1.0f, "fusion: holos_eq_high 1.0");
+        check(snap.holos_eq_low == 0.0f, "fusion: holos_eq_low 0 (M1 GENEZI)");
+        check(snap.holos_eq_mid == 0.0f, "fusion: holos_eq_mid 0 (M1 GENEZI)");
+        check(snap.holos_eq_high == 0.0f, "fusion: holos_eq_high 0 (M1 GENEZI)");
         check(snap.spatial_width == 1.2f, "fusion: spatial_width 1.2");
-        check(snap.compressor == -12.0f, "fusion: compressor -12.0");
+        check(snap.compressor == 0.0f, "fusion: compressor 0 (M1 GENEZI)");
         check(snap.harmonic_gain == 0.4f, "fusion: harmonic_gain 0.4");
         // Merge parcial: los legacy no controlados por la pantalla
         // fusionada se conservan.

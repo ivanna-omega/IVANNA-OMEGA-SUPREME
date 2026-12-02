@@ -141,6 +141,17 @@ struct HolosParams {
     float roomRt60 = 0.34f;    // 0.18..1.8 s, RT60 del término difuso (próximo prepare)
     bool headTracking = true;  // parallax por setHeadPose()
     int bandCount = 24;        // 12 o 24 bandas ERB
+    // 518-V1 (F4): bypass del núcleo Green en bocinas. El kernel Green
+    // re-renderiza la dirección desde el θ estimado (ganancias gL/gR +
+    // ITD binaurales de campo cercano); en bocinas las GANANCIAS colapsan
+    // el ILD (6→3.34 dB medido, diffuse 0 u 0.85 da igual) porque la escena
+    // ya trae su dirección y la sala la vuelve a mezclar (Ψ Ec. 7, Ω §5:
+    // en estéreo la pre-compensación correcta es dipolar/XTC, no
+    // binaural). Con bypass, gL=gR=1 (sin ILD ni proximidad
+    // re-renderizados) pero el ITD SE CONSERVA (anularlo exponía la
+    // inversión de ITD de ORBE a azimut 0°). En audífonos es false
+    // (Green vivo, como siempre).
+    bool greenBypass = false;
     // EQ estático (Γ_estático, plano por defecto = no-op bit-exacto).
     float eqLow = 0.0f, eqMid = 0.0f, eqHigh = 0.0f, eqPresence = 0.0f;
     float eqTiltDb = 0.0f, eqFreq = 1000.0f;
@@ -273,6 +284,7 @@ private:
     std::atomic<float> gamma_{1.0f};
     std::atomic<float> roomRt60_{0.34f};
     std::atomic<bool> headTracking_{true};
+    std::atomic<bool> greenBypass_{false};  // 518-V1 (F4): Green a identidad en bocinas
     std::atomic<bool> h3Enabled_{true};
     std::atomic<float> yawRad_{0.0f};
     std::atomic<int> bandCount_{24};

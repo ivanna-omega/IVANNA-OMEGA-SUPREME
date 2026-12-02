@@ -332,7 +332,7 @@ fun Home517Screen(
         )
         QuickLinkCard517(
             title = "Escucha magistral",
-            subtitle = "Orbe vivo · Archivo IVANNA · 4 maestros",
+            subtitle = "Orbe vivo · Archivo IVANNA",
             icon = Icons.Filled.GraphicEq,
             accent = Accent517.gold,
             onClick = { onOpenOuter(IvannaRoute.ESCUCHA_MAGISTRAL) }

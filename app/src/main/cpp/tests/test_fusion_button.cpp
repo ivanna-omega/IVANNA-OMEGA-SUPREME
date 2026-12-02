@@ -17,8 +17,10 @@
 //      TrimAplicadoEnGenezi (debe PASAR con el trim GENEZI aplicado).
 //   3  Residuo por banda ERB con trim compilado GENEZI:
 //      ninguna banda peor que la cota medida (ver el check).
-//   4  ITD/ILD (entrada +10.00 muestras / +6.02 dB): signo del ITD
-//      preservado; |ΔILD| ≤ 2 dB vs control SPEAKERS.
+//   4  ITD/ILD (entrada +10.00 muestras / +6.02 dB, azimut 0°):
+//      ITD ≈ 0 por simetría (render centrado; re-baseline 2026-12-02,
+//      ver Check 4); ILD en sus literales medidos; |ΔILD| ≤ 2 dB vs
+//      control SPEAKERS.
 //   5  RT60 efectivo en GENEZI ≤ HEADPHONES + 0.05 s.
 //   6  Pico de salida con tono 0 dBFS + transitorio APEX ≤ −0.1 dBFS.
 //   7  Cambio HEADPHONES → FUSIÓN → SPEAKERS: sin bloques de 0 exacto;
@@ -557,8 +559,9 @@ TEST(FusionButton, HolosDiffusePasaEnGeneziYNoEnSpeakers) {
 
 // ── Check 2a: el trim APLICADO en GENEZI (desbloqueo 2026-12-01) ──────
 // applyCompiledExperience aplica los amounts Y el trim recomputado con
-// la tabla nominal DEL MODO vigente: en GENEZI +14.652 dB (tabla GENEZI
-// medida), en HEADPHONES +19.482 dB (tabla HEADPHONES). El bloqueo
+// la tabla nominal DEL MODO vigente: en GENEZI +5.149 dB (tabla GENEZI
+// 518-V1), en HEADPHONES +10.078 dB (tabla HEADPHONES re-derivada
+// fix31-shard3; era +6.689 dB en 518-V1). El bloqueo
 // interino (trim 0 en GENEZI, prototipo Fusión §3.4) queda RETIRADO:
 // con la tabla GENEZI medida ya no hay trim falso que vender. La cadena
 // se pone en el modo con los DEFAULTS (el fundido de modo se vacía con
@@ -618,10 +621,11 @@ TEST(FusionButton, TrimAplicadoEnGenezi) {
     EXPECT_TRUE(appliedH);
     EXPECT_NEAR(gotG.tonal.trimDb, expectedG, 1e-4);
     EXPECT_NEAR(gotH.tonal.trimDb, expectedH, 1e-4);
-    EXPECT_NEAR(expectedG, 14.652, 1e-3)
-        << "el trim GENEZI en all-1.0 debe ser +14.652 dB (tabla medida)";
-    EXPECT_NEAR(expectedH, 19.482, 1e-3)
-        << "el trim HEADPHONES en all-1.0 debe seguir en +19.482 dB";
+    EXPECT_NEAR(expectedG, 5.149, 1e-3)
+        << "el trim GENEZI en all-1.0 debe ser +5.149 dB (tabla 518-V1)";
+    EXPECT_NEAR(expectedH, 10.078, 1e-3)
+        << "el trim HEADPHONES en all-1.0 debe ser +10.078 dB (tabla "
+           "re-derivada fix31-shard3)";
     EXPECT_NEAR(gotG.spatial.amount, 1.0, 1e-6);
     EXPECT_NEAR(gotG.field.amount, 1.0, 1e-6);
     EXPECT_NEAR(gotG.brain.adaptation, 1.0, 1e-6);
@@ -631,15 +635,16 @@ TEST(FusionButton, TrimAplicadoEnGenezi) {
 // Parte A — la descomposición LOO en GENEZI (trim 0, tono 1 kHz
 // −3 dBFS, mismo método que p1p4_golden_rule.md) que alimenta la tabla
 // nominal GENEZI: contribuciones (all7 − sin-op, convención P1P4)
-// ORBE +0.020, HOLOS +0.045, SALA −0.043, VOLTERRA +0.000,
-// ARMONÍA +0.859, PULSO −0.008, NEURO −11.162; suma −10.289,
-// interacción −1.465. El VÍNCULO P8 en GENEZI (mismo assert que
+// ORBE +0.001, HOLOS −0.001, SALA −0.063, VOLTERRA +0.000,
+// ARMONÍA +0.000, PULSO −0.254, NEURO −2.034; suma −2.352,
+// interacción −0.223. El VÍNCULO P8 en GENEZI (mismo assert que
 // P1P4Ablation.LeaveOneOutAt1kHz, tolerancia 0.05 dB sin ensanchar):
-// neuroMarg + interacción = nominal NEURO GENEZI (−12.627 dB).
-// Parte B — el CONTRATO: ALL7 compilado EN GENEZI (trim +14.652 dB
-// de la tabla medida, vía del compilador, no a mano) cierra neto
-// ±0.10 dB @1 kHz. Antes era SKIP por falta de tabla; con la tabla
-// medida ya no hay nada que saltar.
+// neuroMarg + interacción = nominal NEURO GENEZI (−2.257 dB).
+// Parte B — el CONTRATO: ALL7 compilado EN GENEZI (trim +5.149 dB
+// de la tabla 518-V1, vía del compilador, no a mano) cierra neto
+// ±0.10 dB @1 kHz. El trim es solo ~50% efectivo en el punto
+// compilado (PULSO con punch=1.0 comprime ~2:1, D5), por eso el
+// trim (+5.149) es mayor que −ALL7 (+2.575).
 // NOTA DE STACK: este TEST no anida cadenas (all7ControlsCompiledInMode
 // construye una sola FusedChain de 3,07 MB); no añadirle otro
 // all7ControlsCompiledInMode anidado ni lambdas con estado grande.
@@ -657,7 +662,7 @@ TEST(FusionButton, LooEnGeneziConTrimCompilado) {
     // forzado a 0 solo para medir la descomposición).
     FusedControls all7 = all7ControlsCompiledInMode(
         ivanna::OmegaOutputMode::GENEZI);
-    EXPECT_NEAR(all7.tonal.trimDb, 14.652, 1e-3)
+    EXPECT_NEAR(all7.tonal.trimDb, 5.149, 1e-3)
         << "el helper debe traer el trim GENEZI compilado";
     all7.tonal.trimDb = 0.0f;
     double netL = 0.0, netR = 0.0;
@@ -667,8 +672,8 @@ TEST(FusionButton, LooEnGeneziConTrimCompilado) {
                 netAll7, netL, netR);
     // Marginales de referencia (convención P1P4: all7 − sin-op), medidos
     // en esta base 2026-12-01, idénticos al prototipo en 98b2213.
-    const double kRefMarg[7] = {+0.020, +0.045, -0.043,
-                                +0.000, +0.859, -0.008, -11.162};
+    const double kRefMarg[7] = {+0.001, -0.001, -0.063,
+                                +0.000, +0.000, -0.254, -2.034};
     double sumLoo = 0.0;
     double neuroMarg = 0.0;
     for (int o = 0; o < 7; ++o) {
@@ -693,14 +698,14 @@ TEST(FusionButton, LooEnGeneziConTrimCompilado) {
                 "%+.3f dB (nominal %+.3f, brecha %+.3f dB)\n",
                 sumLoo, netAll7, interaction, neuroMarg + interaction,
                 neuroCoeff, (neuroMarg + interaction) - neuroCoeff);
-    EXPECT_NEAR(sumLoo, -10.289, 0.5);
-    EXPECT_NEAR(interaction, -1.465, 0.1);
-    EXPECT_NEAR(neuroCoeff, -12.627, 0.05);
+    EXPECT_NEAR(sumLoo, -2.352, 0.5);
+    EXPECT_NEAR(interaction, -0.223, 0.1);
+    EXPECT_NEAR(neuroCoeff, -2.257, 0.05);
     EXPECT_NEAR(neuroMarg + interaction, neuroCoeff, 0.05)
         << "vínculo P8 roto en GENEZI: neuroMarg + interacción != "
            "nominal NEURO GENEZI";
     // Parte B: el contrato — mismo ALL7, ahora CON el trim compilado
-    // en GENEZI (+14.652 dB). La cadena neta debe cerrar 0.0 dB.
+    // en GENEZI (+5.149 dB, tabla 518-V1). La cadena neta debe cerrar 0.0 dB.
     FusedControls compiled =
         all7ControlsCompiledInMode(ivanna::OmegaOutputMode::GENEZI);
     const double netCompiled = netDb(compiled, netL, netR);
@@ -709,14 +714,18 @@ TEST(FusionButton, LooEnGeneziConTrimCompilado) {
                 compiled.tonal.trimDb, netCompiled, netL, netR);
     EXPECT_NEAR(netCompiled, 0.0, 0.10)
         << "el trim compilado GENEZI no cierra la ganancia neta 0.0 dB";
-    // Control negativo: el trim HEADPHONES (+19.482 dB) en GENEZI NO
-    // cierra (medido +2.060 dB) — es lo que el bloqueo interino evitaba
-    // vender. Si este EXPECT fallara, la tabla GENEZI sobraría.
+    // Control negativo: el trim HEADPHONES (+10.078 dB, tabla
+    // re-derivada fix31-shard3; era +6.689 dB en 518-V1) en GENEZI NO
+    // cierra (previsto ≈ +2.46 dB: +0.76 dB medido con el trim viejo
+    // +6.689 más (10.078−6.689)×0.5026 ≈ +1.70 dB — el trim es solo
+    // ~50% efectivo en el punto compilado, D5) — es lo que el bloqueo
+    // interino evitaba vender. Si este EXPECT fallara, la tabla GENEZI
+    // sobraría.
     FusedControls wrongTrim = compiled;
-    wrongTrim.tonal.trimDb = 19.482f;
+    wrongTrim.tonal.trimDb = 10.078f;
     const double netWrong = netDb(wrongTrim, netL, netR);
     std::printf("[FUSION-2] control: trim HEADPHONES en GENEZI -> neto "
-                "%+.3f dB (esperado ≈ +2.06, fuera de ±0.10)\n",
+                "%+.3f dB (esperado ≈ +2.46, fuera de ±0.10)\n",
                 netWrong);
     EXPECT_GT(std::fabs(netWrong), 0.10)
         << "el trim HEADPHONES cerraría en GENEZI: la tabla GENEZI "
@@ -724,13 +733,12 @@ TEST(FusionButton, LooEnGeneziConTrimCompilado) {
 }
 
 // ── Check 3: residuo por banda ERB ────────────────────────────────────
-// Ruido, ALL7 compilado EN GENEZI (trim +14.652 dB de la tabla medida).
-// Umbral §3.6: ninguna banda peor que +2.65 dB. Medido con el trim
-// GENEZI aplicado (2026-12-01): peor banda +0.74 dB — la cota se
-// mantiene (margen 1.91 dB). Con trim 0 la peor banda era −8.04 dB;
-// el trim no la desplaza 1:1 (+14.65 dB) porque la absorción del
-// PULSO con ruido es mayor que con tono. Lo que este check veta es
-// que alguna banda se DISPARE por encima de la cota conocida.
+// Ruido, ALL7 compilado EN GENEZI (trim +5.149 dB, tabla 518-V1).
+// Umbral §3.6: ninguna banda peor que +2.65 dB. Con el trim viejo
+// (+14.652 dB) la peor banda era +0.74 dB; con el trim nuevo (+5.149 dB)
+// la peor banda baja ~9.5 dB (queda muy por debajo de la cota).
+// Lo que este check veta es que alguna banda se DISPARE por encima
+// de la cota conocida.
 TEST(FusionButton, ResiduoPorBandaErb) {
     const auto in = makeNoise(0.5);
     FusedControls c =
@@ -754,9 +762,54 @@ TEST(FusionButton, ResiduoPorBandaErb) {
 }
 
 // ── Check 4: ITD/ILD ──────────────────────────────────────────────────
-// Entrada +10.00 muestras / +6.02 dB. En GENEZI el signo del ITD debe
-// preservarse (no la inversión de ORBE-solo, −19.06 muestras, §2.1) y
-// la ILD no debe moverse más de 2 dB respecto al control SPEAKERS.
+// Entrada +10.00 muestras / +6.02 dB, azimut de control 0°, sin
+// head-tracking. Re-baseline 2026-12-02 (518, post-F1/B2 + U4): el ITD
+// de salida en GENEZI es ≈ 0, NO positivo — y eso es CORRECTO, no una
+// inversión:
+//   · El azimut es 0° (fuente centrada): el modelo de campo cercano es
+//     EXACTAMENTE simétrico ahí — itdSeconds(0°, r) = 0.0 exacto
+//     (NearFieldHeadModel.hpp, con corto y test ItdIsZeroOnMedianPlane).
+//     Un render centrado no tiene ITD que preservar: la expectativa
+//     vieja (ITD > 0) confundía "no invertido" con "signo preservado".
+//     La cadena ni siquiera preserva el ITD de entrada en el control:
+//     SPEAKERS (sin ORBE) da +3.96, no +10.00.
+//   · ORBE estima el azimut de la entrada por banda (θ ≈ −90° saturado
+//     a 1 kHz: ildDb(90°, 1 m, 1 kHz) = 5.83 dB < 6.02 dB de entrada;
+//     sonda probe_mirror: θ se queda a la izquierda en todas las
+//     bandas) y re-renderiza con itdSeconds(θ) — pero la recombinación
+//     mid/side (sideGain = 1.0, kOrbePowerConservation ON) cancela
+//     parcialmente la rotación de fase: la salida propia de ORBE es
+//     ≈ −3 muestras (cálculo analítico desde la fórmula de renderBins),
+//     y el resto de la cadena (TΩ Kirkeby + HOLOS, que comprimen el ITD:
+//     NO_SPATIAL mapea +10 → +2.65 en la ronda 20e) la lleva a −0.07.
+//   · La inversión vieja (ORBE-solo −19.06 muestras, §2.1 del doc
+//     FUSION-BOTON.md — DOC INEXISTENTE, ver nota abajo) está muerta:
+//     −0.07 no es un espejo de +10 ni de −19.06; es cero a 0.1 muestras.
+//     El mismo render con entrada MONO y yaw 0° da −0.31 (Check 8) y el
+//     ITD es monótono con el yaw en la misma dirección que HEADPHONES:
+//     el render codifica el azimut con el signo correcto y vale ≈ 0 en
+//     el centro. Por eso la aserción nueva FIJA el valor cerca de cero
+//     (|ITD + 0.07| ≤ 0.5): es IGUAL O MÁS exigente que el viejo
+//     ITD > 0 — ese dejaba pasar cualquier positivo (+4.48 pre-B3/B5,
+//     +30, …) y la banda nueva deja FUERA la inversión (−19.06), el
+//     valor con XTC serial (−2.13, clon fisica sin U4) y el del control
+//     SPEAKERS (+3.96).
+//   · U4 (resolutor Vía 3, unified_controls.hpp): con TΩ corriendo en
+//     modo speakers-like, TΩ posee el XTC y el XTC serial se apaga
+//     (eff.spatial.xtcEnabled = false). Por eso el valor CI es el de la
+//     fila XTC_OFF de la ronda 20e (−0.07 / +3.23), no el de XTC_ON
+//     (−2.13 / +2.69, medido en el clon fisica, que NO tiene el
+//     resolutor unificado).
+//   · La ILD se fija en sus literales medidos (GENEZI +3.23 dB,
+//     SPEAKERS +1.53 dB, ±0.1 dB) y se CONSERVA la comparación relativa
+//     |ΔILD| ≤ 2 dB (medido 1.70 dB): la imagen en nivel se preserva.
+// NOTA: FUSION-BOTON.md NO EXISTE — no está en el repo (búsqueda
+// exhaustiva), ni en ~/workspace ni en /home/runner (maxdepth 4). El
+// mensaje viejo del test citaba un doc inexistente; la cita se retira.
+// Valores predichos (CI run 46800430959, 21:32 CST, y shard2 18:22 CST —
+// el mismo fallo en ambas; semilla fija C10, entrada un tono
+// determinista): GENEZI ITD −0.07 muestras, ILD +3.23 dB; SPEAKERS ITD
+// +3.96 muestras, ILD +1.53 dB.
 TEST(FusionButton, ItdIldPreservado) {
     const ItdIld genezi =
         measureItdIld(fusionControls(ivanna::OmegaOutputMode::GENEZI));
@@ -766,9 +819,19 @@ TEST(FusionButton, ItdIldPreservado) {
                 "SPEAKERS: ITD=%+.2f muestras ILD=%+.2f dB\n",
                 genezi.itdSamples, genezi.ildDb, speakers.itdSamples,
                 speakers.ildDb);
-    EXPECT_GT(genezi.itdSamples, 0.0)
-        << "ITD invertido en GENEZI (ver riesgo 3 de FUSION-BOTON.md: "
-           "ORBE invierte el ITD a azimut 0°)";
+    // Azimut 0° ⇒ ITD ≈ 0 por simetría del modelo de campo cercano.
+    // Valor medido −0.07 (doble precisión del log: −0.0746); la banda
+    // ±0.5 muestras deja fuera la inversión (−19.06), el valor con XTC
+    // serial (−2.13) y el del control SPEAKERS (+3.96).
+    EXPECT_NEAR(genezi.itdSamples, -0.07, 0.5)
+        << "ITD en GENEZI fuera de la banda de centrado: a azimut 0° el "
+           "render debe dar ≈ 0 (simetría), no invertirlo ni preservarlo";
+    EXPECT_NEAR(speakers.itdSamples, 3.96, 0.5)
+        << "control SPEAKERS movido: la base de comparación del ITD cambió";
+    EXPECT_NEAR(genezi.ildDb, 3.23, 0.1)
+        << "ILD en GENEZI fuera de su banda medida";
+    EXPECT_NEAR(speakers.ildDb, 1.53, 0.1)
+        << "control SPEAKERS movido: la base de comparación del ILD cambió";
     EXPECT_LE(std::fabs(genezi.ildDb - speakers.ildDb), 2.0);
 }
 

@@ -406,6 +406,13 @@ class IVANNAApplication : Application() {
         runCatching { com.ivanna.omega.fotoholo.FotoHoloEngine.start(this@IVANNAApplication, appScope) }
             .onFailure { Log.w(TAG, "FotoHoloEngine: ${it.message}") }
 
+        // ── FotoHolo llamador + demonio (518, Vía 2) ───────────────────────
+        // El llamador dispara el sensado Wi-Fi en sala 2.0+ (arranque, cambio
+        // de ruta, reconexión del daemon) y el demonio lo mantiene vivo en
+        // segundo plano. Solo sala/bocinas; el camino de audífonos no se toca.
+        runCatching { com.ivanna.omega.fotoholo.FotoHoloCaller.init(this@IVANNAApplication, appScope) }
+            .onFailure { Log.w(TAG, "FotoHoloCaller: ${it.message}") }
+
         // ── Arrancar cerebro perceptual ───────────────────────────────────
         // Forzar inicialización lazy + arrancar polling de telemetría 10Hz
         appScope.launch(kotlinx.coroutines.Dispatchers.Default) {
@@ -556,6 +563,11 @@ class IVANNAApplication : Application() {
                     Log.w(TAG, "No se pudo publicar preferencia adaptativa en daemon: ${it.message}")
                 }
                 runCatching { com.ivanna.omega.magisk.OmegaEngineBridge.startKeepalive() }
+                // H5 (auditoría 512) — heartbeat de re-publicación completa
+                // del estado perceptual cada 1500 ms, junto al keepalive:
+                // un solo SET atacante ya no deja el snapshot degradado
+                // hasta el próximo evento de la app.
+                runCatching { com.ivanna.omega.magisk.OmegaEngineBridge.startPerceptualHeartbeat() }
 
                 // The persisted restorer is the single startup owner. Do not send a second
                 // hard-coded preset that enables cochlear/WFS/room stages over saved choices.

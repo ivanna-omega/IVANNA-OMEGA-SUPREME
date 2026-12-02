@@ -10,6 +10,22 @@ namespace ivanna::fused {
 
 namespace {
 
+// 518-V1-B4 — FUGA DE LAZO DEL CAMPO DIFUSO CON IR (ver diffuseRirWet):
+// con difusión pura (g=1) el SDRF atrapa la energía del arranque y los
+// productos de su propia modulación lenta sin decaer (THD+N -60.6 dB
+// @1 kHz en la sala con BRIR, medido ronda H5). La fuga es un RT60
+// largo, proporcional al RT60 de la sala, para que la cola RIR siga
+// mandando en el decaimiento temprano y el carácter/RT60 no cambien
+// (verificado en la ronda H6: cola tras ráfaga).
+constexpr float kDiffuseLeakMultiple = 3.0f;  // fuga RT60 = mult × rt60Sec
+constexpr float kDiffuseLeakMinSec = 1.0f;
+constexpr float kDiffuseLeakMaxSec = 4.5f;
+// 518-V1-B4 — CORRELACIÓN DEL WET SIN IR (ver processChunk): el SDRF
+// alimentado por el seco es un all-pass casi prompt, coherente con el
+// seco (Re(H) ≈ 0.94 a 1 kHz, medido ronda H2); la mezcla de potencia
+// constante supone wet descorrelado y suma en amplitud (+1.46 dB).
+constexpr double kWetCoherenceRho0 = 0.7;
+
 // Perfil auditivo para HearingAdaptationEngine. El motor solo tiene dos
 // mandos reales: el sellado (ganancia de graves) y la pérdida en 4/8 kHz
 // (ganancia de agudos); ver recalculate() en HearingAdaptationEngine.hpp:
@@ -208,7 +224,8 @@ void FusedListenerRoom::processChunk(double* l, double* r, const double* dryL,
     // alimentada con los controles que YA hay: effectiveWet_ es la puerta
     // y la mezcla de potencia constante (igual que el RIR); rt60Sec es el
     // decaimiento del lazo solo sin IR cargada (con IR la cola RIR ya
-    // decae y el campo solo la difunde, g=1); ρ_E = effectiveWet_.
+    // decae y el campo solo la difunde, con fuga de lazo finita RT60
+    // ~3× rt60Sec — 518-V1-B4, ver diffuseRirWet); ρ_E = effectiveWet_.
     // Con effectiveWet_ = 0 el campo no corre y su estado se limpia: la
     // cadena con todo apagado sigue bit-exacta (Regla de Oro).
     if (effectiveWet_ > 0.0f) {
@@ -218,7 +235,8 @@ void FusedListenerRoom::processChunk(double* l, double* r, const double* dryL,
             rir_.setWetDry(1.0f);
             rir_.process(l, r, n);
             // out = 0.32*in + 0.82*ws*wet. Recuperar el wet puro, difundirlo
-            // (sin decaimiento añadido) y recomponer con la misma forma.
+            // (con fuga de lazo finita, 518-V1-B4) y recomponer con la
+            // misma forma.
             diffuseRirWet(l, r, dryL, dryR, n, ws);
         } else {
             // Sin IR cargada el campo difuso ES la sala: el seco alimenta
@@ -228,8 +246,42 @@ void FusedListenerRoom::processChunk(double* l, double* r, const double* dryL,
         }
         // Mezcla de potencia constante gDry^2 + gWet^2 = 1 (sin cambios:
         // la fórmula es la misma porque el wet llega con la misma forma).
-        const double gWet = static_cast<double>(effectiveWet_);
-        const double gDry = std::sqrt(std::max(0.0, 1.0 - gWet * gWet));
+        // 518-V1-B4: SIN IR cargada la mezcla es de potencia CORRELADA
+        // (ver abajo); con IR la mezcla de potencia es correcta y no se
+        // toca (el test RirConstantPowerMix pincha esa ley con ruido).
+        double gWet = static_cast<double>(effectiveWet_);
+        double gDry = std::sqrt(std::max(0.0, 1.0 - gWet * gWet));
+        if (!rir_.isLoaded()) {
+            // El wet sin IR es el SDRF alimentado por el seco: un all-pass
+            // casi prompt (|H| ~0.98, fase ~16° @1 kHz, medido ronda H2),
+            // es decir, COHERENTE con el seco — la mezcla de potencia
+            // constante (que supone wet descorrelado) suma en amplitud:
+            // +1.46 dB @1 kHz en la sala sola (+1.5 dB plano <2 kHz) y
+            // +3.36 dB con TΩ en cadena, recortando el tono a -3 dBFS
+            // (35,896 muestras en techo). Con IR cargada el wet es la
+            // cola RIR (retardada, descorrelada) y la mezcla de potencia
+            // ya es correcta (+0.07 dB medido): ahí NO se corrige.
+            // Corrección: escalar (gDry, gWet) por
+            //   s = 1/sqrt(1 + 2·gDry·gWet·rho0),
+            // la mezcla de potencia para un wet con correlación rho0 con
+            // el seco (rho0 = Re(H_SDRF) a 1 kHz ≈ 0.94, medido H2).
+            // Barrido medido (test 20h + test 20): rho0 0.0/0.7/0.8/0.9
+            // da sala sola a 1 kHz +1.46/+0.32/+0.18/+0.04 dB y s1 a
+            // roomWet 0.22 118/40/35/17 muestras en techo. Se elige 0.7:
+            // 0.8 y 0.9 tumban la ablación NO_BRAIN a 100 Hz a -64.6/
+            // -64.5 dB (bajo el listón -70 dB); 0.7 la deja en -82.23 dB
+            // y la media multitono en -0.18 dB. A 1 kHz la ablación
+            // NO_BRAIN cae de -93.61 a ~-82.8 dB con CUALQUIER rho0>0
+            // (cancelación fortuita entre campo y sala que el cambio de
+            // nivel deshace; sigue pasando el listón con margen).
+            // Preserva el cociente wet/dry y el RT60/cola (solo baja el
+            // nivel absoluto ~1.1 dB); la ganancia neta a 1 kHz queda
+            // ~0 dB y la sala sola deja de recortar.
+            const double s =
+                1.0 / std::sqrt(1.0 + 2.0 * gDry * gWet * kWetCoherenceRho0);
+            gWet *= s;
+            gDry *= s;
+        }
         const double b = gWet / (0.82 * ws);
         const double a = gDry - 0.32 * b;
         for (int i = 0; i < n; ++i) {
@@ -249,12 +301,26 @@ void FusedListenerRoom::processChunk(double* l, double* r, const double* dryL,
     modalNotch_.process(l, r, n);
 }
 
-// Recupera el wet puro del convolver, lo difunde con el campo SDRF (sin
-// decaimiento añadido: la cola RIR ya decae) y recompone la salida con la
-// misma forma (0.32*in + 0.82*ws*wetDifuso), in-place sobre l/r.
+// Recupera el wet puro del convolver, lo difunde con el campo SDRF (con
+// fuga de lazo finita RT60 ~3× rt60Sec, 518-V1-B4: drena la energía
+// atrapada sin tocar el decaimiento temprano de la cola RIR) y recompone
+// la salida con la misma forma (0.32*in + 0.82*ws*wetDifuso), in-place
+// sobre l/r.
 void FusedListenerRoom::diffuseRirWet(double* l, double* r, const double* dryL,
                                       const double* dryR, int n, double ws) noexcept {
-    diffuse_.setRt60(0.0f);  // difusión pura (g=1, kernel verificado)
+    // 518-V1-B4: fuga de lazo finita en vez de difusión pura (g=1). Medido
+    // (ronda H5, test 20h): con g=1 el SDRF atrapa la energía del arranque
+    // y los productos de su propia modulación lenta (AURA/Kerr/eta-KK) sin
+    // decaer — THD+N -60.6 dB @1 kHz en la sala con BRIR (directa) y
+    // -64.33 dB en cadena SOLO_ROOM, independiente del nivel (no es
+    // saturación) y con decaimiento lento (~3.5 s). El SDRF directo con
+    // g=1 da -46.43 dB y con rt60 0.34 s da -84.63 dB: el lazo sin pérdida
+    // es la causa. La fuga (RT60 largo, ~3× el RT60 de la sala) drena esa
+    // energía atrapada sin tocar el decaimiento temprano: la cola RIR
+    // (0.34 s) sigue mandando en los primeros ~0.34 s y el carácter/RT60
+    // medido se verifica en la ronda H6 (cola tras ráfaga).
+    diffuse_.setRt60(std::clamp(kDiffuseLeakMultiple * controls_.rt60Sec,
+                                kDiffuseLeakMinSec, kDiffuseLeakMaxSec));
     diffuse_.setDensity(effectiveWet_);
     for (int i = 0; i < n; ++i) {
         diffuseInL_[static_cast<std::size_t>(i)] =

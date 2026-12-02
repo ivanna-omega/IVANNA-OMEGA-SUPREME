@@ -219,6 +219,7 @@ void HolosOperator::setParams(const HolosParams& p) noexcept {
     roomRt60_.store(std::isfinite(p.roomRt60) ? std::clamp(p.roomRt60, 0.18f, 1.8f) : 0.34f,
                     std::memory_order_relaxed);
     headTracking_.store(p.headTracking, std::memory_order_relaxed);
+    greenBypass_.store(p.greenBypass, std::memory_order_relaxed);  // 518-V1 (F4)
     bandCount_.store((p.bandCount == 12) ? 12 : 24, std::memory_order_relaxed);
     eqLow_.store(std::isfinite(p.eqLow) ? std::clamp(p.eqLow, -18.0f, 18.0f) : 0.0f,
                  std::memory_order_relaxed);
@@ -427,6 +428,13 @@ void HolosOperator::renderBins(double* reL, double* imL, double* reR, double* im
     // Ahora la base se precalcula por banda y el bin solo aplica lo
     // dependiente de f (greenGainsBin). Misma matemática, bit-idéntica.
     holos::GreenBandBase bandBase[kMaxBands];
+    // 518-V1 (F4): en bocinas el núcleo Green va a identidad (θ=0, r=1.0
+    // → gL=gR=1, ITD 0, proximidad 0): el campo no re-renderiza dirección.
+    // (F4b: la primera versión anulaba también el ITD y eso expuso la
+    // inversión de ITD de ORBE a azimut 0° — FusionButton.ItdIldPreservado
+    // pasó a −2.13 muestras. El bypass es solo de GANANCIAS; el ITD se
+    // conserva abajo, en greenGainsBin.)
+    const bool greenBypass = greenBypass_.load(std::memory_order_relaxed);
     for (int b = 0; b < activeBands_; ++b) {
         const holos::HolosBandState& s = estimator_.state(b);
         const double theta = std::clamp(s.theta * s.coh - yaw, -kPiF, kPiF);
@@ -443,7 +451,17 @@ void HolosOperator::renderBins(double* reL, double* imL, double* reR, double* im
         const double af = std::fabs(fSigned);
         // ── G_b: Green unificada (base de banda + bin) ──
         const double pinnaDb = pinna_.pinnaDb(bandBase[b].theta, af);
-        const holos::GreenGains g = holos::greenGainsBin(bandBase[b], af, pinnaDb);
+        holos::GreenGains g = holos::greenGainsBin(bandBase[b], af, pinnaDb);
+        // 518-V1 (F4b): bypass SOLO de ganancias en bocinas (gL=gR=1,
+        // sin ILD ni proximidad re-renderizados: la dirección pasa
+        // intacta). El ITD (g.itdSeconds, de θ estimado) SE CONSERVA:
+        // anularlo exponía la inversión de ITD de ORBE a azimut 0°
+        // (FusionButton.ItdIldPreservado: −2.13 muestras). La rotación
+        // de fase no toca magnitudes (|ph|=1): el ILD no se mueve.
+        if (greenBypass) {
+            g.gL = 1.0;
+            g.gR = 1.0;
+        }
         // ── mid/side complejos por bin ──
         const double mRe = 0.5 * (reL[k] + reR[k]), mIm = 0.5 * (imL[k] + imR[k]);
         const double sRe = 0.5 * (reL[k] - reR[k]), sIm = 0.5 * (imL[k] - imR[k]);

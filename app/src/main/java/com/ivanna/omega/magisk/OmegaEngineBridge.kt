@@ -26,6 +26,12 @@ object OmegaEngineBridge {
     // publica el binario que está corriendo AHORA. Vacía hasta el primer HELLO.
     @Volatile var liveModuleVersion: String = ""; private set
     @Volatile private var lastLatencyMs = 0f
+    // H3 (auditoría 512) — último peer validado del socket abstracto.
+    // -1 = aún no validado (o la última validación falló). El daemon
+    // corre como root: cualquier otro UID bindeando el nombre es
+    // suplantación y el comando NO se envía (ver exchange()).
+    @Volatile var lastValidatedPeerPid: Int = -1; private set
+    @Volatile var lastPeerValidationFailure: String? = null; private set
     // v2.5.380 — throttle 1/30 s para los logs de fallo del socket
     // (exchange() se llama cada 3 s desde el watchdog; sin throttle el
     // logcat se llenaría de la misma línea).
@@ -46,6 +52,13 @@ object OmegaEngineBridge {
     // siempre refleja el estado real del socket.
     @Volatile private var keepaliveStarted = false
     @Volatile private var lastSupremeAxesPayload: JSONObject? = null
+    /**
+     * 518 (FotoHolo) — gancho de reconexión del daemon. Lo registra
+     * FotoHoloCaller.init; el puente (magisk) no importa fotoholo para no
+     * crear un ciclo de paquetes. Se invoca tras re-publicar DSPState y
+     * ejes supremos en la reconexión.
+     */
+    var onReconnect: (() -> Unit)? = null
     fun startKeepalive() {
         if (keepaliveStarted) return
         keepaliveStarted = true
@@ -74,6 +87,10 @@ object OmegaEngineBridge {
                         lastSupremeAxesPayload?.let { payload ->
                             runCatching { sendCommand(payload) }
                         }
+                        // 518 (FotoHolo): el daemon nuevo parte sin el estado
+                        // FotoHolo; el llamador lo republica y re-arranca el
+                        // sensado si toca (FotoHoloCaller.onDaemonReconnected).
+                        runCatching { onReconnect?.invoke() }
                     }
                     wasConnected = nowConnected
                     Thread.sleep(5000)
@@ -83,6 +100,52 @@ object OmegaEngineBridge {
             }
         }, "omega-socket-keepalive").apply { isDaemon = true }.start()
     }
+    // ── H5 (auditoría 512) — Heartbeat de re-publicación completa ──────────
+    // Un solo SET_PERCEPTUAL_STATE atacante dejaba el snapshot del daemon
+    // degradado hasta el próximo apply/cambio de la app (el dedup suprimía
+    // los re-envíos idénticos y el keepalive solo sondea HELLO cada 5 s).
+    // Este hilo re-envía cada 1500 ms el último estado perceptual COMPLETO
+    // por el camino normal (sendCommand con forceResend: salta dedup +
+    // throttle, la puerta y los finitos siguen). Solo si isConnected y
+    // solo lo cacheado (sin payload no hay nada que reenviar).
+    @Volatile var lastHeartbeatResendMs: Long = 0L; private set
+    @Volatile var heartbeatResendCount: Int = 0; private set
+    private val lastPerceptualPayload = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
+    @Volatile private var perceptualHeartbeatStarted = false
+    @Volatile private var perceptualHeartbeatThread: Thread? = null
+
+    fun startPerceptualHeartbeat(intervalMs: Long = 1500L) {
+        if (perceptualHeartbeatStarted) return
+        perceptualHeartbeatStarted = true
+        val t = Thread({
+            while (perceptualHeartbeatStarted) {
+                try {
+                    Thread.sleep(intervalMs)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (!perceptualHeartbeatStarted) break
+                if (!isConnected) continue
+                if (!isPerceptualHeartbeatDue(lastHeartbeatResendMs, System.currentTimeMillis(), intervalMs)) continue
+                for ((_, cached) in lastPerceptualPayload.entries.toList()) {
+                    val copy = runCatching { JSONObject(cached.toString()) }.getOrNull() ?: continue
+                    if (sendCommand(copy, forceResend = true)) {
+                        lastHeartbeatResendMs = System.currentTimeMillis()
+                        heartbeatResendCount++
+                    }
+                }
+            }
+        }, "omega-perceptual-heartbeat").apply { isDaemon = true }
+        perceptualHeartbeatThread = t
+        t.start()
+    }
+
+    fun stopPerceptualHeartbeat() {
+        perceptualHeartbeatStarted = false
+        perceptualHeartbeatThread?.interrupt()
+        perceptualHeartbeatThread = null
+    }
+
     // Canal de control autenticado: solo socket UNIX abstracto.
     // El daemon rechaza TCP por diseño; no anunciar un fallback que nunca puede
     // completar el contrato de seguridad.
@@ -108,7 +171,13 @@ object OmegaEngineBridge {
         // Un connect() exitoso solo prueba que el kernel aceptó el socket;
         // no prueba autorización SO_PEERCRED ni compatibilidad de protocolo.
         // Exigir respuesta HELLO real antes de anunciar CONECTADO.
-        val ex = exchange(JSONObject().apply { put("action", "HELLO"); put("proto", MIN_PROTO_VERSION) })
+        // H4b (auditoría 39): el probe lleva el HELLO autenticado cuando
+        // hay secreto (DaemonHmacAuth): así el PID de la app queda
+        // autenticado 120 s y los SET_* posteriores no pagan el reintento.
+        // Sin secreto (daemon viejo), HELLO plano como antes.
+        val hello = DaemonHmacAuth.buildHelloJson()
+            ?: JSONObject().apply { put("action", "HELLO"); put("proto", MIN_PROTO_VERSION) }
+        val ex = exchange(hello)
         val reply = ex.reply?.let { runCatching { JSONObject(it) }.getOrNull() }
         val proto = reply?.optInt("proto", -1) ?: -1
         val ok = ex.reached && proto >= MIN_PROTO_VERSION
@@ -301,7 +370,7 @@ object OmegaEngineBridge {
         }
     }
 
-    fun sendCommand(payload: JSONObject): Boolean {
+    fun sendCommand(payload: JSONObject, forceResend: Boolean = false): Boolean {
         if (!hasFiniteNumericValues(payload)) {
             Log.w(TAG, "SAFMUS rechazó comando con valor numérico no finito: ${payload.optString("action", "unknown")}")
             return false
@@ -328,6 +397,12 @@ object OmegaEngineBridge {
             val gated = RouteBDeviceGate.gatePerceptualCommandJson(payload.toString(), output)
             runCatching { JSONObject(gated) }.getOrNull() ?: return false
         }
+        // H5 — cachear la copia POST-PUERTA por acción (solo
+        // SET_/SEND_PERCEPTUAL_STATE): es lo que el heartbeat re-envía
+        // cada 1500 ms. Copia profunda: el llamador puede mutar su JSON.
+        if (action == "SEND_PERCEPTUAL_STATE" || action == "SET_PERCEPTUAL_STATE") {
+            runCatching { lastPerceptualPayload[action] = JSONObject(gatedPayload.toString()) }
+        }
         // Dedup de empuje perceptual (micro-cortes TIDAL, 2026-11-21): la
         // app re-empuja SET/SEND_PERCEPTUAL_STATE ~2/s aunque nada cambie
         // (PerceptualCortex por bloque PCM, FusedControls en cada apply) y
@@ -344,8 +419,8 @@ object OmegaEngineBridge {
         // Tronidos 493 (c): SET_HEAD_POSE también se deduplica. La pose
         // publicaba hasta 20/s por MagiskBridge directo; cada envío
         // ensucia la generación del snapshot y el efecto re-aplica todo.
-        if (action == "SEND_PERCEPTUAL_STATE" || action == "SET_PERCEPTUAL_STATE" ||
-            action == "SET_HEAD_POSE") {
+        if (!forceResend && (action == "SEND_PERCEPTUAL_STATE" || action == "SET_PERCEPTUAL_STATE" ||
+            action == "SET_HEAD_POSE")) {
             val comparable = runCatching { perceptualPayloadToMap(gatedPayload) }.getOrNull()
             if (comparable != null && !perceptualDedup.shouldSend(action, comparable)) {
                 return isConnected
@@ -359,8 +434,8 @@ object OmegaEngineBridge {
         // >5% relativo, flip 0↔no-cero). Si se suprime, el último payload
         // queda para envío diferido al cierre de la ventana (≤100 ms de
         // retraso). Fail-closed: ante fallo de comparación, se envía.
-        if (action == "SEND_PERCEPTUAL_STATE" || action == "SET_PERCEPTUAL_STATE" ||
-            action == "SET_HEAD_POSE") {
+        if (!forceResend && (action == "SEND_PERCEPTUAL_STATE" || action == "SET_PERCEPTUAL_STATE" ||
+            action == "SET_HEAD_POSE")) {
             val comparable = runCatching { perceptualPayloadToMap(gatedPayload) }.getOrNull()
             if (comparable != null && !perceptualThrottle.shouldSend(action, comparable)) {
                 throttleTrailing[action] = JSONObject(gatedPayload.toString())
@@ -626,6 +701,46 @@ object OmegaEngineBridge {
         return if (best >= 0) parse(best) else null
     }
     fun getRoomStatus(): JSONObject? = requestCommand(JSONObject().apply { put("action","GET_ROOM_STATUS") })
+
+    /**
+     * 518 (FotoHolo) — read-back del último SET_FOTOHOLO_STATE aceptado por
+     * el daemon (GET_FOTOHOLO_STATUS, daemon_command_responder.h). Sin él,
+     * SET_FOTOHOLO_STATE era solo-escritura: la app no podía distinguir
+     * "el daemon tiene mi estado" de "el daemon reinició y lo perdió".
+     * null = daemon no disponible o demasiado viejo para el comando.
+     */
+    data class FotoHoloDaemonStatus(
+        val published: Boolean,
+        val enabled: Boolean,
+        val intensity: Float,
+        val generation: Long
+    )
+
+    fun getFotoHoloStatus(): FotoHoloDaemonStatus? {
+        val raw = requestCommand(JSONObject().apply { put("action", "GET_FOTOHOLO_STATUS") })
+            ?: return null
+        return parseFotoHoloStatus(raw)
+    }
+
+    /**
+     * Parseo puro de la respuesta GET_FOTOHOLO_STATUS (sin I/O). Extraído
+     * de getFotoHoloStatus para poder probarlo en host con JSON de ejemplo.
+     * Devuelve null si "ok" es false o si faltan las claves (daemon viejo:
+     * sin inventar).
+     */
+    internal fun parseFotoHoloStatus(json: JSONObject): FotoHoloDaemonStatus? {
+        if (!json.optBoolean("ok", false)) return null
+        if (!json.has("published") || !json.has("enabled") ||
+            !json.has("intensity") || !json.has("generation")) return null
+        val intensity = json.optDouble("intensity", Double.NaN).toFloat()
+        if (!intensity.isFinite()) return null
+        return FotoHoloDaemonStatus(
+            published = json.optBoolean("published", false),
+            enabled = json.optBoolean("enabled", false),
+            intensity = intensity.coerceIn(0f, 1f),
+            generation = json.optLong("generation", 0L)
+        )
+    }
     /**
      * FIX (botón TELEMETRY muerto): antes reutilizaba el canal persistente con
      * requestCommand(). Si ese canal se había quedado medio-abierto (daemon
@@ -660,7 +775,20 @@ object OmegaEngineBridge {
         // foreground (daemon root, /proc oom_score_adj). "" = desconocido
         // (daemon viejo): el manager conserva el comportamiento anterior.
         val discoveredSessionPackage: String = "",
-        val foregroundPackage: String = ""
+        val foregroundPackage: String = "",
+        // M9 (auditoría 512) — campos que el daemon YA emite en GET_STATUS
+        // (daemon_command_responder.h:400-401) y la app no parseaba.
+        // publishedSnapshotGeneration = snapshot_generation del daemon
+        // (gen del snapshot publicado; distinta de snapshotGeneration,
+        // que es la "generation" del protocolo). null = daemon viejo sin
+        // el campo. lastWriterUid/lastWriterPid = contrato con el daemon
+        // (en 512 aún no los emite): se parsean si vienen, null si no.
+        val publishedSnapshotGeneration: Long? = null,
+        val perceptualGeneration: Long? = null,
+        val snapshotOrbeAmount: Float? = null,
+        val snapshotHolosAmount: Float? = null,
+        val lastWriterUid: Int? = null,
+        val lastWriterPid: Int? = null
     ) {
         /** Spatial priority used by omega_apply_snapshot: WFS, then HOA, then M/S. */
         val spatialOwner: String?
@@ -745,7 +873,22 @@ object OmegaEngineBridge {
             discoveredSessionId = json.optInt("discovered_session_id", 0),
             discoveredSessionGen = json.optLong("discovered_session_gen", 0L),
             discoveredSessionPackage = json.optString("discovered_session_package", ""),
-            foregroundPackage = json.optString("foreground_package", "")
+            foregroundPackage = json.optString("foreground_package", ""),
+            // M9 — presencia con has() (ausencia = null, no ceros
+            // inventados); orbe/holos vía optDouble + isFinite().
+            // percGen=0 debe distinguirse de null (caso SNAPSHOT_NEUTRAL).
+            publishedSnapshotGeneration = json.optLong("snapshot_generation", 0L)
+                .takeIf { json.has("snapshot_generation") },
+            perceptualGeneration = json.optLong("perceptual_generation", 0L)
+                .takeIf { json.has("perceptual_generation") },
+            snapshotOrbeAmount = json.optDouble("orbe_amount", Double.NaN)
+                .takeIf { it.isFinite() }?.toFloat(),
+            snapshotHolosAmount = json.optDouble("holos_amount", Double.NaN)
+                .takeIf { it.isFinite() }?.toFloat(),
+            lastWriterUid = json.optInt("last_writer_uid", 0)
+                .takeIf { json.has("last_writer_uid") },
+            lastWriterPid = json.optInt("last_writer_pid", 0)
+                .takeIf { json.has("last_writer_pid") }
         )
     }
 
@@ -773,7 +916,7 @@ object OmegaEngineBridge {
     }
 
     /**
-     * Abre una conexión NUEVA (Unix abstracto, luego TCP fallback), envía un
+     * Abre una conexión NUEVA (solo socket UNIX abstracto), envía un
      * comando JSON y lee la respuesta completa balanceando llaves. Sin canal
      * persistente → imposible que quede stale. Cierra siempre.
      */
@@ -784,11 +927,50 @@ object OmegaEngineBridge {
 
     @Synchronized
     private fun exchange(payload: JSONObject): Exchange {
+        // H4b (auditoría 39): si el daemon responde auth_required (el PID
+        // no está autenticado: primer SET_* tras arrancar, o el secreto
+        // rotó), autenticar por HELLO+HMAC y reenviar UNA vez. El reintento
+        // vive aquí (punto único de inserción de los comandos JSON): los
+        // llamadores no cambian. Las lecturas nunca devuelven
+        // auth_required, así que el reintento solo se dispara para SET_*.
+        val first = exchangeRaw(payload)
+        val reply = first.reply
+        if (reply != null && reply.contains("\"error\":\"auth_required\"")) {
+            DaemonHmacAuth.invalidate()  // el secreto pudo rotar: re-leerlo
+            if (DaemonHmacAuth.authenticateViaSocket()) {
+                return exchangeRaw(payload)
+            }
+        }
+        return first
+    }
+
+    private fun exchangeRaw(payload: JSONObject): Exchange {
         val t0 = System.nanoTime()
         val channel: Channel = runCatching {
             val sock = LocalSocket()
             sock.connect(LocalSocketAddress(SOCKET_PRIMARY, LocalSocketAddress.Namespace.ABSTRACT))
             sock.soTimeout = 3000
+            // H3 (auditoría 512) — punto ÚNICO de inserción: todos los
+            // caminos (probeSocket, sendCommandBlocking, requestCommand,
+            // handshake) pasan por exchange(). Validar el peer ANTES de
+            // escribir: el abstract namespace no tiene control de acceso
+            // por nombre y cualquier app podía bindearlo y suplantar al
+            // daemon. Solo UID 0 (root) es el daemon legítimo. Ante peer
+            // inválido: no se envía nada, Exchange(false, null) e
+            // isConnected=false (lo ponen los llamadores con ex.reached).
+            when (val peer = DaemonPeerValidator.validatePeer(sock.fileDescriptor)) {
+                is PeerValidation.Valid -> {
+                    lastValidatedPeerPid = peer.pid
+                    lastPeerValidationFailure = null
+                }
+                is PeerValidation.Invalid -> {
+                    lastValidatedPeerPid = -1
+                    lastPeerValidationFailure = peer.reason
+                    logExchangeFailureThrottled("H3: peer del socket rechazado (${peer.reason}) — comando NO enviado")
+                    runCatching { sock.close() }
+                    throw SecurityException("H3: peer inválido: ${peer.reason}")
+                }
+            }
             UnixChannel(sock)
         }.onFailure { e ->
             // v2.5.380 — log visible (throttle 1/30 s): el connect fallido
@@ -1029,6 +1211,31 @@ object OmegaEngineBridge {
     @JvmStatic external fun nativeSetRirDataDir(dir: String): Boolean
     @JvmStatic external fun nativeSetLocalRoom(rt60S: Float, wet: Float, roomIdx: Int)
     @JvmStatic external fun nativePushLocalSafLatent(q: FloatArray, gain: Float)
+    // M9 (auditoría 512) — accesorio JNI: lee el último snapshot APLICADO
+    // por omega_effect desde el bus local de telemetría
+    // (OMEGA_EFFECT_LOCAL_BUS_PATH, ivanna_omega_jni.cpp). Devuelve
+    // double[3] = {generation, orbe_amount, holos_amount} o null si el bus
+    // no está abierto / aún no hay snapshot válido (fail-closed).
+    @JvmStatic external fun nativeReadControlBusSnapshot(): DoubleArray?
+
+    /**
+     * M9 — último snapshot aplicado por el efecto, leído del bus local.
+     * null = sin binding JNI (librería no cargada / host de pruebas) o sin
+     * snapshot válido aún. Nunca lanza (UnsatisfiedLinkError en host → null).
+     */
+    data class FileSnapshot(val generation: Long, val orbeAmount: Float, val holosAmount: Float)
+
+    @JvmStatic
+    fun readFileSnapshot(): FileSnapshot? = runCatching {
+        val raw = nativeReadControlBusSnapshot() ?: return null
+        if (raw.size < 3) return null
+        val gen = raw[0]
+        if (!gen.isFinite() || gen < 0.0) return null
+        val orbe = raw[1].toFloat()
+        val holos = raw[2].toFloat()
+        if (!orbe.isFinite() || !holos.isFinite()) return null
+        FileSnapshot(gen.toLong(), orbe, holos)
+    }.getOrNull()
     // v2.5.428 — Fatigue Mitigator LOCAL: high-cut IIR 1er orden en Ruta A
     // (ivanna_omega_jni.cpp). El slider de fatiga antes solo enviaba highCut
     // al daemon (muerto); ahora el cutoff vive en el proceso de la app.
@@ -1076,4 +1283,14 @@ object OmegaEngineBridge {
             nativeSetRirDataDir(dst.absolutePath)
         }.getOrDefault(false)
     }
+}
+
+/**
+ * H5 (auditoría 512) — ¿toca re-publicar el estado perceptual completo?
+ * Pura (testeable en host). Nunca enviado (lastResendMs <= 0) = debido de
+ * inmediato; después, debido cuando pasó el intervalo completo (>=).
+ */
+internal fun isPerceptualHeartbeatDue(lastResendMs: Long, nowMs: Long, intervalMs: Long): Boolean {
+    if (lastResendMs <= 0L) return true
+    return nowMs - lastResendMs >= intervalMs
 }

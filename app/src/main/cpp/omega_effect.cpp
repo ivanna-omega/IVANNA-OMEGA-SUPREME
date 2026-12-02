@@ -1513,15 +1513,32 @@ static int32_t omega_process(effect_handle_t self,
     // intento) y fail-closed (sin daemon o ratio inválido -> ratio 1.0 ->
     // memcpy bit-exacto): si falla o no hay daemon, el audio SIGUE intacto
     // y el efecto procesa `frames` como siempre (el retorno se ignora).
-    // Puerta de formato: solo PCM 16-bit estéreo (el bridge solo maneja
-    // int16 intercalado; cualquier otro formato sigue su camino normal
-    // sin ASRC). La máscara 0 = sin informar (tests) = estéreo.
+    // 518 — EL ACTUADOR EN EL CAMINO VIVO: el puente int16 solo corría con
+    // PCM_16_BIT y el efecto recibe FLOAT siempre, así que el ratio
+    // convergido del daemon nunca tocaba el PCM (la deriva se medía pero no
+    // se corregía). processF32() es el mismo Core en float, en la misma
+    // posición. La máscara 0 = sin informar (tests) = estéreo.
+    // TRAMPA 518: process()/processF32() YA publican los frames en todos
+    // sus caminos; reportFrames() solo corre si NINGUNO corrió. Sin el flag
+    // asrcHandled el conteo sería doble y el servo mediría 2x la tasa real
+    // (el ratio se iría al riel ±500 ppm). Antes era seguro solo porque el
+    // camino int16 estaba muerto en producción.
+    bool asrcHandled = false;
     if (inFmt == AUDIO_FORMAT_PCM_16_BIT) {
         const uint32_t asrcChMask = ctx->config.inputCfg.channels & 0x3FFFFu;
         const int asrcChCount = asrcChMask ? __builtin_popcount(asrcChMask) : 2;
         if (asrcChCount == 2) {
             (void)ivanna_asrc_bridge::process(
                 reinterpret_cast<int16_t*>(inBuf->raw), (size_t)frames, 2, 48000);
+            asrcHandled = true;
+        }
+    } else if (inFmt == AUDIO_FORMAT_PCM_FLOAT) {
+        const uint32_t asrcChMask = ctx->config.inputCfg.channels & 0x3FFFFu;
+        const int asrcChCount = asrcChMask ? __builtin_popcount(asrcChMask) : 2;
+        if (asrcChCount == 2) {
+            (void)ivanna_asrc_bridge::processF32(
+                reinterpret_cast<float*>(inBuf->raw), (size_t)frames, 2, 48000);
+            asrcHandled = true;
         }
     }
     // FIX 2.5.475 — Telemetría de frames al asrcd en CUALQUIER formato. El
@@ -1530,7 +1547,10 @@ static int32_t omega_process(effect_handle_t self,
     // veía "sin telemetria de frames" (ratio pegado en 1.0). reportFrames
     // publica el conteo sin tocar el audio: el asrcd ya puede medir la
     // deriva de reloj aunque el resampler int16 no corra aquí.
-    ivanna_asrc_bridge::reportFrames((int64_t)frames);
+    // 518: solo cuando ningún process* corrió (ver asrcHandled arriba).
+    if (!asrcHandled) {
+        ivanna_asrc_bridge::reportFrames((int64_t)frames);
+    }
     // FIX 514-T05 (músculo mudo, T05 BEACON): el músculo (IvannaHalStage)
     // no tenía llamador en producción: nadie publicaba el par write-timing
     // en el SHM de fusión, el daemon veía muscle_health=0 (veredicto

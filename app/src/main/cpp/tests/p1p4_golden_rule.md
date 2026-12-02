@@ -430,3 +430,70 @@ Lectura:
 | `SofaHRTFLoader.hpp/.cpp` | Contadores `LoadCounters`, `loadCounters()`, `resetLoadCountersForTest()` |
 | `jni/ivanna_omega_jni.cpp` | Admisión: kernel Genezi medido nunca cargado en vivo |
 | `NewPhysicsControlCard.kt`, `ControlHelpCatalog.kt` | «Lazo Variacional F» → «Lazo F (heurística…)» |
+
+---
+
+## 8. RE-DERIVACIÓN 2026-12-01 (F1, PR #25 / fix31-shard3)
+
+**Medido en CI (shard-3-slow-a, 2026-12-01), mismo método que §2 (tono
+1 kHz −3 dBFS, trim 0, 2º segundo, HEADPHONES, convención all7−sin-op),
+reproducido idéntico en `RUN-p1p4-b2.txt` / `RUN-p1p4-b3.txt`:**
+
+| Config | netL | netR | marginal media |
+|---|---:|---:|---:|
+| ALL7 | −5.154 | −4.977 | **total −5.065** |
+| sin ORBE | −1.729 | −1.574 | −3.414 |
+| sin HOLOS | −5.110 | −4.944 | −0.039 |
+| sin SALA | −5.030 | −5.030 | −0.035 |
+| sin VOLTERRA | −5.154 | −4.977 | +0.000 |
+| sin ARMONÍA | −5.154 | −4.977 | −0.000 |
+| sin PULSO | −4.861 | −4.684 | −0.293 |
+| sin NEURO | −3.116 | −2.939 | −2.037 |
+
+Suma de marginales **−5.818 dB** | total **−5.065 dB** | **interacción
++0.752 dB**. NEURO efectivo −1.285 dB (LOO + interacción).
+
+**Qué cambió y por qué (F1, `NpeStereoCore::setAgcMakeup`, solo cadena
+fusionada):** el AGC de NEURO ya no normaliza la salida a −18 dB RMS —
+el makeup (inverso exacto 1/agcGain_ tras la rodilla) devuelve el nivel.
+El marginal NEURO pasa de −11.154 a −2.037 dB (+9.117 dB) y el total
+ALL7 de −14.182 a −5.065 dB. El run sin-NEURO NO cambia (−3.028 dB
+media, idéntico a la sonda): todo el movimiento es NEURO. La cadena
+sin NEURO + NEURO con makeup es el comportamiento CORRECTO post-F1
+(el squash de −11 dB era el defecto: obligaba a un trim de +19.482 dB
+que recortaba el 29.7% de las muestras). **Consecuencia: las
+referencias LOO de §2.1 (−14.182, ORBE −6.281, NEURO −11.154, suma
+−16.589, interacción +2.398, nominal NEURO −8.764) describen la cadena
+pre-F1 y quedan SUPERADAS como valores absolutos; el vínculo P8
+(neuroMarg + interacción = nominal) SIGUE valiendo con la tabla
+re-derivada (−1.285 = −1.285, brecha 0.000 dB).** El marginal ORBE se
+mueve +2.867 dB porque con F1 la señal llega ~9 dB más caliente al
+compresor PULSO (que ahora engancha: su marginal pasa de −0.008 a
+−0.293 dB) y la compresión diferencial entre los runs ALL7 y sin-ORBE
+desplaza la atribución; no hay bug separado de ORBE. El marginal
+ARMONÍA a 1 kHz pasa de +0.858 a −0.000 dB (bit-idéntico): hipótesis
+principal, la curva Harman ancla ~0 dB a 1 kHz y el PULSO absorbe el
+resto; mecanismo exacto sin atribuir.
+
+**Trim compilado:** con trim +6.689 dB el neto a 1 kHz es −1.703 dB
+(−1.791/−1.615; mismo número en `D10Corona.MatchedLufsInvariant`).
+El trim es solo ~50% efectivo (pendiente 0.5026 dB/dB — idéntica a la
+bisección D5 en GENEZI, 0.5025): el trim pasa por el compresor PULSO
+2:1. La hipótesis F5 (absorción ~0) queda refutada. El trim que
+cierra 1 kHz es **+10.077 dB**; la absorción en ese punto (5.012 dB)
+se carga a PULSO (efectivo −5.305 dB). Tabla HEADPHONES re-derivada
+en `experience_compiler.cpp` (suma −10.078 dB, trim +10.078 dB).
+
+**Por banda ERB (ALL7, trim 0):** NEURO ya no domina en pérdida
+(977 Hz: dNEURO −2.272 dB; dORBE −3.804 dB). La premisa "NEURO es el
+operador dominante en pérdida" es pre-F1.
+
+**P1 — silencio residual (bass_01 / hotmix_01, solo config ivanna):**
+la cola que supera −90 dBFS es la cola legítima de SALA VIVA (RT60
+0.34 s ≫ 100 ms de inicio de ventana) a su nivel natural post-F1:
+pre-F1 el squash de NEURO la suprimía ~11 dB y quedaba bajo el umbral;
+las op-solo (incluida op_sala) pasan y solo fallan los dos casos más
+fuertes/largos (−6 dBFS; los de −12 dBFS pasan). Matarla sería
+degradar la reverb. Experimento discriminador: re-correr P1 con
+`roomWet = 0` en la config ivanna — si el residuo pasa, la cola es de
+SALA; si sigue fallando, es NEURO/DC/árbitro.

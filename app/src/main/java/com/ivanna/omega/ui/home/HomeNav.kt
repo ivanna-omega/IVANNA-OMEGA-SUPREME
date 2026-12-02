@@ -25,10 +25,8 @@ import com.ivanna.omega.ui.IvannaRoute
  * Las 3 tabs (SONIDO / MÚSICA / SISTEMA) son nivel 0: siempre visibles.
  *
  * Compatibilidad con la reorg paralela (feature/ui-rutas-senalizadas):
- * - La ruta PANELES_CLASICOS y RouteSections/PlainLabelBlock viven en esa
- *   rama, NO en main. Aquí NO se define esa ruta (evita colisión con el
- *   coordinador de integración); Laboratorio la lista como pendiente de
- *   integración, sin navegar a ella.
+ * - La ruta PANELES_CLASICOS se eliminó en la 518 (D9): los paneles
+ *   que alojaba viven en Laboratorio (PanelOrfano) o se eliminaron (D8).
  * - Los veredictos LEGACY de esa reorg (CONTROL DSP CORE, Motor adaptativo,
  *   WFS 4D, OEM, SOFA vía alternativa, 4 Maestros) se respetan: ningún
  *   destino legacy es L1 ni L2 diario; todos van a LAB u OCULTO.
@@ -126,8 +124,6 @@ val RENOMBRES: Map<String, String> = mapOf(
     "GRABAR BARRIDO" to "IR A CONTROL · BARRIDO GENEZI",
     // Obsoleto: FUSIÓN ya no es un destino escondido; es la cadena de Home.
     "ABRIR FUSIÓN" to "— (obsoleto: FUSIÓN es la cadena de Home)",
-    // "4 MAESTROS" duplica exacto 4 controles de FUSIÓN (A.3).
-    "4 MAESTROS" to "RESUMEN DE CADENA (legacy, ver reorg)",
     // La flota era visible en SYSTEM pero su ruta estaba tras DevGate.
     "VISTA DE DIOS · FLOTA" to "FLOTA DEL CONSEJO",
 )

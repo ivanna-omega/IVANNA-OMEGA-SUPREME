@@ -565,6 +565,31 @@ int main() {
                   "v16: SET_FOTOHOLO_STATE aplica bits 6..15 (on, intensidad ~0.5)");
         }
 
+        // GET_FOTOHOLO_STATUS (518, llamador FotoHolo): read-back del último
+        // SET_FOTOHOLO_STATE aceptado. El SET de arriba ya stasheó (taken
+        // vació el pendiente, pero el deseado acumulado sobrevive: es lo
+        // que lee el GET). Sin este comando la app no podía distinguir
+        // "el daemon tiene mi estado" de "el daemon reinició y lo perdió".
+        const std::string fhStatus = handleCommand("{\"action\":\"GET_FOTOHOLO_STATUS\"}", st);
+        check(contains(fhStatus, "\"ok\":true") &&
+              contains(fhStatus, "\"command\":\"GET_FOTOHOLO_STATUS\"") &&
+              contains(fhStatus, "\"published\":true") &&
+              contains(fhStatus, "\"enabled\":true") &&
+              contains(fhStatus, "\"intensity\":0.5000") &&
+              contains(fhStatus, "\"generation\":1"),
+              "518: GET_FOTOHOLO_STATUS lee enabled 1 / intensity 0.5 / gen 1 tras SET");
+        const std::string fhText = handleTextCommand("GET_FOTOHOLO_STATUS", st);
+        check(contains(fhText, "\"ok\":true") && contains(fhText, "\"published\":true"),
+              "518: GET_FOTOHOLO_STATUS por texto -> ok:true published:true");
+        {
+            CommandPlaneState fresh;
+            const std::string never = handleCommand("{\"action\":\"GET_FOTOHOLO_STATUS\"}", fresh);
+            check(contains(never, "\"ok\":true") && contains(never, "\"published\":false") &&
+                  contains(never, "\"enabled\":false") &&
+                  contains(never, "\"generation\":0"),
+                  "518: GET_FOTOHOLO_STATUS sin SET previo -> published:false generation:0");
+        }
+
         // SET_UPMIXING: enabled + immersivity -> campos propios.
         const std::string up = handleCommand(
             "{\"action\":\"SET_UPMIXING\",\"upmixingEnabled\":1,\"upmixingImmersivity\":0.7}", st);

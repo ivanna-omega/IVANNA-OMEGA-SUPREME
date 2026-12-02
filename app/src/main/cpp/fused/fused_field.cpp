@@ -55,10 +55,41 @@ void FusedField::pushParamsToEngines() noexcept {
     // lo manda FieldControls.diffuse (default 0.85, mismo valor vivo).
     hp.amount = isSpeakers() ? 0.0f : controls_.amount;
     hp.diffuse = isSpeakers() ? 0.0f : controls_.diffuse;
+    // 518-V1 (F4): en bocinas (SPEAKERS/GENEZI) el núcleo Green va a
+    // identidad (ver HolosParams::greenBypass): re-renderizar dirección
+    // binaural sobre bocinas colapsa el ILD (6→3.34 dB medido). En
+    // audífonos Green sigue vivo.
+    hp.greenBypass = ivanna::omega_output_is_speakers_like(controls_.mode);
+    // 518-V1-B3: en bocinas el estimador de azimut θ de HOLOS va a 0
+    // (spread 0 → θ=0 en todas las bandas → ITD 0, sin re-render de
+    // dirección). Medido (test 20g G1, HolosOperator directo, tono 1 kHz
+    // ILD 6 dB): con spread 1.2 el estimador fija θ ≈ −60°..−90° por
+    // banda (b07 −1.571 rad) y la rotación ITD por banda inyecta un IPD
+    // que el mezclado κ=0.3 convierte en ILD percibido 12.42 dB (neutro
+    // 3.14 dB) y genera THD+N directo −47.42 dB por la θ no uniforme
+    // entre bandas; con spread 0: ILD percibido 3.14 dB (= neutro) y
+    // THD+N directo −75.52 dB. En bocinas la dirección ya la trae la
+    // escena y la sala la vuelve a mezclar (misma física que F4: la
+    // pre-compensación correcta es dipolar/XTC, no binaural); en
+    // audífonos spread sigue en 1.2, como siempre.
+    hp.spread = ivanna::omega_output_is_speakers_like(controls_.mode)
+                    ? 0.0f
+                    : controls_.spread;
     hp.gamma = controls_.gamma;
     hp.roomRt60 = controls_.roomRt60;
     // Guarda validada (v2.5.411): el K nunca recibe más de 0.002.
-    hp.harmonics = std::clamp(controls_.harmonics, 0.0f, kHolosHarmonicsMaxValidated);
+    // 518-V1-B3 (modo sombra en bocinas): el término K es
+    // intrínsecamente generador de IMD — medido (test 20g G2, Holos
+    // directo, bitono SMPTE): IMD −71.85 dB con harmonics 0.002,
+    // −125.56 dB con harmonics 0; en cadena aporta +0.54 dB de IMD
+    // (−61.48 → −62.02 dB, G4 HARM0) con ILD/THD+N/mono/ganancia/
+    // bandas/P8 bit-idénticos y 0 efecto en el transitorio s1 (G5).
+    // A 0.002 su aporte audible es prácticamente nulo (cabecera de
+    // HolosOperator.hpp), así que en bocinas va a 0; en audífonos
+    // sigue en 0.002, como siempre (audífonos no se tocan).
+    hp.harmonics = ivanna::omega_output_is_speakers_like(controls_.mode)
+                       ? 0.0f
+                       : std::clamp(controls_.harmonics, 0.0f, kHolosHarmonicsMaxValidated);
     hp.warmth = controls_.warmth;
     // Bombeo CERO: pumping=0 → dynamics=1.0 (Γ dinámica de HOLOS como
     // hoy, sin compresión extra); pumping=1 → dynamics=0 (Γ dinámica off).

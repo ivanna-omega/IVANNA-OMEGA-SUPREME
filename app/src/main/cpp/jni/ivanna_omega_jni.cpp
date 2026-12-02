@@ -7481,4 +7481,64 @@ Java_com_ivanna_omega_magisk_OmegaEngineBridge_nativeSetFatigueHighCut(
     g_fatigueHighCutHz.store(std::clamp(highCutHz, 1000.0f, 24000.0f), std::memory_order_relaxed);
 }
 
+// ── M9 (auditoría 512) — lado ARCHIVO de la alerta de divergencia ──────────
+// Binding fino: lee el último snapshot APLICADO por omega_effect desde el
+// bus LOCAL de telemetría (OMEGA_EFFECT_LOCAL_BUS_PATH), el mismo que ya
+// lee audioRouteBridgeLoop() vía s_routeBTelemetryReader. Es el ÚNICO bus
+// que el proceso de la app puede abrir: el bus autoritativo del daemon
+// (/data/adb/ivanna_omega/omega_control_snapshot) es solo-root. El efecto
+// publica ahí su pendingSnap completo (generation + orbe_amount +
+// holos_amount, ver omega_publish_local_telemetry), así que lo leído aquí
+// es lo que el efecto REALMENTE aplicó, no lo que el daemon dice publicar.
+//
+// readLatest() solo avanza con generación NUEVA: se cachea el último
+// snapshot válido para que el doctor pueda comparar STATUS vs archivo
+// aunque no haya cambios recientes. Devuelve double[3] = {generation,
+// orbe_amount, holos_amount} o null si el bus no está abierto / aún no
+// hay snapshot válido (fail-closed: el doctor no dispara la alerta sin
+// dato). Sin I/O propio salvo openReader (una vez) + el mmap ya abierto;
+// nunca lanza ni bloquea el hilo de audio (se llama desde el watchdog,
+// cada 3 s). Reintento de apertura throttled a 1/s.
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_com_ivanna_omega_magisk_OmegaEngineBridge_nativeReadControlBusSnapshot(
+    JNIEnv* env, jclass) {
+    static ivanna::OmegaControlBus s_m9Reader;
+    static bool     s_m9Open     = false;
+    static uint64_t s_m9RetryMs  = 0;
+    static uint64_t s_m9LastGen  = 0;
+    static ivanna::OmegaDspSnapshot s_m9LastSnap{};
+    static bool     s_m9HasSnap  = false;
+
+    if (!s_m9Open) {
+        const uint64_t nowMs = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+        if (nowMs < s_m9RetryMs) return nullptr;
+        s_m9Open = s_m9Reader.openReader(ivanna::OMEGA_EFFECT_LOCAL_BUS_PATH);
+        if (!s_m9Open) {
+            s_m9RetryMs = nowMs + 1000ULL;
+            return nullptr;
+        }
+    }
+    ivanna::OmegaDspSnapshot snap{};
+    if (s_m9Reader.readLatest(snap, s_m9LastGen)) {
+        s_m9LastSnap = snap;
+        s_m9HasSnap  = true;
+    }
+    if (!s_m9HasSnap) return nullptr;
+    if (!std::isfinite(s_m9LastSnap.orbe_amount) ||
+        !std::isfinite(s_m9LastSnap.holos_amount)) {
+        return nullptr;
+    }
+    jdoubleArray out = env->NewDoubleArray(3);
+    if (!out) return nullptr;
+    const jdouble vals[3] = {
+        static_cast<jdouble>(s_m9LastSnap.generation),
+        static_cast<jdouble>(s_m9LastSnap.orbe_amount),
+        static_cast<jdouble>(s_m9LastSnap.holos_amount)
+    };
+    env->SetDoubleArrayRegion(out, 0, 3, vals);
+    return out;
+}
+
 
