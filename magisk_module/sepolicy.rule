@@ -34,6 +34,16 @@ typeattribute ivanna_snapshot_file mlstrustedobject
 allow su ivanna_snapshot_file file { read write open getattr map }
 allow magisk ivanna_snapshot_file file { read write open getattr map }
 allow audioserver ivanna_snapshot_file file { read open getattr map }
+# BUG 519 (verificado en vivo 2026-12-03, Moto G85): el snapshot lo lee
+# el servicio de audio android.hardware.audio.service_64, que corre en el
+# dominio hal_audio_default (UID 1041 audioserver) — NO en el dominio
+# audioserver. Sin esta regla, con SELinux Enforcing el efecto recibía
+# "openReader: ... Permission denied" aunque el DAC lo permitiera. El
+# hot fix (magiskpolicy --live) se pierde en cada reinicio; esta regla en
+# sepolicy.rule la reaplican service.sh y customize.sh en cada arranque.
+# El tránsito por el directorio padre ya lo cubre la regla
+# hal_audio_default ivanna_data_file dir (search getattr open read).
+allow hal_audio_default ivanna_snapshot_file file { read open getattr map }
 allow shell ivanna_snapshot_file file { read open getattr }
 allow untrusted_app ivanna_snapshot_file file { read open getattr map }
 allow untrusted_app_25 ivanna_snapshot_file file { read open getattr map }

@@ -126,10 +126,9 @@ import kotlin.math.sin
  *   de MainActivity. El punto azul de la hamburguesa es un aviso real:
  *   aparece cuando el daemon NO está alcanzable (Ruta B sin daemon).
  *
- * Avatar: la foto de la esposa de Esse NO está en el repo como drawable,
- * así que el círculo central usa el logo de IVANNA
- * (R.drawable.ic_ivanna_logo). Cuando Esse pase la foto, se sustituye
- * ese painter y nada más.
+ * Avatar: el círculo central usa el logo de IVANNA
+ * (R.drawable.ic_ivanna_logo). La foto de su esposa fue para el avatar
+ * del asistente, no para la app: nada aquí queda pendiente de ella.
  */
 @Composable
 fun Consola518Screen(
@@ -393,13 +392,15 @@ fun Consola518Screen(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                // Chips: Daemon Ω (vivo) · Float 64-bit (motor 64-bit).
+                // 520 ítem 6 (P1): chip "Float 64-bit" ELIMINADO. Era
+                // una etiqueta estática sin lectura del motor: no existe
+                // fuente JNI/telemetría fiable del modo float/double del
+                // motor en el frente Kotlin. Queda solo el chip vivo.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatusChip518(
                         label = "Daemon Ω",
                         dotColor = if (daemonOk) PhosphorGreen else TextMuted517
                     )
-                    StatusChip518(label = "Float 64-bit", dotColor = MagistralGold)
                 }
                 // Medidor de espectro dorado (sigue el nivel vivo).
                 val levelNorm = if (levelsLive && metrics.peakLevel.isFinite()) {
@@ -593,7 +594,7 @@ private fun readPhoneStatus(appContext: Context, nowMs: Long): PhoneStatus518 {
     return PhoneStatus518(time = time, network = network, battery = battery)
 }
 
-/** Chip tipo píldora con punto de estado (Daemon Ω / Float 64-bit). */
+/** Chip tipo píldora con punto de estado (Daemon Ω). */
 @Composable
 private fun StatusChip518(label: String, dotColor: Color, modifier: Modifier = Modifier) {
     Row(

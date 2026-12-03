@@ -837,7 +837,10 @@ fun OmegaApp() {
                         com.ivanna.omega.ui.MiSalaScreen(
                             onBack = { nav.popBackStack() },
                             onOpenRirSaf = { nav.navigate(IvannaRoute.AUDIO_CONTROL_HUB) },
-                            onOpenControl = { nav.navigate("dashboard") }
+                            // 520 ítem 3 (P0): el barrido Genezi vive en
+                            // CONTROL_CLASICO (ControlTabScreen /
+                            // GeneziSweepRecorder), no en el dashboard.
+                            onOpenControl = { nav.navigate(IvannaRoute.CONTROL_CLASICO) }
                         )
                     }
                     MiSalaMeasureSection(roomLauncher)

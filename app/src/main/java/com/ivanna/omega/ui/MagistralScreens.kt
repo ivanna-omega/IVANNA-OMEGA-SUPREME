@@ -462,12 +462,16 @@ fun MiEquipoScreen(
                     colors = IvannaComponents.primaryButtonColors()
                 ) { Text("AUDIO HI-RES", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.onAccent) }
                 OutlinedButton(onClick = onOpenControl, modifier = Modifier.weight(1f), colors = IvannaComponents.ghostButtonColors()) {
-                    Text("CAMBIAR SALIDA", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.accentGoldMuted)
+                    // 520 ítem 11 (P2): el destino sigue siendo INICIO
+                    // (el selector de ruta vive en la pantalla principal);
+                    // la etiqueta era nomenclatura legacy ("CONTROL").
+                    Text("CAMBIAR SALIDA · INICIO", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.accentGoldMuted)
                 }
             }
             Text(
-                "La salida (audífonos / Genezi) se cambia en CONTROL: la cadena " +
-                    "adapta lo binaural y lo general según lo que suena.",
+                "La salida (audífonos / Genezi) se cambia en INICIO: el selector " +
+                    "de ruta vive en la pantalla principal y la cadena adapta lo " +
+                    "binaural y lo general según lo que suena.",
                 color = ivannaColors.textSecondary, style = IvannaType.BodySmall, lineHeight = 14.sp
             )
         }

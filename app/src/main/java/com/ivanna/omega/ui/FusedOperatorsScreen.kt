@@ -75,6 +75,7 @@ import com.ivanna.omega.audio.FusedSpatialMode
 import com.ivanna.omega.audio.FusedTonalCurve
 import com.ivanna.omega.audio.SignatureRooms
 import com.ivanna.omega.core.ParameterStore
+import com.ivanna.omega.fotoholo.FotoHoloCaller
 import com.ivanna.omega.ui.theme.AmberSignal
 import com.ivanna.omega.ui.theme.ObsidianEdge
 import com.ivanna.omega.ui.theme.ObsidianSoft
@@ -220,6 +221,10 @@ fun FusedOperatorsScreen(
     ).count { it }
     var heroVisible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { heroVisible = true }
+    // 520 ítem 1 (P0): poblar el read-back GET_FOTOHOLO_STATUS de la
+    // tarjeta FotoHolo al abrir OPERADORES (si no, muestra "sin lectura"
+    // hasta pulsar VERIFICAR RUTA B).
+    LaunchedEffect(Unit) { FotoHoloCaller.refreshDaemonStatus(context) }
     val heroScale by animateFloatAsState(
         targetValue = if (heroVisible) 1f else 0.96f,
         animationSpec = IvannaMotion.Spring.hero(), label = "fusion-hero-in",
@@ -1245,6 +1250,14 @@ fun FusedOperatorsScreen(
                     )
                 }
             }
+
+            // ── FOTOHOLO·Ω ───────────────────────────────────────────────
+            // 520 ítem 1 (P0): el interruptor FotoHolo + estado vivo del
+            // daemon (publicado/encendido/intensidad/generación) vivía solo
+            // tras DevMode en LaboratorioScreen (ruta laboratorio). Ahora
+            // también está en OPERADORES, junto a los demás operadores.
+            // FotoHoloCard es del mismo paquete; no necesita import.
+            FotoHoloCard()
 
             Spacer(Modifier.height(8.dp))
             }

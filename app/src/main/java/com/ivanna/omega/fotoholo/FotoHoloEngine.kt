@@ -168,6 +168,21 @@ object FotoHoloEngine {
         bypass = on
         FotoHoloRouteB.setFotoHoloState(enabled && !bypass, intensity)
     }
+
+    /**
+     * 520 ítem 1 (P0) — re-sincronización del estado deseado.
+     *
+     * Re-deriva la intención de las prefs persistidas ([load]) y la
+     * republica al daemon. El bypass es un override TEMPORAL en memoria
+     * (no se persiste): publica `enabled && !bypass` con `enabled` leído
+     * de prefs, así que un `off`/`bypass` publicado antes no queda
+     * congelado en el daemon aunque la intención guardada siga en ON.
+     * La llama el lazo periódicamente y [FotoHoloCaller] al reconectar.
+     */
+    fun resyncDesiredState(context: Context) {
+        load(context.applicationContext)
+        FotoHoloRouteB.setFotoHoloState(enabled && !bypass, intensity)
+    }
     fun viewerAttached() { viewers++ }
     fun viewerDetached() { viewers = (viewers - 1).coerceAtLeast(0) }
 
@@ -238,6 +253,7 @@ object FotoHoloEngine {
             var lastRouteBBase = Float.NaN
             var lastRouteBPushMs = 0L
             var lastStateRetryMs = 0L
+            var lastStateResyncMs = 0L
             var routeARestorePending = true
 
             while (true) {
@@ -289,6 +305,19 @@ object FotoHoloEngine {
                     if (nowMs - lastStateRetryMs >= 1_500L) {
                         lastStateRetryMs = nowMs
                         FotoHoloRouteB.retryStatePublishIfNeeded()
+                    }
+
+                    // 520 ítem 1 (P0): re-publicación PERIÓDICA del estado
+                    // deseado (cada 30 s), re-derivado de prefs. Sin esto, un
+                    // bypass/off publicado quedaba congelado en el daemon: el
+                    // retry de arriba solo actúa si el publish FALLÓ, y el
+                    // daemon reiniciado (o un estado publicado con bypass)
+                    // nunca se re-sincronizaba sin reinicio de app ni toque
+                    // manual. El coste es un SET_FOTOHOLO_STATE cada 30 s.
+                    if (nowMs - lastStateResyncMs >= 30_000L) {
+                        lastStateResyncMs = nowMs
+                        runCatching { resyncDesiredState(context) }
+                            .onFailure { Log.w(TAG, "resync FotoHolo falló", it) }
                     }
 
                     if (!shouldSample && !modulating && !systemWideRouteActive) {

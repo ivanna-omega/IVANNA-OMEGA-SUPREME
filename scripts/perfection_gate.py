@@ -161,8 +161,12 @@ THRESHOLDS = {
     # el PR #26: CTest 2001/2001, 0 fallos. El umbral sigue la medición
     # real, no se baja para dar cero; si la suite pierde tests, la
     # Puerta lo caza.
-    "ctest_expected_total": 2001,
-    "ctest_expected_passed": 2001,
+    # 2026-12-03 (520): la suite crece de 2001 a 2002 (+1). Medido por
+    # la propia Puerta en main 90aa3cfe (run 47091214379): CTest
+    # 2002/2002, 0 fallos; el único FALLO de esa Puerta era el umbral
+    # desactualizado. El umbral sigue la medición real.
+    "ctest_expected_total": 2002,
+    "ctest_expected_passed": 2002,
     "sofa_expected_total": 694,
 }
 

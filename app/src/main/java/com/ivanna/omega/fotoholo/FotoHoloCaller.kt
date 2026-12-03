@@ -104,10 +104,10 @@ object FotoHoloCaller {
     fun onDaemonReconnected(context: Context) {
         val ctx = context.applicationContext
         runCatching {
-            FotoHoloRouteB.setFotoHoloState(
-                FotoHoloEngine.enabled && !FotoHoloEngine.bypass,
-                FotoHoloEngine.intensity
-            )
+            // 520 ítem 1 (P0): re-derivar de prefs persistidas, no del
+            // estado en memoria: un bypass publicado antes no debe
+            // congelar el daemon en OFF si la intención guardada es ON.
+            FotoHoloEngine.resyncDesiredState(ctx)
             Log.i(TAG, "Daemon reconectado: estado FotoHolo republicado")
         }.onFailure { Log.w(TAG, "No se pudo republicar FotoHolo tras reconexion", it) }
         refreshDaemonStatus(ctx)
@@ -193,6 +193,31 @@ object FotoHoloCaller {
         OutputRoute.BLUETOOTH, OutputRoute.WIRED_AUX, OutputRoute.UNKNOWN ->
             FotoHoloRouteKind.OTHER
     }
+
+    /**
+     * 520 ítem 1 (P0) — consentimiento Wi-Fi desde la tarjeta FotoHolo.
+     *
+     * Vía elegida: PEDIRLO EN LA UI, no desacoplarlo. El sensado Wi-Fi
+     * mide presencia/movimiento (también de otras personas en la sala) y
+     * exige opt-in explícito + ubicación: desacoplar el demonio del
+     * consentimiento convertiría un sensado con opt-in en uno silencioso.
+     * El interruptor de FotoHolo (estado DSP, SET_FOTOHOLO_STATE) NUNCA
+     * dependió de este consentimiento: publica con o sin él. Lo que
+     * estaba acoplado era solo el arranque del demonio de sensado, y eso
+     * se queda así por diseño; lo que faltaba era un sitio visible para
+     * dar/revocar el consentimiento después del gate de primer arranque
+     * (AcousticConsentGate solo se muestra una vez). Este setter es ese
+     * sitio: escribe la misma pref que el gate y re-evalúa el arranque.
+     */
+    fun setWifiSensingOptIn(context: Context, optedIn: Boolean) {
+        context.applicationContext.getSharedPreferences(CONSENT_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(CONSENT_KEY, optedIn).apply()
+        Log.i(TAG, "Consentimiento sensado Wi-Fi ${if (optedIn) "dado" else "revocado"} desde FotoHoloCard")
+        onAppStarted(context.applicationContext)
+    }
+
+    fun isWifiSensingOptedIn(context: Context): Boolean =
+        isWifiOptedIn(context.applicationContext)
 
     internal fun isWifiOptedIn(context: Context): Boolean =
         context.getSharedPreferences(CONSENT_PREFS, Context.MODE_PRIVATE)

@@ -919,7 +919,8 @@ struct OmegaDspSnapshot {
     // hmac en ceros = "sin estampar" (writer sin clave: daemon viejo, o el
     // efecto publicando telemetría en el bus local antes de cargar la clave).
     // La clave vive en SNAPSHOT_HMAC_KEY_PATH (32 bytes crudos, 0640
-    // root:audioserver); la genera el daemon en openWriter() y la lee el
+    // root:audio, grupo 1005 — bug 519: el servicio de audio no tiene el
+    // grupo audioserver); la genera el daemon en openWriter() y la lee el
     // efecto en openReader(). Ver OmegaControlBus::loadHmacKey.
     uint8_t  hmac[32];         // HMAC-SHA256 de bytes [magic .. hmac)
 
@@ -1403,7 +1404,7 @@ public:
 
     // Clave HMAC del snapshot (ABI v19, auditoría 39 H6): 32 bytes crudos.
     // La genera el daemon en openWriter() (root) y la lee el efecto en
-    // openReader() (grupo audioserver, 0640). Sin clave, el bus opera en
+    // openReader() (grupo audio 1005, 0640 — bug 519). Sin clave, el bus opera en
     // modo CRC-only (degradación documentada: el lector de confianza —el
     // efecto— siempre tiene clave tras el arranque del daemon; el proceso
     // app nunca puede leerla por DAC y queda en CRC-only).
@@ -1417,10 +1418,11 @@ public:
 
     // Genera la clave si no existe (o es inválida) y la carga; si ya existe
     // y es válida, solo la carga (clave por instalación: rota al borrar el
-    // fichero). La crea 0640 root:audioserver (fchown a gid 1041; si falla,
-    // 0644 + warning — el HMAC sigue protegiendo la autenticidad). Solo el
-    // daemon (root) puede crearla: el efecto la lee pero no la genera (el
-    // directorio no es grabable para audioserver).
+    // fichero) y repara su grupo a audio si viene de la 519 (0640
+    // root:audioserver). La crea 0640 root:audio (fchown a gid 1005, bug
+    // 519; si falla, 0644 + warning — el HMAC sigue protegiendo la
+    // autenticidad). Solo el daemon (root) puede crearla: el efecto la lee
+    // pero no la genera (el directorio no es grabable para audioserver).
     bool generateHmacKey(const char* keyPath = SNAPSHOT_HMAC_KEY_PATH) noexcept;
 
     bool hasHmacKey() const noexcept { return m_hasHmacKey; }
@@ -1461,6 +1463,15 @@ public:
      *  @param lastSeenGen  IN/OUT: última generation vista por el lector.
      *  @return true si 'out' fue actualizado con un snapshot válido y nuevo. */
     bool readLatest(OmegaDspSnapshot& out, uint64_t& lastSeenGen) const noexcept;
+
+    /** Copia consistente del último snapshot PUBLICADO en la región mmap
+     *  (seqlock; sin checks de generación/HMAC/timestamp: es la región que
+     *  este proceso mapea, la misma que lee el efecto). La usa el bucle del
+     *  daemon para que GET_STATUS reporte los amounts del snapshot que
+     *  realmente se aplica (ítem 5, 520): leer de vuelta lo publicado, no
+     *  el lastSnap en memoria. false = bus no abierto o lectura rota
+     *  (el llamador conserva el último valor conocido). */
+    bool publishedSnapshotCopy(OmegaDspSnapshot& out) const noexcept;
 
     // ── Estado general ────────────────────────────────────────────────────────
 

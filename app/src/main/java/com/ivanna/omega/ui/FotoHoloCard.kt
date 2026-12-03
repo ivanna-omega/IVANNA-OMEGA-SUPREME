@@ -81,6 +81,13 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
     var enabled by remember { mutableStateOf(FotoHoloEngine.enabled) }
     var intensity by remember { mutableStateOf(FotoHoloEngine.intensity) }
     var bypass by remember { mutableStateOf(FotoHoloEngine.bypass) }
+    // 520 ítem 1 (P0): consentimiento Wi-Fi visible aquí. El gate de
+    // primer arranque (AcousticConsentGate) solo se muestra una vez; sin
+    // este interruptor no había forma de darlo después, y el demonio
+    // logueaba "sin consentimiento Wi-Fi" cada ~10 s sin que el usuario
+    // pudiera hacer nada. El estado DSP (interruptor de arriba) no
+    // depende de este consentimiento: solo el demonio de sensado.
+    var wifiOptIn by remember { mutableStateOf(FotoHoloCaller.isWifiSensingOptedIn(context)) }
     var rotation by remember { mutableStateOf(0f) }
     var sceneMenuExpanded by remember { mutableStateOf(false) }
     var subEnvironmentOpen by remember { mutableStateOf(false) }
@@ -142,6 +149,14 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
         // Señalización magistral: etiqueta llana del desplegable de escena.
         PlainLabelBlock(spec = FusedControlSpecs.fotoholoScene)
         Text("Vista paramétrica seleccionada: $selectedScene", color = TextSecondary, style = IvannaType.MicroLabel)
+        // 520 ítem 10 (P2): la escena SOLO guarda preferencia y escala la
+        // visualización 3D de esta tarjeta (sceneScale/depthScale del
+        // Canvas); no modula ningún parámetro DSP. Se señaliza, no se
+        // cablea a preset: no existe mecanismo escena → preset real.
+        Text(
+            "La escena solo guarda tu preferencia y escala la vista 3D de esta tarjeta; no cambia ningún parámetro DSP.",
+            color = TextSecondary, style = IvannaType.MicroLabel
+        )
         TextButton(onClick = { context.startActivity(Intent(context, RoomArCaptureActivity::class.java)) }) {
             Text("ABRIR AR & ESCÁNER RP-88 · CÁMARA 6-DoF", color = AuroraCyan)
         }
@@ -221,6 +236,15 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
         }
         // Señalización magistral: etiqueta llana del bypass.
         PlainLabelBlock(spec = FusedControlSpecs.fotoholoBypass)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Sensado Wi-Fi (demonio FotoHolo)", color = MagistralText, style = IvannaType.ControlLabel)
+            Switch(checked = wifiOptIn, onCheckedChange = { wifiOptIn = it; FotoHoloCaller.setWifiSensingOptIn(context, it) }, colors = IvannaComponents.switchColors())
+        }
+        Text(
+            if (wifiOptIn) "Consentimiento dado: el demonio arranca en sala 2.0+ con ubicación precisa activada. Revocarlo para el demonio al instante."
+            else "Sin consentimiento Wi-Fi: el demonio de sensado no arranca (es lo que loguea cada ~10 s). El interruptor FotoHolo de arriba sigue publicando el estado DSP al daemon.",
+            color = TextSecondary, style = IvannaType.MicroLabel
+        )
 
         val status = when {
             tel.nativeWriteError != null -> "ERROR DE CONTROL: ${tel.nativeWriteError}"
@@ -243,7 +267,8 @@ fun FotoHoloCard(modifier: Modifier = Modifier) {
                 sensingUpdate?.sessionRunning == true ->
                     "Demonio FotoHolo: sensado Wi-Fi en segundo plano · ${sensingUpdate?.observations?.size ?: 0} observaciones · confianza ≤55% (RSSI, sin CSI)."
                 FotoHoloSensingService.isRunning -> "Demonio FotoHolo: en marcha, esperando el primer escaneo."
-                else -> "Demonio FotoHolo: inactivo (el sensado Wi-Fi solo vive en primer plano)."
+                else -> if (!wifiOptIn) "Demonio FotoHolo: inactivo (sin consentimiento Wi-Fi; actívalo arriba)."
+                    else "Demonio FotoHolo: inactivo (revisa ruta 2.0+ y ubicación precisa activada)."
             },
             color = TextSecondary, style = IvannaType.MicroLabel
         )

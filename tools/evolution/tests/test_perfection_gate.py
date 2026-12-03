@@ -177,8 +177,11 @@ class TestPerfectionGateThresholds(unittest.TestCase):
         # 2026-12-02 (518/opción C, PR #26): la suite crece de 1991 a
         # 2001 (+10: test_armonia_zero_ringing). Medido por la propia
         # Puerta en el PR #26: CTest 2001/2001, 0 fallos.
-        self.assertEqual(gate.THRESHOLDS["ctest_expected_total"], 2001)
-        self.assertEqual(gate.THRESHOLDS["ctest_expected_passed"], 2001)
+        # 2026-12-03 (520): la suite crece de 2001 a 2002 (+1). Medido
+        # por la propia Puerta en main 90aa3cfe (run 47091214379):
+        # CTest 2002/2002, 0 fallos.
+        self.assertEqual(gate.THRESHOLDS["ctest_expected_total"], 2002)
+        self.assertEqual(gate.THRESHOLDS["ctest_expected_passed"], 2002)
         self.assertEqual(gate.THRESHOLDS["sofa_expected_total"], 694)
         self.assertTrue(gate.THRESHOLDS_VERSION)
 

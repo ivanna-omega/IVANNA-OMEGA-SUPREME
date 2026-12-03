@@ -923,9 +923,25 @@ int main() {
                 }
             }
             // Estado vivo para GET_STATUS: amounts del último snapshot
-            // vigente (publicado o no en este ciclo).
-            cmdState.snapshotOrbeAmount.store(lastSnap.orbe_amount, std::memory_order_relaxed);
-            cmdState.snapshotHolosAmount.store(lastSnap.holos_amount, std::memory_order_relaxed);
+            // PUBLICADO, leídos de vuelta del bus (ítem 5, 520). En vivo
+            // (519, 2026-12-03) GET_STATUS decía orbe/holos 0.000 con el
+            // snapshot en 1.000/1.200: el espejo anterior copiaba
+            // lastSnap (memoria del daemon), que puede divergir del
+            // fichero que el efecto aplica de verdad (reset de sesión +
+            // re-siembra, segundo escritor, binario rancio). La región
+            // mmap es MAP_SHARED: la relectura ve lo publicado por
+            // cualquier escritor del mismo fichero. Si la relectura
+            // falla (bus no abierto / lectura rota), fallback a lastSnap.
+            {
+                ivanna::OmegaDspSnapshot published{};
+                if (bus.publishedSnapshotCopy(published)) {
+                    cmdState.snapshotOrbeAmount.store(published.orbe_amount, std::memory_order_relaxed);
+                    cmdState.snapshotHolosAmount.store(published.holos_amount, std::memory_order_relaxed);
+                } else {
+                    cmdState.snapshotOrbeAmount.store(lastSnap.orbe_amount, std::memory_order_relaxed);
+                    cmdState.snapshotHolosAmount.store(lastSnap.holos_amount, std::memory_order_relaxed);
+                }
+            }
             if (shmOk && sessionId != lastPublishedSession) {
                 char buf[128];
                 std::snprintf(buf, sizeof(buf), "sesión publicada: %d (gen %llu)",

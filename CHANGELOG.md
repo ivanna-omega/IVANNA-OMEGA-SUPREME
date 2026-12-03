@@ -1,3 +1,15 @@
+# v2.5.520 (810) - 2026-12-03 — FOTOHOLO RE-SINCRONIZADO + SNAPSHOT DURABLE + RESTABLECER EMPUJA NEUTRO + BARRIDO GENEZI + UMBRAL PUERTA 2002
+
+- **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.519 (809) a **2.5.520 (810)**. Push directo a main por orden de Esse (sin ramas).
+- **FOTOHOLO RE-SINCRONIZADO.** Re-publicación periódica del estado deseado desde prefs + en reconexión; interruptor y estado vivo del daemon en OPERADORES; consentimiento Wi-Fi pedible en la tarjeta (sin desacoplar el sensado).
+- **SISTEMA RESTABLECER VALORES AHORA EMPUJA NEUTRO.** `safeSetFusedNeutral()` al motor al restablecer (antes solo reseteaba prefs).
+- **SALA BARRIDO GENEZI.** Navega a CONTROL_CLASICO (antes huérfana) y laboratorios unificados en la ruta con FotoHolo.
+- **SNAPSHOT DURABLE.** El daemon publica 0640 root:audio (1005) desde creación + auto-reparación de grupo, regla SELinux `hal_audio_default` en `sepolicy.rule` del módulo, llave HMAC 0640 root:audio con reparación de grupo; `service.sh` refuerza DAC en arranque.
+- **GET_STATUS CON AMOUNTS REALES.** Reporta los amounts del snapshot publicado (relectura mmap) en vez del espejo en memoria.
+- **LIMPIEZA.** Chip Float 64-bit quitado (sin fuente viva); KDoc avatar sin la suposición de la foto; ISO 226 aplica al soltar; escena FotoHolo señalizada; CAMBIAR SALIDA · INICIO.
+- **PUERTA DE PERFECCIÓN: UMBRAL CTEST 2001 → 2002.** En la CI de la 519 el único FALLO fue `ctest_conteo_distinto_umbral` — CTest 2002/2002 ≠ umbral 2001/2001. Umbral versionado en `scripts/perfection_gate.py` + su test espejo en `tools/evolution/tests/test_perfection_gate.py`.
+- **HONESTO — LIMITACIONES.** Compilación real NO verificada en host (Gradle local bloqueado); la CI debe compilar. Verificación en dispositivo pendiente de Esse.
+
 # v2.5.519 (809) - 2026-12-03 — UI MAGISTRAL DEL BOCETO + ASRC ACTIVO + FOTOHOLO ACTIVO + QOBUZ SIN DESENGANCHE + FIX HMAC DEL EFECTO
 
 - **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.518 (808) a **2.5.519 (809)**. Push directo a main por orden de Esse (sin ramas).

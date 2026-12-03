@@ -160,7 +160,9 @@ val ALL_DESTINATIONS: List<HomeDestination> = listOf(
     HomeDestination("music_intelligence", "MUSIC INTELLIGENCE", "Análisis musical en tiempo real", NavLevel.LAB, "Laboratorio · Inteligencia", 3),
     HomeDestination("visualizer", "VISUALIZADOR DE ESPECTRO", "FFT 64-Band · Bark Perceptual", NavLevel.LAB, "Laboratorio · Motores", 3),
     HomeDestination("adaptive", "ADAPTATIVO (MOTOR)", "Motor adaptativo (legacy, ver reorg)", NavLevel.LAB, "Laboratorio · Motores", 3),
-    HomeDestination("lab", "LABORATORIO DSP", "Sweep · LUFS · THD+N · SNR", NavLevel.LAB, "Laboratorio · Motores", 3),
+    // 520 ítem 8 (P1): sin segunda entrada de laboratorio: "LABORATORIO"
+    // (arriba) ya apunta a IvannaRoute.LABORATORIO; esta duplicaba la
+    // entrada hacia "lab" (IvannaLabScreen, sin FotoHolo).
     HomeDestination(IvannaRoute.ABX_TEST, "PRUEBA ABX", "Validación perceptual", NavLevel.LAB, "Laboratorio · Validación", 3),
     HomeDestination("benchmark", "BENCHMARK & EVIDENCE", "Telemetría y validación acústica", NavLevel.LAB, "Laboratorio · Validación", 3),
     HomeDestination("phase7", "FASE 7: HEGEMONÍA", "Computer Vision & AutoEQ", NavLevel.LAB, "Laboratorio · Inteligencia", 3),

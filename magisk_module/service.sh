@@ -445,6 +445,22 @@ if kill -0 "$PID" 2>/dev/null && [ "$SOCKET_READY" -eq 1 ]; then
                 echo "$(date) SELINUX-BOOT: FALLO relabel snapshot ($STATE/omega_control_snapshot sigue sin ivanna_snapshot_file)" >> "$LOG"
             fi
         fi
+        # BUG 519 (verificado en vivo 2026-12-03): el snapshot y la llave
+        # HMAC nacían 0640 root:audioserver y el servicio de audio
+        # (hal_audio_default, grupo audio 1005 — NO grupo audioserver)
+        # recibía EACCES en openReader(). El daemon ya los crea/repara
+        # como 0640 root:audio en openWriter()/generateHmacKey(), pero
+        # este bloque cubre los ficheros que ya existen de la 519 (o de
+        # un hot fix 0644) ANTES de que el daemon arranque: cinturón +
+        # tirantes en cada boot, igual que el chcon de arriba. No fatal
+        # si falla: el daemon lo repara en su primer openWriter().
+        for _f in "$STATE/omega_control_snapshot" "$STATE/snapshot_hmac.key"; do
+            if [ -e "$_f" ]; then
+                chgrp audio "$_f" 2>/dev/null
+                chmod 0640 "$_f" 2>/dev/null
+                echo "$(date) DAC-519: permisos snapshot/llave reparados ($_f: $(ls -l "$_f" 2>/dev/null | awk '{print $1, $3, $4}'))" >> "$LOG"
+            fi
+        done
     fi
     # 0043: los archivos legacy de /data/local/tmp ya no los lee nadie (el
     # kernel los veía como unlabeled pese a chcon); se eliminan solo si los

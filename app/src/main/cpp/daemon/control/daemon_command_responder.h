@@ -187,10 +187,11 @@ struct CommandPlaneState {
     mutable std::unordered_map<uint32_t,
         std::pair<std::chrono::steady_clock::time_point, uint32_t>> rateWindow;
 
-    // Último snapshot publicado al SHM (lo escribe el bucle principal).
-    // orbe/holos == 0 con perceptualGen == 0 significa "la app nunca
-    // publicó su estado"; con perceptualGen > 0 significa "la app lo
-    // puso en 0" (decisión del usuario, no un fallo).
+    // Último snapshot publicado al SHM (lo escribe el bucle principal,
+    // leído de vuelta del bus: ver buildStatusReply). orbe/holos == 0 con
+    // perceptualGen == 0 significa "la app nunca publicó su estado"; con
+    // perceptualGen > 0 significa "el snapshot publicado lleva 0"
+    // (decisión del usuario o puerta de modo, no un fallo de lectura).
     std::atomic<uint64_t> snapshotGeneration{0};
     // HALLAZGO-01 (513): el bucle principal espeja aquí si el escritor del
     // bus está abierto. GET_HEALTH lo lee de aquí, no del singleton
@@ -549,6 +550,16 @@ inline std::string buildHelloReply(uint32_t clientProto, bool authenticated = fa
 // snapshot publicado). El parse Kotlin de estos 4 campos está PENDIENTE
 // (MagiskBridge.kt, fuera del dominio Ruta B C++); el doctor los leerá
 // cuando el parse exista.
+// SEMÁNTICA (ítem 5, 520): orbe_amount / holos_amount son los amounts
+// del último snapshot PUBLICADO — lo que el efecto aplica de verdad —,
+// leídos de vuelta del bus por el bucle del daemon
+// (ivanna_daemon.cpp: publishedSnapshotCopy), NO lo deseado por la app
+// (desiredPerceptual) ni un espejo del lastSnap en memoria. En vivo (519,
+// 2026-12-03) el espejo viejo decía 0.000 con el snapshot en 1.000/1.200
+// y el RouteBDoctor lo marcó SNAPSHOT_DIVERGED. 0.000 con
+// perceptual_generation == 0 = la app nunca publicó su estado (neutro por
+// diseño); 0.000 con perceptual_generation > 0 = el snapshot publicado
+// lleva 0 (decisión del usuario o puerta de modo), no un fallo de lectura.
 inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
                                     const char* beaconPath = OMEGA_EFFECT_BEACON_PATH) {
     const int32_t sid = st.sessionId.load(std::memory_order_relaxed);

@@ -240,7 +240,12 @@ fun Scaffold518(
                     MiSalaScreen(
                         onBack = { goTab(TABS518[0].route) },
                         onOpenRirSaf = { outerNav.navigate(IvannaRoute.AUDIO_CONTROL_HUB) },
-                        onOpenControl = { goTab(TABS518[0].route) }
+                        // 520 ítem 3 (P0): el barrido Genezi vive en
+                        // CONTROL_CLASICO (ControlTabScreen /
+                        // GeneziSweepRecorder); antes volvía a la pestaña
+                        // CONSOLA. Esta es además la entrada visible a
+                        // CONTROL_CLASICO desde la UI 518 (era huérfana).
+                        onOpenControl = { outerNav.navigate(IvannaRoute.CONTROL_CLASICO) }
                     )
                 }
 

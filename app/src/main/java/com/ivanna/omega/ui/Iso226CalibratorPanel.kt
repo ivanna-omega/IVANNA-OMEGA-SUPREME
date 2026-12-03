@@ -100,6 +100,27 @@ fun Iso226CalibratorPanel(
 
     val isCalibrated = Iso226Calibrator.isCalibrated
 
+    // 520 ítem 9 (P2): aplicar en vivo al soltar el slider. El
+    // effectManager se sube aquí (antes vivía junto al botón, después de
+    // los sliders) para que onValueChangeFinished pueda usarlo. Es el
+    // MISMO camino que el botón APLICAR (applyAll + persist en IO);
+    // si effectManager == null el panel no aplica (igual que el botón,
+    // que se deshabilita) y el usuario sigue viendo la preview.
+    val effectManager = remember {
+        (context.applicationContext as? IVANNAApplication)?.globalEffectManager
+    }
+    fun applyIso226() {
+        if (!applying && effectManager != null) {
+            applying = true
+            scope.launch(Dispatchers.IO) {
+                val result = Iso226Calibrator.applyAll(context, listenPhon, refPhon, effectManager)
+                Iso226Calibrator.persist(context)
+                lastResult = result
+                applying = false
+            }
+        }
+    }
+
     var naelActive by remember {
         mutableStateOf(
             if (com.ivanna.omega.core.IvannaNativeLib.isLoaded)
@@ -192,6 +213,7 @@ fun Iso226CalibratorPanel(
             Slider(
                 value = listenPhon,
                 onValueChange = { listenPhon = it },
+                onValueChangeFinished = { applyIso226() },
                 valueRange = 40f..85f,
                 steps = 44,
                 colors = IvannaComponents.safmusSliderColors()
@@ -220,6 +242,7 @@ fun Iso226CalibratorPanel(
             Slider(
                 value = refPhon,
                 onValueChange = { refPhon = it },
+                onValueChangeFinished = { applyIso226() },
                 valueRange = 70f..90f,
                 steps = 19,
                 colors = IvannaComponents.safmusSliderColors()
@@ -293,11 +316,7 @@ fun Iso226CalibratorPanel(
             }
         }
 
-        // ── Botón APLICAR ──────────────────────────────────────────────────────
-        val effectManager = remember {
-            (context.applicationContext as? IVANNAApplication)?.globalEffectManager
-        }
-
+        // ── Botón APLICAR (mismo camino que soltar el slider) ───────────────
         val haptic = LocalHapticFeedback.current
         val applyPressSource = remember { MutableInteractionSource() }
         val applyPressed = IvannaMotion.rememberIvannaPressed(applyPressSource)
@@ -305,15 +324,7 @@ fun Iso226CalibratorPanel(
         Button(
             onClick = {
                 haptic.ivannaConfirm()
-                if (!applying && effectManager != null) {
-                    applying = true
-                    scope.launch(Dispatchers.IO) {
-                        val result = Iso226Calibrator.applyAll(context, listenPhon, refPhon, effectManager)
-                        Iso226Calibrator.persist(context)
-                        lastResult = result
-                        applying = false
-                    }
-                }
+                applyIso226()
             },
             enabled = !applying && effectManager != null,
             interactionSource = applyPressSource,

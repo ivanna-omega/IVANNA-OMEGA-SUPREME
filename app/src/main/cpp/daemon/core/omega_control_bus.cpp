@@ -9,7 +9,7 @@
  * ABI v19 (Fase 0 de la 518, 2026-12-01: reconciliación de la ABI v18
  * colisionada — fused_* de la 517 + HMAC-SHA256 de la auditoría 39 H6):
  * el snapshot lleva HMAC-SHA256 (campo hmac[32] tras crc32) con clave por
- * instalación en snapshot_hmac.key (0640 root:audioserver). publish()
+ * instalación en snapshot_hmac.key (0640 root:audio, grupo 1005). publish()
  * estampa el HMAC; readLatest() lo verifica antes de aceptar (con recarga
  * por mtime si la clave rotó) y exige timestamp_ms monótono (anti-replay).
  * Sin clave, el bus opera en modo CRC-only con un warning único
@@ -40,17 +40,25 @@ static uint64_t nowMs() noexcept {
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1'000'000ULL);
 }
 
-// GID de audioserver (AID_AUDIOSERVER = 1041, fijo en Android): el grupo
-// que puede leer el snapshot (0640) y la clave HMAC. En Android se resuelve
-// por nombre (como effect_local_files.h con getpwnam); en host es el
-// literal 1041 (el fchown fallará sin root y se aplica el fallback 0644).
-static gid_t audioserverGid() noexcept {
+// GID audio (AID_AUDIO = 1005, fijo en Android): el grupo que puede leer
+// el snapshot (0640) y la clave HMAC. BUG 519 (verificado en vivo
+// 2026-12-03, Moto G85): el servicio de audio
+// (android.hardware.audio.service_64, dominio SELinux hal_audio_default,
+// UID 1041 audioserver) NO tiene el grupo audioserver (1041) entre sus
+// grupos suplementarios; SÍ tiene el grupo audio (1005). Por eso un
+// snapshot 0640 root:audioserver le daba EACCES en openReader() a nivel
+// DAC, antes de que SELinux entrara en juego — la premisa vieja («el
+// efecto lee por grupo audioserver») era falsa para ese proceso. En
+// Android se resuelve por nombre (como effect_local_files.h con
+// getpwnam); en host es el literal 1005 (el fchown fallará sin root y se
+// aplica el fallback 0644).
+static gid_t audioGid() noexcept {
 #if defined(__ANDROID__)
-    if (const struct group* gr = ::getgrnam("audioserver")) {
+    if (const struct group* gr = ::getgrnam("audio")) {
         return gr->gr_gid;
     }
 #endif
-    return static_cast<gid_t>(1041);
+    return static_cast<gid_t>(1005);
 }
 
 // Lee un fichero de clave de exactamente 32 bytes. Devuelve false si no
@@ -92,9 +100,30 @@ bool OmegaControlBus::loadHmacKey(const char* keyPath) const noexcept {
     return true;
 }
 
+// Repara el grupo de una clave HMAC ya existente (best-effort, sin
+// fallar la carga): una clave de la 519 nace 0640 root:audioserver y el
+// servicio de audio no puede leerla (bug 519). Solo la toca el daemon
+// (root); si el chown falla (host sin root) se sigue con lo que haya.
+static void repairHmacKeyGroup(const char* keyPath) noexcept {
+    struct stat st{};
+    if (::stat(keyPath, &st) != 0) return;
+    const gid_t agid = audioGid();
+    if (st.st_gid == agid) return;
+    if (::chown(keyPath, static_cast<uid_t>(-1), agid) != 0) {
+        OMEGA_CTRL_LOGW("generateHmacKey: chown de la clave existente a audio falló (%s) — el efecto seguirá sin leerla si es 0640",
+                        strerror(errno));
+    }
+}
+
 bool OmegaControlBus::generateHmacKey(const char* keyPath) noexcept {
     // Si ya existe una clave válida, reutilizarla (clave por instalación).
-    if (loadHmacKey(keyPath)) return true;
+    // Antes de devolverla, reparar su grupo si viene de la 519 (0640
+    // root:audioserver): sin esto el daemon nunca endurece la clave vieja
+    // y el efecto seguiría sin poder leerla tras cada reinicio.
+    if (loadHmacKey(keyPath)) {
+        repairHmacKeyGroup(keyPath);
+        return true;
+    }
     // Generar 32 bytes de /dev/urandom.
     uint8_t key[32];
     const int ur = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
@@ -116,7 +145,11 @@ bool OmegaControlBus::generateHmacKey(const char* keyPath) noexcept {
     // Crear con O_EXCL (si otro proceso la creó entre medias, cargar esa).
     const int fd = ::open(keyPath, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0640);
     if (fd < 0) {
-        if (errno == EEXIST) return loadHmacKey(keyPath);
+        if (errno == EEXIST) {
+            const bool ok = loadHmacKey(keyPath);
+            if (ok) repairHmacKeyGroup(keyPath);
+            return ok;
+        }
         OMEGA_CTRL_LOGW("generateHmacKey: open(%s) failed: %s (el efecto no puede crearla: solo root)",
                         keyPath, strerror(errno));
         return false;
@@ -127,13 +160,14 @@ bool OmegaControlBus::generateHmacKey(const char* keyPath) noexcept {
         ::close(fd);
         return false;
     }
-    // Grupo audioserver: el efecto (uid 1041) debe poder LEER la clave.
-    // Si el fchown falla (grupo inexistente en host sin root), el fichero
-    // queda 0640 root:root y el efecto no podrá leerlo: se degrada a 0644
-    // con warning (el HMAC sigue protegiendo la autenticidad; solo la
-    // confidencialidad de la clave baja al estado previo al fix).
-    if (::fchown(fd, 0, audioserverGid()) != 0) {
-        OMEGA_CTRL_LOGW("generateHmacKey: fchown a audioserver falló (%s) — clave en 0644 (degradado)",
+    // Grupo audio (bug 519): el efecto (servicio de audio, grupo audio
+    // 1005) debe poder LEER la clave. Si el fchown falla (grupo
+    // inexistente en host sin root), el fichero queda 0640 root:root y el
+    // efecto no podrá leerlo: se degrada a 0644 con warning (el HMAC sigue
+    // protegiendo la autenticidad; solo la confidencialidad de la clave
+    // baja al estado previo al fix).
+    if (::fchown(fd, 0, audioGid()) != 0) {
+        OMEGA_CTRL_LOGW("generateHmacKey: fchown a audio falló (%s) — clave en 0644 (degradado)",
                         strerror(errno));
         (void)::fchmod(fd, 0644);
     }
@@ -182,6 +216,17 @@ bool OmegaControlBus::snapshotCopyLocked(OmegaDspSnapshot& out) const noexcept {
     return false;
 }
 
+// Copia consistente del último snapshot PUBLICADO en la región mmap
+// (seqlock, sin validar generación/HMAC/timestamp: es la región que este
+// proceso mapea, la misma que lee el efecto). La usa el bucle del daemon
+// para que GET_STATUS reporte los amounts del snapshot que realmente se
+// aplica (ítem 5, 520): leer de vuelta lo publicado, no el lastSnap en
+// memoria, cierra cualquier divergencia entre ambos (reset de sesión,
+// re-siembra, segundo escritor). false = bus no abierto o lectura rota.
+bool OmegaControlBus::publishedSnapshotCopy(OmegaDspSnapshot& out) const noexcept {
+    return snapshotCopyLocked(out);
+}
+
 // ── Writer side ───────────────────────────────────────────────────────────────
 
 bool OmegaControlBus::openWriter(const char* path) noexcept {
@@ -196,10 +241,13 @@ bool OmegaControlBus::openWriter(const char* path) noexcept {
         return false;
     }
 
-    // H6/H2: el snapshot es 0640 root:audioserver (el efecto lee por grupo;
+    // H6/H2: el snapshot es 0640 root:audio (el efecto lee por grupo;
     // ninguna app lo lee ni lo escribe por DAC). El 0644 previo lo dejaba
-    // legible por cualquier app (frontera H6). O_NOFOLLOW: el fichero no
-    // debe ser un enlace simbólico (H4-attach).
+    // legible por cualquier app (frontera H6). Grupo audio (1005), NO
+    // audioserver: bug 519 (vivo 2026-12-03) — el servicio de audio no
+    // tiene el grupo audioserver entre sus grupos; con 0640
+    // root:audioserver recibía EACCES en openReader(). O_NOFOLLOW: el
+    // fichero no debe ser un enlace simbólico (H4-attach).
     int fd = ::open(path, O_RDWR | O_CREAT | O_NOFOLLOW, 0640);
     if (fd < 0) {
         OMEGA_CTRL_LOGW("openWriter: open(%s) failed: %s", path, strerror(errno));
@@ -207,7 +255,7 @@ bool OmegaControlBus::openWriter(const char* path) noexcept {
     }
     // Lote 2 (518, fix fchmod): el fchmod era FATAL y se repetía cada
     // 10–20 s en el efecto (audioserver). El fichero lo crea el daemon
-    // (root) y el efecto abre por grupo audioserver (el open O_RDWR
+    // (root) y el efecto abre por grupo audio (el open O_RDWR
     // funciona), pero fchmod es EPERM porque el efecto no es el dueño.
     // El modo ya es adecuado en ese caso: no se exige el fchmod. Se hace
     // fstat ANTES de intentar el fchmod y se salta si el modo ya es 0640;
@@ -225,7 +273,7 @@ bool OmegaControlBus::openWriter(const char* path) noexcept {
     }
     const mode_t curMode = st.st_mode & 0777;
     // Adecuado = el llamador puede escribir (open O_RDWR lo probó) y el
-    // fichero no es world-writable. 0640 (snapshot root:audioserver) y
+    // fichero no es world-writable. 0640 (snapshot root:audio) y
     // 0664 (bus local, la app lee por other) son adecuados.
     const bool modeAdequate = ((curMode & 0002) == 0);
     if (curMode != 0640) {
@@ -241,17 +289,20 @@ bool OmegaControlBus::openWriter(const char* path) noexcept {
         }
     }
     // (si curMode == 0640, no se toca nada: el fchmod es un no-op)
-    // Grupo audioserver: sin él, el efecto (uid 1041) recibe EACCES en
-    // openReader() a nivel DAC, antes de que SELinux entre en juego (el
-    // 0644 previo existía por esto). Si el fchown falla, fallback a 0644
-    // + warning (el HMAC sigue protegiendo la autenticidad). Si el grupo
-    // ya es audioserver, no se intenta el fchown. El fchmod 0644 del
-    // fallback solo se intenta si el modo actual lo necesita; si el modo
-    // ya es adecuado, no se bloquea el bus por el fchmod.
-    const gid_t agid = audioserverGid();
+    // Grupo audio (bug 519): sin él, el efecto (servicio de audio, grupo
+    // audio 1005) recibe EACCES en openReader() a nivel DAC, antes de que
+    // SELinux entre en juego (el 0644 previo existía por esto). Si el
+    // fchown falla, fallback a 0644 + warning (el HMAC sigue protegiendo
+    // la autenticidad). Si el grupo ya es audio, no se intenta el fchown.
+    // Un snapshot viejo de la 519 (0640 root:audioserver) se repara aquí
+    // solo: al reabrirlo el daemon lo pasa a root:audio en cada arranque.
+    // El fchmod 0644 del fallback solo se intenta si el modo actual lo
+    // necesita; si el modo ya es adecuado, no se bloquea el bus por el
+    // fchmod.
+    const gid_t agid = audioGid();
     if (st.st_gid != agid) {
         if (::fchown(fd, 0, agid) != 0) {
-            OMEGA_CTRL_LOGW("openWriter: fchown a audioserver falló (%s) — snapshot en 0644 (degradado)",
+            OMEGA_CTRL_LOGW("openWriter: fchown a audio falló (%s) — snapshot en 0644 (degradado)",
                             strerror(errno));
             if (!modeAdequate && ::fchmod(fd, 0644) != 0) {
                 OMEGA_CTRL_LOGW("openWriter: FATAL fchmod 0644 failed: %s", strerror(errno));
@@ -267,7 +318,7 @@ bool OmegaControlBus::openWriter(const char* path) noexcept {
     // fichero pre-creado por otro uid (o un enlace, ya descartado por
     // O_NOFOLLOW) se rechaza: no se adopta contenido de origen desconocido.
     // Lote 2: antes se exigía st_uid == geteuid(), lo que rechazaba el
-    // bus local / snapshot root:audioserver cuando el efecto (audioserver)
+    // bus local / snapshot root:audio cuando el efecto (audioserver)
     // lo abría como writer — el FATAL fchmod y este rechazo eran el mismo
     // bloqueo. Root es el daemon de confianza, no un origen desconocido.
     const bool isReg = S_ISREG(st.st_mode);
@@ -460,7 +511,7 @@ bool OmegaControlBus::openReader(const char* path) noexcept {
     m_fileIno = static_cast<uint64_t>(st.st_ino);
     m_fileMtime = static_cast<int64_t>(st.st_mtime);
     m_lastAcceptedTimestampMs = 0;
-    // Clave HMAC (best-effort): el efecto la lee (grupo audioserver); la
+    // Clave HMAC (best-effort): el efecto la lee (grupo audio); la
     // app no puede (EACCES: ensureHmacKey lo recordará y no reintentará).
     // Si aún no existe, ensureHmacKey() la reintentará <= 1/s.
     (void)loadHmacKey();

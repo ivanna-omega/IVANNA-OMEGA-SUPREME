@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.ivanna.omega.BuildConfig
 import com.ivanna.omega.audio.FusedControls
+import com.ivanna.omega.audio.FusedControlsBridge
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.ui.DevMode
 import com.ivanna.omega.ui.IvannaRoute
@@ -197,8 +198,14 @@ fun System517Screen(
                         val store = ParameterStore(context)
                         store.saveFusedControls(FusedControls())
                         store.setCurrentAudioProfileId(null)
+                        // 520 ítem 2 (P0): empujar el neutro al motor EN EL
+                        // ACTO (mismo safeSetFusedNeutral de TODO NEUTRO en
+                        // FusedOperatorsScreen). Antes solo se persistía el
+                        // neutro y el motor conservaba los valores viejos
+                        // hasta el próximo push.
+                        FusedControlsBridge.safeSetFusedNeutral()
                     }
-                    resetMessage = "Valores restablecidos: FUSIÓN a fábrica y perfil borrado (al abrir, vuelve Rock 70s)."
+                    resetMessage = "Valores restablecidos y empujados al motor: FUSIÓN a fábrica y perfil borrado (al abrir, vuelve Rock 70s)."
                 }) { Text("RESTABLECER VALORES") }
                 if (resetMessage.isNotEmpty()) {
                     Text(resetMessage, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
@@ -214,7 +221,12 @@ fun System517Screen(
                 subtitle = "Diagnóstico interno · no es escucha diaria.",
                 accent = Accent517.green
             )
-            QuickLinkCard517("Laboratorio DSP", "Sweep · LUFS · THD+N · SNR", Icons.Filled.Science, Accent517.green) { onOpenOuter("lab") }
+            // 520 ítem 8 (P1): UNA sola entrada de laboratorio. Antes
+            // esta tarjeta abría "lab" (IvannaLabScreen, sin FotoHolo)
+            // mientras CONSOLA ··· → LABORATORIO abría "laboratorio"
+            // (LaboratorioScreen, con FotoHolo). Ahora ambas apuntan a
+            // la misma ruta laboratorio.
+            QuickLinkCard517("Laboratorio", "Diagnóstico interno · FotoHolo · Spatial", Icons.Filled.Science, Accent517.green) { onOpenOuter(IvannaRoute.LABORATORIO) }
             QuickLinkCard517("Estado de motores", "RouteDspCalibrator · USB Pro · HRTF · Backend · Daemon", Icons.Filled.Memory, Accent517.cyan) { onOpenOuter("engines_status") }
             QuickLinkCard517("Centro de control OEM++", "Dashboard · HRTF · SAF/RIR · IA · Térmico · Telemetría", Icons.Filled.Dashboard, Accent517.cyan) { onOpenOuter("oem_dashboard") }
             QuickLinkCard517("✦ 5 Ejes de Supremacía", "Celosía · CVNN · SNN-HOA · Pinna INR · Farrow", Icons.Filled.Hub, Accent517.green) { onOpenOuter(IvannaRoute.SUPREME_AXES_HUB) }
