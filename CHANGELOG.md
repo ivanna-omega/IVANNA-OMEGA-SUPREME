@@ -1,3 +1,11 @@
+# v2.5.521 (811) - 2026-12-03 — PHA-6 V2.1 HCR ACTIVO POR DEFECTO EN BOCINAS 2.0
+
+- **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.520 (810) a **2.5.521 (811)**. Push directo a main por orden de Esse (sin ramas), con los 2 fallos de host documentados abajo.
+- **PHA-6 V2.1 HOLOGRAFÍA CAUSAL RESONANTE ACTIVA POR DEFECTO EN BOCINAS 2.0.** Plan N0 activo (mezcla 0.35, ξ ≈ 0.0601 publicado para telemetría, sin degradar y sin doble degradación), topología Genezi N1 precargada (sala 4.0×7.0 m, escucha a 3.00 m), snapshot HCR propio (`HcrSnapshotV2`; `OmegaDspSnapshot` v1 intacto), 32 controles con especificación en la tarjeta y telemetría V2 (23 valores). Cableado en Ruta A (FusedChain) y Ruta B (omega_effect, refresco solo vía SET_CONFIG). ORBIT sigue gated (sin fuente de confianza de trayectoria).
+- **HCR 121/121 TESTS EN VERDE.** T036 (N0 activo), T037 (Genezi N1) y T038 (handshake ABI) incluidos. Suite completa medida en host: 2121/2123.
+- **HONESTO — ISSUES CONOCIDOS (rendimiento en host bajo carga, NO funcionales).** #1656 `P0ReferenceLock.CpuXruns`: p50 1960 vs límite congelado 1562 (p99 3040 vs 2632). #2117 `test_route_a_asrc`: coste ASRC 765.6 µs (ASRC+Ψ 974.2 µs) vs presupuesto 500 µs por bloque. Todo lo funcional pasa (ratios, THD+N, continuidad, fail-closed). El pin queda en 2002/2002 y la Puerta de Perfección sigue en rojo hasta que se resuelvan o Esse ordene re-baseline.
+- **PENDIENTE DE VERIFICACIÓN.** Kotlin por CI (Gradle local bloqueado); hold-out T033; T031 real en el G85; la escucha de Esse (M8) es la primera prueba real y su veredicto decide si HCR sigue activo por defecto en la 522+. RESTABLECER a fábrica HCR (N0 activo) decidido, implementación diferida (hoy el motor es fail-safe: en neutro HCR no procesa audio).
+
 # v2.5.520 (810) - 2026-12-03 — FOTOHOLO RE-SINCRONIZADO + SNAPSHOT DURABLE + RESTABLECER EMPUJA NEUTRO + BARRIDO GENEZI + UMBRAL PUERTA 2002
 
 - **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.519 (809) a **2.5.520 (810)**. Push directo a main por orden de Esse (sin ramas).
