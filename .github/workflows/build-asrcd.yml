@@ -66,7 +66,7 @@ jobs:
           ./test_asrc_telemetry_518 | tee telemetry518.log
           grep -q "0 fallan" telemetry518.log
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ivanna_asrcd-aarch64
           path: magisk_module/system/bin/ivanna_asrcd
