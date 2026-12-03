@@ -1,0 +1,134 @@
+[
+  {
+    "id": "but-l207-spk05-mic01-pos17",
+    "file": "but-reverbdb/extracted/VUT_FIT_L207/MicID01/SpkID05_20171229_S/17/RIR/IR_sweep_15s_45Hzto22kHz_FS16kHz.v00.wav",
+    "source": "but-reverbdb",
+    "room": "VUT_FIT_L207",
+    "license": "CC-BY 4.0",
+    "rt60_t20_s": 0.4923,
+    "tilt_rms_db": 2.002,
+    "esse_dist": 3.333,
+    "default": false
+  },
+  {
+    "id": "but-hotel-room112-spk01-mic01-pos05",
+    "file": "but-reverbdb/extracted/Hotel_SkalskyDvur_Room112/MicID01/SpkID01_20170906_S/05/RIR/IR_sweep_15s_45Hzto22kHz_FS16kHz.v00.wav",
+    "source": "but-reverbdb",
+    "room": "Hotel_SkalskyDvur_Room112",
+    "license": "CC-BY 4.0",
+    "rt60_t20_s": 0.4274,
+    "tilt_rms_db": 5.666,
+    "esse_dist": 7.711,
+    "default": false
+  },
+  {
+    "id": "but-hotel-room112-spk03-mic01-pos16",
+    "file": "but-reverbdb/extracted/Hotel_SkalskyDvur_Room112/MicID01/SpkID03_20170906_S/16/RIR/IR_sweep_15s_45Hzto22kHz_FS16kHz.v00.wav",
+    "source": "but-reverbdb",
+    "room": "Hotel_SkalskyDvur_Room112",
+    "license": "CC-BY 4.0",
+    "rt60_t20_s": 0.4255,
+    "tilt_rms_db": 5.871,
+    "esse_dist": 7.711,
+    "default": true
+  },
+  {
+    "id": "but-q301-spk01-mic01-pos06-v01",
+    "file": "but-reverbdb/extracted/VUT_FIT_Q301/MicID01/SpkID01_20170910_T/06/RIR/IR_sweep_15s_45Hzto22kHz_FS16kHz.v01.wav",
+    "source": "but-reverbdb",
+    "room": "VUT_FIT_Q301",
+    "license": "CC-BY 4.0",
+    "rt60_t20_s": 0.4272,
+    "tilt_rms_db": 3.144,
+    "esse_dist": 18.845,
+    "default": false
+  },
+  {
+    "id": "but-l207-spk01-mic01-pos11",
+    "file": "but-reverbdb/extracted/VUT_FIT_L207/MicID01/SpkID01_20171223_S/11/RIR/IR_sweep_15s_45Hzto22kHz_FS16kHz.v00.wav",
+    "source": "but-reverbdb",
+    "room": "VUT_FIT_L207",
+    "license": "CC-BY 4.0",
+    "rt60_t20_s": 0.5754,
+    "tilt_rms_db": 4.286,
+    "esse_dist": 3.333,
+    "default": false
+  },
+  {
+    "id": "but-l207-spk03-mic01-pos31",
+    "file": "but-reverbdb/extracted/VUT_FIT_L207/MicID01/SpkID03_20171229_S/31/RIR/IR_sweep_15s_45Hzto22kHz_FS16kHz.v00.wav",
+    "source": "but-reverbdb",
+    "room": "VUT_FIT_L207",
+    "license": "CC-BY 4.0",
+    "rt60_t20_s": 0.5749,
+    "tilt_rms_db": 6.612,
+    "esse_dist": 3.333,
+    "default": false
+  },
+  {
+    "id": "but-l212-spk03-mic01-pos30",
+    "file": "but-reverbdb/extracted/VUT_FIT_L212/MicID01/SpkID03_20170820_S/30/RIR/IR_sweep_15s_45Hzto22kHz_FS16kHz.v00.wav",
+    "source": "but-reverbdb",
+    "room": "VUT_FIT_L212",
+    "license": "CC-BY 4.0",
+    "rt60_t20_s": 0.5856,
+    "tilt_rms_db": 4.514,
+    "esse_dist": 4.595,
+    "default": false
+  },
+  {
+    "id": "but-l212-spk01-mic01-pos12",
+    "file": "but-reverbdb/extracted/VUT_FIT_L212/MicID01/SpkID01_20170818_T/12/RIR/IR_sweep_15s_45Hzto22kHz_FS16kHz.v00.wav",
+    "source": "but-reverbdb",
+    "room": "VUT_FIT_L212",
+    "license": "CC-BY 4.0",
+    "rt60_t20_s": 0.5959,
+    "tilt_rms_db": 8.448,
+    "esse_dist": 4.595,
+    "default": false
+  },
+  {
+    "id": "but-l207-spk01-mic01-pos16",
+    "file": "but-reverbdb/extracted/VUT_FIT_L207/MicID01/SpkID01_20171225_T/16/RIR/IR_sweep_15s_45Hzto22kHz_FS16kHz.v00.wav",
+    "source": "but-reverbdb",
+    "room": "VUT_FIT_L207",
+    "license": "CC-BY 4.0",
+    "rt60_t20_s": 0.7131,
+    "tilt_rms_db": 4.139,
+    "esse_dist": 3.333,
+    "default": false
+  },
+  {
+    "id": "but-l207-spk04-mic01-pos16",
+    "file": "but-reverbdb/extracted/VUT_FIT_L207/MicID01/SpkID04_20171229_S/16/RIR/IR_sweep_15s_45Hzto22kHz_FS16kHz.v00.wav",
+    "source": "but-reverbdb",
+    "room": "VUT_FIT_L207",
+    "license": "CC-BY 4.0",
+    "rt60_t20_s": 0.7247,
+    "tilt_rms_db": 5.133,
+    "esse_dist": 3.333,
+    "default": false
+  },
+  {
+    "id": "but-l212-spk05-mic01-pos15",
+    "file": "but-reverbdb/extracted/VUT_FIT_L212/MicID01/SpkID05_20170820_S/15/RIR/IR_sweep_15s_45Hzto22kHz_FS16kHz.v00.wav",
+    "source": "but-reverbdb",
+    "room": "VUT_FIT_L212",
+    "license": "CC-BY 4.0",
+    "rt60_t20_s": 0.7263,
+    "tilt_rms_db": 7.641,
+    "esse_dist": 4.595,
+    "default": false
+  },
+  {
+    "id": "but-l212-spk02-mic01-pos23-v01",
+    "file": "but-reverbdb/extracted/VUT_FIT_L212/MicID01/SpkID02_20170820_T/23/RIR/IR_sweep_15s_45Hzto22kHz_FS16kHz.v01.wav",
+    "source": "but-reverbdb",
+    "room": "VUT_FIT_L212",
+    "license": "CC-BY 4.0",
+    "rt60_t20_s": 0.7189,
+    "tilt_rms_db": 8.724,
+    "esse_dist": 4.595,
+    "default": false
+  }
+]
