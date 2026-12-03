@@ -13,19 +13,21 @@ import com.ivanna.omega.audio.RouteSelection
 import com.ivanna.omega.audio.VoiceProtectionManager
 import com.ivanna.omega.dsp.DSPState
 import com.ivanna.omega.ui.magistral517.Magistral517Scaffold
+import com.ivanna.omega.ui.boceto518.Scaffold518
 
 /**
- * MainScaffold — v2.5.517: delega en [Magistral517Scaffold].
+ * MainScaffold — v2.5.518: delega en [Scaffold518] (boceto de Esse).
  *
  * La firma NO cambia (MainActivity la llama igual), pero la cáscara es la
- * nueva: 5 pestañas (ESCUCHA · CONTROLES · FUSIÓN · MÚSICA · SISTEMA), dock
- * expresivo y transiciones con muelle. El hub SYSTEM viejo (lista plana de
- * ~30 tarjetas con el mismo punto de color como icono) se retiró: su
- * reemplazo es `System517Screen` (mismo paquete 517), con 4 grupos
- * ordenados por uso y el diagnóstico detrás del Modo desarrollador.
+ * del boceto: 5 pestañas (CONSOLA · OPERADORES · EQ · SALA · SISTEMA),
+ * consola con tarjeta/isla/espectro dorado, IVANNA ACTIVA y tarjetas
+ * ORBE·Ω / HOLOS·Ω con CANTIDAD viva.
  *
- * No se borra funcionalidad: todas las rutas del NavHost de MainActivity
- * siguen montadas y alcanzables desde el dock o desde SISTEMA 517.
+ * LEGACY (518, sin borrar): [Magistral517Scaffold] (5 pestañas
+ * ESCUCHA · CONTROLES · FUSIÓN · MÚSICA · SISTEMA) queda como cáscara
+ * anterior, marcada @Deprecated en su archivo. No se borra nada: si el
+ * boceto se revierte, el delegado vuelve a ser Magistral517Scaffold con
+ * un cambio de una línea aquí.
  */
 @Composable
 fun MainScaffold(
@@ -48,7 +50,7 @@ fun MainScaffold(
     routeDetail: String = "",
     onSelectRoute: (RouteSelection) -> Unit = {}
 ) {
-    Magistral517Scaffold(
+    Scaffold518(
         outerNav = outerNav,
         dsp = dsp,
         adaptiveBack = adaptiveBack,

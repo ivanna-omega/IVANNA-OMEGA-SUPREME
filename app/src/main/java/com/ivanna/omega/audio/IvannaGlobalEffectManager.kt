@@ -537,6 +537,40 @@ internal fun decideOrphanRecreation(
     )
 }
 
+/**
+ * 518-QOBUZ — Decisión pura: ¿qué sesión suprime la guarda de huérfano tras
+ * un desalojo por beacon congelado? Devuelve la sesión desalojada (usable)
+ * o 0 (sin supresión).
+ *
+ * CAUSA RAÍZ DEL BUCLE (verificado en código, 2026-12-03): el beacon es
+ * GLOBAL (un solo archivo mmap, frames compartidos por todas las instancias
+ * de omega), así que el silencio del beacon NO identifica por sí solo a la
+ * sesión muerta — y el desalojo por huérfano (checkAttachedEffectOrphan)
+ * usaba closeSession(), cuya gracia anti-flapping de 2 s era CANCELADA en
+ * el MISMO ciclo por el doctor: diagnosticaba NOT_ATTACHED (acoplado=0,
+ * descubierta=D) → RETRY_ATTACH → tryAttachDiscoveredSession →
+ * openSession(D), que cancela el cierre pendiente y sale temprano porque la
+ * sesión sigue en activeSessions con el MISMO omega muerto. El desalojo
+ * nunca liberaba nada y la verificación pendiente del doctor (5 ciclos) se
+ * reseteaba cada ~9 s al re-armarse RETRY_ATTACH, así que el camino que
+ * debía suprimir el re-acople (repairFailed → detachedOrphanSessionId) era
+ * INALCANZABLE. Resultado: el efecto quedaba pegado para siempre a la
+ * sesión muerta (p. ej. YT Music 225) mientras Qobuz sonaba en otra sesión
+ * sin DSP, en un bucle desalojar-cancelar-reacoplar de 9 s que nunca
+ * soltaba el objeto ni el presupuesto del APM.
+ *
+ * REGLA (518-QOBUZ): desalojar por huérfano ARMA la guarda con la sesión
+ * desalojada (detachedOrphanSessionId): shouldAttachDiscoveredSession ya
+ * la respeta (false para ese ID), así que ni el doctor en el mismo ciclo
+ * ni el watchdog en los siguientes pueden re-acoplarla hasta que la
+ * sesión descubierta CAMBIE (rotación de Qobuz: acople inmediato a la
+ * viva, sin backoff heredado, F5c) o pasen 60 s (ORPHAN_GUARD_TIMEOUT_MS:
+ * un transitorio merece una sonda fresca). La guarda es POR SESIÓN: una
+ * sesión viva distinta nunca queda bloqueada por la muerta.
+ */
+internal fun orphanGuardSessionAfterEviction(evictedSessionId: Int): Int =
+    if (isUsableSessionId(evictedSessionId)) evictedSessionId else 0
+
 class IvannaGlobalEffectManager(
     private val context: android.content.Context
 ) {
@@ -1376,9 +1410,18 @@ class IvannaGlobalEffectManager(
         }
         Log.i(TAG, "Sesión real descubierta por el daemon: $discoveredId (gen=$discoveredGen) — acoplando omega a la sesión real")
         // La sesión descubierta cambió: liberar la anterior.
+        // 518-QOBUZ — liberación INMEDIATA (closeSessionNow), no con gracia:
+        // el acople a la sesión nueva corre EN ESTE MISMO ciclo, así que con
+        // closeSession() la vieja seguiría ocupando el presupuesto del APM
+        // (v2.5.486: 4 instancias max, Error -3 "memory limit exceeded") y el
+        // hilo de salida (K1-rev: un solo omega por hilo, -38) justo al crear
+        // el efecto nuevo. La gracia anti-flapping (2.5.474) protege el
+        // CLOSE+OPEN de la MISMA sesión (<1 s, Qobuz); aquí el ID cambió, la
+        // vieja está superada por definición — y la rama de rotación del
+        // doctor ya liberaba inmediato (closeSessionNow) por la misma razón.
         if (discoveredAttachedSessionId != 0 && discoveredAttachedSessionId != discoveredId) {
             Log.i(TAG, "Sesión descubierta cambió: $discoveredAttachedSessionId -> $discoveredId — liberando la anterior")
-            closeSession(discoveredAttachedSessionId)
+            closeSessionNow(discoveredAttachedSessionId)
             discoveredAttachedSessionId = 0
         }
         // K1-rev (diagnóstico en vivo 23:01 CST): el omega global (sesión 0)
@@ -1447,12 +1490,22 @@ class IvannaGlobalEffectManager(
      * escáner (que actualiza `activePlayingSessionIds`). Lee el contador de
      * frames del beacon (DSPBridge.effectBeaconFrames()) y, si la sesión
      * descubierta sigue siendo la acoplada, la música sigue sonando y los
-     * frames llevan 3 ciclos congelados (~9 s), destruye el efecto huérfano
-     * y limpia el backoff para que el próximo ciclo re-acople INMEDIATO en
-     * la misma sesión real. Anti-churn: como mucho 1 recreación cada 30 s.
-     * Fail-closed: si el beacon no se puede leer, no se destruye nada.
+     * frames llevan 3 ciclos congelados (~9 s), destruye el efecto huérfano.
      *
-     * @return true si se recreó el efecto huérfano, false en caso contrario.
+     * 518-QOBUZ (2026-12-03) — el desalojo es INMEDIATO (closeSessionNow) y
+     * ARMA la guarda de huérfano con la sesión desalojada
+     * (orphanGuardSessionAfterEviction): con closeSession() la gracia de 2 s
+     * era cancelada en el MISMO ciclo por el doctor (NOT_ATTACHED →
+     * RETRY_ATTACH → openSession cancelaba el cierre y re-acoplaba el MISMO
+     * omega muerto), así que el desalojo nunca liberaba nada y Qobuz se
+     * quedaba sin DSP pegado a la sesión muerta. Con la guarda armada, el
+     * re-acople a esa sesión queda suprimido hasta que la descubierta
+     * cambie (rotación de Qobuz: acople inmediato a la viva) o pasen 60 s
+     * (ORPHAN_GUARD_TIMEOUT_MS: una sonda fresca tras un transitorio).
+     * Anti-churn: como mucho 1 recreación cada 30 s. Fail-closed: si el
+     * beacon no se puede leer, no se destruye nada.
+     *
+     * @return true si se desalojó el efecto huérfano, false en caso contrario.
      */
     @Synchronized
     internal fun checkAttachedEffectOrphan(): Boolean {
@@ -1483,13 +1536,23 @@ class IvannaGlobalEffectManager(
         lastOrphanRecreateMs = now
         Log.w(TAG, "Ruta B HUÉRFANA: efecto acoplado a sesión $attached sin procesar frames " +
             "(${orphanBeaconState.unchangedCycles} ciclos × 3 s) mientras la música sigue sonando — " +
-            "recreando el efecto en la sesión real")
-        closeSession(attached)
+            "desalojando el efecto en la sesión muerta")
+        // 518-QOBUZ — liberación INMEDIATA, no con gracia: closeSession()
+        // programa el release a 2 s y el doctor, en ESTE mismo ciclo,
+        // diagnostica NOT_ATTACHED y re-acopla la misma sesión con
+        // RETRY_ATTACH → openSession() cancela el cierre pendiente y el
+        // omega muerto sobrevive (bucle de 9 s que nunca libera nada).
+        // closeSessionNow() libera el objeto AHORA (y limpia su backoff).
+        closeSessionNow(attached)
         discoveredAttachedSessionId = 0
+        // 518-QOBUZ — armar la guarda con la sesión desalojada: sin esto el
+        // próximo ciclo re-acoplaría la misma sesión muerta que el daemon
+        // sigue publicando (el beacon es global: su silencio no distingue
+        // la sesión muerta de la viva). La guarda expira al cambiar la
+        // sesión descubierta o a los 60 s (ver tryAttachDiscoveredSession).
+        detachedOrphanSessionId = orphanGuardSessionAfterEviction(attached)
+        detachedOrphanSessionAtMs = SystemClock.elapsedRealtime()
         orphanBeaconState = OrphanBeaconState(-1, 0)
-        // closeSession ya limpió el backoff (omegaRetryAttempts/omegaLastAttemptMs):
-        // el attach anterior demostró no funcionar, así que el próximo ciclo
-        // de watchdog re-acopla INMEDIATO (sin esperar el delay de reintento).
         return true
     }
 
@@ -1781,7 +1844,14 @@ class IvannaGlobalEffectManager(
             if (EffectLiveness.isAlive(status)) continue
             Log.w(TAG, "Sesion $sid: efecto muerto (status=$status) — recreando tras reinicio de audioserver")
             val pkg = fx.sourcePackage
-            closeSession(sid)
+            // 518-QOBUZ — liberación INMEDIATA, no con gracia: closeSession()
+            // programa el release a 2 s y el openSession() de la línea
+            // siguiente lo CANCELA (pendingClose.remove().cancel(false)) y
+            // sale temprano por containsKey — la "recuperación" era un
+            // no-op que dejaba los objetos muertos en activeSessions y el
+            // contador recovered++ mentía. Con closeSessionNow() la sesión
+            // queda realmente liberada y openSession() crea efectos nuevos.
+            closeSessionNow(sid)
             openSession(sid, pkg)
             recovered++
         }

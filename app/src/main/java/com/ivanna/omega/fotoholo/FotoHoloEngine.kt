@@ -110,7 +110,26 @@ object FotoHoloEngine {
         try {
             val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             genezyPrefs = p
-            enabled = p.getBoolean("enabled", false)
+            // ACTIVACIÓN 518 (orden de Esse: FotoHolo ACTIVO): antes el
+            // valor por defecto era OFF y nada lo encendía salvo el
+            // interruptor manual de la tarjeta — con la 518 instalada el
+            // motor publicaba SET_FOTOHOLO_STATE enabled=0 y la puerta
+            // "FotoHolo apagado" de FotoHoloCallerPolicy bloqueaba además
+            // el demonio de sensado. Activación única con marcador: la
+            // primera carga tras esta versión enciende FotoHolo aunque
+            // hubiera un `false` guardado de antes; un apagado EXPLÍCITO
+            // posterior del usuario (interruptor de la tarjeta) se
+            // respeta, porque el marcador ya está puesto y load() vuelve
+            // a leer el valor guardado. El consentimiento Wi-Fi NO se
+            // toca: el sensado sigue exigiendo opt-in + ubicación + ruta
+            // sala 2.0+ (fail-closed); esto solo enciende el motor.
+            if (!p.getBoolean("enabled_activated_518", false)) {
+                enabled = true
+                p.edit().putBoolean("enabled", true)
+                    .putBoolean("enabled_activated_518", true).apply()
+            } else {
+                enabled = p.getBoolean("enabled", true)
+            }
             intensity = p.getFloat("intensity", 0.6f).let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0.6f }
             genezyProfileEnabled = p.getBoolean("genezy_profile_enabled", false)
             genezyLateralExtension = p.getBoolean("genezy_lateral_extension", true)
@@ -130,6 +149,15 @@ object FotoHoloEngine {
         enabled = on
         save(context)
         FotoHoloRouteB.setFotoHoloState(enabled && !bypass, intensity)
+        // 518: el interruptor también es el arranque/parada del demonio
+        // de sensado. Antes solo se republicaba el estado DSP y el
+        // demonio esperaba al próximo disparador (reinicio de app, cambio
+        // de ruta o reconexión del daemon); al encender desde la tarjeta
+        // el sensado no arrancaba hasta entonces. Re-evaluar aquí lo
+        // arranca (o lo para al apagar) de inmediato, con las mismas
+        // puertas de FotoHoloCallerPolicy (consentimiento, ubicación,
+        // ruta sala 2.0+).
+        runCatching { FotoHoloCaller.onAppStarted(context) }
     }
     fun setIntensity(context: Context, v: Float) {
         intensity = if (v.isFinite()) v.coerceIn(0f, 1f) else 0.6f

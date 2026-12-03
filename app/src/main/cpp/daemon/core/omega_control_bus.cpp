@@ -518,16 +518,17 @@ consistent:
     }
 
     // H6: autenticidad. Con clave, el HMAC debe ser válido. Si falla, la
-    // clave pudo rotar: stat + recarga por mtime y re-verificación una vez.
-    // Sin clave, solo CRC + warning único (degradación documentada).
+    // clave pudo rotar: recargar SIEMPRE (sin puerta por mtime — la
+    // comparación por segundos no detecta una rotación dentro del mismo
+    // segundo ni una restauración que preserva el mtime, y el efecto
+    // quedaba rechazando snapshots para siempre con la clave vieja en
+    // caché). La recarga solo ocurre cuando el HMAC ya falló (caso
+    // excepcional), así que no hay costo en el camino feliz.
     ensureHmacKey();
     if (m_hasHmacKey) {
         if (!snap.isHmacValid(m_hmacKey)) {
-            struct stat kst{};
             bool reVerified = false;
-            if (::stat(SNAPSHOT_HMAC_KEY_PATH, &kst) == 0 &&
-                static_cast<uint64_t>(kst.st_mtime) != m_hmacKeyMtime &&
-                loadHmacKey()) {
+            if (loadHmacKey()) {
                 reVerified = snap.isHmacValid(m_hmacKey);
             }
             if (!reVerified) {

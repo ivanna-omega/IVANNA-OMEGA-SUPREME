@@ -1,3 +1,12 @@
+# v2.5.519 (809) - 2026-12-03 — UI MAGISTRAL DEL BOCETO + ASRC ACTIVO + FOTOHOLO ACTIVO + QOBUZ SIN DESENGANCHE + FIX HMAC DEL EFECTO
+
+- **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.518 (808) a **2.5.519 (809)**. Push directo a main por orden de Esse (sin ramas).
+- **UI MAGISTRAL DEL BOCETO (exacta al boceto de Esse).** Consola con avatar, chips Daemon Ω y Float 64-bit, espectro dorado, IN/OUT dBFS vivos, 3 estadísticas (piso THD+N, RT60, operadores), botón dorado IVANNA ACTIVA, OPERADORES con ORBE·Ω/HOLOS·Ω y CANTIDAD, EQ de 4 bandas + maestro, dock Consola/Operadores/EQ/Sala/Sistema. Todo cableado a estado real, sin valores inventados.
+- **ASRC ACTIVO DE VERDAD.** Causa raíz: en USB direct_pcm `AudioTrack.getTimestamp()` nunca devuelve nada y el sondeo hacía `reset()` cada 250 ms, así que el PLL jamás se enganchaba. Nuevo estimador por reloj de escritura (sin timestamp) + activación en caliente con reintentos cada 10 s. Tests 7/7 y 9/9 en verde.
+- **FOTOHOLO ACTIVO POR DEFECTO.** Estaba cableado pero apagado por un flag en `false`. Encendido desde la 519 (un apagado explícito posterior del usuario se respeta).
+- **QOBUZ SIN DESENGANCHE.** El desalojo de sesión huérfana se autocancelaba (el doctor re-acoplaba la sesión muerta en el mismo ciclo). Desalojo inmediato + guarda por sesión.
+- **FIX HMAC DEL EFECTO.** `readLatest()` recargaba la clave solo si cambiaba el mtime (segundos); una rotación dentro del mismo segundo o una restauración que preserva el mtime dejaba al efecto rechazando snapshots para siempre con la clave vieja en caché. Ahora recarga siempre que el HMAC falla.
+- **HONESTO — LIMITACIONES.** Compilación real NO verificada en host (Gradle local bloqueado); la CI debe compilar. Verificación en dispositivo pendiente de Esse (UI visual, ASRC a los ~15 s por USB, FotoHolo ON, Qobuz con sesión muerta, audio real).
 # v2.5.518 (808) - 2026-12-01 — ASRC DEL DAEMON REACTIVADO EN EL CAMINO FLOAT + TELEMETRÍA VIVA
 
 - **BUMP DE VERSION (este commit).** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json` y `CHANGELOG.md` pasan de 2.5.517 (807) a **2.5.518 (808)**. Mismo patrón del bump de la 517: solo cambian `versionName`/`versionCode` (y `version`/`versionCode` en `module.prop`); la descripción de `module.prop` no se toca. (La rama 518 parte de la 517 rebasada, head `9183ece`; PR #23 de la 517 sigue abierto.)

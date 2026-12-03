@@ -402,7 +402,8 @@ class IVANNAApplication : Application() {
         }
 
         // ── Fotoholografía·Nanotomix: lazo de control del ancho estéreo ────
-        // Restaura el estado guardado (apagado por defecto) y corre en hilo de fondo a 20 Hz.
+        // Restaura el estado guardado (activo por defecto desde la 518,
+        // orden de Esse; ver FotoHoloEngine.load) y corre en hilo de fondo a 20 Hz.
         runCatching { com.ivanna.omega.fotoholo.FotoHoloEngine.start(this@IVANNAApplication, appScope) }
             .onFailure { Log.w(TAG, "FotoHoloEngine: ${it.message}") }
 

@@ -57,6 +57,12 @@ import com.ivanna.omega.ui.theme.ObsidianSoft
 /**
  * Magistral517Scaffold — la cáscara nueva de la app.
  *
+ * LEGACY 518 (2026-12-03, boceto de Esse): la entrada de la app es ahora
+ * Scaffold518 (ui/boceto518, 5 pestañas CONSOLA · OPERADORES · EQ · SALA ·
+ * SISTEMA). Esta cáscara 517 (ESCUCHA · CONTROLES · FUSIÓN · MÚSICA ·
+ * SISTEMA) SE CONSERVA SIN BORRAR: si el boceto se revierte, MainScaffold
+ * vuelve a delegar aquí con un cambio de una línea.
+ *
  * 5 pestañas, en orden de uso (no alfabético, no histórico):
  * 1. ESCUCHA — el héroe: volumen, datos vivos, organismo, ruta.
  * 2. CONTROLES — todos los ajustes de sonido, en secciones con ayuda.
@@ -89,6 +95,10 @@ private val TABS517 = listOf(
     NavTab517("tab_sistema", "SISTEMA", Icons.Filled.Settings)
 )
 
+@Deprecated(
+    "LEGACY 518: la entrada es Scaffold518 (ui/boceto518). Se conserva sin borrar; " +
+        "para revertir, MainScaffold vuelve a delegar aquí."
+)
 @Composable
 fun Magistral517Scaffold(
     outerNav: NavHostController,

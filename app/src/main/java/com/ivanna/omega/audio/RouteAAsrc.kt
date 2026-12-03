@@ -74,11 +74,17 @@ class RouteAAsrc {
          * `asrcEnabled=true` y devuelve true; si no, deja el flag en
          * false, registra el motivo en `bypassReason` y devuelve false.
          *
-         * NO la llama nadie hoy (BridgePlayer no la llama): la
-         * reactivación exige decisión explícita de Esse + ABX, y el flag
-         * se lee al crear cada instancia — la reproducción en curso no
-         * cambia, la siguiente sí. Sin llamada, el comportamiento audible
-         * es idéntico al de 0033 (bypass).
+         * La llama IvannaBridgePlayer con reintentos (1 cada 10 s, 518):
+         * con la mejor fuente de reloj disponible (PLL si tiene lock, si
+         * no el reloj de escritura, que funciona también en direct_pcm
+         * donde getTimestamp() no devuelve nunca). LEGACY (f9155554): un
+         * único intento por reproducción en el primer isDriftLocked del
+         * PLL — inalcanzable en direct_pcm e insuficiente en float (la
+         * primera estima es la más ruidosa); sustituido por el reintento
+         * con backoff del BridgePlayer. El flag se lee al crear cada
+         * instancia; además `tryActivateNow()` lo aplica en caliente a
+         * la instancia viva. Sin llamada, el comportamiento audible es
+         * idéntico al de 0033 (bypass).
          */
         @JvmStatic
         fun tryReviveIfClockValid(
@@ -194,6 +200,38 @@ class RouteAAsrc {
         } else if (!asrcEnabled) {
             Log.i(TAG, "ASRC bypass nativo (0033): sin instancia nativa, AudioTrack manda el reloj")
         }
+    }
+
+    /**
+     * Activación EN CALIENTE (518, fix del revival): crea la instancia
+     * nativa en la reproducción VIVA cuando el flag acaba de ponerse en
+     * true por `tryReviveIfClockValid`. Sin esto, la instancia creada
+     * con asrcEnabled=false (handle=0, passthrough) nunca se enteraba:
+     * solo la SIGUIENTE reproducción nacía con ASRC, y Esse veía el
+     * bypass durante todo el tema en curso aunque el revival hubiera
+     * tenido éxito. Fail-closed: si el flag sigue en false, la lib no
+     * cargó o la creación nativa falla, devuelve false y la instancia
+     * sigue en passthrough (sin cambio audible). La creación es segura
+     * en mitad del stream: el FIR arranca con historia a cero (rampa
+     * suave de ~319 frames, sin discontinuidad: un filtro lineal con
+     * estado inicial cero no puede producir un salto) y Ψ se auto-diseña
+     * en el primer bloque (default nativo psiAuto=1). Se re-aplica la
+     * tasa porque `setSampleRate()` fue no-op con el bypass. Llamar solo
+     * desde el hilo del reproductor (el mismo de `processInto`).
+     * Idempotente: si ya está disponible, no hace nada y devuelve true.
+     */
+    fun tryActivateNow(sampleRateHz: Float): Boolean {
+        if (isAvailable) return true
+        if (!asrcEnabled || !loaded) return false
+        handle = runCatching { nativeCreate() }.getOrDefault(0L)
+        if (handle == 0L) {
+            Log.w(TAG, "ASRC en caliente: el nativo no se pudo crear; sigue passthrough")
+            return false
+        }
+        runCatching { nativeSetEnabled(handle, true) }
+        runCatching { nativeSetSampleRate(handle, sampleRateHz) }
+        Log.i(TAG, "ASRC activado en caliente (revival): FIR 319 taps vivo en la reproducción en curso")
+        return isAvailable
     }
 
     /**

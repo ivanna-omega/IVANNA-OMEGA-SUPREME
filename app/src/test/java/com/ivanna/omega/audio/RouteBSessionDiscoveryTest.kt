@@ -181,4 +181,33 @@ class RouteBSessionDiscoveryTest {
         assertFalse(isStaleDiscoveredSession("", "com.qobuz.music"))
         assertFalse(isStaleDiscoveredSession("com.aspiro.tidal", ""))
     }
+
+    // ── 518-QOBUZ — desalojo por huérfano arma la guarda ────────────────────
+    // El beacon es global (frames compartidos por todas las instancias), así
+    // que su silencio no identifica a la sesión muerta; el desalojo por
+    // huérfano debe ARMAR la guarda de huérfano con la sesión desalojada, o
+    // el doctor la re-acopla en el mismo ciclo (NOT_ATTACHED → RETRY_ATTACH
+    // → openSession cancela la gracia de cierre) y el efecto queda pegado
+    // para siempre a la sesión muerta mientras Qobuz suena en otra sesión.
+    // La guarda es POR SESIÓN: la viva nunca queda bloqueada por la muerta.
+
+    @Test fun orphanEvictionArmsGuardForEvictedSession() {
+        // Sesión muerta 225 (p. ej. YT Music) desalojada por beacon
+        // congelado: la guarda se arma con 225.
+        assertEquals(225, orphanGuardSessionAfterEviction(225))
+    }
+
+    @Test fun orphanEvictionArmsNoGuardForUnusableSession() {
+        assertEquals(0, orphanGuardSessionAfterEviction(0))
+        assertEquals(0, orphanGuardSessionAfterEviction(-1))
+    }
+
+    @Test fun evictedDeadSessionDoesNotReattachWhileLiveQobuzSessionAttaches() {
+        // La sesión muerta 225 sigue publicada por el daemon pero la guarda
+        // la suprime: ni el doctor ni el watchdog la re-acoplan.
+        assertFalse(shouldAttachDiscoveredSession(225, 0, false, 225))
+        // La sesión VIVA de Qobuz (505) se acopla sin esperar a que expire
+        // la guarda de la muerta: la guarda es por sesión, no global.
+        assertTrue(shouldAttachDiscoveredSession(505, 0, false, 225))
+    }
 }

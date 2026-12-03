@@ -793,12 +793,17 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
         // el finally lo cierra (routeAAsrc.close()); declarado dentro del
         // try, el finally no lo ve ("Unresolved reference", CI 405).
         val routeAAsrc = RouteAAsrc()
-        // 0033-revival (orden de Esse 2026-12-02): intento de salida del
-        // bypass UNA vez por reproducción, cuando el PLL tenga estima de
-        // deriva válida. Si la puerta abre, la SIGUIENTE reproducción nace
-        // con ASRC activo; la actual no cambia (su instancia ya decidió).
-        // Si no abre, fail-closed en bypass, sin cambio audible.
+        // 0033-revival (orden de Esse 2026-12-02, fix 518): salida del
+        // bypass con reloj válido, con REINTENTOS (1 cada 10 s, ver el
+        // bloque de revival al final del sondeo). LEGACY (f9155554): un
+        // único intento por reproducción en el primer isDriftLocked del
+        // PLL — inalcanzable en direct_pcm (getTimestamp() no devuelve
+        // nunca, 0039) y gastado en la estima más ruidosa en float.
+        // `asrcRevivalAttempted` queda como diagnóstico (ya se intentó
+        // al menos una vez en esta reproducción); el backoff lo lleva
+        // `lastAsrcRevivalAttemptNs`.
         var asrcRevivalAttempted = false
+        var lastAsrcRevivalAttemptNs = 0L
         // Downsampler sinc nativo (Fase 4): se declara ANTES del try por
         // la misma razón que routeAAsrc: el finally lo cierra
         // (nativeDownsampler.close()); declarado dentro del try, el
@@ -861,6 +866,16 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
             // One SAFMUS servo owns both rolling clock-drift estimation and
             // queue-phase correction. Never run a second controller on this resampler.
             val bufferPll = AudioTrackBufferPll(sampleRate)
+            // Reloj de escritura (518, fix del revival 0033): estima la
+            // deriva del DAC desde (submittedFrames, pared), sin
+            // AudioTimestamp. Es la ÚNICA medida de reloj que existe en
+            // direct_pcm (0039: getTimestamp() no devuelve nunca) y la
+            // que alimenta el revival con reintentos y, con el ASRC vivo,
+            // el ppm del nativo en esa ruta. No es un segundo controlador
+            // sobre el mismo actuador: el ppm lo lleva el PLL cuando
+            // tiene lock y el reloj de escritura solo cuando el PLL no
+            // lo tiene (ver el sondeo, abajo). Nunca los dos a la vez.
+            val writeClock = WriteClockDriftEstimator(sampleRate)
             // ASRC MAGISTRAL Ruta A (v2.5.404): FIR 319 taps + Catmull-Rom
             // nativo, alimentado por el mismo PLL. Si el nativo no está
             // disponible (isAvailable=false), el remuestreador Kotlin sigue
@@ -1021,6 +1036,7 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
                     sawInputEOS = false
                     predictive.reset()
                     routeAAsrc.reset()
+                    writeClock.reset()
                     extractor.seekTo(pendingSeekUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                     // codec.flush() sólo es legal en estado Executing (nuestro
                     // RUNNING). Guard + log del estado previo — sin guard,
@@ -1253,6 +1269,7 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
                                         // from a clean window on the new route instead.
                                         Log.i(TAG, "AudioTrack reroute detectado (routedDevice id $priorRoutedId -> $routedId); bufferPll reiniciado, no se interpreta como deriva de reloj")
                                         bufferPll.reset()
+                                        writeClock.reset()
                                         resampler.setClockCorrectionPpm(0.0)
                                         routeAAsrc.reset()
                                         routeAAsrc.setClockCorrectionPpm(0.0)
@@ -1310,35 +1327,138 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
                                             measuredDriftPpm = bufferPll.measuredDriftPpm,
                                             correctionPpm = correctionPpm
                                         )
-                                        // 0033-revival: salida del bypass con
-                                        // reloj válido (Bug #4). Solo una vez
-                                        // por reproducción y solo con estima
-                                        // de deriva lista (isDriftLocked). La
-                                        // puerta exige reloj válido + |deriva|
-                                        // ≤ 500 ppm + hueco en el buffer; si
-                                        // no abre, fail-closed en bypass.
-                                        if (!RouteAAsrc.asrcEnabled &&
-                                            !asrcRevivalAttempted &&
-                                            bufferPll.isDriftLocked
-                                        ) {
-                                            asrcRevivalAttempted = true
-                                            val revivalOcc = bufferPll.estimateOccupancy(
-                                                submittedFrames,
-                                                SystemClock.elapsedRealtimeNanos()
+                                        // 0033-revival — LEGACY (f9155554, sustituido
+                                        // en 518 por el bloque unificado con
+                                        // reintentos al final de este sondeo):
+                                        // el intento único aquí, dentro de la
+                                        // rama con timestamp, era inalcanzable
+                                        // en direct_pcm (esta rama no corre
+                                        // nunca ahí) y se gastaba en la
+                                        // primera estima del PLL. Se conserva
+                                        // el comentario como historia; la
+                                        // puerta (tryReviveIfClockValid) sigue
+                                        // viva y la llama el bloque unificado.
+                                    } else {
+                                        // Sin AudioTimestamp (ruta direct_pcm,
+                                        // 0039: la lectura de la marca no
+                                        // devuelve nunca). El servo PLL se
+                                        // resetea (sin ancla no hay estima),
+                                        // PERO el reloj de escritura SÍ mide
+                                        // el DAC: si está enganchado, su ppm
+                                        // alimenta al nativo vivo (un solo
+                                        // actuador; el PLL no compite porque
+                                        // no tiene lock en esta ruta) y la
+                                        // telemetría refleja esa medida real
+                                        // — antes este `else` dejaba el panel
+                                        // en «sin AudioTrack» para siempre.
+                                        // El reset del ASRC aquí se suprime
+                                        // cuando está vivo: antes lo
+                                        // reseteaba cada 250 ms y ningún FIR
+                                        // podría sostener estado. En bypass
+                                        // (no disponible) el reset se
+                                        // conserva: es inocuo y fail-closed.
+                                        bufferPll.reset()
+                                        resampler.setClockCorrectionPpm(0.0)
+                                        if (!routeAAsrc.isAvailable) {
+                                            routeAAsrc.reset()
+                                        }
+                                        if (writeClock.isLocked) {
+                                            val wcPpm = writeClock.driftPpm
+                                                .coerceIn(-500.0, 500.0)
+                                            // Corrección REALMENTE aplicada (no
+                                            // la demandada): en bypass es 0.0
+                                            // — reportar la demanda como
+                                            // aplicada sería la misma mentira
+                                            // que la 470 quitó del Estado.
+                                            val wcApplied = if (routeAAsrc.isAvailable ||
+                                                RouteAAsrc.asrcEnabled
+                                            ) wcPpm else 0.0
+                                            if (routeAAsrc.isAvailable) {
+                                                routeAAsrc.setClockCorrectionPpm(wcPpm)
+                                                resampler.setClockCorrectionPpm(0.0)
+                                            } else if (RouteAAsrc.asrcEnabled) {
+                                                resampler.setClockCorrectionPpm(wcPpm)
+                                            }
+                                            // 518: en direct_pcm no hay
+                                            // AudioTimestamp; la medida viva
+                                            // es el reloj de escritura. El
+                                            // panel muestra «corrigiendo»
+                                            // solo con medida real enganchada
+                                            // (locked + tasa finita en rango).
+                                            OmegaMetrics.updateClockServoTelemetry(
+                                                timestampAvailable = true,
+                                                locked = true,
+                                                measuredRateHz = writeClock.measuredRateHz,
+                                                measuredDriftPpm = writeClock.measuredDriftPpm,
+                                                correctionPpm = wcApplied
                                             )
-                                            RouteAAsrc.tryReviveIfClockValid(
-                                                clockValid = bufferPll.isDriftLocked,
-                                                driftPpm = bufferPll.measuredDriftPpm,
+                                        } else {
+                                            routeAAsrc.setClockCorrectionPpm(0.0)
+                                            OmegaMetrics.updateClockServoTelemetry(false, false, 0.0, 0.0, 0.0)
+                                        }
+                                    }
+                                    // Reloj de escritura + revival 0033
+                                    // (518, fix): el estimador se alimenta
+                                    // en CADA sondeo, con timestamp o sin
+                                    // él — en direct_pcm es la única medida
+                                    // de reloj que existe; en float es el
+                                    // respaldo cuando el PLL pierde el lock.
+                                    // En reroute no se alimenta (la ventana
+                                    // se acaba de resetear arriba).
+                                    if (!rerouted) {
+                                        writeClock.observe(submittedFrames, nowNs)
+                                        // Revival con REINTENTOS (1 cada
+                                        // 10 s, no 1 por reproducción):
+                                        // la puerta exige reloj válido +
+                                        // |deriva| ≤ 500 ppm + hueco en el
+                                        // buffer; si no abre, fail-closed
+                                        // en bypass y se reintenta en el
+                                        // próximo tick (la estima madura
+                                        // con la ventana: el intento ya no
+                                        // se gasta en la primera muestra
+                                        // ruidosa). Fuente de reloj: el PLL
+                                        // si tiene lock, si no el reloj de
+                                        // escritura. Ocupación: la del PLL
+                                        // si tiene ancla, si no la del
+                                        // reloj de escritura. Al éxito, el
+                                        // ASRC se activa EN CALIENTE en la
+                                        // reproducción viva (tryActivateNow);
+                                        // si el nativo no se puede crear,
+                                        // el flag queda en true y la
+                                        // siguiente reproducción lo crea en
+                                        // su constructor.
+                                        if (!RouteAAsrc.asrcEnabled &&
+                                            nowNs - lastAsrcRevivalAttemptNs >= 10_000_000_000L &&
+                                            (bufferPll.isDriftLocked || writeClock.isLocked)
+                                        ) {
+                                            lastAsrcRevivalAttemptNs = nowNs
+                                            asrcRevivalAttempted = true
+                                            val revivalDrift = if (bufferPll.isDriftLocked) {
+                                                bufferPll.measuredDriftPpm
+                                            } else {
+                                                writeClock.driftPpm
+                                            }
+                                            val revivalOcc = if (bufferPll.targetOccupancyFrames > 0L) {
+                                                bufferPll.estimateOccupancy(
+                                                    submittedFrames,
+                                                    SystemClock.elapsedRealtimeNanos()
+                                                )
+                                            } else {
+                                                writeClock.estimateOccupancy(
+                                                    submittedFrames,
+                                                    SystemClock.elapsedRealtimeNanos()
+                                                )
+                                            }
+                                            val revived = RouteAAsrc.tryReviveIfClockValid(
+                                                clockValid = bufferPll.isDriftLocked || writeClock.isLocked,
+                                                driftPpm = revivalDrift,
                                                 occupancyFrames = revivalOcc,
                                                 capacityFrames = track.bufferSizeInFrames.toLong()
                                             )
+                                            if (revived) {
+                                                routeAAsrc.tryActivateNow(sampleRate.toFloat())
+                                            }
                                         }
-                                    } else {
-                                        bufferPll.reset()
-                                        resampler.setClockCorrectionPpm(0.0)
-                                        routeAAsrc.reset()
-                                        routeAAsrc.setClockCorrectionPpm(0.0)
-                                        OmegaMetrics.updateClockServoTelemetry(false, false, 0.0, 0.0, 0.0)
                                     }
                                 }
                             }

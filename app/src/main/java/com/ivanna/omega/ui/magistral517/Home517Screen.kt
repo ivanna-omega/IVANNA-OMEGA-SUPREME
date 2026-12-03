@@ -72,6 +72,10 @@ import com.ivanna.omega.ui.theme.magistralGoldBrush
  * fade+scale al entrar (sabes que llegaste a una pantalla nueva); el color
  * del estado del Organismo cambia amortiguado (el color nunca rebota).
  */
+@Deprecated(
+    "LEGACY 518: la pantalla de inicio es Consola518Screen (ui/boceto518). " +
+        "Se conserva sin borrar; la usa solo Magistral517Scaffold (legacy)."
+)
 @Composable
 fun Home517Screen(
     dsp: MutableState<DSPState>,
