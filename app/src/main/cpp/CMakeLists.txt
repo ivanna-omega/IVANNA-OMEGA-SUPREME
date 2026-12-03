@@ -57,6 +57,36 @@ string(REPLACE ";" " " IVANNA_NATIVE_FLAGS_STR "${BASE_FLAGS}")
 add_compile_definitions(IVANNA_NATIVE_FLAGS="${IVANNA_NATIVE_FLAGS_STR} -std=c++26")
 
 # ────────────────────────────────────────────────────────────────────────────
+# ── PHA-6 V2 HCR (2.5.520): .cpp de portal/hcr ───────────────────────────
+# Los 12 .cpp fijados por el encargo de cableado. Los frentes 1–9 los
+# entregan en oleadas; un fichero inexistente en add_library rompería la
+# configuración de CMake (lección v1.0: la configuración fallaba hasta que
+# existieran los 4 .cpp del portal v1.0). Por eso cada .cpp se añade solo
+# si EXISTE, con un message(STATUS) explícito por cada pendiente: la
+# entrega de un frente activa su .cpp sin tocar este archivo. La lista es
+# la fijada (nombres exactos del encargo), no un glob.
+set(IVANNA_HCR_SOURCES "")
+foreach(hcr_src
+    portal/hcr/RoomModalStateSpace.cpp
+    portal/hcr/FiniteHorizonGramian.cpp
+    portal/hcr/BoundaryMemoryAtlas.cpp
+    portal/hcr/WavefrontCurvature.cpp
+    portal/hcr/AcousticEnergyFlux.cpp
+    portal/hcr/CausalPhaseTransport.cpp
+    portal/hcr/PerceptualBifurcation.cpp
+    portal/hcr/TransducerReserveModel.cpp
+    portal/hcr/HcrActionPlanner.cpp
+    portal/hcr/HcrPlanCompiler.cpp
+    portal/hcr/HcrRenderer.cpp
+    portal/hcr/PortalProfileStore.cpp
+)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${hcr_src}")
+        list(APPEND IVANNA_HCR_SOURCES ${hcr_src})
+    else()
+        message(STATUS "PHA-6 V2 HCR: pendiente (frentes 1-9): ${hcr_src}")
+    endif()
+endforeach()
+# HcrSnapshotBus.hpp es header-only (sin .cpp): no va en esta lista.
 # Target: libivanna_omega.so (APK NDK library)
 # ────────────────────────────────────────────────────────────────────────────
 add_library(ivanna_omega SHARED
@@ -101,6 +131,16 @@ add_library(ivanna_omega SHARED
     # faltaban para la fusión (IvannaAudioClassifier, IntelligentUpmixer,
     # HoaBinauralDecoder, HrtfManager).
     fused/fused_chain.cpp
+    # ── PHA-6 V2 HCR (2.5.520) ───────────────────────────────────────────
+    # .cpp de portal/hcr que ya existen (ver IVANNA_HCR_SOURCES arriba:
+    # la lista completa de 12 se auto-activa al entregarse cada frente).
+    # La v1.0 listaba aquí los 4 .cpp del portal v1.0
+    # (HolographicReachability/PortalSceneAnalyzer/PortalCompiler/
+    # PortalRenderer): SE RETIRAN de estos dos targets — tras la
+    # reorientación V2 nada en ivanna_omega ni en omega_effect los usa
+    # (el JNI usa PortalBridge, header-only; los tests los conservan en
+    # tests/CMakeLists.txt, frente 12, que NO se toca aquí).
+    ${IVANNA_HCR_SOURCES}
     fused/fused_spatial.cpp
     fused/fused_field.cpp
     fused/fused_listener_room.cpp
@@ -573,6 +613,11 @@ add_library(omega_effect SHARED
     # FusedChain en processStereo). IvannaTinyMLKernel era el único motor que
     # faltaba en este target; el resto ya estaba.
     fused/fused_chain.cpp
+    # ── PHA-6 V2 HCR (2.5.520) ───────────────────────────────────────────
+    # Mismo motivo que en ivanna_omega: los .cpp de portal/hcr que ya
+    # existen (ver IVANNA_HCR_SOURCES arriba). Los 4 .cpp del portal v1.0
+    # se retiran también aquí (ver nota en ivanna_omega).
+    ${IVANNA_HCR_SOURCES}
     fused/fused_spatial.cpp
     fused/fused_field.cpp
     fused/fused_listener_room.cpp
