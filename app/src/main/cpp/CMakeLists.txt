@@ -134,12 +134,24 @@ add_library(ivanna_omega SHARED
     # ── PHA-6 V2 HCR (2.5.520) ───────────────────────────────────────────
     # .cpp de portal/hcr que ya existen (ver IVANNA_HCR_SOURCES arriba:
     # la lista completa de 12 se auto-activa al entregarse cada frente).
-    # La v1.0 listaba aquí los 4 .cpp del portal v1.0
-    # (HolographicReachability/PortalSceneAnalyzer/PortalCompiler/
-    # PortalRenderer): SE RETIRAN de estos dos targets — tras la
-    # reorientación V2 nada en ivanna_omega ni en omega_effect los usa
-    # (el JNI usa PortalBridge, header-only; los tests los conservan en
-    # tests/CMakeLists.txt, frente 12, que NO se toca aquí).
+    # FIX CI 2.5.521 (FALLO 1, run 47158002222): PortalRenderer.cpp +
+    # HolographicReachability.cpp VUELVEN a este target. La retirada V2
+    # asumía que «el JNI usa PortalBridge, header-only» y que nada en
+    # ivanna_omega los usaba — FALSO: PortalBridge.hpp es header-only
+    # pero sus métodos inline llaman a PortalRenderer::setBypass /
+    # setEnabled / setMode / setControls / telemetry, definidos SOLO
+    # en PortalRenderer.cpp, y el JNI (ivanna_omega_jni.cpp,
+    # nativeSetPortal*) los invoca; el link de libivanna_omega.so
+    # fallaba con esos 5 undefined symbols. El renderer usa
+    # HolographicReachability::analyze (telemetría), de ahí el 2º .cpp.
+    # PortalCompiler.cpp y PortalSceneAnalyzer.cpp NO vuelven: nada en
+    # producción los referencia (solo tests host) y quedan clasificados
+    # en scripts/check_header_wiring.py (STANDALONE_HEADERS). Los tests
+    # conservan los 4 .cpp en tests/CMakeLists.txt (frente 12).
+    # omega_effect NO necesita estos .cpp: ningún TU de ese target
+    # referencia símbolos Portal* (verificado por grep).
+    portal/PortalRenderer.cpp
+    portal/HolographicReachability.cpp
     ${IVANNA_HCR_SOURCES}
     fused/fused_spatial.cpp
     fused/fused_field.cpp
