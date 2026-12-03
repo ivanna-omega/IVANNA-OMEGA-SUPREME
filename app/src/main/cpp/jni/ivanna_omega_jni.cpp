@@ -54,6 +54,8 @@
 #include "applied_status.hpp"  // BUG #2 (513): motivo explícito de Applied == 0 (resolutor puro)
 #include "fused/new_physics_engine.hpp"  // FÍSICA NUEVA (Fase 2, v2.5.472): LGN 3D + Ω·Σ + Laguerre + lazo F
 #include "fused/np483_defaults.hpp"  // v2.5.483: valores por defecto de los órganos v3 (sub-graves, Klippel H2+H3, cola rir_0101)
+#include "../portal/PortalBridge.hpp"  // PHA-6 Fase 1 (v2.5.520): snapshot + puente JNI/cadena
+#include "../portal/hcr/PortalHcrTypes.hpp"  // PHA-6 V2 HCR (v2.5.520): HcrControlsV2/Telemetry/SnapshotV2
 #include "../include/GainStage.h"
 #include "../include/SafetyLimiter.h"
 #include "../include/fatigue_highcut.hpp"  // v2.5.428 — Fatigue Mitigator local (Ruta A)
@@ -1722,6 +1724,540 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeGetNewPhysicsV3Telemetry(JNIEnv* env, 
     };
     jfloatArray arr = env->NewFloatArray(10);
     if (arr) env->SetFloatArrayRegion(arr, 0, 10, vals);
+    return arr;
+}
+
+// ── PHA-6 · PORTAL HOLOGRÁFICO (Fase 1, v2.5.520) ───────────────────────────
+// JNI de controles del portal (spec §9.5). Solo Fase 1: enabled / mode /
+// controls / telemetry. Sin calibración (Fase 2) ni perfil (Fase 2).
+// Validación fail-closed: enums fuera de rango o floats no finitos no
+// llegan al renderer; PortalControlSnapshot::sanitize() es la segunda
+// barrera (clamp + transducerGuard forzado a 1 + maxBoost 0 sin perfil N0).
+// Si aún no hay renderer registrado, PortalBridge guarda el snapshot
+// pendiente y lo aplica al registrarse (ningún cambio de UI se pierde).
+extern "C" JNIEXPORT void JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeSetPortalEnabled(
+        JNIEnv*, jobject, jboolean enabled) {
+    portal::PortalBridge::setEnabled(enabled == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeSetPortalMode(
+        JNIEnv*, jobject, jint mode) {
+    if (mode < 0 ||
+        mode > static_cast<jint>(portal::PortalMode::kLiveArray)) return;
+    portal::PortalBridge::setMode(static_cast<portal::PortalMode>(mode));
+}
+
+// 17 campos del PortalControlSnapshot como primitivos (patrón
+// nativeSetNewPhysicsParams). Fijos por construcción y NO parámetros:
+// schemaVersion = kPortalControlsSchemaVersion, transducerGuard = 1
+// (lo fuerza sanitize(); §8.18, no desactivable en modo normal),
+// preferenceLearning = 0 (Fase 3) y profileGeneration = 0 (N0, Fase 1).
+// Floats no finitos => default del spec (sanitize() hace clamp; el
+// techo -1 dBTP = "sin cambio" lo trata aparte).
+extern "C" JNIEXPORT void JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeSetPortalControls(
+        JNIEnv*, jobject, jboolean enabled, jint mode,
+        jfloat focus, jfloat zoneWidth, jfloat depth, jfloat halo,
+        jfloat centerLock, jfloat phaseLock, jfloat impact,
+        jfloat bassArticulation, jfloat roomCorrection, jfloat maxBoostDb,
+        jfloat maxCutDb, jfloat crossoverHz, jfloat outputCeilingDbtp,
+        jint bassManagement, jint loudnessContour) {
+    if (mode < 0 ||
+        mode > static_cast<jint>(portal::PortalMode::kLiveArray)) return;
+    if (bassManagement < 0 ||
+        bassManagement > static_cast<jint>(portal::PortalBassManagement::kManual)) return;
+    if (loudnessContour < 0 ||
+        loudnessContour > static_cast<jint>(portal::PortalLoudnessContour::kCalibrated)) return;
+    portal::PortalControlSnapshot snap;
+    snap.schemaVersion = portal::kPortalControlsSchemaVersion;
+    snap.enabled = enabled == JNI_TRUE ? 1 : 0;
+    snap.mode = static_cast<uint8_t>(mode);
+    snap.focus = std::isfinite(focus) ? focus : 50.0f;
+    snap.zoneWidth = std::isfinite(zoneWidth) ? zoneWidth : 50.0f;
+    snap.depth = std::isfinite(depth) ? depth : 35.0f;
+    snap.halo = std::isfinite(halo) ? halo : 0.0f;
+    snap.centerLock = std::isfinite(centerLock) ? centerLock : 80.0f;
+    snap.phaseLock = std::isfinite(phaseLock) ? phaseLock : 85.0f;
+    snap.impact = std::isfinite(impact) ? impact : 65.0f;
+    snap.bassArticulation = std::isfinite(bassArticulation) ? bassArticulation : 55.0f;
+    snap.roomCorrection = std::isfinite(roomCorrection) ? roomCorrection : 0.0f;
+    snap.maxBoostDb = std::isfinite(maxBoostDb) ? maxBoostDb : 0.0f;
+    snap.maxCutDb = std::isfinite(maxCutDb) ? maxCutDb : 6.0f;
+    snap.crossoverHz = std::isfinite(crossoverHz) ? crossoverHz : 80.0f;
+    snap.outputCeilingDbtp = std::isfinite(outputCeilingDbtp) ? outputCeilingDbtp : -1.0f;
+    snap.bassManagement = static_cast<uint8_t>(bassManagement);
+    snap.loudnessContour = static_cast<uint8_t>(loudnessContour);
+    snap.preferenceLearning = 0;  // Fase 3
+    snap.transducerGuard = 1;     // §8.18: no desactivable en modo normal
+    snap.profileGeneration = 0;   // N0 en Fase 1 (sin calibración)
+    if (!snap.sanitize()) {
+        // Snapshot rechazado: portal OFF, ruta legacy intacta.
+        portal::PortalControlSnapshot off = portal::PortalControlSnapshot::defaults();
+        off.enabled = 0;
+        portal::PortalBridge::setControls(off);
+        return;
+    }
+    portal::PortalBridge::setControls(snap);
+}
+
+// Telemetría del portal (§3.5): [χ medio, χ mínimo, residuo presión dB,
+// deuda modal, error coherencia, headroom mín dB, distorsión estimada,
+// latencia ms, carga CPU 0..1, salidas activas, confianza N0..N4,
+// tier térmico, xruns]. Ceros si no hay renderer (sin plan = χ 0).
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeGetPortalTelemetry(JNIEnv* env, jobject) {
+    const portal::PortalTelemetry t = portal::PortalBridge::telemetry();
+    jfloat vals[13] = {
+        t.reachabilityMean, t.reachabilityMin, t.pressureResidualDb,
+        t.modalDebt, t.coherenceError, t.headroomMinDb,
+        t.distortionEstimate, t.latencyMs, t.cpuLoad,
+        static_cast<float>(t.activeOutputs),
+        static_cast<float>(t.confidenceLevel),
+        static_cast<float>(t.thermalTier),
+        static_cast<float>(t.xruns)
+    };
+    jfloatArray arr = env->NewFloatArray(13);
+    if (arr) env->SetFloatArrayRegion(arr, 0, 13, vals);
+    return arr;
+}
+
+// ── PHA-6 V2 · HOLOGRAFÍA CAUSAL RESONANTE (HCR, v2.5.520) ────────────────
+// JNI de HCR (spec V2 §9.6; mejoras V2.1 M2/M3/M4/M7). Rework del frente
+// v1.0: los 4 nativos Portal (enabled/mode/controls/telemetry, arriba)
+// siguen intactos; estos 8 nativos son el juego HCR V2 con HcrControlsV2
+// (32 controles) en lugar del juego v1.0 (17 campos PortalControlSnapshot).
+//
+// DISEÑO DEL PASO DE LOS 32 CONTROLES — escalares en orden del struct.
+// nativeSetHcrControls recibe 28 escalares en el orden de campos de
+// HcrControlsV2 (enabled, layout, mode, 24 floats, bassManagement); los 4
+// restantes los fija el nativo, NO Kotlin (mismo patrón que
+// nativeSetPortalControls): schemaVersion = kHcrSchemaVersion,
+// transducerGuard = 1 (forzado, §8/M8, no desactivable en modo normal),
+// preferenceLearning = 0 (sin vía de aprendizaje en la 520),
+// profileGeneration = generación del perfil cargado. Se eligieron
+// escalares —y no arrays float[]/int[]— por tres razones: (1) es el patrón
+// ya verificado del repo (nativeSetNewPhysicsParams, nativeSetPortalControls);
+// (2) cada parámetro se valida por nombre en la firma, sin acoplamiento
+// implícito a un orden de índices que Kotlin y C++ podrían romper por
+// separado; (3) no hay alocación ni copia de arrays en el cruce JNI.
+// El coste es una firma larga; es el coste correcto.
+//
+// FAIL-CLOSED (V2 §9.6 + M8): enum fuera de rango, topología sin renderer
+// 2.0 en la 520, CUALQUIER float no finito o fuera de su rango §7, SR
+// inválido, generación de perfil desconocida o calibración sin permiso ⇒
+// el cambio se RECHAZA entero y el snapshot publicado sigue intacto; nunca
+// se publica un control corrupto. sanitize() es la segunda barrera (clamp +
+// ORBIT/LIVE_ARRAY gated + curvatura/flujo/boost/corrección apagados sin
+// medición) e isValid() la tercera; si isValid() falla tras sanitize(), el
+// snapshot se deja como estaba (el portal NO se apaga por un rechazo: la
+// ruta legacy sigue intacta; solo se rechaza el cambio).
+//
+// ESTADO: el snapshot HCR vive en ESTA TU (proceso app, off-RT). El DSP
+// system-wide corre en audioserver: este es el lado PRODUCTOR. El
+// consumidor (Route B / renderer, otro frente) lo lee por la costura
+// hcrJniCurrentSnapshot() y lo valida con HcrSnapshotV2::isValid() (magic +
+// schemaVersion + checksum FNV-1a). OmegaDspSnapshot v1 NO se toca (M3).
+// JNI no entrega punteros de memoria RT: todo cruce es copia por valor.
+// La telemetría es ceros hasta que el renderer publique por
+// hcrJniPublishTelemetry(); hcrActive=1 solo entonces (M8: la telemetría
+// dice si HCR renderiza de verdad, no solo "enabled" pedido por UI).
+//
+// PERFIL INICIAL: "genezi-n1" (N1 precargado, M4: topología Genezi medida
+// de Esse) y snapshot inicial = defaultsActive20() (ACTIVO, FOCUS, mezcla
+// 35 — orden de Esse, M2). La calibración N2+ exige barridos con Esse
+// presente (M4): el JNI arma la máquina de estados (un solo intento activo,
+// puntos 2..9, levelPolicy N0..N4, SR real, HCR enabled); el runner de
+// barridos/micrófono es de otro frente y es quien aplica ese permiso —
+// aquí NO hay código de micrófono ni de sweep.
+namespace {
+
+// ── Estado HCR del proceso app (off-RT; nunca lo toca el hilo de audio) ──
+std::mutex g_hcrMutex;
+portal::hcr::HcrSnapshotV2 g_hcrSnapshot{};
+portal::hcr::HcrTelemetryV2 g_hcrTelemetry{};
+bool g_hcrTelemetryLive = false;  // true cuando el renderer publica telemetría
+uint32_t g_hcrProfileLevel = 1;   // N1 Genezi precargado (M4)
+uint32_t g_hcrProfileGeneration = 1;
+float g_hcrTrajectoryConfidence = 0.0f;  // sin trayectoria medida
+std::string g_hcrProfileId = "genezi-n1";
+bool g_hcrCalibrating = false;
+uint32_t g_hcrCalLayout = 0;
+uint32_t g_hcrCalPoints = 0;
+uint32_t g_hcrCalLevelPolicy = 0;
+uint32_t g_hcrCalPointsMeasured = 0;
+bool g_hcrStateInit = false;
+
+// Con el mutex tomado. Boot ACTIVO (M2, orden de Esse).
+void hcrEnsureInitLocked() noexcept {
+    if (g_hcrStateInit) return;
+    g_hcrSnapshot.controls = portal::hcr::HcrControlsV2::defaultsActive20();
+    g_hcrSnapshot.controls.profileGeneration = g_hcrProfileGeneration;
+    g_hcrSnapshot.controls.sanitize(g_hcrProfileLevel, g_hcrTrajectoryConfidence);
+    g_hcrSnapshot.generation = 1;
+    g_hcrSnapshot.seal();
+    g_hcrStateInit = true;
+}
+
+// Con el mutex tomado. sanitize() + isValid() + sello + generación++.
+// Devuelve false si el control no pasa isValid() (no se publica nada).
+bool hcrPublishLocked(portal::hcr::HcrControlsV2 c) noexcept {
+    c.sanitize(g_hcrProfileLevel, g_hcrTrajectoryConfidence);
+    c.profileGeneration = g_hcrProfileGeneration;
+    if (!c.isValid()) return false;
+    g_hcrSnapshot.controls = c;
+    g_hcrSnapshot.generation += 1;
+    g_hcrSnapshot.seal();
+    return g_hcrSnapshot.isValid();
+}
+
+bool hcrInRange(float v, float lo, float hi) noexcept {
+    return std::isfinite(v) && v >= lo && v <= hi;
+}
+
+// SR del DSP ya inicializado (mismo rango que nativeInit: 8000..384000).
+// SR == 0 = DSP aún no inicializado ⇒ no válido para medir.
+bool hcrSampleRateValid() noexcept {
+    const uint32_t sr = g_params.sampleRate;
+    return sr >= 8000 && sr <= 384000;
+}
+
+}  // namespace
+
+namespace portal::hcr {
+// ── Costura JNI ↔ renderer (otro frente) ───────────────────────────────────
+// El renderer declara estas 4 en su propio header (HcrBridge) y enlaza
+// contra esta TU (libivanna_omega.so). Copia por valor, nunca punteros a
+// memoria RT; noexcept; mutex interno. Nombres con prefijo hcrJni* para no
+// colisionar con ningún símbolo de otro frente en paralelo.
+bool hcrJniPublishTelemetry(const HcrTelemetryV2& t) noexcept {
+    const float f[] = {t.xiMean, t.xiMin, t.controllabilityRank,
+                       t.observabilityRank, t.minControlEnergy,
+                       t.unreachableResidual, t.boundaryReliability,
+                       t.pressureErrorDb, t.fluxError, t.curvatureError,
+                       t.phaseTransportError, t.minReserveDb,
+                       t.distortionEstimate, t.perceptualState,
+                       t.callbackMeanMs, t.callbackP95Ms, t.callbackP99Ms};
+    for (float v : f)
+        if (!std::isfinite(v)) return false;
+    const std::lock_guard<std::mutex> lock(g_hcrMutex);
+    hcrEnsureInitLocked();
+    g_hcrTelemetry = t;
+    g_hcrTelemetryLive = true;
+    return true;
+}
+
+bool hcrJniCurrentSnapshot(HcrSnapshotV2* out) noexcept {
+    if (out == nullptr) return false;
+    const std::lock_guard<std::mutex> lock(g_hcrMutex);
+    hcrEnsureInitLocked();
+    *out = g_hcrSnapshot;
+    return g_hcrSnapshot.isValid();
+}
+
+uint32_t hcrJniProfileLevel() noexcept {
+    const std::lock_guard<std::mutex> lock(g_hcrMutex);
+    hcrEnsureInitLocked();
+    return g_hcrProfileLevel;
+}
+
+float hcrJniTrajectoryConfidence() noexcept {
+    const std::lock_guard<std::mutex> lock(g_hcrMutex);
+    hcrEnsureInitLocked();
+    return g_hcrTrajectoryConfidence;
+}
+}  // namespace portal::hcr
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrEnabled(
+        JNIEnv*, jobject, jboolean enabled) {
+    const std::lock_guard<std::mutex> lock(g_hcrMutex);
+    hcrEnsureInitLocked();
+    portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
+    c.enabled = enabled == JNI_TRUE ? 1u : 0u;
+    if (!hcrPublishLocked(c)) LOGE("HCR: setEnabled rechazado (snapshot inválido)");
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrMode(
+        JNIEnv*, jobject, jint mode) {
+    if (mode < 0 ||
+        mode > static_cast<jint>(portal::hcr::HcrMode::kLiveArray)) {
+        LOGE("HCR: mode %d fuera de rango, rechazado", static_cast<int>(mode));
+        return;
+    }
+    const std::lock_guard<std::mutex> lock(g_hcrMutex);
+    hcrEnsureInitLocked();
+    portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
+    c.mode = static_cast<uint32_t>(mode);
+    // sanitize() aplica el gate ORBIT (M7: sin N2 o sin confianza ⇒ FOCUS)
+    // y LIVE_ARRAY sin N3/N4 ⇒ FOCUS.
+    if (!hcrPublishLocked(c)) LOGE("HCR: setMode rechazado (snapshot inválido)");
+}
+
+// 28 escalares en orden de campos de HcrControlsV2 (ver diseño arriba).
+// Topología 520: solo kAuto/kStereo2_0/kStereo2_1 (el plan N0 es FIR 2×2;
+// 5.1/7.1/inmersivo/array no tienen renderer en este build ⇒ rechazados).
+extern "C" JNIEXPORT void JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrControls(
+        JNIEnv*, jobject, jboolean enabled, jint layout, jint mode,
+        jfloat focus, jfloat zoneWidth, jfloat temporalApertureMs,
+        jfloat temporalMix, jfloat reachabilityThreshold, jfloat boundaryMemory,
+        jfloat wavefrontCurvature, jfloat curvatureWeight, jfloat energyFlow,
+        jfloat flowDirection, jfloat phaseTransport, jfloat causalOrder,
+        jfloat depth, jfloat halo, jfloat centerLock, jfloat impact,
+        jfloat bassArticulation, jfloat roomCorrection, jfloat maxBoostDb,
+        jfloat maxCutDb, jfloat crossoverHz, jfloat perceptualTransition,
+        jfloat transitionHysteresis, jfloat reserveMargin, jint bassManagement) {
+    if (layout != static_cast<jint>(portal::hcr::HcrLayout::kAuto) &&
+        layout != static_cast<jint>(portal::hcr::HcrLayout::kStereo2_0) &&
+        layout != static_cast<jint>(portal::hcr::HcrLayout::kStereo2_1)) {
+        LOGE("HCR: layout %d sin renderer 2.0 en la 520, rechazado",
+             static_cast<int>(layout));
+        return;
+    }
+    if (mode < 0 ||
+        mode > static_cast<jint>(portal::hcr::HcrMode::kLiveArray)) {
+        LOGE("HCR: mode %d fuera de rango, rechazado", static_cast<int>(mode));
+        return;
+    }
+    if (bassManagement < 0 ||
+        bassManagement >
+            static_cast<jint>(portal::hcr::HcrBassManagement::kManual)) {
+        LOGE("HCR: bassManagement %d fuera de rango, rechazado",
+             static_cast<int>(bassManagement));
+        return;
+    }
+    // Rangos §7: 0..100 salvo apertura 20..200 ms, reachability 0..1,
+    // maxBoost 0..3 dB, maxCut 0..12 dB, crossover 40..160 Hz. No finito o
+    // fuera de rango ⇒ rechazo entero (aquí NO se sustituye por defaults
+    // como hacía el frente v1.0: un NaN nunca llega al snapshot).
+    const bool floatsOk =
+        hcrInRange(focus, 0.0f, 100.0f) &&
+        hcrInRange(zoneWidth, 0.0f, 100.0f) &&
+        hcrInRange(temporalApertureMs, 20.0f, 200.0f) &&
+        hcrInRange(temporalMix, 0.0f, 100.0f) &&
+        hcrInRange(reachabilityThreshold, 0.0f, 1.0f) &&
+        hcrInRange(boundaryMemory, 0.0f, 100.0f) &&
+        hcrInRange(wavefrontCurvature, 0.0f, 100.0f) &&
+        hcrInRange(curvatureWeight, 0.0f, 100.0f) &&
+        hcrInRange(energyFlow, 0.0f, 100.0f) &&
+        hcrInRange(flowDirection, 0.0f, 100.0f) &&
+        hcrInRange(phaseTransport, 0.0f, 100.0f) &&
+        hcrInRange(causalOrder, 0.0f, 100.0f) &&
+        hcrInRange(depth, 0.0f, 100.0f) &&
+        hcrInRange(halo, 0.0f, 100.0f) &&
+        hcrInRange(centerLock, 0.0f, 100.0f) &&
+        hcrInRange(impact, 0.0f, 100.0f) &&
+        hcrInRange(bassArticulation, 0.0f, 100.0f) &&
+        hcrInRange(roomCorrection, 0.0f, 100.0f) &&
+        hcrInRange(maxBoostDb, 0.0f, 3.0f) &&
+        hcrInRange(maxCutDb, 0.0f, 12.0f) &&
+        hcrInRange(crossoverHz, 40.0f, 160.0f) &&
+        hcrInRange(perceptualTransition, 0.0f, 100.0f) &&
+        hcrInRange(transitionHysteresis, 0.0f, 100.0f) &&
+        hcrInRange(reserveMargin, 0.0f, 100.0f);
+    if (!floatsOk) {
+        LOGE("HCR: setControls con float no finito o fuera de rango, rechazado");
+        return;
+    }
+    const std::lock_guard<std::mutex> lock(g_hcrMutex);
+    hcrEnsureInitLocked();
+    portal::hcr::HcrControlsV2 c{};
+    c.schemaVersion = portal::hcr::kHcrSchemaVersion;
+    c.enabled = enabled == JNI_TRUE ? 1u : 0u;
+    c.layout = static_cast<uint32_t>(layout);
+    c.mode = static_cast<uint32_t>(mode);
+    c.focus = focus;
+    c.zoneWidth = zoneWidth;
+    c.temporalApertureMs = temporalApertureMs;
+    c.temporalMix = temporalMix;
+    c.reachabilityThreshold = reachabilityThreshold;
+    c.boundaryMemory = boundaryMemory;
+    c.wavefrontCurvature = wavefrontCurvature;
+    c.curvatureWeight = curvatureWeight;
+    c.energyFlow = energyFlow;
+    c.flowDirection = flowDirection;
+    c.phaseTransport = phaseTransport;
+    c.causalOrder = causalOrder;
+    c.depth = depth;
+    c.halo = halo;
+    c.centerLock = centerLock;
+    c.impact = impact;
+    c.bassArticulation = bassArticulation;
+    c.roomCorrection = roomCorrection;
+    c.maxBoostDb = maxBoostDb;
+    c.maxCutDb = maxCutDb;
+    c.crossoverHz = crossoverHz;
+    c.perceptualTransition = perceptualTransition;
+    c.transitionHysteresis = transitionHysteresis;
+    c.reserveMargin = reserveMargin;
+    c.bassManagement = static_cast<uint32_t>(bassManagement);
+    c.preferenceLearning = 0;  // sin vía de aprendizaje en la 520
+    c.transducerGuard = 1;     // §8/M8: no desactivable en modo normal
+    c.profileGeneration = g_hcrProfileGeneration;
+    if (!hcrPublishLocked(c))
+        LOGE("HCR: setControls rechazado por isValid() tras sanitize()");
+}
+
+// Arma la máquina de estados de calibración (NO mide: sin mic/sweep aquí).
+// Requisitos: layout 2.0/2.1 o Auto, puntos 2..9 (M4: 5–9 para N2+),
+// levelPolicy N0..N4, SR real, HCR enabled, ninguna calibración activa.
+// true = armada; false = rechazada (estado intacto).
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeStartHcrCalibration(
+        JNIEnv*, jobject, jint layout, jint points, jint levelPolicy) {
+    if (layout != static_cast<jint>(portal::hcr::HcrLayout::kAuto) &&
+        layout != static_cast<jint>(portal::hcr::HcrLayout::kStereo2_0) &&
+        layout != static_cast<jint>(portal::hcr::HcrLayout::kStereo2_1)) {
+        LOGE("HCR: calibración con layout %d sin renderer 2.0, rechazada",
+             static_cast<int>(layout));
+        return JNI_FALSE;
+    }
+    if (points < 2 || points > 9) {
+        LOGE("HCR: calibración con points %d fuera de 2..9, rechazada",
+             static_cast<int>(points));
+        return JNI_FALSE;
+    }
+    if (levelPolicy < 0 ||
+        levelPolicy > static_cast<jint>(portal::hcr::HcrProfileLevel::kN4)) {
+        LOGE("HCR: calibración con levelPolicy %d fuera de N0..N4, rechazada",
+             static_cast<int>(levelPolicy));
+        return JNI_FALSE;
+    }
+    if (!hcrSampleRateValid()) {
+        LOGE("HCR: calibración sin SR real, rechazada");
+        return JNI_FALSE;
+    }
+    const std::lock_guard<std::mutex> lock(g_hcrMutex);
+    hcrEnsureInitLocked();
+    if (g_hcrSnapshot.controls.enabled == 0) {
+        LOGE("HCR: calibración con HCR OFF, rechazada");
+        return JNI_FALSE;
+    }
+    if (g_hcrCalibrating) {
+        LOGE("HCR: calibración ya activa, rechazada");
+        return JNI_FALSE;
+    }
+    g_hcrCalibrating = true;
+    g_hcrCalLayout = static_cast<uint32_t>(layout);
+    g_hcrCalPoints = static_cast<uint32_t>(points);
+    g_hcrCalLevelPolicy = static_cast<uint32_t>(levelPolicy);
+    g_hcrCalPointsMeasured = 0;
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeCancelHcrCalibration(
+        JNIEnv*, jobject) {
+    const std::lock_guard<std::mutex> lock(g_hcrMutex);
+    hcrEnsureInitLocked();
+    g_hcrCalibrating = false;
+    g_hcrCalPointsMeasured = 0;
+}
+
+// Perfiles conocidos en la 520: "genezi-n1" (N1 precargado, M4) y
+// "n0"/"none" (sin perfil). Cualquier otro id ⇒ false, estado intacto.
+// Al cargar se re-sanitizan los controles con el nuevo nivel (p. ej. bajar
+// a N0 apaga roomCorrection/boost) y la generación del perfil crece.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeLoadHcrProfile(
+        JNIEnv* env, jobject, jstring profileId) {
+    if (env == nullptr || profileId == nullptr) return JNI_FALSE;
+    const char* utf = env->GetStringUTFChars(profileId, nullptr);
+    if (utf == nullptr) return JNI_FALSE;
+    const std::string id(utf);
+    env->ReleaseStringUTFChars(profileId, utf);
+    uint32_t level = 0;
+    if (id == "genezi-n1") {
+        level = static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1);
+    } else if (id == "n0" || id == "none") {
+        level = static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN0);
+    } else {
+        LOGE("HCR: perfil desconocido, rechazado");
+        return JNI_FALSE;
+    }
+    const std::lock_guard<std::mutex> lock(g_hcrMutex);
+    hcrEnsureInitLocked();
+    g_hcrProfileId = id;
+    g_hcrProfileLevel = level;
+    g_hcrProfileGeneration += 1;
+    g_hcrTrajectoryConfidence = 0.0f;
+    portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
+    if (!hcrPublishLocked(c)) {
+        LOGE("HCR: loadProfile rechazado por isValid() tras sanitize()");
+        return JNI_FALSE;
+    }
+    return JNI_TRUE;
+}
+
+// Resetea el perfil CARGADO a N0 (generación++ para invalidar la anterior).
+// false si el id no es el perfil cargado (nada cambia).
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeResetHcrProfile(
+        JNIEnv* env, jobject, jstring profileId) {
+    if (env == nullptr || profileId == nullptr) return JNI_FALSE;
+    const char* utf = env->GetStringUTFChars(profileId, nullptr);
+    if (utf == nullptr) return JNI_FALSE;
+    const std::string id(utf);
+    env->ReleaseStringUTFChars(profileId, utf);
+    const std::lock_guard<std::mutex> lock(g_hcrMutex);
+    hcrEnsureInitLocked();
+    if (id != g_hcrProfileId) {
+        LOGE("HCR: reset de perfil no cargado, rechazado");
+        return JNI_FALSE;
+    }
+    g_hcrProfileId = "n0";
+    g_hcrProfileLevel = static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN0);
+    g_hcrProfileGeneration += 1;
+    g_hcrTrajectoryConfidence = 0.0f;
+    portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
+    if (!hcrPublishLocked(c)) {
+        LOGE("HCR: resetProfile rechazado por isValid() tras sanitize()");
+        return JNI_FALSE;
+    }
+    return JNI_TRUE;
+}
+
+// Telemetría HCR (23 floats, orden del struct HcrTelemetryV2): 17 floats,
+// activeOutputs, profileLevel, thermalTier, xruns (float, como v1.0),
+// experimental, hcrActive. Ceros si no hay renderer; profileLevel es el
+// nivel vivo del store; hcrActive=1 solo si enabled Y el renderer publica
+// telemetría (M8). El array lo crea JNI (copia por valor, sin punteros RT).
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeGetHcrTelemetry(JNIEnv* env, jobject) {
+    if (env == nullptr) return nullptr;
+    portal::hcr::HcrTelemetryV2 t{};
+    uint32_t level = 0;
+    uint32_t enabled = 0;
+    bool live = false;
+    {
+        const std::lock_guard<std::mutex> lock(g_hcrMutex);
+        hcrEnsureInitLocked();
+        t = g_hcrTelemetry;
+        level = g_hcrProfileLevel;
+        enabled = g_hcrSnapshot.controls.enabled;
+        live = g_hcrTelemetryLive;
+    }
+    t.profileLevel = level;
+    t.experimental = portal::hcr::kHcrExperimental;
+    t.hcrActive = (enabled == 1 && live) ? 1u : 0u;
+    jfloat vals[23] = {
+        t.xiMean, t.xiMin, t.controllabilityRank, t.observabilityRank,
+        t.minControlEnergy, t.unreachableResidual, t.boundaryReliability,
+        t.pressureErrorDb, t.fluxError, t.curvatureError,
+        t.phaseTransportError, t.minReserveDb, t.distortionEstimate,
+        t.perceptualState, t.callbackMeanMs, t.callbackP95Ms, t.callbackP99Ms,
+        static_cast<float>(t.activeOutputs),
+        static_cast<float>(t.profileLevel),
+        static_cast<float>(t.thermalTier),
+        static_cast<float>(t.xruns),
+        static_cast<float>(t.experimental),
+        static_cast<float>(t.hcrActive)
+    };
+    jfloatArray arr = env->NewFloatArray(23);
+    if (arr) env->SetFloatArrayRegion(arr, 0, 23, vals);
     return arr;
 }
 
