@@ -390,7 +390,7 @@ fun SofaAfRirSafPanelScreen(
         // ════════════════════════════════════════════════════════════════
         SectionCard(
             title    = "RIR · RESPUESTA AL IMPULSO DE SALA",
-            subtitle = "200 salas medidas · Overlap-Save FFT · Motor en proceso (sin root)",
+            subtitle = "12 salas medidas · Overlap-Save FFT · Motor en proceso (sin root)",
             accent   = AmberSignal,
             icon     = Icons.Default.GraphicEq,
             statusText = when {
@@ -477,7 +477,7 @@ fun SofaAfRirSafPanelScreen(
                 MetricChip("Índice", if (rirRoomIdx < 0) "AUTO" else "#$rirRoomIdx", AmberSignal)
             }
 
-            // Selector individual de las 200 salas (metadata real del dataset)
+            // Selector individual de las 12 salas (metadata real del dataset)
             if (showRoomPicker) {
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { showRoomPicker = false },

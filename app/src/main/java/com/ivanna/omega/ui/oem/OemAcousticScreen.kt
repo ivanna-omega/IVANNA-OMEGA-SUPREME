@@ -60,7 +60,7 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.weight(1f)) {
-                        TelRow("Dataset RIR", "200 salas reales", AuroraCyan)
+                        TelRow("Dataset RIR", "12 salas reales", AuroraCyan)
                         TelRow("Longitud IR", "~2048 muestras", TextSecondary)
                         TelRow("Crossfade IR", "32 bloques XFADE", PhosphorGreen)
                         TelRow("Algoritmo", "Overlap-save FFT", TextSecondary)

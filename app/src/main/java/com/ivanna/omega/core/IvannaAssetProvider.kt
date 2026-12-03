@@ -110,9 +110,9 @@ object IvannaAssetProvider {
     }
 
     /**
-     * Garantiza, de forma SÍNCRONA, las 200 salas RIR (+ metadata.csv, ~2 MB) y devuelve el directorio a indexar.
+     * Garantiza, de forma SÍNCRONA, las 12 salas RIR (+ metadata.csv, ~0.73 MB) y devuelve el directorio a indexar.
      * El indexador nativo descarta las filas cuyo WAV no existe y marcaba "dataset cargado" con las 5 salas del
-     * arranque rápido; con el árbol completo en disco carga las 200. Si el módulo/root ya trae el dataset se usa
+     * arranque rápido; con el árbol completo en disco carga las 12. Si el módulo/root ya trae el dataset se usa
      * ese. Llamar fuera del hilo principal.
      */
     @Synchronized

@@ -1367,14 +1367,14 @@ object OmegaEngineBridge {
 
     /**
      * Fallback sin root: extrae assets/ivanna_omega/rir/ (metadata.csv +
-     * rir_0000.wav..rir_0199.wav, ~2 MB) a filesDir/rir la primera vez y
+     * rir_0000.wav..rir_0011.wav, ~0.73 MB) a filesDir/rir la primera vez y
      * apunta el dataset nativo ahi. Idempotente; no-op si root ya lo cargo.
      */
     @JvmStatic
     fun ensureRirDataset(ctx: android.content.Context): Boolean {
         if (isRirDatasetLoaded()) return true
         return runCatching {
-            // Dataset COMPLETO (200 WAV + metadata, ~2 MB) en disco ANTES de indexar: el loader nativo descarta
+            // Dataset COMPLETO (12 WAV + metadata, ~0.73 MB) en disco ANTES de indexar: el loader nativo descarta
             // filas sin WAV y marcaba "cargado" con 5 salas. Idempotente. Llamar fuera del hilo UI.
             val dst = com.ivanna.omega.core.IvannaAssetProvider.ensureRirComplete(ctx)
             nativeSetRirDataDir(dst.absolutePath)
