@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.result.ManagedActivityResultLauncher
+import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,7 +98,7 @@ class WifiStripState(private val context: Context) {
     val session = WifiScanSession(context) { update -> applyUpdate(update) }
     // Launchers con composición: los asigna el wrapper (remember*).
     lateinit var roomLauncher: RoomMeasureLauncher
-    var locationPermissionLauncher: ManagedActivityResultLauncher<String, Boolean>? = null
+    var locationPermissionLauncher: ActivityResultLauncher<String, Boolean>? = null
     var lifecycleOwner: LifecycleOwner? = null
 
     // Aplica una actualización de sondeo (de la sesión propia o del demonio)
