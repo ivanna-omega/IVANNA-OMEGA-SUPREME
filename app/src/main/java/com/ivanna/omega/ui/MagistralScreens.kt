@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ivanna.omega.sensing.FotoHoloWifiStrip
 import com.ivanna.omega.ui.theme.IvannaComponents
 import com.ivanna.omega.ui.theme.IvannaDesignSystem
 import com.ivanna.omega.ui.theme.IvannaMotion
@@ -522,6 +523,12 @@ fun SaludSistemaScreen(
                     "comparte el archivo: trae motor, pipeline, térmico y latencia.",
                 color = ivannaColors.textSecondary, style = IvannaType.BodySmall, lineHeight = 14.sp
             )
+        }
+        MagistralAnimatedCard(visible = visible, index = 3) {
+            // FIX 518-F: la franja FotoHolo Wi-Fi vivía como pie fijo global
+            // (WifiSensingAutoStart); ahora es el último ítem dentro del
+            // scroll de Salud: hace scroll y desaparece con el resto.
+            FotoHoloWifiStrip()
         }
     }
 }
