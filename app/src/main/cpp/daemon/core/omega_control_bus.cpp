@@ -205,40 +205,76 @@ bool OmegaControlBus::openWriter(const char* path) noexcept {
         OMEGA_CTRL_LOGW("openWriter: open(%s) failed: %s", path, strerror(errno));
         return false;
     }
-    // fchmod FATAL (antes solo warning): si el modo no es el exigido, el
-    // bus no abre — un snapshot con DAC equivocado no debe publicarse.
-    if (::fchmod(fd, 0640) != 0) {
-        OMEGA_CTRL_LOGW("openWriter: FATAL fchmod 0640 failed: %s", strerror(errno));
+    // Lote 2 (518, fix fchmod): el fchmod era FATAL y se repetía cada
+    // 10–20 s en el efecto (audioserver). El fichero lo crea el daemon
+    // (root) y el efecto abre por grupo audioserver (el open O_RDWR
+    // funciona), pero fchmod es EPERM porque el efecto no es el dueño.
+    // El modo ya es adecuado en ese caso: no se exige el fchmod. Se hace
+    // fstat ANTES de intentar el fchmod y se salta si el modo ya es 0640;
+    // si el fchmod falla pero el modo actual ya es adecuado (el llamador
+    // puede escribir — probado por el open O_RDWR que acaba de tener
+    // éxito — y el modo no es world-writable), se sigue con warning,
+    // no FATAL. Solo se falla si el modo es realmente inadecuado
+    // (world-writable) y no se puede endurecer.
+    struct stat st{};
+    const int fstatRc = ::fstat(fd, &st);
+    if (fstatRc != 0) {
+        OMEGA_CTRL_LOGW("openWriter: fstat(%s) failed: %s", path, strerror(errno));
         ::close(fd);
         return false;
     }
+    const mode_t curMode = st.st_mode & 0777;
+    // Adecuado = el llamador puede escribir (open O_RDWR lo probó) y el
+    // fichero no es world-writable. 0640 (snapshot root:audioserver) y
+    // 0664 (bus local, la app lee por other) son adecuados.
+    const bool modeAdequate = ((curMode & 0002) == 0);
+    if (curMode != 0640) {
+        if (::fchmod(fd, 0640) != 0) {
+            if (!modeAdequate) {
+                OMEGA_CTRL_LOGW("openWriter: FATAL fchmod 0640 failed (modo %03o world-writable): %s",
+                                (unsigned)curMode, strerror(errno));
+                ::close(fd);
+                return false;
+            }
+            OMEGA_CTRL_LOGW("openWriter: fchmod 0640 falló (%s) — modo actual %03o adecuado, se sigue",
+                            strerror(errno), (unsigned)curMode);
+        }
+    }
+    // (si curMode == 0640, no se toca nada: el fchmod es un no-op)
     // Grupo audioserver: sin él, el efecto (uid 1041) recibe EACCES en
     // openReader() a nivel DAC, antes de que SELinux entre en juego (el
     // 0644 previo existía por esto). Si el fchown falla, fallback a 0644
-    // + warning (el HMAC sigue protegiendo la autenticidad).
-    if (::fchown(fd, 0, audioserverGid()) != 0) {
-        OMEGA_CTRL_LOGW("openWriter: fchown a audioserver falló (%s) — snapshot en 0644 (degradado)",
-                        strerror(errno));
-        if (::fchmod(fd, 0644) != 0) {
-            OMEGA_CTRL_LOGW("openWriter: FATAL fchmod 0644 failed: %s", strerror(errno));
-            ::close(fd);
-            return false;
+    // + warning (el HMAC sigue protegiendo la autenticidad). Si el grupo
+    // ya es audioserver, no se intenta el fchown. El fchmod 0644 del
+    // fallback solo se intenta si el modo actual lo necesita; si el modo
+    // ya es adecuado, no se bloquea el bus por el fchmod.
+    const gid_t agid = audioserverGid();
+    if (st.st_gid != agid) {
+        if (::fchown(fd, 0, agid) != 0) {
+            OMEGA_CTRL_LOGW("openWriter: fchown a audioserver falló (%s) — snapshot en 0644 (degradado)",
+                            strerror(errno));
+            if (!modeAdequate && ::fchmod(fd, 0644) != 0) {
+                OMEGA_CTRL_LOGW("openWriter: FATAL fchmod 0644 failed: %s", strerror(errno));
+                ::close(fd);
+                return false;
+            }
         }
     }
 
-    // H4-attach: el fichero debe ser regular y del dueño que escribe (root
-    // en producción; el mismo uid del proceso en tests host). Un fichero
-    // pre-creado por otro uid (o un enlace, ya descartado por O_NOFOLLOW)
-    // se rechaza: no se adopta contenido de origen desconocido.
-    struct stat st{};
-    const int fstatRc = ::fstat(fd, &st);
-    const bool fstatOk = (fstatRc == 0);
-    const bool isReg = fstatOk && S_ISREG(st.st_mode);
-    const bool ownUid = fstatOk && (st.st_uid == ::geteuid());
-    if (!fstatOk || !isReg || !ownUid) {
-        OMEGA_CTRL_LOGW("openWriter: fstat rechazó %s (fstat=%d regular=%d uid=%d esperado=%d)",
-                        path, fstatRc, (int)isReg,
-                        (int)(fstatOk ? st.st_uid : -1), (int)::geteuid());
+    // H4-attach: el fichero debe ser regular y de un dueño de confianza:
+    // root (el daemon, que es quien crea el snapshot) o el mismo uid del
+    // proceso (tests host / bus local creado por el propio efecto). Un
+    // fichero pre-creado por otro uid (o un enlace, ya descartado por
+    // O_NOFOLLOW) se rechaza: no se adopta contenido de origen desconocido.
+    // Lote 2: antes se exigía st_uid == geteuid(), lo que rechazaba el
+    // bus local / snapshot root:audioserver cuando el efecto (audioserver)
+    // lo abría como writer — el FATAL fchmod y este rechazo eran el mismo
+    // bloqueo. Root es el daemon de confianza, no un origen desconocido.
+    const bool isReg = S_ISREG(st.st_mode);
+    const bool trustedUid = (st.st_uid == ::geteuid()) || (st.st_uid == 0);
+    if (!isReg || !trustedUid) {
+        OMEGA_CTRL_LOGW("openWriter: fstat rechazó %s (regular=%d uid=%d esperado=%d o root)",
+                        path, (int)isReg, (int)st.st_uid, (int)::geteuid());
         ::close(fd);
         return false;
     }

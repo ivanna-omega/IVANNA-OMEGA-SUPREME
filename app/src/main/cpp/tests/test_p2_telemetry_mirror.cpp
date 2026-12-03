@@ -35,6 +35,9 @@
 #include <cstdio>
 #include <ctime>
 #include <string>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "../daemon/control/effect_telemetry_mirror.h"
 #include "../include/omega_control_bus.h"
@@ -257,4 +260,51 @@ TEST(P2TelemetryMirror, ConsumerGenerationZeroIsHonest) {
     c2.consumer_generation = 1696300ULL;
     mirror.applyTo(c2, false);
     EXPECT_EQ(c2.consumer_generation, 0ULL);
+}
+
+// Lote 2 (518, fix fchmod): openWriter tolera un fichero pre-existente
+// con modo adecuado. Antes el fchmod era FATAL: si el fichero lo había
+// creado el daemon (root) y el efecto (audioserver) lo abría por grupo,
+// el fchmod era EPERM y el bus no abría (se repetía cada 10–20 s). Ahora
+// openWriter hace fstat primero: si el modo ya es 0640 no toca nada; si
+// es adecuado (no world-writable) y el fchmod falla, sigue con warning.
+// En host el test corre como el mismo uid, así que el fchmod funciona y
+// el modo se endurece a 0640; el caso EPERM (no-dueño) no se puede
+// reproducir en host y queda para la verificación en dispositivo.
+TEST(P2TelemetryMirror, OpenWriterToleratesPreexistingAdequateMode) {
+    // 0640 ya correcto: openWriter lo adopta sin tocar el modo.
+    {
+        const std::string path = tmpPath("fchmod-0640");
+        std::remove(path.c_str());
+        const int fd = ::open(path.c_str(), O_RDWR | O_CREAT, 0640);
+        ASSERT_GE(fd, 0);
+        ASSERT_EQ(::fchmod(fd, 0640), 0);
+        ::close(fd);
+        {
+            OmegaControlBus writer;
+            ASSERT_TRUE(writer.openWriter(path.c_str()));
+        }  // writer destruido: munmap + close antes de medir/borrar
+        struct stat st {};
+        ASSERT_EQ(::stat(path.c_str(), &st), 0);
+        EXPECT_EQ(st.st_mode & 0777, 0640);
+        std::remove(path.c_str());
+    }
+    // 0664 (bus local pre-creado por el daemon): openWriter lo adopta y
+    // lo endurece a 0640.
+    {
+        const std::string path = tmpPath("fchmod-0664");
+        std::remove(path.c_str());
+        const int fd = ::open(path.c_str(), O_RDWR | O_CREAT, 0664);
+        ASSERT_GE(fd, 0);
+        ASSERT_EQ(::fchmod(fd, 0664), 0);
+        ::close(fd);
+        {
+            OmegaControlBus writer;
+            ASSERT_TRUE(writer.openWriter(path.c_str()));
+        }
+        struct stat st {};
+        ASSERT_EQ(::stat(path.c_str(), &st), 0);
+        EXPECT_EQ(st.st_mode & 0777, 0640);
+        std::remove(path.c_str());
+    }
 }

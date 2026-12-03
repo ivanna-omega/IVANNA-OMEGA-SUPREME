@@ -123,16 +123,30 @@ fun MagiskStatusPanel(
     // la confirmación vieja (enabled_count/consumer_gen, que este HAL nunca
     // manda): frames avanzando = Ruta B procesando.
     var beaconFrames    by remember { mutableStateOf(-1L) }
-    var routeBEvidence  by remember { mutableStateOf<OmegaEngineBridge.ControlPlaneEvidence?>(null) }
-    var daemonConnected by remember { mutableStateOf(false) }
+    // Lote 2 (518, FIX 5 — poller único): la evidencia GET_STATUS y el
+    // estado de conexión ya NO se sondean aquí. Los publica el poller
+    // único de OmegaEngineBridge (startControlPlanePolling, un solo hilo
+    // cada 2 s, con histéresis) y este panel los colecciona. Antes este
+    // bucle llamaba connect() + handshake() + requestControlPlaneEvidence()
+    // por ciclo y cada fallo transitorio volcaba isConnected a false →
+    // SelfHealingAgent registraba daemon_disconnect espurios (~33).
+    // La verificación de proto (handshake) ya la hace el keepalive del
+    // puente (probeSocket HELLO exige proto >= MIN_PROTO_VERSION), así
+    // que este panel ya no hace handshake propio ni lleva
+    // daemonProtoVerified.
+    val routeBEvidence by omegaBridge.controlPlaneEvidence.collectAsState()
+    val daemonConnected by omegaBridge.controlPlaneConnected.collectAsState()
     var lastCommandOutput by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var actionInFlight by remember { mutableStateOf(false) }
-    var connFailStreak by remember { mutableStateOf(0) }
-    var daemonProtoVerified by remember { mutableStateOf(false) }
 
-    // ── Polling + auto-reconexión ────────────────────────────────────────
+    // ── Poller único + lecturas locales ──────────────────────────────────
+    // Arranca el poller único (idempotente; el segundo arranque es no-op).
+    // El bucle de abajo solo refresca LECTURAS LOCALES (módulo, daemon
+    // corriendo, effectState, beacon) cada 2 s; el socket (GET_STATUS,
+    // conexión) lo alimenta el poller único, no este bucle.
     LaunchedEffect(Unit) {
+        omegaBridge.startControlPlanePolling()
         while (true) {
             val (active, version, running) = withContext(Dispatchers.IO) {
                 Triple(
@@ -142,33 +156,15 @@ fun MagiskStatusPanel(
                 )
             }
 
-            // FIX: si el daemon está corriendo pero el bridge no está conectado,
-            // intentar reconexión desde IO (probe real, no fake).
-            val rawConnected = withContext(Dispatchers.IO) {
-                if (!omegaBridge.isConnected && (running || active)) {
-                    omegaBridge.connect()
-                }
-                omegaBridge.isConnected
-            }
-            if (rawConnected) connFailStreak = 0 else connFailStreak++
-            val connected = rawConnected || (daemonConnected && connFailStreak < 2)
-            if (!daemonProtoVerified && connected && isOlderVersion(version, com.ivanna.omega.BuildConfig.VERSION_NAME)) {
-                daemonProtoVerified = withContext(Dispatchers.IO) { omegaBridge.handshake() }
-            }
-
             effectState     = withContext(Dispatchers.IO) { DSPBridge.effectState() }
-            // FIX 4 (v2.5.465): frames del beacon + evidencia GET_STATUS en
-            // cada ciclo de 2 s, para la telemetría viva de Ruta B (no solo
-            // bajo el botón TELEMETRY). requestControlPlaneEvidence usa canal
-            // efímero: sin estado stale.
+            // FIX 4 (v2.5.465): frames del beacon en cada ciclo de 2 s,
+            // para la telemetría viva de Ruta B (no solo bajo el botón
+            // TELEMETRY). La evidencia GET_STATUS ya no se pide aquí:
+            // viene del poller único (routeBEvidence, arriba).
             beaconFrames    = withContext(Dispatchers.IO) { DSPBridge.effectBeaconFrames() }
-            routeBEvidence  = withContext(Dispatchers.IO) {
-                runCatching { omegaBridge.requestControlPlaneEvidence() }.getOrNull()
-            }
             moduleActive    = active
             moduleVersion   = version
-            daemonRunning   = running || connected
-            daemonConnected = connected
+            daemonRunning   = running || daemonConnected
             delay(2000L)
         }
     }
@@ -455,7 +451,11 @@ fun MagiskStatusPanel(
                 scope.launch {
                     lastCommandOutput = "Probando socket..."
                     val ok = withContext(Dispatchers.IO) { omegaBridge.connect() }
-                    daemonConnected  = ok
+                    // Lote 2: daemonConnected ya no se asigna aquí — es el
+                    // flujo controlPlaneConnected del poller único, que
+                    // connect() actualiza de inmediato vía la histéresis
+                    // (probeSocket → setConnectedHysteresis). El panel lo
+                    // refleja solo, sin esperar al próximo sondeo.
                     daemonRunning    = ok || MagiskBridge.isDaemonRunning
                     lastCommandOutput = if (ok)
                         "✅ Socket conectado. Latencia: ${omegaBridge.getLastLatencyMs()}ms"

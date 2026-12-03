@@ -10,9 +10,13 @@ import com.ivanna.omega.dsp.DSPState
 import org.json.JSONObject
 import org.json.JSONArray
 import com.ivanna.omega.safmus.SafmusUniversalKernel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 object OmegaEngineBridge {
     private const val TAG = "OmegaEngineBridge"
@@ -100,6 +104,89 @@ object OmegaEngineBridge {
             }
         }, "omega-socket-keepalive").apply { isDaemon = true }.start()
     }
+
+    // ── Poller único compartido de GET_STATUS (518, FIX 5 / lote 2) ──────
+    // Un solo sondeo cada 2 s alimenta MagiskStatusPanel, Salud del Sistema
+    // y ENGINE. Antes cada pantalla sondeaba por su lado (connect() +
+    // requestControlPlaneEvidence() por ciclo) y cada fallo transitorio
+    // volcaba isConnected a false → SelfHealingAgent registraba
+    // "daemon_disconnect" espurios (~33). Ahora:
+    //  - Un solo hilo sondea GET_STATUS por canal efímero cada 2 s.
+    //  - El resultado se publica en controlPlaneEvidence (StateFlow).
+    //  - La conexión tiene histéresis: 2 fallos seguidos para marcar
+    //    desconectado; un éxito marca conectado. Un fallo aislado no
+    //    desconecta ni genera daemon_disconnect.
+    //  - Las pantallas coleccionan el flujo; ya no sondean ni reconectan.
+    //  - El keepalive (HELLO cada 5 s) y el heartbeat perceptual (1.5 s)
+    //    siguen aparte: son mantenimiento de conexión y empuje de estado,
+    //    no sondeo de GET_STATUS.
+    private val controlPlaneEvidenceFlow = MutableStateFlow<ControlPlaneEvidence?>(null)
+    /** Última evidencia GET_STATUS del poller único (null = aún sin sondeo). */
+    val controlPlaneEvidence: StateFlow<ControlPlaneEvidence?> = controlPlaneEvidenceFlow.asStateFlow()
+    private val controlPlaneConnectedFlow = MutableStateFlow(false)
+    /** Estado de conexión con histéresis (ver setConnectedHysteresis). */
+    val controlPlaneConnected: StateFlow<Boolean> = controlPlaneConnectedFlow.asStateFlow()
+    @Volatile private var controlPlanePollingStarted = false
+    private val connectionFailStreak = AtomicInteger(0)
+    /** Fallos seguidos para declarar desconectado (histéresis). */
+    private const val CONNECTION_FAILS_TO_DISCONNECT = 2
+    /** Intervalo del poller único de GET_STATUS. */
+    private const val CONTROL_PLANE_POLL_INTERVAL_MS = 2000L
+
+    /**
+     * Actualiza isConnected (y el flujo controlPlaneConnected) con
+     * histéresis: un éxito conecta de inmediato y resetea la racha; un
+     * fallo solo desconecta tras CONNECTION_FAILS_TO_DISCONNECT fallos
+     * seguidos. Evita que un fallo transitorio (daemon ocupado, socket
+     * lento) voltee isConnected y dispare un daemon_disconnect espurio
+     * en SelfHealingAgent. Todas las vías que actualizan isConnected
+     * por fallo transitorio (probeSocket, ensureSocket,
+     * sendCommandBlocking, requestCommand, poller) pasan por aquí; el
+     * handshake por proto incompatible y el disconnect() explícito
+     * ponen false directo (fallo duro, no transitorio) y sincronizan
+     * el flujo a mano.
+     */
+    private fun setConnectedHysteresis(connected: Boolean) {
+        if (connected) {
+            connectionFailStreak.set(0)
+            isConnected = true
+            if (!controlPlaneConnectedFlow.value) controlPlaneConnectedFlow.value = true
+        } else {
+            if (connectionFailStreak.incrementAndGet() >= CONNECTION_FAILS_TO_DISCONNECT) {
+                isConnected = false
+                if (controlPlaneConnectedFlow.value) controlPlaneConnectedFlow.value = false
+            }
+        }
+    }
+
+    /**
+     * Arranca (una sola vez) el poller único de GET_STATUS. Idempotente:
+     * el segundo arranque es no-op. El hilo sondea por canal efímero cada
+     * CONTROL_PLANE_POLL_INTERVAL_MS y publica la evidencia y el estado
+     * de conexión con histéresis. Las pantallas coleccionan
+     * controlPlaneEvidence / controlPlaneConnected en vez de sondear.
+     */
+    fun startControlPlanePolling() {
+        if (controlPlanePollingStarted) return
+        controlPlanePollingStarted = true
+        Thread({
+            var alive = true
+            while (alive) {
+                try {
+                    val ev = runCatching { requestControlPlaneEvidence() }.getOrNull()
+                    if (ev != null) {
+                        controlPlaneEvidenceFlow.value = ev
+                        setConnectedHysteresis(true)
+                    } else {
+                        setConnectedHysteresis(false)
+                    }
+                    Thread.sleep(CONTROL_PLANE_POLL_INTERVAL_MS)
+                } catch (_: InterruptedException) { alive = false }
+                catch (_: Throwable) { /* requestControlPlaneEvidence ya maneja sus errores */ }
+            }
+        }, "omega-control-plane-poller").apply { isDaemon = true }.start()
+    }
+
     // ── H5 (auditoría 512) — Heartbeat de re-publicación completa ──────────
     // Un solo SET_PERCEPTUAL_STATE atacante dejaba el snapshot del daemon
     // degradado hasta el próximo apply/cambio de la app (el dedup suprimía
@@ -187,7 +274,9 @@ object OmegaEngineBridge {
         } else {
             Log.w(TAG, "Probe HELLO no validado: reached=${ex.reached} proto=$proto; conexión rechazada o protocolo incompatible")
         }
-        isConnected = ok
+        // Lote 2: histéresis — un fallo transitorio del probe no voltea
+        // isConnected ni genera daemon_disconnect espurio.
+        setConnectedHysteresis(ok)
         return ok
     }
     @Synchronized
@@ -202,8 +291,8 @@ object OmegaEngineBridge {
             sock.soTimeout = CONNECT_TIMEOUT
             UnixChannel(sock)
         }.getOrNull()
-        if (unix != null) { persistentChannel = unix; isConnected = true; return unix }
-        isConnected = false
+        if (unix != null) { persistentChannel = unix; setConnectedHysteresis(true); return unix }
+        setConnectedHysteresis(false)
         return null
     }
     @Synchronized
@@ -220,7 +309,11 @@ object OmegaEngineBridge {
             val okProto = proto >= MIN_PROTO_VERSION
             if (!okProto) {
                 Log.w(TAG, "Handshake HELLO: proto=$proto < mínimo $MIN_PROTO_VERSION — daemon incompatible")
+                // Fallo DURO (daemon incompatible): false directo, no
+                // histéresis (la histéresis es para fallos transitorios).
+                // Se sincroniza el flujo para no dejarlo en true.
                 isConnected = false
+                controlPlaneConnectedFlow.value = false
             } else {
                 // Capturar la versión viva del módulo si el daemon la publica.
                 val live = resp?.optString("moduleVersion", "") ?: ""
@@ -230,7 +323,8 @@ object OmegaEngineBridge {
             okProto
         } catch (e: Exception) {
             Log.w(TAG, "Handshake HELLO falló: ${e.message}")
-            isConnected = false
+            // Lote 2: fallo transitorio (socket) → histéresis, no false directo.
+            setConnectedHysteresis(false)
             false
         }
     }
@@ -321,7 +415,9 @@ object OmegaEngineBridge {
     private fun sendCommandBlocking(payload: JSONObject): Boolean {
         var ex = exchange(payload)
         if (!ex.reached) ex = exchange(payload)   // el daemon pudo reiniciarse entre sondas
-        isConnected = ex.reached
+        // Lote 2: histéresis — un fallo transitorio del comando no voltea
+        // isConnected ni genera daemon_disconnect espurio.
+        setConnectedHysteresis(ex.reached)
         if (!ex.reached) {
             // Dedup perceptual: el daemon no recibió el comando (caído o
             // reiniciado) y pudo perder su estado. Invalidar el caché para
@@ -491,7 +587,8 @@ object OmegaEngineBridge {
         if (!hasFiniteNumericValues(payload)) return null
         var ex = exchange(payload)
         if (!ex.reached) ex = exchange(payload)
-        isConnected = ex.reached
+        // Lote 2: histéresis — un fallo transitorio no voltea isConnected.
+        setConnectedHysteresis(ex.reached)
         val text = ex.reply ?: return null
         return runCatching { JSONObject(text) }.getOrNull()
     }
@@ -1199,7 +1296,7 @@ object OmegaEngineBridge {
         return accepted
     }
 
-    fun disconnect() { isConnected = false; runCatching { persistentChannel?.close() }; persistentChannel = null }
+    fun disconnect() { isConnected = false; controlPlaneConnectedFlow.value = false; runCatching { persistentChannel?.close() }; persistentChannel = null }
     fun getStatus(): Boolean = isConnected
     fun getLastLatencyMs(): Float = lastLatencyMs
 
