@@ -3438,6 +3438,7 @@ add_executable(test_fused_listener_room
   ../fused/fused_listener_room.cpp
   ../fused/living_room/living_room.cpp  # 517: modalNotchSpec (FusedListenerRoom::applyControls); no vive en ivanna_dsp_under_test
   ../spatial/RirConvolver.cpp
+  ../spatial/RirDataset.cpp  # RIR REAL 2026-12-03: FusedListenerRoom::tryLoadDatasetRoom lo usa; sin él el link falla
 )
 target_include_directories(test_fused_listener_room PRIVATE .. ../include host_stubs)
 target_compile_options(test_fused_listener_room PRIVATE -Wall -Wextra)
@@ -3495,6 +3496,7 @@ set(FUSED_CHAIN_SOURCES
   ../hexagon/ivanna_fastrpc_client.cpp
   ../hexagon/ivanna_dsp.cpp
   ../spatial/RirConvolver.cpp
+  ../spatial/RirDataset.cpp  # RIR REAL 2026-12-03: FusedListenerRoom::tryLoadDatasetRoom lo usa; sin él el link falla
   ../spatial/WfsRenderer.cpp
   ../spatial/OrbeBinaural.cpp
   ../spatial/ivanna_head_tracker.cpp
