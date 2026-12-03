@@ -124,7 +124,7 @@ bool RirDataset::load(const std::string& dir) {
     // FIX (RIR sin root, 2026-09-04): las 4 llamadas existentes a load() pasan
     // siempre "/data/adb/ivanna_omega/rir" — solo accesible con Magisk. Sin
     // root, metadata.csv nunca se encuentra y el caller cae a passthrough en
-    // silencio (comportamiento previo, no fatal, pero el dataset de 200 salas
+    // silencio (comportamiento previo, no fatal, pero el dataset de 12 salas
     // medidas nunca se usa en un dispositivo no rooteado aunque vaya
     // empaquetado en el APK). Se prueba primero la ruta pedida tal cual —
     // cero riesgo para quien ya tiene root, mismo resultado exacto — y solo
@@ -169,7 +169,9 @@ bool RirDataset::loadFromCsv(std::ifstream& f) {
     }
     // Header esperado (verificado contra el CSV real shippeado):
     // filename,room_width_m,room_height_m,room_depth_m,src_x_m,src_y_m,
-    // src_z_m,mic_x_m,mic_y_m,mic_z_m,distance_m,RT60_s
+    // src_z_m,mic_x_m,mic_y_m,mic_z_m,distance_m,RT60_s,RT60_T20_measured_s,
+    // source,license,id — las 3 últimas columnas (origen/licencia/id) se
+    // ignoran: el parser lee por posición las 13 primeras.
     // No validamos el header campo a campo — el orden es fijo y conocido del
     // dataset shippeado; si cambia, las filas se leerán con valores erróneos
     // pero sin crashear (toFloatSafe degrada a 0.f en vez de excepción).

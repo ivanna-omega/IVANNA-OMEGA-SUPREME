@@ -1,6 +1,8 @@
 // tests/test_rir_dataset.cpp — valida RirDataset contra el dataset REAL
-// shippeado (200 salas), no contra fixtures inventados. Si el CSV o los
-// .wav cambian de forma incompatible, este test lo detecta.
+// shippeado (12 salas BUT ReverbDB, medidas por ESS), no contra fixtures
+// inventados. Si el CSV o los .wav cambian de forma incompatible, este
+// test lo detecta. Curado 2026-12-03 (reemplaza el set de 200 de 2026-08-12,
+// de origen y licencia sin verificar, retirado por orden de Esse).
 #include "../spatial/RirDataset.hpp"
 #include <cstdio>
 #include <cmath>
@@ -50,24 +52,26 @@ int main() {
     for (auto& w : ds.warnings()) std::printf("WARN: %s\n", w.c_str());
 
     CHECK(ok);
-    CHECK(ds.roomCount() == 200);
+    CHECK(ds.roomCount() == 12);
 
     if (ds.roomCount() > 0) {
         const auto& m0 = ds.meta(0);
         CHECK(m0.filename == "rir_0000.wav");
-        CHECK(std::fabs(m0.roomWidthM - 5.963877437301715f) < 0.001f);
-        CHECK(std::fabs(m0.rt60S - 0.5353670983310466f) < 0.001f);
+        CHECK(std::fabs(m0.roomWidthM - 2.838f) < 0.001f);
+        CHECK(std::fabs(m0.rt60S - 0.4255f) < 0.001f);
+        // En el dataset actual el nominal ES el medido (misma definición T20).
+        CHECK(std::fabs(m0.rt60MeasuredS - 0.4255f) < 0.001f);
 
         std::vector<float> L, R;
         int sr = 0;
         bool loaded = ds.loadImpulseResponse(0, L, R, sr);
         CHECK(loaded);
         CHECK(sr == 16000);
-        CHECK(L.size() == 12848);
+        CHECK(L.size() == 16000);  // 1.0 s @ 16 kHz
         CHECK(L.size() == R.size());
         for (float v : L) CHECK(v >= -1.0f && v <= 1.0f);
 
-        // Todas las 200 salas deben cargar sin excepción/crash — no solo la 0.
+        // Todas las 12 salas deben cargar sin excepción/crash — no solo la 0.
         size_t loadFailures = 0;
         for (size_t i = 0; i < ds.roomCount(); ++i) {
             std::vector<float> l2, r2;
@@ -83,16 +87,20 @@ int main() {
         CHECK(nearest == 0);
 
         // Constante de default calibrado — debe resolver a un índice válido
-        // sobre el dataset real (mediana real de las 200 salas, no inventada).
+        // sobre el dataset real (mediana real de las 12 salas, 0.5805 s).
+        // La mediana cae en empate exacto entre dos salas (0.5754/0.5856 s),
+        // así que solo se exige validez + cercanía, no un índice concreto.
         size_t defaultRoom = ds.findNearestByRT60(Ivanna::RirDataset::kDefaultTargetRt60S);
         CHECK(defaultRoom < ds.roomCount());
-        std::printf("Sala default (RT60 mediana %.3fs) -> idx=%zu, sala real rt60=%.3fs\n",
+        CHECK(std::fabs(ds.meta(defaultRoom).rt60S -
+                        Ivanna::RirDataset::kDefaultTargetRt60S) <= 0.01f);
+        std::printf("Sala default (RT60 mediana %.4fs) -> idx=%zu, sala real rt60=%.4fs\n",
                     Ivanna::RirDataset::kDefaultTargetRt60S, defaultRoom,
                     ds.meta(defaultRoom).rt60S);
 
 
         // ── RT60 medido: la columna 13 debe coincidir con una re-medicion nativa del WAV (tol. 3 %) ──
-        // y el RT60 nominal NO es el tiempo de caida real (factor medido 2.28 +/- 0.1 en las 200 salas).
+        // y el RT60 nominal AHORA ES la medicion: en este dataset nominal == medido (ratio ~1.0).
         size_t mismatchMeasured = 0, nominalWouldPass = 0; double rsum = 0.0, rmin = 1e9, rmax = 0.0;
         for (size_t i = 0; i < ds.roomCount(); ++i) {
             std::vector<float> l3, r3; int sr3 = 0;
@@ -101,17 +109,17 @@ int main() {
             const auto& mi = ds.meta(i);
             CHECK(mi.rt60MeasuredS > 0.f);
             if (t20 <= 0.0 || std::fabs(mi.rt60MeasuredS - t20) > 0.03 * t20) ++mismatchMeasured;
-            // Caso negativo: el detector debe RECHAZAR el RT60 nominal como medicion del WAV.
+            // Caso positivo: el RT60 nominal DEBE coincidir con la medicion del WAV (tol. 3 %).
             if (t20 > 0.0 && std::fabs(mi.rt60S - t20) <= 0.03 * t20) ++nominalWouldPass;
             const double ratio = mi.rt60MeasuredS / std::max(mi.rt60S, 1e-6f);
             rsum += ratio; rmin = std::min(rmin, ratio); rmax = std::max(rmax, ratio);
         }
         CHECK(mismatchMeasured == 0);
-        CHECK(nominalWouldPass == 0);
+        CHECK(nominalWouldPass == ds.roomCount());
         const double rmean = rsum / static_cast<double>(ds.roomCount());
-        CHECK(rmean > 2.2 && rmean < 2.4);
-        CHECK(rmin > 2.0 && rmax < 2.6);
-        std::printf("RT60 medido/nominal: media %.3f min %.3f max %.3f (n=%zu); desajustes medido %zu\n",
+        CHECK(rmean > 0.98 && rmean < 1.02);
+        CHECK(rmin > 0.95 && rmax < 1.05);
+        std::printf("RT60 medido/nominal: media %.4f min %.4f max %.4f (n=%zu); desajustes medido %zu\n",
                     rmean, rmin, rmax, ds.roomCount(), mismatchMeasured);
 
         // Índice inválido debe fallar limpio, nunca crashear.
@@ -122,7 +130,7 @@ int main() {
     }
 
     if (g_failures == 0) {
-        std::printf("TODOS LOS TESTS PASARON (RirDataset, 200 salas reales).\n");
+        std::printf("TODOS LOS TESTS PASARON (RirDataset, 12 salas reales BUT ReverbDB).\n");
         return 0;
     }
     std::printf("%d TESTS FALLARON.\n", g_failures);

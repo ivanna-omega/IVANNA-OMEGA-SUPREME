@@ -1,12 +1,18 @@
 #pragma once
 // ─────────────────────────────────────────────────────────────────────────────
-// spatial/RirDataset.hpp — dataset real de 200 respuestas al impulso de sala
-// (Room Impulse Response), integrado 2026-08-12.
+// spatial/RirDataset.hpp — dataset real de 12 respuestas al impulso de sala
+// (Room Impulse Response), curado 2026-12-03 (reemplaza el set de 200 de
+// 2026-08-12, de origen y licencia sin verificar, retirado por orden de Esse).
 //
-// Fuente: 200 salas (rir_0000.wav..rir_0199.wav, estéreo 16kHz/16-bit PCM) +
-// metadata.csv con dimensiones de sala, posición fuente/mic, distancia y
-// RT60 (tiempo de reverberación) por sala. Verificado con Python wave module
-// antes de integrar — no son datos inventados ni placeholders.
+// Fuente: BUT ReverbDB (Brno University of Technology, Szöke et al. 2019),
+// 12 salas reales medidas por ESS (exponential sine sweep), CC-BY 4.0.
+// Archivos: rir_0000.wav..rir_0011.wav (mono 16 kHz/16-bit PCM, 1.0 s,
+// dual-mono desde las mediciones originales) + metadata.csv con dimensiones
+// de sala, posición fuente/mic, distancia y RT60 MEDIDO (T20) por sala.
+// En este dataset el RT60 nominal (col. 12) ES el medido (col. 13): ambos
+// se calcularon con la misma definición T20 (Schroeder, -5..-25 dB,
+// extrapolado a -60 dB) sobre el WAV embebido — selección y conversión en
+// tools/rir/select_rir_v2.py y tools/rir/convert_rir_v2.py.
 //
 // Desplegado por magisk_module/customize.sh a /data/adb/ivanna_omega/rir/
 // (mismo patrón world-readable 0644 que SAF_model.json), leído directamente
@@ -37,9 +43,12 @@ struct RirRoomMeta {
     float srcXM = 0.f, srcYM = 0.f, srcZM = 0.f;
     float micXM = 0.f, micYM = 0.f, micZM = 0.f;
     float distanceM = 0.f;
-    // RT60 NOMINAL del dataset (col. 12). OJO: no es el tiempo de caida de los WAV; el WAV mide ~2.28x este valor
-    // (2.284 +/- 0.022 en las 200 salas, tools/rir/measure_rt60.py). Se conserva sin cambios porque la seleccion
-    // y el afinado del motor estan calibrados contra el.
+    // RT60 NOMINAL del dataset (col. 12). En el dataset actual (BUT
+    // ReverbDB, 12 salas, 2026-12-03) el nominal ES el tiempo de caída
+    // medido: ambos se calcularon con la misma definición T20 sobre el
+    // WAV embebido, así que rt60S == rt60MeasuredS (verificado por
+    // tests/test_rir_dataset.cpp). El set anterior de 200 salas tenía
+    // una discrepancia ~2.28x entre nominal y medido; quedó retirado.
     float rt60S      = 0.f;
     // RT60 MEDIDO sobre el WAV (T20, Schroeder, -5..-25 dB extrapolado a -60 dB), col. 13 `RT60_T20_measured_s`.
     // 0 si el metadata no trae la columna (datasets antiguos).
@@ -49,25 +58,25 @@ struct RirRoomMeta {
 };
 
 /**
- * RirDataset — índice + carga bajo demanda de las 200 RIR medidas.
+ * RirDataset — índice + carga bajo demanda de las 12 RIR medidas.
  *
- * load() solo parsea metadata.csv (barato, ~200 filas) — los .wav se cargan
- * bajo demanda vía loadImpulseResponse(), para no tener 200 buffers de audio
+ * load() solo parsea metadata.csv (barato, ~12 filas) — los .wav se cargan
+ * bajo demanda vía loadImpulseResponse(), para no tener 12 buffers de audio
  * en memoria simultáneamente si solo se usa una sala a la vez.
  */
 class RirDataset {
 public:
     /**
      * RT60 objetivo por defecto para selección automática de sala al
-     * primer arranque — MEDIANA real de las 200 salas del dataset shippeado
-     * (no la media, que queda sesgada por un puñado de salas grandes tipo
-     * auditorio hasta 2.5s; la mediana representa mejor una sala típica).
-     * Calculado 2026-08-12 sobre magisk_module/.../rir/metadata.csv:
-     *   RT60: min=0.276s  mediana=0.723s  media=0.927s  max=2.5s  (n=200)
+     * primer arranque — MEDIANA real de las 12 salas del dataset shippeado
+     * (no la media, que queda sesgada por las salas más vivas; la mediana
+     * representa mejor una sala típica).
+     * Calculado 2026-12-03 sobre magisk_module/.../rir/metadata.csv:
+     *   RT60: min=0.4255s  mediana=0.5805s  media=0.582s  max=0.7263s  (n=12)
      * Elegir la mediana como default evita sorprender a un usuario nuevo
      * con reverberación de catedral en el primer arranque.
      */
-    static constexpr float kDefaultTargetRt60S = 0.723f;
+    static constexpr float kDefaultTargetRt60S = 0.5805f;
 
     /**
      * Indexa el dataset desde un directorio (típicamente
