@@ -98,7 +98,7 @@ class WifiStripState(private val context: Context) {
     val session = WifiScanSession(context) { update -> applyUpdate(update) }
     // Launchers con composición: los asigna el wrapper (remember*).
     lateinit var roomLauncher: RoomMeasureLauncher
-    var locationPermissionLauncher: ActivityResultLauncher<String, Boolean>? = null
+    var locationPermissionLauncher: ActivityResultLauncher<String>? = null
     var lifecycleOwner: LifecycleOwner? = null
 
     // Aplica una actualización de sondeo (de la sesión propia o del demonio)
