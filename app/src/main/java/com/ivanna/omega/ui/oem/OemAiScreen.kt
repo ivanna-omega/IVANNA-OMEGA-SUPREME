@@ -81,6 +81,35 @@ fun OemAiScreen(
                     Text(state.dominantLabel, color = NeonMagenta, fontWeight = FontWeight.Bold,
                         style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace)
                 }
+                // FIX 518 (FIX 6): la IA distingue «SIN TELEMETRÍA» de
+                // «SILENCIO» — dos estados distintos, no un solo «sin
+                // datos». Sin telemetría = el clasificador no publica
+                // (vector nativo ausente); silencio = publica y la señal
+                // es silencio (dominantClass==3 con telemetría).
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Estado del clasificador:", color = IvannaDesignSystem.colors.textSecondary, style = IvannaType.MicroLabel)
+                    Text(
+                        when {
+                            !state.classifierHasTelemetry -> "SIN TELEMETRÍA"
+                            state.dominantClass == 3 -> "SILENCIO"
+                            else -> "PUBLICANDO"
+                        },
+                        color = when {
+                            !state.classifierHasTelemetry -> AmberSignal
+                            state.dominantClass == 3 -> IvannaDesignSystem.colors.textSecondary
+                            else -> PhosphorGreen
+                        },
+                        fontWeight = FontWeight.Bold,
+                        style = IvannaType.Telemetry, fontFamily = FontFamily.Monospace
+                    )
+                }
+                if (!state.classifierHasTelemetry) {
+                    Text(
+                        "El clasificador no publica todavía (motor sin cargar o sin vector nativo). No es silencio: es ausencia de telemetría.",
+                        color = AmberSignal, style = IvannaType.MicroLabel
+                    )
+                }
             }
 
             // Decisiones IA

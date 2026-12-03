@@ -97,8 +97,11 @@ object FusedControlSpecs {
         title = "ORBE · Seguimiento de cabeza",
         what = "La escena sigue (o no) el giro de tu cabeza.",
         purpose = "Con head-tracking el sonido queda fijo en la sala al girar.",
-        whenUse = "Apagado por defecto: actívalo solo tras medir tu cabeza (\"Medir cabeza\").",
-        whenAvoid = "No lo actives sin medida de cabeza: la escena se mueve con un radio inventado."
+        // FIX 518 (FIX 8): el default pasó de OFF a TRUE en la v2.5.513
+        // (FusedControls.kt:136) — la ficha decía «Apagado por defecto»
+        // y mentía. Ahora es encendido por defecto.
+        whenUse = "Encendido por defecto (desde v2.5.513): mide tu cabeza (\"Medir cabeza\") para que el radio sea el tuyo, no un promedio.",
+        whenAvoid = "No lo uses sin medida de cabeza: la escena se mueve con un radio inventado."
     )
     val orbeMeasureHead = SpecInfo(
         title = "ORBE · Medir cabeza",

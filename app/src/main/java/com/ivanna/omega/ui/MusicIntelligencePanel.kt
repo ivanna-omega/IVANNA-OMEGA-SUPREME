@@ -75,9 +75,10 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                         MusicIntelligenceWorker.setSceneReconstructionEnabled(it)
                     }
                 )
-                PlainLabelBlock(spec = FusedControlSpecs.miScene)
             }
             // Señalización magistral: etiqueta llana del interruptor.
+            // FIX 518 (FIX 2): miScene tenía DOS PlainLabelBlock (dentro
+            // del Row y debajo); queda UNO solo, debajo del encabezado.
             PlainLabelBlock(spec = FusedControlSpecs.miScene)
 
             Spacer(Modifier.height(10.dp))

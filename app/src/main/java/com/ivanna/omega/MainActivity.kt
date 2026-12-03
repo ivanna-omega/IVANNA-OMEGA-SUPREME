@@ -1245,12 +1245,14 @@ fun OmegaApp() {
     }
 }
 
-// ── Fichas magistrales v2.5.442 (texto del prototipo aprobado) ─────────────
+// ── Fichas magistrales (texto del prototipo aprobado — v2.5.442, histórico) ──
 // Cada ficha tiene las cuatro partes: QUÉ ES / PARA QUÉ SIRVE / ÚSALO
 // CUANDO / EVÍTALO CUANDO. Nada vago, nada inventado.
 // Nota: en la ficha de Portada el prototipo escribía "versión vigente
 // (v2.5.441)"; se omite el número entre paréntesis para no volver a
 // hardcodear una versión: la vigente la muestra BuildConfig.VERSION_NAME.
+// FIX 518 (FIX 8): versión vigente 2.5.518 (vc 808). Las menciones
+// 2.5.441/2.5.442 son históricas, no la versión vigente.
 /** Ficha de la Portada (Pantalla I del prototipo). */
 private val portadaSpec = SpecInfo(
     title = "Portada",

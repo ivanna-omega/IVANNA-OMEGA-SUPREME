@@ -1,7 +1,6 @@
 package com.ivanna.omega.ui.oem
 
 import com.ivanna.omega.ui.FusedControlSpecs
-import com.ivanna.omega.ui.PlainLabelBlock
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 
 import androidx.compose.foundation.*
@@ -149,7 +148,9 @@ fun OemAcousticScreen(state: OemState, onBack: () -> Unit) {
                         )
                     }
                 }
-                PlainLabelBlock(spec = FusedControlSpecs.oemDiffuse)
+                // FIX 518 (FIX 8): oemDiffuse tenía DOS PlainLabelBlock —
+                // OemSliderRow ya renderiza uno interno con su spec, y aquí
+                // había otro explícito. Queda UNO solo (el interno).
             }
 
             // SAF info card — explicar que NO es reverb simple

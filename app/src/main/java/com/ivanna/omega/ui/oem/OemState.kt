@@ -39,6 +39,13 @@ data class OemState(
     val probBass         : Float = 0f,
     val probSilence      : Float = 0f,
     val dominantClass    : Int = -1,
+    // FIX 518 (FIX 6): el clasificador distingue «SIN TELEMETRÍA» de
+    // «SILENCIO». Sin este bit no se distinguen: OemClassifierMath.read
+    // devuelve dominantClass=3 tanto para silencio real (vector nativo
+    // presente, sin señal) como para «sin vector» (motor sin cargar).
+    // hasCharacteristics=false → el clasificador NO publica (SIN
+    // TELEMETRÍA); true + dominantClass==3 → publica y es silencio.
+    val classifierHasTelemetry : Boolean = false,
     val hrtfReady        : Boolean = false,
     val hrtfOn           : Boolean = false,
     // Modo AUX/altavoces (campo de presion coherente): config real guardada y aplicada al motor.

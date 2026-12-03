@@ -62,6 +62,13 @@ fun OemThermalScreen(state: OemState, onBack: () -> Unit) {
 
             // Thermal gauge
             OemCard(Modifier.fillMaxWidth()) {
+                // FIX 518 (FIX 7): la carga térmica se muestra con tope
+                // 100% — el arco ya usaba coerceIn(0,1) pero el TEXTO y
+                // el headroom usaban el valor crudo, así que una carga
+                // >1 mostraba más de 100% y headroom negativo. El valor
+                // capado se calcula una vez y lo usan arco, texto y
+                // headroom.
+                val load = state.thermalLoad.coerceIn(0f, 1f)
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -72,7 +79,6 @@ fun OemThermalScreen(state: OemState, onBack: () -> Unit) {
                         androidx.compose.foundation.Canvas(Modifier.size(100.dp)) {
                             val sweep = 240f
                             val start = 150f
-                            val load  = state.thermalLoad.coerceIn(0f, 1f)
                             drawArc(color = ObsidianRaised, startAngle = start,
                                 sweepAngle = sweep, useCenter = false,
                                 style = Stroke(10f, cap = StrokeCap.Round))
@@ -82,7 +88,7 @@ fun OemThermalScreen(state: OemState, onBack: () -> Unit) {
                                     style = Stroke(10f, cap = StrokeCap.Round))
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("${(state.thermalLoad * 100).toInt()}%",
+                            Text("${(load * 100).toInt()}%",
                                 color = thermalColor, style = IvannaType.SectionTitle,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace)
@@ -94,7 +100,7 @@ fun OemThermalScreen(state: OemState, onBack: () -> Unit) {
                         ThermalLevelBadge(state.thermalLevel, thermalColor)
                         Spacer(Modifier.height(8.dp))
                         TelRow("API térmica", if (state.thermalApiOk) "PowerManager v29+ ✓" else "No disponible", PhosphorGreen)
-                        TelRow("Headroom", "${"%.1f".format((1f - state.thermalLoad) * 100)}% libre", thermalColor)
+                        TelRow("Headroom", "${"%.1f".format((1f - load) * 100)}% libre", thermalColor)
                         TelRow("Poll rate", "2s (hilo IO)", TextSecondary)
                     }
                 }

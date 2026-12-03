@@ -295,6 +295,9 @@ class OemViewModel(app: Application) : AndroidViewModel(app) {
             probBass       = pBass,
             probSilence    = pSilence,
             dominantClass  = domClass,
+            // FIX 518 (FIX 6): el bit que distingue SIN TELEMETRÍA de
+            // SILENCIO — OemClassifierMath.read lo calcula (hasCharacteristics).
+            classifierHasTelemetry = cls.hasCharacteristics,
             percussiveness = percussive,
             tonality       = tonal,
             spectralCentroid = centroidHz,
