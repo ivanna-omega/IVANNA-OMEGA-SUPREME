@@ -3,8 +3,11 @@
 #include "fused/fused_listener_room.hpp"
 
 #include "fused/living_room/living_room.hpp"
+#include "spatial/RirDataset.hpp"
 
 #include <algorithm>
+#include <mutex>
+#include <vector>
 
 namespace ivanna::fused {
 
@@ -88,6 +91,14 @@ void FusedListenerRoom::prepare(double sampleRate) noexcept {
                                         static_cast<int>(sampleRate_));
         rirWarmed_ = false;
     }
+    // RIR REAL (2026-12-03): si la IR vigente es de dataset y cambia la
+    // SR (pre-stream), se recarga re-resampleada a la SR vigente — mismo
+    // patrón que la BRIR de arriba. Sin esto la IR quedaría a la SR vieja
+    // y su RT60 efectivo cambiaría. Solo pre-stream, igual que arriba.
+    if (!processed_ && !rirSynthesized_ && datasetRt60_ > 0.0f &&
+        static_cast<int>(sampleRate_) != datasetSr_) {
+        tryLoadDatasetRoom(datasetRt60_, static_cast<float>(sampleRate_));
+    }
     if (rir_.isLoaded() && !rirWarmed_ && !processed_) warmupRir();
     prepared_ = true;
 }
@@ -138,9 +149,68 @@ bool FusedListenerRoom::synthesizeMasterStudioBrir(float rt60S) noexcept {
     rir_.synthesizeMasterStudioBrir(rt60, static_cast<int>(sampleRate_));
     synthRt60_ = rt60;
     rirSynthesized_ = true;
+    // La IR vigente ya no es de dataset (la BRIR la reemplazó).
+    datasetRt60_ = -1.0f;
+    datasetSr_ = 0;
     rirWarmed_ = false;
     // Warm-up pre-stream, igual que setRir().
     if (!processed_) warmupRir();
+    return rir_.isLoaded();
+}
+
+// RIR REAL (2026-12-03): ver fused_listener_room.hpp. El dataset es
+// perezoso y compartido por todas las salas fusionadas del proceso
+// (daemon + Ruta A): el CSV se parsea una sola vez; cada WAV se carga
+// bajo demanda (uno por sala). La selección es por RT60 puro
+// (findNearestByRT60): el RT60 es el criterio que define la sala que
+// suena; el volumen y la distancia ya están codificados en la RIR medida.
+bool FusedListenerRoom::tryLoadDatasetRoom(float rt60S, float sampleRateHz) noexcept {
+    const float rt60 = std::isfinite(rt60S) ? rt60S : 0.34f;
+    const int sr = (sampleRateHz >= 8000.0f && sampleRateHz <= 384000.0f)
+                       ? static_cast<int>(sampleRateHz)
+                       : 48000;
+    // No-op: esa (rt60, sr) de dataset ya está cargada.
+    if (!rirSynthesized_ && datasetRt60_ == rt60 && datasetSr_ == sr) {
+        return rir_.isLoaded();
+    }
+    static Ivanna::RirDataset dataset;
+    static std::mutex datasetMutex;
+    static bool datasetTried = false;
+    static bool datasetLoaded = false;
+    std::vector<float> irL, irR;
+    int wavSr = 0;
+    size_t idx = 0;
+    {
+        std::lock_guard<std::mutex> lock(datasetMutex);
+        if (!datasetTried) {
+            datasetTried = true;
+            datasetLoaded = dataset.load("/data/adb/ivanna_omega/rir");
+        }
+        if (!datasetLoaded || dataset.roomCount() == 0) return false;
+        idx = dataset.findNearestByRT60(rt60);
+        // Sin sala cercana el dataset no representa el RT60 pedido:
+        // false y manda la BRIR sintetizada (que sí sintetiza cualquier
+        // RT60). El rango embebido es 0.4255–0.7263 s.
+        if (std::fabs(dataset.meta(idx).rt60S - rt60) > 0.15f) return false;
+        if (!dataset.loadImpulseResponse(idx, irL, irR, wavSr) ||
+            irL.empty()) {
+            return false;
+        }
+    }
+    if (wavSr != sr) {
+        Ivanna::RirDataset::resampleLinear(irL, wavSr, sr);
+        Ivanna::RirDataset::resampleLinear(irR, wavSr, sr);
+    }
+    // El convolver trunca duro a MAX_IR_TOTAL (16896 muestras = 352 ms
+    // @48 kHz; a 16 kHz cabe la IR completa de 1.0 s). La ventana T20
+    // (-5..-25 dB) de estas salas cae dentro de los primeros ~300 ms,
+    // así que el RT60 percibido se conserva aunque la cola se recorte.
+    const int irLen = static_cast<int>(std::min<size_t>(
+        irL.size(), static_cast<size_t>(Ivanna::RirConvolver::MAX_IR_TOTAL)));
+    if (irLen <= 0) return false;
+    setRir(irL.data(), irR.data(), irLen);
+    datasetRt60_ = rt60;
+    datasetSr_ = sr;
     return rir_.isLoaded();
 }
 

@@ -177,17 +177,21 @@ IvannaFusionEngine::IvannaFusionEngine() {
     m_outFifoL.assign(kFifoCapacity, 0.0f);
     m_outFifoR.assign(kFifoCapacity, 0.0f);
     // FALLO 5 (SALA VIVA, Fusión Magistral 2026-11-18): la sala fusionada
-    // nace con su RirConvolver cargado. IvannaFusionCore NO carga ninguna
-    // RIR de dataset — la única RIR que suena es la BRIR Master Studio
-    // que HolosOperator se auto-sintetiza en prepare() — así que no hay
-    // bytes que enrutar por setRir(); la sala sintetiza la MISMA BRIR
-    // determinista (mismos seeds/taps/decaimiento) con el RT60 vigente.
-    // Sin esto rirLoaded() era false siempre y el stage RIR de SALA VIVA
-    // era bypass permanente mientras solo sonaba la cola de HOLOS·Ω.
-    // Hilo de creación (no audio); coste único (~2560 muestras de IR
-    // a 0.34 s). Si luego llega otro RT60, setHolosParams() la re-hornea.
-    fusedChain_.listenerRoom().synthesizeMasterStudioBrir(
-        g_holos_room_rt60.load(std::memory_order_relaxed));
+    // nace con su RirConvolver cargado. RIR REAL (2026-12-03): primero se
+    // intenta una sala MEDIDA del dataset embebido (BUT ReverbDB, 12
+    // salas, ESS) con el RT60 vigente; si no hay sala cercana, suena la
+    // BRIR Master Studio que HolosOperator se auto-sintetiza en prepare()
+    // — la sala sintetiza la MISMA BRIR determinista (mismos
+    // seeds/taps/decaimiento) con el RT60 vigente. Sin esto rirLoaded()
+    // era false siempre y el stage RIR de SALA VIVA era bypass permanente
+    // mientras solo sonaba la cola de HOLOS·Ω. Hilo de creación (no
+    // audio); coste único por RT60 distinto. Si luego llega otro RT60,
+    // setHolosParams() re-carga la sala (dataset o BRIR).
+    if (!fusedChain_.listenerRoom().tryLoadDatasetRoom(
+            g_holos_room_rt60.load(std::memory_order_relaxed), 48000.0f)) {
+        fusedChain_.listenerRoom().synthesizeMasterStudioBrir(
+            g_holos_room_rt60.load(std::memory_order_relaxed));
+    }
     resetFifo();
 }
 
@@ -441,17 +445,23 @@ void IvannaFusionEngine::setHolosParams(float amount, float distanceM, float spr
     if (std::isfinite(width)) g_holos_width.store(width, std::memory_order_relaxed);
     if (std::isfinite(gamma)) g_holos_gamma.store(gamma, std::memory_order_relaxed);
     if (std::isfinite(roomRt60)) g_holos_room_rt60.store(roomRt60, std::memory_order_relaxed);
-    // FALLO 5 (SALA VIVA): el RT60 del snapshot es el que define la BRIR
-    // Master Studio que suena en HOLOS·Ω; la sala fusionada sintetiza la
-    // misma BRIR determinista en su propio RirConvolver (no-op si el RT60
-    // no cambió: needsMasterStudioBrirSynthesis). Hilo de control en el
-    // camino normal (omega_command/SET_CONFIG); en Ruta B el snapshot
-    // también puede llegar desde omega_process al aplicar una generación
-    // nueva — el coste es único por valor distinto de RT60, nunca por
-    // bloque. A mitad de stream la BRIR queda como está si el RT60 no
-    // cambia, igual que en HOLOS·Ω (que jamás re-sintetiza tras prepare()).
+    // FALLO 5 (SALA VIVA): el RT60 del snapshot es el que define la sala
+    // que suena en HOLOS·Ω; la sala fusionada carga primero la RIR real
+    // medida más cercana a ese RT60 (dataset BUT ReverbDB embebido) y,
+    // si no hay sala cercana, sintetiza la misma BRIR determinista en su
+    // propio RirConvolver (no-op si el RT60 no cambió:
+    // needsMasterStudioBrirSynthesis / no-op de tryLoadDatasetRoom).
+    // Hilo de control en el camino normal (omega_command/SET_CONFIG); en
+    // Ruta B el snapshot también puede llegar desde omega_process al
+    // aplicar una generación nueva — el coste es único por valor distinto
+    // de RT60, nunca por bloque. A mitad de stream la IR queda como está
+    // si el RT60 no cambia, igual que en HOLOS·Ω (que jamás re-sintetiza
+    // tras prepare()).
     if (std::isfinite(roomRt60)) {
-        fusedChain_.listenerRoom().synthesizeMasterStudioBrir(roomRt60);
+        const float sr = (m_sampleRateF > 8000.0f) ? m_sampleRateF : 48000.0f;
+        if (!fusedChain_.listenerRoom().tryLoadDatasetRoom(roomRt60, sr)) {
+            fusedChain_.listenerRoom().synthesizeMasterStudioBrir(roomRt60);
+        }
     }
     g_holos_head_tracking.store(headTracking, std::memory_order_relaxed);
     g_holos_band_count.store((bandCount == 12) ? 12 : 24, std::memory_order_relaxed);

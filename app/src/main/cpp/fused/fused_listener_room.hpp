@@ -130,14 +130,29 @@ public:
     // propio la MISMA BRIR Master Studio determinista que HolosOperator
     // se auto-sintetiza en prepare() (mismos seeds/taps/decaimiento
     // exponencial en RirConvolver::synthesizeMasterStudioBrir): mismo
-    // (rt60, sr) -> IR bit-idéntica. Es la vía por la que IvannaFusionCore
-    // alimenta la sala fusionada — IvannaFusionCore NO carga ninguna RIR
-    // de dataset, así que no hay bytes que enrutar por setRir(); la única
-    // RIR que suena es esta BRIR sintetizada. Hilo de control (la síntesis
-    // aloca y hace FFT en load()). No-op si esa (rt60, sr) ya está cargada.
+    // (rt60, sr) -> IR bit-idéntica. Es el FALLBACK de la sala fusionada:
+    // tryLoadDatasetRoom() intenta primero una RIR real medida (BUT
+    // ReverbDB embebido) y solo si no hay sala cercana suena esta BRIR
+    // sintetizada. Hilo de control (la síntesis aloca y hace FFT en
+    // load()). No-op si esa (rt60, sr) ya está cargada.
     // Devuelve rirLoaded(). Tras setRir() con IR de dataset, prepare()
     // NO re-sintetiza (la IR de dataset manda).
     bool synthesizeMasterStudioBrir(float rt60S) noexcept;
+
+    // RIR REAL (2026-12-03, orden de Esse: quitar las sintéticas e
+    // inyectar las reales): carga la sala MEDIDA más cercana al RT60
+    // pedido desde el dataset embebido (BUT ReverbDB, 12 salas, ESS,
+    // CC-BY 4.0 — app/src/main/assets/ivanna_omega/rir/, desplegado por
+    // Magisk a /data/adb/ivanna_omega/rir/ o extraído a files/ sin root)
+    // y la inyecta por setRir() resampleada a la SR de sesión. Hilo de
+    // control: lee el CSV una vez por proceso y un WAV por sala.
+    // Devuelve true solo si una IR de dataset quedó cargada para ese
+    // (rt60, sr) (incluido el no-op: ya estaba cargada). Devuelve false
+    // y deja INTACTA la IR vigente (la BRIR sintetizada sigue sonando)
+    // si el dataset no está en disco, si ninguna sala está a menos de
+    // 0.15 s del RT60 pedido, o si la carga falla. El llamador usa el
+    // false para caer a synthesizeMasterStudioBrir().
+    bool tryLoadDatasetRoom(float rt60S, float sampleRateHz) noexcept;
 
     // Diagnóstico (hilo de control / tests).
     bool rirLoaded() const noexcept { return rir_.isLoaded(); }
@@ -178,6 +193,11 @@ private:
     // si cambia la SR (pre-stream); setRir() pone rirSynthesized_=false.
     bool rirSynthesized_ = false;
     float synthRt60_ = -1.0f;
+    // RIR REAL (2026-12-03): RT60 y SR de la IR de dataset vigente
+    // (tryLoadDatasetRoom); -1/0 = ninguna. prepare() la recarga si
+    // cambia la SR (pre-stream); synthesizeMasterStudioBrir() los resetea.
+    float datasetRt60_ = -1.0f;
+    int datasetSr_ = 0;
     float effectiveWet_ = 0.0f;
     float schroederHz_ = 0.0f;
 

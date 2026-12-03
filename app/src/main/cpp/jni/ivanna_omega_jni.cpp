@@ -4052,12 +4052,21 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     // pendiente; el HrtfManager conmuta con crossfade. No-op si el id ya
     // es el vigente; sin .sofa no cambia nada (fail-closed).
     g_fusedChainRouteA.applySignatureRoom(c.listenerRoom.signatureRoom);
-    // FALLO 5 (SALA VIVA, Ruta A): la sala fusionada nace con su BRIR
-    // Master Studio cargada (misma síntesis determinista que HOLOS·Ω,
-    // con el RT60 de HOLOS para que ambas salas suenen idénticas). Sin
-    // esto rirLoaded() era false y el stage RIR de SALA VIVA era bypass
-    // permanente. No-op si ese RT60 ya está cargado (una comparación).
-    g_fusedChainRouteA.listenerRoom().synthesizeMasterStudioBrir(c.field.roomRt60);
+    // FALLO 5 (SALA VIVA, Ruta A): la sala fusionada nace con su IR
+    // cargada. RIR REAL (2026-12-03): primero se intenta una sala MEDIDA
+    // del dataset embebido (BUT ReverbDB) con el RT60 de HOLOS para que
+    // ambas salas suenen idénticas; si no hay sala cercana, suena la BRIR
+    // Master Studio sintetizada (misma síntesis determinista que HOLOS·Ω).
+    // Sin esto rirLoaded() era false y el stage RIR de SALA VIVA era
+    // bypass permanente. No-op si ese (RT60, SR) ya está cargado.
+    const float routeASr = (g_params.sampleRate > 8000)
+                               ? static_cast<float>(g_params.sampleRate)
+                               : 48000.0f;
+    if (!g_fusedChainRouteA.listenerRoom().tryLoadDatasetRoom(
+            c.field.roomRt60, routeASr)) {
+        g_fusedChainRouteA.listenerRoom().synthesizeMasterStudioBrir(
+            c.field.roomRt60);
+    }
     // Espejo a los atomics (lo que el sync por bloque lee): sin esto el
     // sync reescribiría los campos mapeados con los valores viejos.
     g_orbe_amount.store(c.spatial.amount, std::memory_order_relaxed);
@@ -4226,8 +4235,16 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
     // el push, no en el snap final de la rampa; el HrtfManager conmuta
     // con crossfade). No-op si el id ya es el vigente.
     g_fusedChainRouteA.applySignatureRoom(c.listenerRoom.signatureRoom);
-    // FALLO 5 (SALA VIVA, Ruta A): igual que el push inmediato.
-    g_fusedChainRouteA.listenerRoom().synthesizeMasterStudioBrir(c.field.roomRt60);
+    // FALLO 5 (SALA VIVA, Ruta A): igual que el push inmediato (RIR real
+    // medida primero, BRIR sintetizada como fallback).
+    const float routeASr2 = (g_params.sampleRate > 8000)
+                                ? static_cast<float>(g_params.sampleRate)
+                                : 48000.0f;
+    if (!g_fusedChainRouteA.listenerRoom().tryLoadDatasetRoom(
+            c.field.roomRt60, routeASr2)) {
+        g_fusedChainRouteA.listenerRoom().synthesizeMasterStudioBrir(
+            c.field.roomRt60);
+    }
     // Espejo a los atomics (lo que el sync por bloque lee): sin esto el
     // sync reescribiría los campos mapeados con los valores viejos.
     g_orbe_amount.store(c.spatial.amount, std::memory_order_relaxed);
