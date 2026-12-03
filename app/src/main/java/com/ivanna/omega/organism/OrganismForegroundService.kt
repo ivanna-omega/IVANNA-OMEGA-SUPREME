@@ -109,10 +109,17 @@ open class OrganismForegroundService : Service() {
             // G85 tras reinicio, 2026-12-02 19:24). El re-aseguro de
             // MainActivity.onResume lo reintenta al abrir la app.
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-            val procState = android.app.ActivityManager.RunningAppProcessInfo()
-            am.getMyMemoryState(procState)
-            if (procState.importance > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
-                Log.w(TAG, "Proceso en segundo plano (importance=${procState.importance}): no se arranca el foreground service; se reintenta al abrir la app")
+            // getMyMemoryState() no resuelve en compileReleaseKotlin
+            // con el compilador 2.4.21 (API oculta); se usa la API
+            // pública getRunningAppProcesses() y se busca el proceso
+            // propio por pid (mismo dato: importance).
+            val myPid = android.os.Process.myPid()
+            val importance = am.runningAppProcesses
+                ?.firstOrNull { it.pid == myPid }
+                ?.importance
+                ?: android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+            if (importance > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
+                Log.w(TAG, "Proceso en segundo plano (importance=$importance): no se arranca el foreground service; se reintenta al abrir la app")
                 return
             }
             runCatching {
