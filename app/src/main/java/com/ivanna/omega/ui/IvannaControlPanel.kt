@@ -60,6 +60,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import com.ivanna.omega.neuromorphic.IvannaNpeEngine
 import com.ivanna.omega.ui.control.NewPhysicsCardsColumn
+import com.ivanna.omega.ui.control.PortalControlCard
 import com.ivanna.omega.ui.theme.*
 import kotlin.math.log10
 import androidx.compose.ui.platform.LocalContext
@@ -1022,6 +1023,10 @@ fun IvannaControlPanel(
         // Aquí van: controles Ω completos (16 sliders + 7 equipos + ABX)
         // y órganos v3 (sub-graves modal, cola RIR, Klippel H3 + térmica).
         NewPhysicsCardsColumn()
+
+        // ── v2.5.520 · PHA-6 PORTAL HOLOGRÁFICO (Fase 1) ─────────────────────
+        // Tarjeta del portal: OFF por defecto, renderer 2.0, sin calibración.
+        PortalControlCard()
 
         // ── v2.5.484 · GUÍA DE CONTROLES ───────────────────────────────────
         // La ayuda existía en ControlHelpCatalog.kt pero nunca se montaba:

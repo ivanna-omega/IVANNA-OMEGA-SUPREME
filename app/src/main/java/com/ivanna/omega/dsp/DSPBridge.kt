@@ -504,4 +504,184 @@ object DSPBridge {
         irL: FloatArray, irR: FloatArray, rirRate: Int, tailMix: Float
     ): Boolean
     private external fun nativeGetNewPhysicsV3Telemetry(): FloatArray
+
+    // ── PHA-6 · PORTAL HOLOGRÁFICO (Fase 1, v2.5.520) ─────────────────────────
+    // Controles del portal (spec §8, §9.5). Solo Fase 1: enabled / mode /
+    // controls / telemetry. Sin calibración ni perfil (Fase 2). Defaults del
+    // spec: OFF, REFERENCE, halo 0, centerLock 80, phaseLock 85, impact 65,
+    // bassArticulation 55, roomCorrection 0, maxBoostDb 0, maxCutDb 6.
+    // El nativo valida enums/rangos y fuerza transducerGuard=1 y maxBoost 0
+    // sin perfil (N0); la UI no expone maxBoost en Fase 1.
+    fun setPortalEnabled(enabled: Boolean) {
+        if (loaded) runCatching { nativeSetPortalEnabled(enabled) }
+    }
+
+    fun setPortalMode(mode: Int) {
+        if (loaded) runCatching { nativeSetPortalMode(mode.coerceIn(0, 4)) }
+    }
+
+    fun setPortalControls(
+        enabled: Boolean = false,
+        mode: Int = 0,
+        focus: Float = 50f,
+        zoneWidth: Float = 50f,
+        depth: Float = 35f,
+        halo: Float = 0f,
+        centerLock: Float = 80f,
+        phaseLock: Float = 85f,
+        impact: Float = 65f,
+        bassArticulation: Float = 55f,
+        roomCorrection: Float = 0f,
+        maxBoostDb: Float = 0f,
+        maxCutDb: Float = 6f,
+        crossoverHz: Float = 80f,
+        outputCeilingDbtp: Float = -1f,
+        bassManagement: Int = 0,
+        loudnessContour: Int = 0
+    ) {
+        if (!loaded) return
+        runCatching {
+            nativeSetPortalControls(
+                enabled, mode.coerceIn(0, 4),
+                focus.coerceIn(0f, 100f), zoneWidth.coerceIn(0f, 100f),
+                depth.coerceIn(0f, 100f), halo.coerceIn(0f, 100f),
+                centerLock.coerceIn(0f, 100f), phaseLock.coerceIn(0f, 100f),
+                impact.coerceIn(0f, 100f), bassArticulation.coerceIn(0f, 100f),
+                roomCorrection.coerceIn(0f, 100f), maxBoostDb.coerceIn(0f, 3f),
+                maxCutDb.coerceIn(0f, 12f), crossoverHz.coerceIn(40f, 200f),
+                outputCeilingDbtp.coerceIn(-12f, 0f),
+                bassManagement.coerceIn(0, 2), loudnessContour.coerceIn(0, 2)
+            )
+        }
+    }
+
+    /** Telemetría del portal [χ medio, χ mín, residuo dB, deuda modal, error coherencia, headroom mín dB, distorsión, latencia ms, CPU 0..1, salidas, confianza N0..N4, tier térmico, xruns]. Ceros si el nativo no cargó o no hay renderer. */
+    fun getPortalTelemetry(): FloatArray =
+        if (loaded) runCatching { nativeGetPortalTelemetry() ?: FloatArray(13) }.getOrDefault(FloatArray(13))
+        else FloatArray(13)
+
+    private external fun nativeSetPortalEnabled(enabled: Boolean)
+    private external fun nativeSetPortalMode(mode: Int)
+    private external fun nativeSetPortalControls(
+        enabled: Boolean, mode: Int,
+        focus: Float, zoneWidth: Float, depth: Float, halo: Float,
+        centerLock: Float, phaseLock: Float, impact: Float,
+        bassArticulation: Float, roomCorrection: Float, maxBoostDb: Float,
+        maxCutDb: Float, crossoverHz: Float, outputCeilingDbtp: Float,
+        bassManagement: Int, loudnessContour: Int
+    )
+    private external fun nativeGetPortalTelemetry(): FloatArray
+
+    // ── PHA-6 V2 · HOLOGRAFÍA CAUSAL RESONANTE (HCR, v2.5.520) ─────────────
+    // JNI §9.6: 8 nativos. Rework del juego v1.0 (Portal, arriba): 32
+    // controles HcrControlsV2 en vez de 17 campos PortalControlSnapshot.
+    // Paso de controles: 28 escalares en orden de campos del struct
+    // (enabled, layout, mode, 24 floats, bassManagement); schemaVersion,
+    // transducerGuard=1, preferenceLearning=0 y profileGeneration los fija
+    // el nativo (mismo patrón que setPortalControls). Defaults ACTIVOS 2.0
+    // (orden de Esse, defaultsActive20()): enabled=true, FOCUS, mezcla 35.
+    // Doble barrera: Kotlin coerceIn + nativo fail-closed (un NaN pasa
+    // coerceIn —las comparaciones con NaN son false— y lo caza el nativo,
+    // que rechaza el cambio entero sin tocar el snapshot publicado).
+    fun setHcrEnabled(enabled: Boolean) {
+        if (loaded) runCatching { nativeSetHcrEnabled(enabled) }
+    }
+
+    fun setHcrMode(mode: Int) {
+        if (loaded) runCatching { nativeSetHcrMode(mode.coerceIn(0, 6)) }
+    }
+
+    fun setHcrControls(
+        enabled: Boolean = true,
+        layout: Int = 1,
+        mode: Int = 1,
+        focus: Float = 65f,
+        zoneWidth: Float = 35f,
+        temporalApertureMs: Float = 60f,
+        temporalMix: Float = 35f,
+        reachabilityThreshold: Float = 0.65f,
+        boundaryMemory: Float = 0f,
+        wavefrontCurvature: Float = 0f,
+        curvatureWeight: Float = 20f,
+        energyFlow: Float = 0f,
+        flowDirection: Float = 50f,
+        phaseTransport: Float = 80f,
+        causalOrder: Float = 90f,
+        depth: Float = 35f,
+        halo: Float = 0f,
+        centerLock: Float = 85f,
+        impact: Float = 50f,
+        bassArticulation: Float = 55f,
+        roomCorrection: Float = 0f,
+        maxBoostDb: Float = 0f,
+        maxCutDb: Float = 6f,
+        crossoverHz: Float = 80f,
+        perceptualTransition: Float = 0f,
+        transitionHysteresis: Float = 50f,
+        reserveMargin: Float = 70f,
+        bassManagement: Int = 0
+    ) {
+        if (!loaded) return
+        runCatching {
+            nativeSetHcrControls(
+                enabled, layout.coerceIn(0, 2), mode.coerceIn(0, 6),
+                focus.coerceIn(0f, 100f), zoneWidth.coerceIn(0f, 100f),
+                temporalApertureMs.coerceIn(20f, 200f), temporalMix.coerceIn(0f, 100f),
+                reachabilityThreshold.coerceIn(0f, 1f), boundaryMemory.coerceIn(0f, 100f),
+                wavefrontCurvature.coerceIn(0f, 100f), curvatureWeight.coerceIn(0f, 100f),
+                energyFlow.coerceIn(0f, 100f), flowDirection.coerceIn(0f, 100f),
+                phaseTransport.coerceIn(0f, 100f), causalOrder.coerceIn(0f, 100f),
+                depth.coerceIn(0f, 100f), halo.coerceIn(0f, 100f),
+                centerLock.coerceIn(0f, 100f), impact.coerceIn(0f, 100f),
+                bassArticulation.coerceIn(0f, 100f), roomCorrection.coerceIn(0f, 100f),
+                maxBoostDb.coerceIn(0f, 3f), maxCutDb.coerceIn(0f, 12f),
+                crossoverHz.coerceIn(40f, 160f), perceptualTransition.coerceIn(0f, 100f),
+                transitionHysteresis.coerceIn(0f, 100f), reserveMargin.coerceIn(0f, 100f),
+                bassManagement.coerceIn(0, 2)
+            )
+        }
+    }
+
+    /** Inicia calibración HCR: layout 0=Auto/1=2.0/2=2.1, points 2..9, levelPolicy 0..4 (N0..N4). N2+ exige barridos con Esse presente (M4); el runner de barridos es otro frente — aquí solo se arma la máquina de estados. false = rechazado (SR inválido, HCR off, calibración ya activa, parámetros fuera de rango). */
+    fun startHcrCalibration(layout: Int, points: Int, levelPolicy: Int): Boolean =
+        if (loaded) runCatching { nativeStartHcrCalibration(layout.coerceIn(0, 2), points.coerceIn(2, 9), levelPolicy.coerceIn(0, 4)) }.getOrDefault(false)
+        else false
+
+    fun cancelHcrCalibration() {
+        if (loaded) runCatching { nativeCancelHcrCalibration() }
+    }
+
+    /** Carga un perfil conocido: "genezi-n1" (N1 precargado, M4) o "n0"/"none" (sin perfil). false = id desconocido, estado intacto. */
+    fun loadHcrProfile(profileId: String): Boolean =
+        if (loaded) runCatching { nativeLoadHcrProfile(profileId) }.getOrDefault(false)
+        else false
+
+    /** Resetea el perfil cargado a N0. false = el id no es el perfil cargado, nada cambia. */
+    fun resetHcrProfile(profileId: String): Boolean =
+        if (loaded) runCatching { nativeResetHcrProfile(profileId) }.getOrDefault(false)
+        else false
+
+    /** Telemetría HCR (23 floats, orden del struct HcrTelemetryV2): [ξ media, ξ mín, rango controlabilidad, rango observabilidad, energía mín de control, residuo inalcanzable, fiabilidad de frontera, error presión dB, error flujo, error curvatura, error transporte de fase, reserva mín dB, distorsión estimada, estado perceptual, callback media ms, p95 ms, p99 ms, salidas activas, nivel de perfil, tier térmico, xruns, experimental, hcrActive]. Ceros si el nativo no cargó o no hay renderer; hcrActive=1 solo si el renderer publica telemetría (M8). */
+    fun getHcrTelemetry(): FloatArray =
+        if (loaded) runCatching { nativeGetHcrTelemetry() ?: FloatArray(23) }.getOrDefault(FloatArray(23))
+        else FloatArray(23)
+
+    private external fun nativeSetHcrEnabled(enabled: Boolean)
+    private external fun nativeSetHcrMode(mode: Int)
+    private external fun nativeSetHcrControls(
+        enabled: Boolean, layout: Int, mode: Int,
+        focus: Float, zoneWidth: Float, temporalApertureMs: Float,
+        temporalMix: Float, reachabilityThreshold: Float, boundaryMemory: Float,
+        wavefrontCurvature: Float, curvatureWeight: Float, energyFlow: Float,
+        flowDirection: Float, phaseTransport: Float, causalOrder: Float,
+        depth: Float, halo: Float, centerLock: Float, impact: Float,
+        bassArticulation: Float, roomCorrection: Float, maxBoostDb: Float,
+        maxCutDb: Float, crossoverHz: Float, perceptualTransition: Float,
+        transitionHysteresis: Float, reserveMargin: Float, bassManagement: Int
+    )
+    private external fun nativeStartHcrCalibration(layout: Int, points: Int, levelPolicy: Int): Boolean
+    private external fun nativeCancelHcrCalibration()
+    private external fun nativeLoadHcrProfile(profileId: String): Boolean
+    private external fun nativeResetHcrProfile(profileId: String): Boolean
+    private external fun nativeGetHcrTelemetry(): FloatArray
 }
