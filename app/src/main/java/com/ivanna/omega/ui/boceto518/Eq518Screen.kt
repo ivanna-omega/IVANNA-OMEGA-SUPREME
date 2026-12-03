@@ -110,8 +110,8 @@ fun Eq518Screen(
                     moveTo(xs[0], ys[0])
                     for (i in 1 until xs.size) {
                         val midX = (xs[i - 1] + xs[i]) / 2f
-                        quadraticTo(xs[i - 1], ys[i - 1], midX, (ys[i - 1] + ys[i]) / 2f)
-                        quadraticTo(xs[i], ys[i], xs[i], ys[i])
+                        quadraticBezierTo(xs[i - 1], ys[i - 1], midX, (ys[i - 1] + ys[i]) / 2f)
+                        quadraticBezierTo(xs[i], ys[i], xs[i], ys[i])
                     }
                 }
                 // Relleno dorado tenue bajo la curva.

@@ -466,9 +466,9 @@ fun Consola518Screen(
                     .weight(1f)
                     .height(60.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        if (ivannaActiva) magistralGoldBrush()
-                        else Surface517
+                    .then(
+                        if (ivannaActiva) Modifier.background(magistralGoldBrush())
+                        else Modifier.background(Surface517)
                     )
                     .border(
                         1.dp,
