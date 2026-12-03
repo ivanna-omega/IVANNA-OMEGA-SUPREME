@@ -48,6 +48,32 @@
 #include "include/omega_snapshot_freshness.h"  // P2 (2026-11-26): watchdog de frescura del snapshot con caída a defaults con rampa
 #include "fused/new_physics_engine.hpp"  // FÍSICA NUEVA (Fase 2, v2.5.472): mismo motor que Ruta A
 #include "fused/np483_defaults.hpp"  // v2.5.483: órganos v3 despiertos con los mismos defaults que Ruta A
+#include "portal/hcr/PortalHcrTypes.hpp"  // PHA-6 V2 HCR (2.5.520): contrato + HcrSnapshotV2
+#include "portal/hcr/HcrSnapshotBus.hpp"  // PHA-6 V2: transporte SHM propio (Ruta B)
+// PHA-6 V2 — renderer/compiler de los frentes 8–9 (Fase 2): solo si
+// existen (misma guarda que en fused/fused_chain.hpp; sin ellos el
+// cableado compila en modo referencia y se activa solo al entregarse
+// los headers). Ver nota en fused_chain.hpp sobre las APIs fijadas.
+#if defined(__has_include)
+#  if __has_include("portal/hcr/HcrRenderer.hpp")
+#    ifndef IVANNA_HCR_RENDERER_AVAILABLE
+#      define IVANNA_HCR_RENDERER_AVAILABLE 1
+#    endif
+#    include "portal/hcr/HcrRenderer.hpp"
+#  endif
+#  if __has_include("portal/hcr/HcrPlanCompiler.hpp")
+#    ifndef IVANNA_HCR_COMPILER_AVAILABLE
+#      define IVANNA_HCR_COMPILER_AVAILABLE 1
+#    endif
+#    include "portal/hcr/HcrPlanCompiler.hpp"
+#  endif
+#  if __has_include("portal/hcr/RoomModalStateSpace.hpp")
+#    ifndef IVANNA_HCR_MODEL_AVAILABLE
+#      define IVANNA_HCR_MODEL_AVAILABLE 1
+#    endif
+#    include "portal/hcr/RoomModalStateSpace.hpp"
+#  endif
+#endif
 #include <string.h>
 #include "security/ivanna_integrity.h"  // Anti-piratería v2.5.369: self-check de ruta de carga (Ruta B fail-closed).
 #include "security/ivanna_antitamper.h"  // Anti-piratería fase 2: anti-debug/anti-hook en Ruta B (fail-closed).
@@ -278,6 +304,43 @@ struct omega_effect_context_t {
     // atomics conservan sus defaults (amount 0 = bypass bit-exacto).
     ivanna::newphys::NewPhysicsEngine* newPhysicsEngine = nullptr;
     bool newPhysicsInitAttempted = false; // lazy init ya intentado (1 vez)
+    // ── PHA-6 V2 HCR (Ruta B, spec §9.5, V2.1 M2/M3) ─────────────────────
+    // Renderer PROPIO del efecto (NO el de la cadena: la cadena en Ruta B
+    // lleva tag "RutaB" y su HCR está apagado ahí para no renderizar el
+    // campo dos veces). Creación LAZY en omega_process (misma regla
+    // anti-brick v2.5.396 que fusionCore: new (std::nothrow), un solo
+    // intento; si falla, bypass y audioserver sigue vivo) + preparación en
+    // SET_CONFIG cuando llega (hilo no-RT; en este HAL no llega: el lazy
+    // del primer bloque lo cubre). hcrOutL/R: salida planar del renderer
+    // — process() no garantiza in-place, y rtDryL/R NO se reutilizan (son
+    // el seco de referencia del bypass).
+    // Transporte: HcrSnapshotBus (SHM propio `omega_hcr_snapshot`,
+    // HcrSnapshotBus.hpp). El productor es el lado app/JNI (frente 10);
+    // el efecto SOLO lee (openReader + readLatest lock-free por callback).
+    // OmegaDspSnapshot v1 NO se toca (V2.1 M3): el snapshot HCR viaja
+    // aparte, con magic + schemaVersion + checksum propios (isValid).
+    // hcrControls: controles vigentes adoptados (sanitizados N1, ORBIT
+    // gated); sin snapshot adoptado aún, rige el plan N0 activo
+    // (defaultsActive20) si la puerta de altavoces lo permite (M2).
+    // hcrPlanControls: controles con los que se compiló el plan vigente;
+    // hcrPlanStale: controles nuevos sin plan compilado ⇒ HCR OFF hasta
+    // el refresco off-RT (omega_hcr_refresh_plan_off_rt, vía SET_CONFIG).
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+    portal::hcr::HcrRenderer* hcrRenderer = nullptr;
+#endif
+    bool hcrInitAttempted = false;  // lazy init ya intentado (1 vez)
+    bool hcrPrepared = false;
+    bool hcrBypassCleared = false;  // setBypass(false) ya aplicado
+    float* hcrOutL = nullptr;
+    float* hcrOutR = nullptr;
+    portal::hcr::HcrSnapshotBus hcrBus;
+    bool hcrBusOpen = false;
+    uint64_t hcrBusOpenAttemptMs = 0;  // reintento espaciado 1 s (como ctrlBusOpen)
+    uint64_t hcrLastSeenGen = 0;       // última generación HCR adoptada
+    portal::hcr::HcrControlsV2 hcrControls{};
+    portal::hcr::HcrControlsV2 hcrPlanControls{};
+    bool hcrSnapshotValid = false;
+    bool hcrPlanStale = false;
     // ── RIR sala — instanciados per-session, cargados lazy al primer SET_ROOM_RT60
     Ivanna::RirConvolver* rirConvolver; // convolucionador overlap-save (null hasta 1er load)
     Ivanna::RirDataset*   rirDataset;   // dataset de 200 salas (cargado una vez por proceso)
@@ -633,6 +696,207 @@ static inline void omega_forward_snapshot_new_physics(
 // SAF, etc.) se ignoran hasta que se añadan setters en fases posteriores
 // — lo que importa aquí es que los sliders visibles de la UI (spatial
 // width, harmonic gain, compresor) SI lleguen al audio real.
+// ── PHA-6 V2 HCR (Ruta B, spec §9.5, V2.1 M2/M3) ─────────────────────────
+// Layout canónico Genezi N1 (M4): portal::hcr::geneziN1Layout() — una
+// sola fuente de geometría. La v1.0 duplicaba una geometría manual 2.0
+// aquí y otra en FusedChain; la V2 no duplica nada. El efecto no incluye
+// fused_chain.cpp y no debe depender de su instancia.
+//
+// Controles efectivos en Ruta B: los adoptados del snapshot HCR si hay
+// uno válido; si no, el plan activo N0 (defaultsActive20, M2). En ambos
+// casos se sanitizan (N1 Genezi, ORBIT gated, confianza 0).
+static portal::hcr::HcrControlsV2 omega_hcr_effective_controls(
+    const omega_effect_context_t* ctx) noexcept {
+    portal::hcr::HcrControlsV2 c =
+        ctx->hcrSnapshotValid
+            ? ctx->hcrControls
+            : portal::hcr::HcrControlsV2::defaultsActive20();
+    c.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1), 0.0f);
+    return c;
+}
+
+// true si los controles son exactamente el plan N0 activo (tras
+// sanitize): la ruta N0 usa compileN0Plan; cualquier otro control activo
+// usa compile() + modelo sintético §10 (la degradación ξ vive dentro de
+// compile(), M2 — el cableado NO la re-aplica).
+static bool omega_hcr_controls_are_n0(
+    const portal::hcr::HcrControlsV2& c) noexcept {
+    portal::hcr::HcrControlsV2 n0 =
+        portal::hcr::HcrControlsV2::defaultsActive20();
+    n0.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1), 0.0f);
+    return ::memcmp(&c, &n0, sizeof(c)) == 0;
+}
+
+// Refresco del plan OFF-RT (SET_CONFIG o init lazy del primer bloque).
+// Compila y publica el plan desde los controles efectivos: compileN0Plan
+// si son el N0 activo (M2, mezcla 0.35, ξ ≈ 0.06 publicado SIN degradar
+// — tensión registrada en HcrPlanCompiler.hpp), compile() + modelo
+// sintético §10 en cualquier otro caso (degradación ξ interna, mezcla 0
+// en REFERENCE/deshabilitado). En cualquier fallo marca el plan stale y
+// NO publica nada (HCR OFF por el gate; el bypass lo re-engancha el
+// bloque RT). NO toca hcrBypassCleared (ese flag lo posee solo el bloque
+// RT) ni llama a setBypass (el renderer lo conmuta el bloque RT en
+// transición). publishPlan() es seguro off-RT por contrato (spec §9.8:
+// el planificador escribe en el slot inactivo y publica
+// índice+generación atómicos). Sin compilador/renderer (Fase 1) es
+// no-op: HCR OFF, legacy intacto.
+static void omega_hcr_refresh_plan_off_rt(omega_effect_context_t* ctx,
+                                          float sampleRate) noexcept {
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE) && defined(IVANNA_HCR_COMPILER_AVAILABLE)
+    if (!ctx || !ctx->hcrRenderer || !ctx->hcrPrepared) return;
+    const portal::hcr::HcrControlsV2 controls = omega_hcr_effective_controls(ctx);
+    const uint32_t layout = controls.layout;
+    if (controls.enabled == 0 || !controls.isValid() ||
+        (layout != static_cast<uint32_t>(portal::hcr::HcrLayout::kAuto) &&
+         layout != static_cast<uint32_t>(portal::hcr::HcrLayout::kStereo2_0))) {
+        ctx->hcrPlanStale = true;
+        return;
+    }
+    // APIs EXACTAS del frente 8–9: funciones libres en portal::hcr
+    // (HcrPlanCompiler NO es una clase). Ambos caminos estampan
+    // profileLevel 0 (520: sin H medida) y generación > 0.
+    portal::hcr::HcrPlan plan{};
+    if (omega_hcr_controls_are_n0(controls)) {
+        plan = portal::hcr::compileN0Plan(sampleRate);
+    } else {
+#if defined(IVANNA_HCR_MODEL_AVAILABLE)
+        const portal::hcr::RoomModalStateSpace model =
+            portal::hcr::RoomModalStateSpace::syntheticPrior();
+        if (!model.isValid() ||
+            !portal::hcr::compile(controls, model, sampleRate, plan)) {
+            ctx->hcrPlanStale = true;
+            return;
+        }
+#else
+        ctx->hcrPlanStale = true;
+        return;
+#endif
+    }
+    // Cerrojo del cableado (API exacta): validatePlan antes de publicar.
+    if (!portal::hcr::validatePlan(plan, sampleRate) ||
+        !ctx->hcrRenderer->publishPlan(plan)) {
+        ctx->hcrPlanStale = true;
+        return;
+    }
+    ctx->hcrPlanControls = controls;
+    ctx->hcrPlanStale = false;
+#else
+    (void)ctx;
+    (void)sampleRate;
+#endif
+}
+
+// Asegura el renderer propio del efecto (lazy, nothrow, un solo intento).
+// Se llama desde SET_CONFIG (hilo no-RT) y desde omega_process (primer
+// bloque; mismo patrón aceptado que FusionEngine: la creación en el primer
+// bloque es el único momento RT donde se permite). prepare() valida
+// layout/fs; si falla, hcrPrepared queda en false y el gate es bypass.
+// El plan N0 inicial se compila aquí (M2) vía
+// omega_hcr_refresh_plan_off_rt: UNA sola vez, en la ventana de init
+// lazy del primer bloque (el mismo precedente aceptado que la creación
+// del renderer y del FusionEngine, v2.5.396). compileN0Plan calcula ξ
+// con el Gramiano §10 — trabajo pesado pero ACOTADO y de UNA sola vez;
+// el loop estacionario por bloque NUNCA compila, NUNCA calcula
+// Gramianos, NUNCA parsea JSON ni carga kernels: solo readLatest
+// (seqlock) + gate + FIR preasignado. Los refrescos posteriores por
+// cambio de controles son SOLO vía SET_CONFIG (hilo no-RT); sin
+// SET_CONFIG el plan queda stale y HCR OFF hasta que llegue (ver
+// reporte: limitación Fase 2 / frente 10).
+// Sin JSON/SVD/alloc por bloque: todo queda preasignado aquí.
+static void omega_hcr_ensure(omega_effect_context_t* ctx, float sampleRate) noexcept {
+    if (!ctx || ctx->hcrInitAttempted) return;
+    ctx->hcrInitAttempted = true;
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+    ctx->hcrRenderer = new (std::nothrow) portal::hcr::HcrRenderer();
+    if (!ctx->hcrRenderer) return;
+#endif
+    if (!ctx->hcrOutL) {
+        ctx->hcrOutL = reinterpret_cast<float*>(
+            calloc((size_t)OMEGA_RT_MAX_FRAMES, sizeof(float)));
+    }
+    if (!ctx->hcrOutR) {
+        ctx->hcrOutR = reinterpret_cast<float*>(
+            calloc((size_t)OMEGA_RT_MAX_FRAMES, sizeof(float)));
+    }
+    if (!ctx->hcrOutL || !ctx->hcrOutR) return;
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+    ctx->hcrPrepared = ctx->hcrRenderer->prepare(
+        portal::hcr::geneziN1Layout(), sampleRate,
+        static_cast<uint32_t>(OMEGA_RT_MAX_FRAMES));
+    if (!ctx->hcrPrepared) return;
+#endif
+    omega_hcr_refresh_plan_off_rt(ctx, sampleRate);
+}
+
+// Adopción del snapshot HCR por callback (lock-free). Abre el reader con
+// reintento espaciado 1 s (mismo patrón que ctrlBusOpen). readLatest()
+// solo devuelve true con generación nueva + isValid() (magic + schema +
+// checksum + controles); se re-verifica isValid() ANTES de leer ningún
+// campo (T029/T038, doble cerrojo). Si app y audioserver discrepan en
+// versión (schemaVersion), isValid() es false ⇒ se rechaza y HCR queda
+// OFF con la ruta legacy intacta. NO parsea JSON, NO calcula Gramianos,
+// NO carga kernels. Un control nuevo distinto del plan vigente marca el
+// plan stale (HCR OFF hasta el refresco off-RT).
+static void omega_hcr_adopt_snapshot(omega_effect_context_t* ctx,
+                                     uint64_t nowMs) noexcept {
+    if (!ctx) return;
+    if (!ctx->hcrBusOpen) {
+        if (nowMs - ctx->hcrBusOpenAttemptMs >= 1000ull) {
+            ctx->hcrBusOpenAttemptMs = nowMs;
+            ctx->hcrBusOpen = ctx->hcrBus.openReader();
+        }
+        return;
+    }
+    portal::hcr::HcrSnapshotV2 snap;
+    if (!ctx->hcrBus.readLatest(snap, ctx->hcrLastSeenGen)) return;
+    if (!snap.isValid()) {
+        ctx->hcrSnapshotValid = false;
+        ctx->hcrPlanStale = true;
+        return;
+    }
+    portal::hcr::HcrControlsV2 c = snap.controls;
+    c.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1), 0.0f);
+    ctx->hcrControls = c;
+    ctx->hcrSnapshotValid = true;
+    if (::memcmp(&c, &ctx->hcrPlanControls, sizeof(c)) != 0)
+        ctx->hcrPlanStale = true;
+}
+
+// Gate de render Ruta B (§9.5). Todo fail-closed; solo lee atómicos,
+// miembros planos y el snapshot ya adoptado: sin JSON/SVD/alloc/locks.
+//   · canales REALES del efecto (máscara 0 = sin informar = estéreo);
+//     != 2 => bypass seguro, sin simular canales no entregados: solo
+//     plan 2.0.
+//   · puerta de salida del snapshot de control vivo (v19,
+//     routeBSpeakersGate): sin modo altavoces conocido, HCR OFF.
+//   · controles efectivos: enabled + layout 2.0/Auto. El modo lo
+//     resuelve el compilador (REFERENCE ⇒ mezcla 0; ORBIT/LIVE_ARRAY ya
+//     cayeron a FOCUS en sanitize). La degradación ξ vive en compile().
+//   · plan vigente (no stale) y publicado (planActive() del renderer,
+//     lectura atómica RT-safe): un control nuevo sin plan compilado ⇒ OFF.
+static bool omega_hcr_should_render(const omega_effect_context_t* ctx) noexcept {
+#if !defined(IVANNA_HCR_RENDERER_AVAILABLE)
+    (void)ctx;
+    return false;  // Fase 1: sin renderer del frente 8 no hay HCR
+#else
+    if (!ctx || !ctx->hcrRenderer || !ctx->hcrPrepared) return false;
+    if (!ctx->hcrOutL || !ctx->hcrOutR) return false;
+    if (ctx->hcrPlanStale) return false;
+    if (!ctx->hcrRenderer->planActive()) return false;
+    const uint32_t m = ctx->config.inputCfg.channels & 0x3FFFFu;
+    const int ch = (m != 0u) ? __builtin_popcount(m) : 2;
+    if (ch != 2) return false;
+    if (!ctx->routeBSpeakersGate) return false;
+    const portal::hcr::HcrControlsV2 controls = omega_hcr_effective_controls(ctx);
+    if (controls.enabled == 0 || !controls.isValid()) return false;
+    const uint32_t layout = controls.layout;
+    if (layout != static_cast<uint32_t>(portal::hcr::HcrLayout::kAuto) &&
+        layout != static_cast<uint32_t>(portal::hcr::HcrLayout::kStereo2_0))
+        return false;
+    return true;
+#endif
+}
+
 static inline void omega_apply_snapshot(IvannaFusionEngine* fc,
                                         AntiDolbyState* ad,
                                         const ivanna::OmegaDspSnapshot& s) noexcept {
@@ -1776,6 +2040,16 @@ static int32_t omega_process(effect_handle_t self,
         return 0;
     }
 
+    // ── PHA-6 V2 HCR (Ruta B, spec §9.5) ─────────────────────────────────
+    // Lazy del renderer propio del efecto (primer bloque; en este HAL
+    // SET_CONFIG jamás llega, así que este es el camino real; si SET_CONFIG
+    // sí llegó, ensure() es no-op por hcrInitAttempted). Un solo intento,
+    // nothrow: si falla, el gate es bypass y audioserver sigue vivo. El
+    // plan N0 inicial se compila en ensure() (M2).
+    omega_hcr_ensure(ctx, static_cast<float>(ivanna::chooseEffectSampleRate(
+        ctx->lastConfiguredSr, ctx->srFromSetConfig, clockStatus.valid,
+        clockStatus.observedSampleRateHz)));
+
     // Consume only a snapshot supplied by the actual HAL/PCM owner. No clock_gettime
     // fallback is used as a hardware reference.
     if (ctx->hardwareClockReader && ctx->hardwareClockTracker) {
@@ -1863,6 +2137,18 @@ static int32_t omega_process(effect_handle_t self,
             omega_apply_room(ctx, ctx->pendingSnap);  // cable RIR: sala desde snapshot
             omega_apply_saf_to_rir(ctx, ctx->pendingSnap);  // SAF q -> wetScale/rt60/early/decorrel de la IR viva
         }
+    }
+
+    // ── PHA-6 V2 HCR (Ruta B, spec §9.5) ─────────────────────────────────
+    // Adopción del snapshot HCR propio (SHM `omega_hcr_snapshot`, productor
+    // app/JNI frente 10). A lo más UN snapshot nuevo por callback, lock-free
+    // (seqlock): isValid() (magic + schema + checksum + controles) ANTES de
+    // leer campos; versión discrepante ⇒ rechazo, HCR OFF, legacy intacto.
+    // Sin snapshot HCR, los controles efectivos son el plan N0 (M2).
+    {
+        const uint64_t nowMsHcr = static_cast<uint64_t>(cpuT0.tv_sec) * 1000ull +
+                                  static_cast<uint64_t>(cpuT0.tv_nsec) / 1000000ull;
+        omega_hcr_adopt_snapshot(ctx, nowMsHcr);
     }
 
     // P2 (2026-11-26) — WATCHDOG DE FRESCURA DEL SNAPSHOT: si el daemon
@@ -2128,6 +2414,35 @@ static int32_t omega_process(effect_handle_t self,
         ctx->stabilityGuard.enforceStageEnergyCeiling(
             ivanna::supreme::AcousticModuleId::ObjectRenderer,
             L, R, (size_t)chunk, 1.25f, 0.96f);
+        // ── PHA-6 V2 HCR (Ruta B, spec §9.5) ─────────────────────────────
+        // Tras el render fusionado (que en Ruta B NO aplica HCR: la cadena
+        // lleva tag "RutaB"), sobre los buffers planares L/R del chunk,
+        // antes de Física Nueva / ejes espaciales / SafetyLimiter (el techo
+        // independiente sigue después). El gate es todo fail-closed
+        // (canales reales == 2, puerta altavoces del snapshot v19, plan N0
+        // vigente, controles enabled). Sin plan publicado el renderer copia
+        // bit-exacto aunque el gate pasara. setBypass solo en transición
+        // (el renderer nace en bypass=1). Sin JSON/SVD/alloc/locks dentro
+        // de omega_process: la salida va a hcrOutL/R preasignados y se
+        // copia de vuelta a L/R. Sin renderer (Fase 1: frente 8 pendiente)
+        // este bloque no existe y el efecto es el legacy sin tocar.
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+        if (omega_hcr_should_render(ctx)) {
+            if (!ctx->hcrBypassCleared) {
+                ctx->hcrRenderer->setBypass(false);
+                ctx->hcrBypassCleared = true;
+            }
+            const float* hcrIn[2] = {L, R};
+            float* hcrOut[2] = {ctx->hcrOutL, ctx->hcrOutR};
+            ctx->hcrRenderer->process(hcrIn, hcrOut, 2, 2,
+                                      static_cast<uint32_t>(chunk));
+            std::memcpy(L, ctx->hcrOutL, (size_t)chunk * sizeof(float));
+            std::memcpy(R, ctx->hcrOutR, (size_t)chunk * sizeof(float));
+        } else if (ctx->hcrBypassCleared) {
+            ctx->hcrRenderer->setBypass(true);
+            ctx->hcrBypassCleared = false;
+        }
+#endif
         // FÍSICA NUEVA (Fase 2, v2.5.472): tras el render fusionado, sobre
         // los buffers planares L/R del chunk. ABI v14: los controles np_*
         // llegan por snapshot y omega_apply_snapshot los reenvió a los
@@ -2919,6 +3234,15 @@ static int32_t omega_command(effect_handle_t self, uint32_t cmdCode,
                 ctx->rtCapacity =
                     (ctx->rtL && ctx->rtR && ctx->rtDryL && ctx->rtDryR && ctx->rtVolterraScratch)
                         ? OMEGA_RT_MAX_FRAMES : 0;
+                // PHA-6 V2 HCR (Ruta B): renderer propio del efecto, listo
+                // fuera de omega_process cuando SET_CONFIG llega (hilo
+                // no-RT). En este HAL SET_CONFIG no llega: el lazy del
+                // primer bloque en omega_process lo cubre (ensure no-op si
+                // ya se creó aquí). Si un snapshot HCR nuevo dejó el plan
+                // stale, se recompila aquí (off-RT), no en omega_process.
+                omega_hcr_ensure(ctx, (float)sr);
+                if (ctx->hcrPlanStale)
+                    omega_hcr_refresh_plan_off_rt(ctx, (float)sr);
                 // Limiter por sesion: misma instancia que la Ruta A usa en
                 // ivanna_omega_jni.cpp (g_safety_limiter) pero por-contexto,
                 // asi dos sesiones simultaneas no comparten estado de gain-
