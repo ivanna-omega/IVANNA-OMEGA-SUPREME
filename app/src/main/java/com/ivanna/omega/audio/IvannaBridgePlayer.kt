@@ -793,6 +793,12 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
         // el finally lo cierra (routeAAsrc.close()); declarado dentro del
         // try, el finally no lo ve ("Unresolved reference", CI 405).
         val routeAAsrc = RouteAAsrc()
+        // 0033-revival (orden de Esse 2026-12-02): intento de salida del
+        // bypass UNA vez por reproducción, cuando el PLL tenga estima de
+        // deriva válida. Si la puerta abre, la SIGUIENTE reproducción nace
+        // con ASRC activo; la actual no cambia (su instancia ya decidió).
+        // Si no abre, fail-closed en bypass, sin cambio audible.
+        var asrcRevivalAttempted = false
         // Downsampler sinc nativo (Fase 4): se declara ANTES del try por
         // la misma razón que routeAAsrc: el finally lo cierra
         // (nativeDownsampler.close()); declarado dentro del try, el
@@ -1304,6 +1310,29 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
                                             measuredDriftPpm = bufferPll.measuredDriftPpm,
                                             correctionPpm = correctionPpm
                                         )
+                                        // 0033-revival: salida del bypass con
+                                        // reloj válido (Bug #4). Solo una vez
+                                        // por reproducción y solo con estima
+                                        // de deriva lista (isDriftLocked). La
+                                        // puerta exige reloj válido + |deriva|
+                                        // ≤ 500 ppm + hueco en el buffer; si
+                                        // no abre, fail-closed en bypass.
+                                        if (!RouteAAsrc.asrcEnabled &&
+                                            !asrcRevivalAttempted &&
+                                            bufferPll.isDriftLocked
+                                        ) {
+                                            asrcRevivalAttempted = true
+                                            val revivalOcc = bufferPll.estimateOccupancy(
+                                                submittedFrames,
+                                                SystemClock.elapsedRealtimeNanos()
+                                            )
+                                            RouteAAsrc.tryReviveIfClockValid(
+                                                clockValid = bufferPll.isDriftLocked,
+                                                driftPpm = bufferPll.measuredDriftPpm,
+                                                occupancyFrames = revivalOcc,
+                                                capacityFrames = track.bufferSizeInFrames.toLong()
+                                            )
+                                        }
                                     } else {
                                         bufferPll.reset()
                                         resampler.setClockCorrectionPpm(0.0)
