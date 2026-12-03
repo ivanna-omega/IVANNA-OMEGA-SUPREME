@@ -101,6 +101,36 @@
 #include "fused/living_room/living_room.hpp"  // P9 (CORONA, cableado 2026-11-24, solo modelo/datos)
 #include "fused/unified_field_kernel.hpp"  // TΩ: kernel 2×2 64-bit (F1/472)
 #include "fused/tenth_dimension_action.hpp"  // CORONA D10 (2026-11-25): kernel LTI + árbitro
+#include "portal/hcr/PortalHcrTypes.hpp"  // PHA-6 V2 HCR (2.5.520): contrato (siempre presente)
+// PHA-6 V2 — renderer/compiler de los frentes 8–9 (Fase 2): solo si
+// existen en el árbol. Sin ellos, el cableado HCR compila en modo
+// referencia (HCR OFF, legacy intacto) y se activa solo al entregarse
+// los headers, sin tocar este archivo. Las APIs son las fijadas por el
+// encargo (HcrRenderer::prepare/publishPlan/process/setBypass/reset/
+// telemetry/planActive; compileN0Plan/compile/validatePlan como funciones
+// libres en portal::hcr — HcrPlanCompiler NO es una clase);
+// si el frente 8–9 las entrega distintas, la compilación falla en alto
+// (CI) en vez de cablear en silencio contra otra firma.
+#if defined(__has_include)
+#  if __has_include("portal/hcr/HcrRenderer.hpp")
+#    ifndef IVANNA_HCR_RENDERER_AVAILABLE
+#      define IVANNA_HCR_RENDERER_AVAILABLE 1
+#    endif
+#    include "portal/hcr/HcrRenderer.hpp"
+#  endif
+#  if __has_include("portal/hcr/HcrPlanCompiler.hpp")
+#    ifndef IVANNA_HCR_COMPILER_AVAILABLE
+#      define IVANNA_HCR_COMPILER_AVAILABLE 1
+#    endif
+#    include "portal/hcr/HcrPlanCompiler.hpp"
+#  endif
+#  if __has_include("portal/hcr/RoomModalStateSpace.hpp")
+#    ifndef IVANNA_HCR_MODEL_AVAILABLE
+#      define IVANNA_HCR_MODEL_AVAILABLE 1
+#    endif
+#    include "portal/hcr/RoomModalStateSpace.hpp"
+#  endif
+#endif
 
 namespace ivanna::fused {
 
@@ -275,6 +305,45 @@ public:
     bool tOmegaActive() const noexcept {
         return volumetricEnabled_.load(std::memory_order_relaxed) && !isNeutral() &&
                ivanna::omega_output_is_speakers_like(userControls_.spatial.mode);
+    }
+
+    // ── PHA-6 V2 HCR — RUTA A (spec §9.4, V2.1 M2/M7, v2.5.520) ──────────
+    // setHcrControls(): entrada de controles HCR (la llama el JNI, frente
+    // 10). Off-RT: sanitiza (perfil N1 Genezi, ORBIT gated) y recompila el
+    // plan N0. Sin controles explícitos, refreshHcrPlan() usa
+    // defaultsActive20() cuando la salida es altavoces 2.0 (M2: ACTIVO).
+    // refreshHcrPlan(): compila el plan OFF-RT (plan N0 vía compileN0Plan
+    // si los controles efectivos son el N0 activo; plan genérico vía
+    // compile() + modelo sintético §10 en cualquier otro caso) +
+    // validatePlan (cerrojo) + publishPlan. Lo llama setControls()/
+    // prepare() en Ruta A y puede llamarlo el JNI tras un cambio de
+    // controles. NUNCA lo llama el hilo de audio: process() solo lee
+    // hcrArmed_ (atómico) y llama a process() del renderer. Devuelve false
+    // si no hay plan usable (HCR OFF, ruta de referencia). Solo Ruta A
+    // compila: en Ruta B setControls corre en omega_process (hilo RT) y el
+    // HCR lo posee el renderer propio del efecto (omega_effect.cpp);
+    // refreshHcrPlan() es no-op si el tag no es "RutaA". Sin renderer,
+    // compilador o modelo (Fase 1: frentes 8–9 pendientes) devuelve false
+    // siempre — no se inventa ningún plan. Telemetría HCR (ceros sin plan).
+    // NOTA ξ (M2, tensión registrada por el frente 9 en HcrPlanCompiler):
+    // el plan N0 publica ξ ≈ 0.06 (< 0.65) y NO se degrada: es el plan
+    // activo especificado (mezcla 0.35). La degradación ξ < umbral vive
+    // DENTRO de compile() para planes genéricos; el cableado NO la
+    // re-aplica (doble degradación) ni la aplica al N0.
+    void setHcrControls(const portal::hcr::HcrControlsV2& c) noexcept;
+    portal::hcr::HcrControlsV2 hcrControls() const noexcept { return hcrControls_; }
+    bool refreshHcrPlan() noexcept;
+    portal::hcr::HcrTelemetryV2 hcrTelemetry() const noexcept;
+    bool hcrArmed() const noexcept {
+        return hcrArmed_.load(std::memory_order_acquire);
+    }
+    // true solo con renderer + compilador presentes (Fase 2).
+    bool hcrAvailable() const noexcept {
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE) && defined(IVANNA_HCR_COMPILER_AVAILABLE)
+        return true;
+#else
+        return false;
+#endif
     }
 
     // Camino en double (núcleo). En neutro ningún operador toca el buffer.
@@ -832,6 +901,35 @@ private:
     void resetTOmega() noexcept;
     void compileTOmega() noexcept;
     void applyTOmega(double* l, double* r, int frames) noexcept;
+
+    // ── PHA-6 V2 HCR — RUTA A (spec §9.4) ───────────────────────────────
+    // Renderer propio de la cadena (miembro, no puntero: su ciclo de vida
+    // es el de la cadena). Solo existe con el header del frente 8; sin
+    // él, la cadena compila sin HCR (HCR OFF, referencia). El hilo de
+    // audio SOLO llama a hcrRenderer_.process(); todo lo demás
+    // (prepare/setHcrControls/publishPlan) es off-RT.
+    // hcrArmed_: true solo tras una compilación válida + bypass OFF.
+    // Es el ÚNICO estado HCR que lee process() (atómico, sin locks ni
+    // mutex). El renderer además se auto-protege con su bypass interno:
+    // con bypass, process() copia bit-exacto.
+    // hcrIn/Out*: scratch float planar por chunk (máx
+    // kFusedMaxBlockFrames); la cadena es double y el renderer es float.
+    // hcrControls_: vigentes sanitizados (N1 Genezi, ORBIT gated); sin
+    // controles explícitos (hcrHasExplicitControls_ == false) rige el
+    // plan activo N0 (defaultsActive20) en altavoces 2.0 (V2.1 M2).
+    // Layout: el canónico es portal::hcr::geneziN1Layout() (M4); NO se
+    // duplica geometría aquí ni en omega_effect.cpp.
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+    portal::hcr::HcrRenderer hcrRenderer_{};
+#endif
+    std::atomic<bool> hcrArmed_{false};
+    bool hcrPrepared_ = false;
+    std::vector<float> hcrInL_, hcrInR_, hcrOutL_, hcrOutR_;
+    portal::hcr::HcrControlsV2 hcrControls_{};
+    bool hcrHasExplicitControls_ = false;
+    portal::hcr::HcrControlsV2 hcrCompiledControls_{};
+    bool hcrHasCompiledControls_ = false;
+    float hcrCompiledSampleRate_ = 0.0f;
 };
 
 }  // namespace ivanna::fused

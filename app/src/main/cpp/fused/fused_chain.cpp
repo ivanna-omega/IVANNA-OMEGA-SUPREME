@@ -6,8 +6,36 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 
 namespace ivanna::fused {
+
+// ── PHA-6 V2 HCR — helpers off-RT (spec §9.4, V2.1 M2/M7) ────────────────
+// Layout canónico: portal::hcr::geneziN1Layout() (M4, topología Genezi
+// N1 precargada). NO se duplica geometría aquí: la v1.0 tenía su propia
+// copia manual 2.0 en este archivo y otra en omega_effect.cpp; la V2 usa
+// una sola fuente (PortalHcrTypes.hpp).
+//
+// Comparación de controles: HcrControlsV2 es POD sin padding
+// (static_assert sizeof == 128 en el contrato), así que memcmp es
+// exacto; -0.0f vs 0.0f difiere en bits y solo provoca una recompilación
+// de más, nunca una de menos (fail-safe).
+static bool hcrControlsEqual(const portal::hcr::HcrControlsV2& a,
+                             const portal::hcr::HcrControlsV2& b) noexcept {
+    return std::memcmp(&a, &b, sizeof(a)) == 0;
+}
+
+// Desarme fail-closed compartido por refreshHcrPlan(): bypass + desarmado
+// + invalida el plan compilado. La ruta legacy sigue intacta. Solo existe
+// con el renderer del frente 8 (sin él no hay nada que desarmar).
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+static void hcrDisarm(portal::hcr::HcrRenderer& renderer,
+                      std::atomic<bool>& armed, bool& hasCompiled) noexcept {
+    renderer.setBypass(true);
+    armed.store(false, std::memory_order_release);
+    hasCompiled = false;
+}
+#endif
 
 void FusedChain::prepare(double sampleRate) noexcept {
     sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
@@ -42,6 +70,31 @@ void FusedChain::prepare(double sampleRate) noexcept {
     prepareVolumetric();
     // TΩ (F1/472): kernel 2×2 64-bit (compilador + pipeline hop 128).
     prepareTOmega();
+    // ── PHA-6 V2 HCR (Ruta A, spec §9.4) ─────────────────────────────────
+    // Renderer propio de la cadena. prepare() es off-RT en Ruta A
+    // (nativeInit); en Ruta B corre en el primer bloque lazy. El renderer
+    // nace en bypass (default seguro); refreshHcrPlan() lo arma solo en
+    // Ruta A. Layout canónico Genezi N1 (V2.1 M4): portal::hcr::
+    // geneziN1Layout() — una sola fuente de geometría, sin copias
+    // manuales. Sin renderer (Fase 1: frente 8 pendiente), hcrPrepared_
+    // queda en false y HCR es OFF. Sin registro en ningún bridge: el JNI
+    // (frente 10) alcanza la cadena por setHcrControls(), no por un
+    // singleton — la v1.0 registraba el renderer en PortalBridge y ese
+    // registro se retira con la v1.0 (ver reporte: el frente 10 debe
+    // migrar nativeSetPortal* a nativeSetHcr*).
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+    {
+        hcrPrepared_ = hcrRenderer_.prepare(
+            portal::hcr::geneziN1Layout(), static_cast<float>(sampleRate_),
+            static_cast<uint32_t>(kFusedMaxBlockFrames));
+    }
+#else
+    hcrPrepared_ = false;
+#endif
+    hcrInL_.assign(static_cast<std::size_t>(kFusedMaxBlockFrames), 0.0f);
+    hcrInR_.assign(static_cast<std::size_t>(kFusedMaxBlockFrames), 0.0f);
+    hcrOutL_.assign(static_cast<std::size_t>(kFusedMaxBlockFrames), 0.0f);
+    hcrOutR_.assign(static_cast<std::size_t>(kFusedMaxBlockFrames), 0.0f);
     // CORONA D10 (2026-11-25): motor D10 ENABLED por defecto (orden
     // "todo prendido"). Distancia de escucha viva 3.0 m — la posición
     // documentada de la sala de Esse (NO el 1.85 m inventado de Gemini).
@@ -59,6 +112,11 @@ void FusedChain::prepare(double sampleRate) noexcept {
 }
 
 void FusedChain::setControls(const FusedControls& c) noexcept {
+    // PHA-6 V2 HCR: recompilar el plan si los controles HCR cambiaron.
+    // refreshHcrPlan() es no-op fuera de Ruta A (en Ruta B setControls
+    // corre en omega_process, hilo RT) y no-op si nada cambió; nunca
+    // compila en el hilo de audio.
+    (void)refreshHcrPlan();
     FusedControls nc = c;
     nc.clamp();
     // S12/510: un push explícito nuevo supersede cualquier rampa en curso
@@ -410,9 +468,144 @@ void FusedChain::reset() noexcept {
     // RE-SEED Γ: tras reset() no se pide (ver holosReseedDone_).
     holosReseedDone_ = true;
     field_.clearHolosReseedRequest();
+    // PHA-6 V2 HCR: el renderer vuelve a bypass (plan anterior invalidado)
+    // y fuerza recompilar en el próximo refreshHcrPlan() off-RT.
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+    hcrRenderer_.reset();
+#endif
+    hcrArmed_.store(false, std::memory_order_release);
+    hcrHasCompiledControls_ = false;
 }
 
 void FusedChain::resetStats() noexcept { stats_ = FusedChainStats{}; }
+
+// ── PHA-6 V2 HCR — entrada de controles + compilación N0 OFF-RT ─────────
+// (spec §9.4, V2.1 M2/M7; §9.7 ABI: el snapshot propio NO se toca aquí —
+// la cadena renderiza en proceso y el SHM HCR lo produce el lado app/JNI
+// para Ruta B, frente 10).
+// SOLO hilo de control (Ruta A): setControls()/prepare() y el JNI. El
+// hilo de audio NUNCA compila, NUNCA lee JSON, NUNCA toca el bus. Cadena
+// de fallos fail-closed: cualquier paso falso => bypass + desarmado, ruta
+// legacy intacta (el plan anterior NO se publica a medias: publishPlan
+// valida antes de conmutar).
+// Política N0 activo (M2): sin controles explícitos y con salida
+// altavoces 2.0, los controles efectivos son defaultsActive20() (FOCUS,
+// mezcla 0.35) + compileN0Plan. Con controles explícitos, rigen esos.
+// ORBIT gated por sanitize() (M7): sin N2 o sin confianza de trayectoria
+// cae a FOCUS. LIVE_ARRAY exige N3/N4: en la 520 cae a FOCUS por sanitize.
+void FusedChain::setHcrControls(const portal::hcr::HcrControlsV2& c) noexcept {
+    portal::hcr::HcrControlsV2 nc = c;
+    // Perfil N1 Genezi (M4): topología conocida, sin H medida. Confianza
+    // de trayectoria 0: ORBIT no se puede desbloquear desde aquí.
+    nc.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1), 0.0f);
+    hcrControls_ = nc;
+    hcrHasExplicitControls_ = true;
+    (void)refreshHcrPlan();
+}
+
+bool FusedChain::refreshHcrPlan() noexcept {
+    // Puerta de ruta: en Ruta B setControls() corre dentro de
+    // omega_process (hilo RT) y el HCR lo posee el efecto; compilar aquí
+    // sería trabajo RT y doble render. Sin tag "RutaA", no-op.
+    if (std::strcmp(routeTag_, "RutaA") != 0) return false;
+#if !defined(IVANNA_HCR_RENDERER_AVAILABLE) || !defined(IVANNA_HCR_COMPILER_AVAILABLE)
+    // Fase 1: frentes 8–9 pendientes — sin renderer o sin compilador no
+    // hay plan. NO se inventa ningún plan: HCR OFF, ruta de referencia.
+    hcrArmed_.store(false, std::memory_order_release);
+    hcrHasCompiledControls_ = false;
+    return false;
+#else
+    if (!hcrPrepared_) return false;
+    // Controles efectivos: explícitos si los hay; si no, plan activo N0
+    // (M2) solo en altavoces 2.0 — en audífonos el default es spec OFF.
+    portal::hcr::HcrControlsV2 controls{};
+    if (hcrHasExplicitControls_) {
+        controls = hcrControls_;
+    } else if (ivanna::omega_output_is_speakers_like(userControls_.spatial.mode)) {
+        controls = portal::hcr::HcrControlsV2::defaultsActive20();
+    } else {
+        controls = portal::hcr::HcrControlsV2::defaults();
+    }
+    controls.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1),
+                      0.0f);
+    if (controls.enabled == 0 || !controls.isValid()) {
+        hcrDisarm(hcrRenderer_, hcrArmed_, hcrHasCompiledControls_);
+        return false;
+    }
+    // Solo 2.0 en la 520: layout Auto se resuelve a 2.0 (el gate de
+    // process() ya exige salida altavoces); 2.1/5.1+/array ⇒ referencia.
+    const uint32_t layout = controls.layout;
+    if (layout != static_cast<uint32_t>(portal::hcr::HcrLayout::kAuto) &&
+        layout != static_cast<uint32_t>(portal::hcr::HcrLayout::kStereo2_0)) {
+        hcrDisarm(hcrRenderer_, hcrArmed_, hcrHasCompiledControls_);
+        return false;
+    }
+    // Sin cambio de controles ni de fs, el plan vigente sigue siendo válido.
+    if (hcrHasCompiledControls_ &&
+        hcrCompiledSampleRate_ == static_cast<float>(sampleRate_) &&
+        hcrControlsEqual(controls, hcrCompiledControls_)) {
+        return true;
+    }
+    // ── Compilación del plan (APIs EXACTAS del frente 8–9, funciones
+    // libres en portal::hcr — HcrPlanCompiler NO es una clase) ──────────
+    // Ruta N0 (M2): los controles efectivos son el N0 activo ⇒
+    // compileN0Plan (mezcla 0.35, ξ ≈ 0.06 publicado, SIN degradación:
+    // la tensión queda registrada en HcrPlanCompiler.hpp — el plan N0 es
+    // el especificado y su ξ no lo anula; la degradación M2 vive dentro
+    // de compile() para planes genéricos).
+    // Ruta genérica: cualquier otro control activo ⇒ compile() con el
+    // modelo sintético §10 (RoomModalStateSpace::syntheticPrior, off-RT;
+    // la construcción aloca vectores y NUNCA corre en RT). compile()
+    // aplica la degradación ξ < umbral internamente (M2), fuerza mezcla
+    // 0 en REFERENCE/deshabilitado, y devuelve false con identidad en
+    // `out` si la entrada o la validación fallan. Ambos caminos estampan
+    // profileLevel 0 (520: sin H medida) y generación > 0.
+    portal::hcr::HcrControlsV2 n0 =
+        portal::hcr::HcrControlsV2::defaultsActive20();
+    n0.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1), 0.0f);
+    portal::hcr::HcrPlan plan{};
+    if (hcrControlsEqual(controls, n0)) {
+        plan = portal::hcr::compileN0Plan(static_cast<float>(sampleRate_));
+    } else {
+#if defined(IVANNA_HCR_MODEL_AVAILABLE)
+        const portal::hcr::RoomModalStateSpace model =
+            portal::hcr::RoomModalStateSpace::syntheticPrior();
+        if (!model.isValid() ||
+            !portal::hcr::compile(controls, model,
+                                  static_cast<float>(sampleRate_), plan)) {
+            hcrDisarm(hcrRenderer_, hcrArmed_, hcrHasCompiledControls_);
+            return false;
+        }
+#else
+        hcrDisarm(hcrRenderer_, hcrArmed_, hcrHasCompiledControls_);
+        return false;
+#endif
+    }
+    // Cerrojo del cableado (API exacta): validatePlan antes de publicar.
+    if (!portal::hcr::validatePlan(plan, static_cast<float>(sampleRate_))) {
+        hcrDisarm(hcrRenderer_, hcrArmed_, hcrHasCompiledControls_);
+        return false;
+    }
+    if (!hcrRenderer_.publishPlan(plan)) {
+        hcrDisarm(hcrRenderer_, hcrArmed_, hcrHasCompiledControls_);
+        return false;
+    }
+    hcrRenderer_.setBypass(false);
+    hcrCompiledControls_ = controls;
+    hcrCompiledSampleRate_ = static_cast<float>(sampleRate_);
+    hcrHasCompiledControls_ = true;
+    hcrArmed_.store(true, std::memory_order_release);
+    return true;
+#endif
+}
+
+portal::hcr::HcrTelemetryV2 FusedChain::hcrTelemetry() const noexcept {
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+    if (hcrPrepared_) return hcrRenderer_.telemetry();
+#endif
+    portal::hcr::HcrTelemetryV2 t{};  // ceros, experimental=1, hcrActive=0
+    return t;
+}
 
 // ── TRONIDOS 493 — fundido de enganche por operador + fundido de modo ────
 // Núcleo de la mezcla wet: avanza `wet` por muestra hacia `target` con
@@ -1600,6 +1793,65 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
         // monotónico de la cadena.
         conservation_.process(l, r, chunk, chainTime_);
         chainTime_ += static_cast<double>(chunk) / sampleRate_;
+
+        // ── PHA-6 V2 HCR (Ruta A, spec §9.4) ─────────────────────────────
+        // Posición: tras los 7 operadores + APEX + conservación, antes de
+        // TΩ (XTC). Arbitraje (§9.4 + V2.1 M2):
+        //   · HEADPHONES (o UNKNOWN): HCR OFF — la ruta binaural
+        //     ORBE/HRTF sigue intacta. El gate speakers-like de abajo es
+        //     la misma puerta que TΩ; ORBE/HRTF binaural OFF en altavoces
+        //     ya lo arbitra pushEffectiveControls (fused_spatial.hpp:
+        //     hrtfWet 0 en speakers-like, omniAmount 0 en SPEAKERS).
+        //   · SPEAKERS_2_0 / GENEZI + HCR armado (plan N0 válido + enabled
+        //     + bypass OFF): renderiza el plan compilado. HOLOS solo
+        //     aporta sus términos lineales ya compilados en el plan (el
+        //     serial de HOLOS/ORBE en altavoces ya va a 0 por la puerta
+        //     binaural — no se vuelve a ejecutar en serie sobre el mismo
+        //     campo).
+        //   · Layout no soportado / N0 sin plan / NaN-Inf / plan inválido:
+        //     hcrArmed_ es false (o el bypass interno del renderer copia)
+        //     => ruta de referencia bit-exacta, sin salto/click: el
+        //     enganche/desenganche lo tapa el fundido de modo (el HCR solo
+        //     se arma con el modo ya aplicado) y el crossfade de planes
+        //     del renderer (spec §9.8: 15–30 ms).
+        //   · ξ < 0.65: la mezcla baja hacia referencia DENTRO de compile()
+        //     (planes genéricos); el plan N0 publica ξ ≈ 0.06 sin degradar
+        //     (tensión registrada en HcrPlanCompiler.hpp). Aquí no se
+        //     re-escala nada: el gate solo exige plan activo publicado
+        //     (planActive() del renderer, lectura atómica RT-safe).
+        //   · Neutro: se salta por completo (bit-exactitud en neutro,
+        //     misma regla que TΩ/APEX).
+        //   · Ruta B: esta cadena lleva tag "RutaB" — el HCR lo posee el
+        //     renderer propio del efecto (omega_effect.cpp); aquí no se
+        //     renderiza dos veces.
+        // RT-SAFE: solo se lee hcrArmed_ (atómico) + estado plano;
+        // process() del renderer no asigna, no bloquea, no lee JSON/SVD.
+        // La conversión double↔float es exacta en ambos sentidos.
+        // Sin renderer (Fase 1: frente 8 pendiente) este bloque no existe
+        // y la cadena es la legacy sin tocar.
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+        if (hcrArmed_.load(std::memory_order_acquire) && !isNeutral() &&
+            hcrRenderer_.planActive() &&
+            std::strcmp(routeTag_, "RutaA") == 0 &&
+            ivanna::omega_output_is_speakers_like(userControls_.spatial.mode) &&
+            hcrInL_.size() >= static_cast<std::size_t>(chunk) &&
+            hcrInR_.size() >= static_cast<std::size_t>(chunk) &&
+            hcrOutL_.size() >= static_cast<std::size_t>(chunk) &&
+            hcrOutR_.size() >= static_cast<std::size_t>(chunk)) {
+            for (int i = 0; i < chunk; ++i) {
+                hcrInL_[static_cast<std::size_t>(i)] = static_cast<float>(l[i]);
+                hcrInR_[static_cast<std::size_t>(i)] = static_cast<float>(r[i]);
+            }
+            const float* hcrIn[2] = {hcrInL_.data(), hcrInR_.data()};
+            float* hcrOut[2] = {hcrOutL_.data(), hcrOutR_.data()};
+            hcrRenderer_.process(hcrIn, hcrOut, 2, 2,
+                                 static_cast<uint32_t>(chunk));
+            for (int i = 0; i < chunk; ++i) {
+                l[i] = static_cast<double>(hcrOutL_[static_cast<std::size_t>(i)]);
+                r[i] = static_cast<double>(hcrOutR_[static_cast<std::size_t>(i)]);
+            }
+        }
+#endif
 
         // ── TΩ (F1/472) / D10 LTI (CORONA D10) ───────────────────────────
         // Corrección de altavoz al final (tras operadores + transitorios),
