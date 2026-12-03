@@ -107,31 +107,31 @@ ui_print "  ✓ SAF_model.json validado e instalado (214 subjects, K=7) → $SAF
 # system/etc/ivanna_omega/hrtf/*.ihr1 y los despliega el bloque de abajo con
 # validación SHA-256 contra hrtf_index.json.
 
-# ── RIR dataset deployment (200 salas medidas) ───────────────────────────────
-# 200 room impulse responses (rir_0000.wav..rir_0199.wav, stereo 16kHz/16bit)
+# ── RIR dataset deployment (12 salas medidas, BUT ReverbDB) ──────────────────
+# 12 room impulse responses (rir_0000.wav..rir_0011.wav, mono 16kHz/16bit, 1.0 s)
 # + metadata.csv (dimensiones de sala, posición fuente/mic, distancia, RT60).
 # Mismo patrón que SAF_model.json/hrtf_dataset.ihr1: vive en el módulo bajo
 # system/etc/ivanna_omega/rir/ y se despliega a /data/adb/ivanna_omega/rir/
 # en instalación, world-readable (0644), para que RirDataset.cpp (proceso
 # app, untrusted_app) pueda leerlo directamente sin pasar por el daemon.
-ui_print "- Deploying RIR dataset (200 measured rooms)..."
+ui_print "- Deploying RIR dataset (12 measured rooms)..."
 RIR_SRC="$MODPATH/system/etc/ivanna_omega/rir"
 RIR_DEST="$SAF_DIR/rir"
 [ -d "$RIR_SRC" ] || abort "ERROR: falta el dataset RIR del módulo: $RIR_SRC"
 [ -f "$RIR_SRC/metadata.csv" ] || abort "ERROR: falta RIR metadata.csv"
 RIR_SOURCE_COUNT=$(find "$RIR_SRC" -maxdepth 1 -type f -name 'rir_*.wav' | wc -l | tr -d '[:space:]')
-[ "$RIR_SOURCE_COUNT" -eq 200 ] || abort "ERROR: RIR del módulo incompleto: $RIR_SOURCE_COUNT/200 WAV"
+[ "$RIR_SOURCE_COUNT" -eq 12 ] || abort "ERROR: RIR del módulo incompleto: $RIR_SOURCE_COUNT/12 WAV"
 RIR_STAGE="$SAF_DIR/.rir-stage.$$"
 rm -rf "$RIR_STAGE"
 mkdir -p "$RIR_STAGE" || abort "ERROR: no se pudo preparar el despliegue RIR"
 run_low_priority cp -f "$RIR_SRC"/rir_*.wav "$RIR_STAGE/" || abort "ERROR: falló la copia de WAV RIR"
 run_low_priority cp -f "$RIR_SRC/metadata.csv" "$RIR_STAGE/metadata.csv" || abort "ERROR: falló la copia de metadata RIR"
 RIR_STAGE_COUNT=$(find "$RIR_STAGE" -maxdepth 1 -type f -name 'rir_*.wav' | wc -l | tr -d '[:space:]')
-[ "$RIR_STAGE_COUNT" -eq 200 ] && [ -s "$RIR_STAGE/metadata.csv" ] || abort "ERROR: validación del despliegue RIR falló ($RIR_STAGE_COUNT/200)"
+[ "$RIR_STAGE_COUNT" -eq 12 ] && [ -s "$RIR_STAGE/metadata.csv" ] || abort "ERROR: validación del despliegue RIR falló ($RIR_STAGE_COUNT/12)"
 verify_tree_equal "$RIR_SRC" "$RIR_STAGE" || abort "ERROR: RIR staged difiere byte a byte del original"
 set_perm_recursive "$RIR_STAGE" root root 0755 0644 || abort "ERROR: no se pudieron fijar permisos RIR"
 activate_staged_dir "$RIR_STAGE" "$RIR_DEST" || abort "ERROR: no se pudo activar RIR; se restauró el dataset previo si existía"
-ui_print "  ✓ RIR validado y desplegado: $RIR_DEST ($RIR_STAGE_COUNT/200 salas)"
+ui_print "  ✓ RIR validado y desplegado: $RIR_DEST ($RIR_STAGE_COUNT/12 salas)"
 # ── DSP libraries ─────────────────────────────────────────────────────────────
 # ── HRTF IHR1 datasets (12 sujetos, 512 taps @ 48kHz) ─────────────────────────
 HRTF_SRC="$MODPATH/system/etc/ivanna_omega/hrtf"
