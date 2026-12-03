@@ -1,6 +1,6 @@
 # Inventario de capacidades — IVANNA-OMEGA-SUPREME
-# Versión del producto: v2.5.445 (versionCode 736) · Rama: ivanna-real-completa
-# Base de evidencia: HEAD 74337b5a (commit que versiona tools/evolution/council.py).
+# Versión del producto: v2.5.518 (versionCode 808) · Rama: fix/518-armonia-zero-ringing
+# Base de evidencia: HEAD c53cd0a4 (518-F: strip FotoHolo Wi-Fi; PR #26).
 #
 # REGLAS DE LECTURA (obligatorias):
 # - "Existe el archivo" NO equivale a "funciona". Cada estado se basa en la
@@ -35,20 +35,22 @@
 
 schema_version: 1
 producto: IVANNA-OMEGA-SUPREME
-version: v2.5.445
-version_code: 736
-base_evidencia: a5f67e36
-fecha_inventario: "2026-11-15"
+version: v2.5.518
+version_code: 808
+base_evidencia: c53cd0a4
+fecha_inventario: "2026-12-02"
 nota_estado_general: >
-  Ruta B: causa raíz encontrada y corregida en rama (plano de control
-  app→daemon roto — SET_PERCEPTUAL_STATE respondía "unsupported" y el
-  daemon re-publicaba su default neutro 20 veces/s); verificación en
-  dispositivo PENDIENTE de la luz verde de Esse. El bofo ("bofo feo")
+  518 (PR #26): Ruta B viva y procesando en dispositivo — daemon 518
+  verificado 2026-12-02 (PID 4776, GET_STATUS, efecto procesando,
+  sesión YouTube Music; ver cap-021). El sondeo de la app marca
+  "daemon viejo" por bug de polling (reconexión cada ~4 s, 33
+  daemon_disconnect espurios) — en alcance 518. El bofo ("bofo feo")
   sigue sin resolver; los cortes en BridgePlayer también ocurren en
   Tidal dentro de IVANNA (no solo captura) — instrumentación lista para
   medirlos, escucha en dispositivo PENDIENTE. Puerta de perfección:
-  NO PERFECTA (PENDIENTES 2, FALLOS 2, A_MEDIAS 42, BLOQUEOS 3 en
-  commit 79cf15a9; ver scripts/perfection_gate.py).
+  NO PERFECTA (PENDIENTES 5, FALLOS 0, A_MEDIAS 42, BLOQUEOS_ABIERTOS 0
+  en 456c6262; ver scripts/perfection_gate.py). Inventario refrescado
+  2026-12-02: cap-021 verificada en dispositivo, HOLOS a ATREVIDA (1.0).
 
 capacidades:
   - id: cap-001
@@ -94,14 +96,17 @@ capacidades:
       - app/src/main/cpp/holos_globals_effect.cpp
     ruta_ejecucion: Ruta A y Ruta B
     controles:
-      holos_amount: { defecto_app: 0.5, defecto_efecto_atomico: 0.0, rango: "0.0–1.0", persistencia: ParameterStore }
+      holos_amount: { defecto_app: 1.0, defecto_efecto_atomico: 0.0, rango: "0.0–1.0", persistencia: ParameterStore }
       holos_harmonics: { defecto_app: 0.0 }
     estado: INTEGRADA
     target_state: VERIFICADA EN DISPOSITIVO + VALIDADA PERCEPTUALMENTE
     evidencia:
-      - Código y puentes presentes; defaults de app HOLOS 0.5 / harmonics 0.0
-        (ParameterStore.kt:313). Medición citada en memoria — THD+N −94.0 dB
-        @1 kHz (retuneo 2026-11-08); no re-medida en este inventario.
+      - Código y puentes presentes; defaults de app HOLOS 1.0 / harmonics 0.002
+        (preset ATREVIDA, decisión Esse 2026-11-24/25; ParameterStore.kt:
+        holosAmount = 1.0, spread 1.2, proximityDb 6.0, diffuse 0.85).
+        En vivo GET_STATUS 2026-12-02: holos 1.000. Medición citada en
+        memoria — THD+N −94.0 dB @1 kHz (retuneo 2026-11-08); no re-medida
+        en este inventario.
       - En vivo se observó amount 0.05 frente al 0.5 declarado.
     pruebas:
       - app/src/main/cpp/tests/test_holos_chain.cpp
@@ -691,21 +696,28 @@ capacidades:
       kill_switch: { archivo: "pal_asr.off (sin la c, daemon v2)", nota: "distinto de pal_asrc.off del daemon v1 / write-stage" }
       socket: "@omega_daemon_socket (AF_UNIX abstracto)"
       estado_dir: /data/adb/ivanna_omega (0700 root)
-    estado: VERIFICADA EN HOST
+    estado: VERIFICADA EN DISPOSITIVO
     target_state: VERIFICADA EN DISPOSITIVO
     evidencia:
       - 28/28 tests del respondedor de comandos en host v2.5.440 (round-trip
         real sobre socket abstracto).
       - Daemon activo por defecto en la v2.5.439; kill switch pal_asr.off.
-      - EN DISPOSITIVO — teléfono limpio tras el 7º reset; no hay daemon.
-        El estado VERIFICADA EN HOST no afirma funcionamiento en dispositivo.
+      - EN DISPOSITIVO 2026-12-02 (518, PR #26): daemon vivo PID 4776,
+        arrancado 2026-12-02 19:24:07, exe
+        /data/adb/modules/ivanna_omega_supreme/system/bin/ivanna_daemon
+        (binario 518, 379,088 B). GET_STATUS como root: effect_state 2,
+        consumer omega_effect, dsp_frames 8,453,760 (creciendo), sesión
+        YouTube Music (225) descubierta, orbe/holos 1.000, clients_served
+        598→599, uptime 384,540 ms. Daemon vivo + heartbeat + socket
+        respondiendo + sesión descubierta real: criterio cumplido.
       - Riesgo conocido — /data/adb es 0700 root; audioserver no-root no
         puede leer /data/adb/ivanna_omega (ver cap-014).
     pruebas:
       - Daemon command responder 28/28 (host, v2.5.440)
       - app/src/main/cpp/tests/regression/test_daemon_shm_health.cpp
     limites:
-      - Sin verificación en dispositivo tras el 7º reset.
+      - Verificado en dispositivo en la 518 (2026-12-02); la verificación
+        continua por watcher queda pendiente.
     criterio_aceptacion: >
       Daemon vivo en dispositivo + heartbeat + socket respondiendo +
       sesión descubierta real.
