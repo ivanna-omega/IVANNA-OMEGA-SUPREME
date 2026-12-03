@@ -68,6 +68,30 @@ add_library(ivanna_dsp_under_test STATIC
   # colisión de símbolos.
   ${CMAKE_CURRENT_SOURCE_DIR}/../fused/closed_loop/action_simulator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../fused/perceptual_mpc/operator_simulator.cpp
+  # PHA-6 Fase 0+1 (2.5.520): núcleo del portal 2.0 — Reachability (Ley I),
+  # SceneAnalyzer (§5), Compiler (§3/§6.2) y Renderer (§6.3/§9.7).
+  # (Son 4 .cpp, no 3: el renderer es la 4ª unidad del encargo.)
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/HolographicReachability.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/PortalSceneAnalyzer.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/PortalCompiler.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/PortalRenderer.cpp
+  # PHA-6 V2 HCR (2.5.520, Frente 12): subsistema HCR completo — gramiano
+  # y espacio modal, compilador + renderer, frontera, flujo, curvatura,
+  # fase, bifurcación, reserva, planificador y perfil. HcrSnapshotBus es
+  # header-only (sin .cpp). Añadidos aquí porque los test_hcr_* y
+  # test_portal_hcr enlazan contra ivanna_dsp_under_test.
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/hcr/AcousticEnergyFlux.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/hcr/BoundaryMemoryAtlas.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/hcr/CausalPhaseTransport.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/hcr/FiniteHorizonGramian.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/hcr/HcrActionPlanner.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/hcr/HcrPlanCompiler.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/hcr/HcrRenderer.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/hcr/PerceptualBifurcation.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/hcr/PortalProfileStore.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/hcr/RoomModalStateSpace.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/hcr/TransducerReserveModel.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../portal/hcr/WavefrontCurvature.cpp
   #   ${CMAKE_CURRENT_SOURCE_DIR}/../IvannaAudioClassifier.cpp
   #   ${CMAKE_CURRENT_SOURCE_DIR}/../IvannaFusionCore.cpp
   #   ${CMAKE_CURRENT_SOURCE_DIR}/../EvolutionaryEQ.cpp
@@ -4327,3 +4351,24 @@ gtest_discover_tests(test_mpc_shadow PROPERTIES LABELS fused)
 # KEMAR dos oídos + 2.1 (mismo estado, varios receptores).
 # Header-only: ivanna_add_test vale (sin FUSED_CHAIN_SOURCES).
 ivanna_add_test(test_coupled_model LABELS fused)
+
+# ── PHA-6 Fase 0+1 (2.5.520): T01–T10, T13–T16 (§11.1) + baseline identidad.
+# Halo = 0 en Fase 1; T11/T12/T17/T18 son Fase 2+.
+ivanna_add_test(test_portal_pha6 LABELS portal)
+
+# ── PHA-6 V2 HCR (2.5.520, Frente 12): integración T001/T026/T027/T029/
+# T033/T036–T038 (§12) + bloques HcrRenderer/HcrPlanCompiler (§9.3).
+# Registra TODOS los tests HCR (frentes 1–11 + Frente 12):
+# gramian 9, boundary 12, curvature 9, flux 4, phase 15, bifurcation 12,
+# reserve 9, planner 9, renderer 11, portal_hcr 14 = 104 tests nuevos.
+# Con test_portal_pha6 (17, v1.0) la 520 suma 121 sobre la base 2002.
+ivanna_add_test(test_hcr_gramian LABELS portal)
+ivanna_add_test(test_hcr_boundary LABELS portal)
+ivanna_add_test(test_hcr_curvature LABELS portal)
+ivanna_add_test(test_hcr_flux LABELS portal)
+ivanna_add_test(test_hcr_phase LABELS portal)
+ivanna_add_test(test_hcr_bifurcation LABELS portal)
+ivanna_add_test(test_hcr_reserve LABELS portal)
+ivanna_add_test(test_hcr_planner LABELS portal)
+ivanna_add_test(test_hcr_renderer LABELS portal)
+ivanna_add_test(test_portal_hcr LABELS portal)
