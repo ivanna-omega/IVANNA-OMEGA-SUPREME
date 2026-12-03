@@ -152,8 +152,10 @@ class OrganismForegroundServiceTest {
         val am = app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         val shadowAm = org.robolectric.Shadows.shadowOf(am)
         val procState = android.app.ActivityManager.RunningAppProcessInfo()
+        procState.pid = android.os.Process.myPid()
+        procState.processName = app.packageName
         procState.importance = android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_BACKGROUND
-        shadowAm.setMemoryState(procState)
+        shadowAm.setProcesses(listOf(procState))
         // El test falla si start() lanza; y no debe arrancar ningún
         // servicio (el shadow no registra ningún startForegroundService).
         OrganismForegroundService.start(app)

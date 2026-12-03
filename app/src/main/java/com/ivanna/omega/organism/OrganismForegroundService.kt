@@ -76,7 +76,7 @@ import com.ivanna.omega.R
  * onStartCommand moría con ForegroundServiceStartNotAllowedException
  * (microphone es while-in-use; crash real del G85, 2026-12-02 19:24).
  */
-class OrganismForegroundService : Service() {
+open class OrganismForegroundService : Service() {
 
     companion object {
         private const val TAG = "OrganismForegroundService"
@@ -108,8 +108,9 @@ class OrganismForegroundService : Service() {
             // y mataría el proceso a mitad del restore (crash real del
             // G85 tras reinicio, 2026-12-02 19:24). El re-aseguro de
             // MainActivity.onResume lo reintenta al abrir la app.
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
             val procState = android.app.ActivityManager.RunningAppProcessInfo()
-            android.app.ActivityManager.getMyMemoryState(procState)
+            am.getMyMemoryState(procState)
             if (procState.importance > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
                 Log.w(TAG, "Proceso en segundo plano (importance=${procState.importance}): no se arranca el foreground service; se reintenta al abrir la app")
                 return
@@ -175,7 +176,7 @@ class OrganismForegroundService : Service() {
      * ForegroundServiceStartNotAllowedException si el sistema rechaza
      * el FGS tipo microphone desde segundo plano (while-in-use).
      */
-    internal fun promoteToForeground() {
+    internal open fun promoteToForeground() {
         startForeground(
             NOTIFICATION_ID, buildNotification(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
