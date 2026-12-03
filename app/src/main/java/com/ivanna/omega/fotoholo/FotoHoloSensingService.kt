@@ -123,10 +123,27 @@ class FotoHoloSensingService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(
-            NOTIFICATION_ID, buildNotification("FotoHolo Wi-Fi · iniciando sensado…"),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        )
+        // La promoción a primer plano puede ser rechazada si el servicio
+        // se arrancó desde segundo plano: Android 14+ lanza
+        // ForegroundServiceStartNotAllowedException para el tipo
+        // location (while-in-use), mismo crash latente que el del
+        // Organismo (microphone). Sin este try/catch el proceso moría
+        // con FATAL EXCEPTION; con el catch, el demonio queda parado
+        // hasta el próximo disparador y el proceso sigue vivo.
+        try {
+            startForeground(
+                NOTIFICATION_ID, buildNotification("FotoHolo Wi-Fi · iniciando sensado…"),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            )
+        } catch (e: android.app.ForegroundServiceStartNotAllowedException) {
+            Log.w(TAG, "Promoción a primer plano rechazada (arranque en segundo plano); demonio sin FGS hasta el próximo disparador", e)
+            stopSelf()
+            return START_NOT_STICKY
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Promoción a primer plano rechazada por seguridad; demonio sin FGS hasta el próximo disparador", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         isRunning = true
         Log.i(TAG, "Demonio FotoHolo en primer plano (location) — el sensado Wi-Fi sigue en segundo plano")
         startSessionIfConsented()

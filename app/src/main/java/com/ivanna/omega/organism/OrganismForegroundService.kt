@@ -67,9 +67,14 @@ import com.ivanna.omega.R
  * (apertura de la app / toggle en la UI), pero PersistedStateRestorer
  * también corre en Application.onCreate, que puede darse en un
  * arranque en segundo plano (p. ej. BOOT_COMPLETED). Por eso start()
- * va con runCatching: si el sistema lo rechaza se registra y se
- * reintenta en la próxima apertura; sin crash y sin regresión (el
- * organismo queda como estaba en la 509 hasta entonces).
+ * no intenta siquiera el arranque en segundo plano (guarda de primer
+ * plano con ActivityManager.getMyMemoryState) y promoteToForeground()
+ * va con try/catch: si el sistema rechaza la promoción, se registra,
+ * se para el servicio y se reintenta en la próxima apertura; sin crash
+ * y sin regresión (el organismo queda como estaba en la 509 hasta
+ * entonces). Sin esa guarda, BOOT_COMPLETED arrancaba el servicio y
+ * onStartCommand moría con ForegroundServiceStartNotAllowedException
+ * (microphone es while-in-use; crash real del G85, 2026-12-02 19:24).
  */
 class OrganismForegroundService : Service() {
 
@@ -92,6 +97,22 @@ class OrganismForegroundService : Service() {
                 PackageManager.PERMISSION_GRANTED
             ) {
                 Log.w(TAG, "Sin permiso RECORD_AUDIO: no se arranca el foreground service del organismo")
+                return
+            }
+            // Guarda de primer plano (Android 12+): si el proceso está
+            // en segundo plano, ni siquiera se intenta el arranque. El
+            // startForegroundService() no lanza en BOOT_COMPLETED (esa
+            // vía sí lo exime), pero el startForeground() de
+            // onStartCommand sería rechazado por la regla while-in-use
+            // (microphone) con ForegroundServiceStartNotAllowedException
+            // y mataría el proceso a mitad del restore (crash real del
+            // G85 tras reinicio, 2026-12-02 19:24). El re-aseguro de
+            // MainActivity.onResume lo reintenta al abrir la app.
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val procState = android.app.ActivityManager.RunningAppProcessInfo()
+            am.getMyMemoryState(procState)
+            if (procState.importance > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
+                Log.w(TAG, "Proceso en segundo plano (importance=${procState.importance}): no se arranca el foreground service; se reintenta al abrir la app")
                 return
             }
             runCatching {
@@ -126,13 +147,40 @@ class OrganismForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // La promoción a primer plano puede ser rechazada si el servicio
+        // se arrancó desde segundo plano (BOOT_COMPLETED): Android 14+
+        // lanza ForegroundServiceStartNotAllowedException para el tipo
+        // microphone (while-in-use) y sin este try/catch el proceso
+        // moría con FATAL EXCEPTION a mitad del restore (crash real del
+        // G85, 2026-12-02 19:24). Con el catch, el organismo queda sin
+        // primer plano hasta la próxima apertura (MainActivity.onResume
+        // lo re-asegura) y el proceso sigue vivo.
+        try {
+            promoteToForeground()
+        } catch (e: android.app.ForegroundServiceStartNotAllowedException) {
+            Log.w(TAG, "Promoción a primer plano rechazada (arranque en segundo plano); organismo sin FGS hasta la próxima apertura", e)
+            stopSelf()
+            return START_NOT_STICKY
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Promoción a primer plano rechazada por seguridad; organismo sin FGS hasta la próxima apertura", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        isRunning = true
+        Log.i(TAG, "Servicio en primer plano activo (microphone) — el organismo sigue en segundo plano")
+        return START_NOT_STICKY
+    }
+
+    /**
+     * Promoción a primer plano (extraída para poder testearla). Lanza
+     * ForegroundServiceStartNotAllowedException si el sistema rechaza
+     * el FGS tipo microphone desde segundo plano (while-in-use).
+     */
+    internal fun promoteToForeground() {
         startForeground(
             NOTIFICATION_ID, buildNotification(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         )
-        isRunning = true
-        Log.i(TAG, "Servicio en primer plano activo (microphone) — el organismo sigue en segundo plano")
-        return START_NOT_STICKY
     }
 
     override fun onDestroy() {

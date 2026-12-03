@@ -136,4 +136,49 @@ class OrganismForegroundServiceTest {
         assertEquals(Service.START_NOT_STICKY, result)
         assertFalse(OrganismController.isEnabled(app))
     }
+
+    @Test
+    fun `start en segundo plano no crea servicio ni lanza`() {
+        // Guarda de primer plano (fix FGS, crash del G85 tras
+        // BOOT_COMPLETED): si el proceso está en segundo plano, start()
+        // ni siquiera intenta el arranque — no crea servicio y no lanza.
+        // Se concede RECORD_AUDIO para que el arranque llegue hasta la
+        // guarda de primer plano (sin el permiso, start() retorna antes
+        // y el test no ejercería la guarda). Se simula el segundo plano
+        // poniendo la importance del proceso en BACKGROUND vía el shadow
+        // de ActivityManager.
+        org.robolectric.Shadows.shadowOf(app as android.app.Application)
+            .grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val am = app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val shadowAm = org.robolectric.Shadows.shadowOf(am)
+        val procState = android.app.ActivityManager.RunningAppProcessInfo()
+        procState.importance = android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_BACKGROUND
+        shadowAm.setMemoryState(procState)
+        // El test falla si start() lanza; y no debe arrancar ningún
+        // servicio (el shadow no registra ningún startForegroundService).
+        OrganismForegroundService.start(app)
+        assertEquals(null, shadowOf(app).nextStartedService)
+    }
+
+    @Test
+    fun `onStartCommand con promocion rechazada retorna START_NOT_STICKY sin propagar`() {
+        // Subclase que lanza ForegroundServiceStartNotAllowedException
+        // en promoteToForeground() (como hace Android 14+ al rechazar
+        // un FGS microphone arrancado desde segundo plano). El
+        // onStartCommand debe tragarse la excepción, parar el servicio
+        // y retornar START_NOT_STICKY sin propagarla (antes era FATAL).
+        val service = Robolectric.buildService(RejectingForegroundService::class.java)
+            .create().get()
+        val result = service.onStartCommand(null, 0, 0)
+        assertEquals(Service.START_NOT_STICKY, result)
+    }
+
+    /** Subclase de test: promoteToForeground() siempre rechazada. */
+    class RejectingForegroundService : OrganismForegroundService() {
+        override fun promoteToForeground() {
+            throw android.app.ForegroundServiceStartNotAllowedException(
+                "FGS type microphone not allowed to start from BOOT_COMPLETED (test)"
+            )
+        }
+    }
 }
