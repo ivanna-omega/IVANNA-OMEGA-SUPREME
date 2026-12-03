@@ -307,11 +307,12 @@ struct omega_effect_context_t {
     // ── PHA-6 V2 HCR (Ruta B, spec §9.5, V2.1 M2/M3) ─────────────────────
     // Renderer PROPIO del efecto (NO el de la cadena: la cadena en Ruta B
     // lleva tag "RutaB" y su HCR está apagado ahí para no renderizar el
-    // campo dos veces). Creación LAZY en omega_process (misma regla
-    // anti-brick v2.5.396 que fusionCore: new (std::nothrow), un solo
-    // intento; si falla, bypass y audioserver sigue vivo) + preparación en
-    // SET_CONFIG cuando llega (hilo no-RT; en este HAL no llega: el lazy
-    // del primer bloque lo cubre). hcrOutL/R: salida planar del renderer
+    // campo dos veces). Creación en omega_create_effect (48 kHz por
+    // defecto) o en SET_CONFIG cuando llega (hilo no-RT; en este HAL no
+    // llega: la creación lo cubre). FIX CI 2.5.521: NUNCA en
+    // omega_process (RT-safety: ensure() aloja). new (std::nothrow),
+    // un solo intento; si falla, bypass y audioserver sigue vivo.
+    // hcrOutL/R: salida planar del renderer
     // — process() no garantiza in-place, y rtDryL/R NO se reutilizan (son
     // el seco de referencia del bypass).
     // Transporte: HcrSnapshotBus (SHM propio `omega_hcr_snapshot`,
@@ -786,17 +787,20 @@ static void omega_hcr_refresh_plan_off_rt(omega_effect_context_t* ctx,
 #endif
 }
 
-// Asegura el renderer propio del efecto (lazy, nothrow, un solo intento).
-// Se llama desde SET_CONFIG (hilo no-RT) y desde omega_process (primer
-// bloque; mismo patrón aceptado que FusionEngine: la creación en el primer
-// bloque es el único momento RT donde se permite). prepare() valida
-// layout/fs; si falla, hcrPrepared queda en false y el gate es bypass.
-// El plan N0 inicial se compila aquí (M2) vía
-// omega_hcr_refresh_plan_off_rt: UNA sola vez, en la ventana de init
-// lazy del primer bloque (el mismo precedente aceptado que la creación
-// del renderer y del FusionEngine, v2.5.396). compileN0Plan calcula ξ
-// con el Gramiano §10 — trabajo pesado pero ACOTADO y de UNA sola vez;
-// el loop estacionario por bloque NUNCA compila, NUNCA calcula
+// Asegura el renderer propio del efecto (nothrow, un solo intento).
+// FIX CI 2.5.521 (FALLO 2c RT-safety): se llama SOLO desde
+// omega_create_effect y desde SET_CONFIG (hilo no-RT), JAMÁS desde
+// omega_process. La versión anterior se llamaba también desde el
+// primer bloque RT y el Ledger la marcaba (2× calloc en el camino RT).
+// NO es el patrón FusionEngine (v2.5.396): ese crea su motor lazy en
+// omega_process porque su constructor hace I/O (HRTF .ihr1, mmap) y
+// en creación tumbaría audioserver; ensure() aquí es cómputo puro sin
+// I/O (HcrRenderer::prepare + compileN0Plan: Gramiano §10, sin
+// fopen/mmap), con new (std::nothrow), así que crear en creación es
+// seguro. prepare() valida layout/fs; si falla, hcrPrepared queda en
+// false y el gate es bypass. El plan N0 inicial se compila aquí (M2)
+// vía omega_hcr_refresh_plan_off_rt: UNA sola vez, en la ventana de
+// init; el loop estacionario por bloque NUNCA compila, NUNCA calcula
 // Gramianos, NUNCA parsea JSON ni carga kernels: solo readLatest
 // (seqlock) + gate + FIR preasignado. Los refrescos posteriores por
 // cambio de controles son SOLO vía SET_CONFIG (hilo no-RT); sin
@@ -2041,14 +2045,13 @@ static int32_t omega_process(effect_handle_t self,
     }
 
     // ── PHA-6 V2 HCR (Ruta B, spec §9.5) ─────────────────────────────────
-    // Lazy del renderer propio del efecto (primer bloque; en este HAL
-    // SET_CONFIG jamás llega, así que este es el camino real; si SET_CONFIG
-    // sí llegó, ensure() es no-op por hcrInitAttempted). Un solo intento,
-    // nothrow: si falla, el gate es bypass y audioserver sigue vivo. El
-    // plan N0 inicial se compila en ensure() (M2).
-    omega_hcr_ensure(ctx, static_cast<float>(ivanna::chooseEffectSampleRate(
-        ctx->lastConfiguredSr, ctx->srFromSetConfig, clockStatus.valid,
-        clockStatus.observedSampleRateHz)));
+    // FIX CI 2.5.521 (FALLO 2c RT-safety): SIN omega_hcr_ensure() aquí.
+    // ensure() aloja (new + 2 calloc) y compila el plan N0: en el hilo
+    // RT es violación del Ledger (2× calloc). El renderer ya se crea en
+    // omega_create_effect (48 kHz por defecto; en este HAL SET_CONFIG
+    // jamás llega) y SET_CONFIG lo crea/recompila si llega. Si la
+    // creación falló, hcrPrepared es false y el gate es bypass (HCR OFF,
+    // legacy intacto); el bloque RT jamás reintenta crear nada.
 
     // Consume only a snapshot supplied by the actual HAL/PCM owner. No clock_gettime
     // fallback is used as a hardware reference.
@@ -3236,10 +3239,10 @@ static int32_t omega_command(effect_handle_t self, uint32_t cmdCode,
                         ? OMEGA_RT_MAX_FRAMES : 0;
                 // PHA-6 V2 HCR (Ruta B): renderer propio del efecto, listo
                 // fuera de omega_process cuando SET_CONFIG llega (hilo
-                // no-RT). En este HAL SET_CONFIG no llega: el lazy del
-                // primer bloque en omega_process lo cubre (ensure no-op si
-                // ya se creó aquí). Si un snapshot HCR nuevo dejó el plan
-                // stale, se recompila aquí (off-RT), no en omega_process.
+                // no-RT). En este HAL SET_CONFIG no llega: la creación en
+                // omega_create_effect lo cubre (ensure no-op si ya se creó
+                // allí). Si un snapshot HCR nuevo dejó el plan stale, se
+                // recompila aquí (off-RT), no en omega_process.
                 omega_hcr_ensure(ctx, (float)sr);
                 if (ctx->hcrPlanStale)
                     omega_hcr_refresh_plan_off_rt(ctx, (float)sr);
@@ -3941,6 +3944,18 @@ static int32_t omega_create_effect(const effect_uuid_t *uuid, int32_t sessionId,
         ctx->rtCapacity =
             (ctx->rtL && ctx->rtR && ctx->rtDryL && ctx->rtDryR && ctx->rtVolterraScratch)
                 ? OMEGA_RT_MAX_FRAMES : 0;
+        // PHA-6 V2 HCR (FIX CI 2.5.521, FALLO 2c RT-safety): el renderer
+        // propio del efecto se crea AQUÍ, en creación (hilo de control,
+        // NO-RT), NO en omega_process. omega_hcr_ensure() aloja (new +
+        // 2 calloc) y compila el plan N0; llamarlo desde el primer
+        // bloque RT lo marcaba el Ledger (2 violaciones). En este HAL
+        // SET_CONFIG jamás llega, así que la creación es el único punto
+        // no-RT garantizado; si SET_CONFIG llega después, ensure() es
+        // no-op por hcrInitAttempted y solo recompila el plan si quedó
+        // stale. Se crea con kDefaultSr (48 kHz, la tasa medida en este
+        // teléfono): limitación conocida del diseño de un solo intento,
+        // igual que el resto de defaults de este bloque.
+        omega_hcr_ensure(ctx, kDefaultSr);
         if (!ctx->safetyLimiter) {
             ctx->safetyLimiter = new (std::nothrow) ivanna::SafetyLimiter();
             if (ctx->safetyLimiter) {
@@ -4134,6 +4149,15 @@ static int32_t omega_release_effect(effect_handle_t handle) {
         if (ctx->rtDryL) { free(ctx->rtDryL); ctx->rtDryL = nullptr; }
         if (ctx->rtDryR) { free(ctx->rtDryR); ctx->rtDryR = nullptr; }
         if (ctx->rtVolterraScratch) { free(ctx->rtVolterraScratch); ctx->rtVolterraScratch = nullptr; }
+        // PHA-6 V2 HCR (FIX CI 2.5.521): hcrOutL/R + renderer se crean
+        // en omega_create_effect / SET_CONFIG; sin esto cada ciclo
+        // crear/destruir fugaba 2×32 KB + el renderer (no se liberaban).
+        if (ctx->hcrOutL) { free(ctx->hcrOutL); ctx->hcrOutL = nullptr; }
+        if (ctx->hcrOutR) { free(ctx->hcrOutR); ctx->hcrOutR = nullptr; }
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+        delete ctx->hcrRenderer;
+        ctx->hcrRenderer = nullptr;
+#endif
         ctx->rtCapacity = 0;
         // Match placement-new above: end the C++ object lifetime before freeing storage.
         ctx->~omega_effect_context_t();

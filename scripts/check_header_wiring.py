@@ -229,6 +229,18 @@ STANDALONE_HEADERS = {
     # Este header es la puerta, no la apertura. Se QUITA de esta lista
     # cuando un caller de producción en C++ lo incluya.
     "dsp/asrc_revival.hpp",
+    # --- PHA-6 v1.0 Portal (2026-12-03, release 2.5.521, FALLO 2b). ---
+    # Primitivas del portal v1.0 probadas en host (test_portal_pha6.cpp
+    # 17/17 + test_portal_hcr.cpp), sin caller de producción: sus .cpp
+    # SOLO están en tests/CMakeLists.txt (el módulo no se compila en el
+    # APK). HolographicReachability.hpp NO va aquí: PortalRenderer.cpp
+    # volvió al target ivanna_omega (FIX CI 2.5.521, FALLO 1) y lo
+    # incluye, así que ya está cableado. NO se borran: el borrado
+    # rompería los tests host y el contrato v1.0. Se QUITA cada uno de
+    # esta lista cuando un caller de producción lo incluya (p. ej. si
+    # PortalRenderer vuelve a compilar planes en el APK).
+    "portal/PortalCompiler.hpp",
+    "portal/PortalSceneAnalyzer.hpp",
 }
 
 INCLUDE_DIRS = [
