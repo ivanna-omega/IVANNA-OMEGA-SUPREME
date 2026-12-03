@@ -175,27 +175,33 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
             // deriva aquí de los dos bits que el beacon sí expone:
             // efecto no activo (sin cadencia de callback) vs efecto
             // procesando sin productor PCM validado.
-            val hwNoClockReason = if (!effectClockTelemetry.callbackValid)
-                "sin datos (efecto no activo en audioserver o daemon sin conexión)"
-            else "sin productor validado · nadie abrió el PCM"
+            // FIX 518-B: el bit `valid` del beacon solo es un chequeo de
+            // rango (8 kHz–768 kHz), no correlación con un productor PCM.
+            // Una deriva físicamente imposible para un cristal (>±2000 ppm)
+            // es artefacto de la ventana corta write-timing, no un reloj:
+            // no se muestra como deriva real.
+            val cbPlausible = effectClockTelemetry.callbackValid &&
+                kotlin.math.abs(effectClockTelemetry.callbackDriftPpm) <= 2000f
+            val hwPlausible = effectClockTelemetry.hardwareClockValid &&
+                kotlin.math.abs(effectClockTelemetry.hardwareDriftPpm) <= 2000f
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LiveRow("Callback", if (effectClockTelemetry.callbackValid) "disponible" else "sin datos (efecto no activo en audioserver o daemon sin conexión)")
+                LiveRow("Callback", if (cbPlausible) "disponible" else "sin dato fiable (cadencia, no reloj DAC)")
                 LiveRow(
                     "Cadencia callback",
-                    if (effectClockTelemetry.callbackValid) "%.2f Hz".format(effectClockTelemetry.callbackRateHz) else "—"
+                    if (cbPlausible) "%.2f Hz".format(effectClockTelemetry.callbackRateHz) else "—"
                 )
                 LiveRow(
                     "Deriva callback",
-                    if (effectClockTelemetry.callbackValid) "%+.1f ppm".format(effectClockTelemetry.callbackDriftPpm) else "—"
+                    if (cbPlausible) "%+.1f ppm".format(effectClockTelemetry.callbackDriftPpm) else "—"
                 )
-                LiveRow("Reloj hardware", if (effectClockTelemetry.hardwareClockValid) "medición correlacionada disponible" else hwNoClockReason)
+                LiveRow("Reloj hardware", if (hwPlausible) "medición correlacionada disponible" else "no válido · sin productor PCM correlacionado")
                 LiveRow(
                     "Tasa hardware",
-                    if (effectClockTelemetry.hardwareClockValid) "%.2f Hz".format(effectClockTelemetry.hardwareRateHz) else hwNoClockReason
+                    if (hwPlausible) "%.2f Hz".format(effectClockTelemetry.hardwareRateHz) else "no válido · sin productor PCM correlacionado"
                 )
                 LiveRow(
                     "Deriva hardware",
-                    if (effectClockTelemetry.hardwareClockValid) "%+.1f ppm".format(effectClockTelemetry.hardwareDriftPpm) else hwNoClockReason
+                    if (hwPlausible) "%+.1f ppm".format(effectClockTelemetry.hardwareDriftPpm) else "no válido · sin productor PCM correlacionado"
                 )
             }
         }

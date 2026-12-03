@@ -195,8 +195,11 @@ class PerceptualViewModel(application: Application) : AndroidViewModel(applicati
         val bridgeOk = metrics.dspActive || IvannaNativeLib.isLoaded
 
         _uiState.value = _uiState.value.let { cur ->
-            val newFat  = (cur.fatigueHistory   + snap.fatigue  ).takeLast(HISTORY_MAX)
-            val newImm  = (cur.immersionHistory + snap.immersion).takeLast(HISTORY_MAX)
+            // FIX 518-I1: no contaminar el historial con ceros antes de que
+            // haya señal — el snapshot default (dataAvailable=false) pegaba
+            // un salto en la curva al arrancar la música.
+            val newFat  = if (snap.dataAvailable) (cur.fatigueHistory   + snap.fatigue  ).takeLast(HISTORY_MAX) else cur.fatigueHistory
+            val newImm  = if (snap.dataAvailable) (cur.immersionHistory + snap.immersion).takeLast(HISTORY_MAX) else cur.immersionHistory
             cur.copy(
                 fatigueHistory         = newFat,
                 immersionHistory       = newImm,

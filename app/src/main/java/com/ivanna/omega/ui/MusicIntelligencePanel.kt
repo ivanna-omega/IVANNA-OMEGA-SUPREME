@@ -282,120 +282,124 @@ fun MusicIntelligencePanel(modifier: Modifier = Modifier) {
                 enter = fadeIn(animationSpec = IvannaMotion.Tween.medium()) + expandVertically(animationSpec = IvannaMotion.Spring.standard()),
                 exit = fadeOut(animationSpec = IvannaMotion.Tween.small()) + shrinkVertically(animationSpec = IvannaMotion.Spring.standard())
             ) {
-                // Switch 1: Lebart/Habets Statistical Dereverb vs WPE Legacy
-                EngineToggleRow(
-                    title = "De-Reverberación Estadística (Lebart/Habets M5)",
-                    spec = FusedControlSpecs.miDereverb,
-                    subtitle = if (snap.useStatDereverb) "ACTIVO: Partición 3 polos 250 Hz + supresión de cola >50 ms"
-                               else "FALLBACK: Predictor WPE Legacy",
-                    checked = snap.useStatDereverb,
-                    onCheckedChange = { MusicIntelligenceWorker.setUseStatDereverb(it) }
-                )
-                PlainLabelBlock(spec = FusedControlSpecs.miDereverb)
-
-                // Switch 2: Physical Early Reflections (6 Image Sources) vs Legacy Taps
-                EngineToggleRow(
-                    title = "Reflexiones Tempranas Físicas 3D (6 Fuentes Imagen M7)",
-                    spec = FusedControlSpecs.miPhysicalEr,
-                    subtitle = if (snap.usePhysicalEr) "ACTIVO: Sabine-Eyring + paredes L/R/F/B + suelo/techo"
-                               else "FALLBACK: EarlyReflectionCluster Legacy",
-                    checked = snap.usePhysicalEr,
-                    onCheckedChange = { MusicIntelligenceWorker.setUsePhysicalEr(it) }
-                )
-                PlainLabelBlock(spec = FusedControlSpecs.miEarlyRefl)
-
-                // Switch 3: Chebyshev T2+T3 Shaper vs SoftClip Padé Legacy
-                EngineToggleRow(
-                    title = "Excitador Armónico Polinomial Chebyshev T2+T3 (M9)",
-                    spec = FusedControlSpecs.miShaper,
-                    subtitle = if (snap.shaperMode == 1) "ACTIVO: Armónico par T2 (triodo) + impar T3 (cinta) + Anti-IMD"
-                               else "FALLBACK: SoftClip Padé [3/2] Legacy",
-                    checked = snap.shaperMode == 1,
-                    onCheckedChange = { MusicIntelligenceWorker.setShaperMode(if (it) 1 else 0) }
-                )
-                PlainLabelBlock(spec = FusedControlSpecs.miShaper)
-
-                // Switch 4: Auto-Apply WFS / Harmonic Gain
-                EngineToggleRow(
-                    title = "Acoplamiento Automático a WFS Spread & Ganancia Armónica",
-                    spec = FusedControlSpecs.miWfsCouple,
-                    subtitle = "Sincroniza la apertura de campo de ondas con el arquetipo activo",
-                    checked = autoApply,
-                    onCheckedChange = {
-                        autoApply = it
-                        MusicIntelligenceWorker.autoApply = it
-                    }
-                )
-                PlainLabelBlock(spec = FusedControlSpecs.miWfsCouple)
-
-                Spacer(Modifier.height(6.dp))
-
-                // Slider de Calidez Armónica (Auto por Estilo vs Manual T2/T3)
-                Row(
+                // FIX 518-H: el contenido del AnimatedVisibility eran 18 hijos
+                // sueltos en un Box (todos en el origen, texto encimado).
+                // Un solo hijo Column: cada conmutador en su propio bloque.
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    // Switch 1: Lebart/Habets Statistical Dereverb vs WPE Legacy
+                    EngineToggleRow(
+                        title = "De-Reverberación Estadística (Lebart/Habets M5)",
+                        spec = FusedControlSpecs.miDereverb,
+                        subtitle = if (snap.useStatDereverb) "ACTIVO: Partición 3 polos 250 Hz + supresión de cola >50 ms"
+                                   else "FALLBACK: Predictor WPE Legacy",
+                        checked = snap.useStatDereverb,
+                        onCheckedChange = { MusicIntelligenceWorker.setUseStatDereverb(it) }
+                    )
+
+                    // Switch 2: Physical Early Reflections (6 Image Sources) vs Legacy Taps
+                    EngineToggleRow(
+                        title = "Reflexiones Tempranas Físicas 3D (6 Fuentes Imagen M7)",
+                        spec = FusedControlSpecs.miPhysicalEr,
+                        subtitle = if (snap.usePhysicalEr) "ACTIVO: Sabine-Eyring + paredes L/R/F/B + suelo/techo"
+                                   else "FALLBACK: EarlyReflectionCluster Legacy",
+                        checked = snap.usePhysicalEr,
+                        onCheckedChange = { MusicIntelligenceWorker.setUsePhysicalEr(it) }
+                    )
+
+                    // Switch 3: Chebyshev T2+T3 Shaper vs SoftClip Padé Legacy
+                    EngineToggleRow(
+                        title = "Excitador Armónico Polinomial Chebyshev T2+T3 (M9)",
+                        spec = FusedControlSpecs.miShaper,
+                        subtitle = if (snap.shaperMode == 1) "ACTIVO: Armónico par T2 (triodo) + impar T3 (cinta) + Anti-IMD"
+                                   else "FALLBACK: SoftClip Padé [3/2] Legacy",
+                        checked = snap.shaperMode == 1,
+                        onCheckedChange = { MusicIntelligenceWorker.setShaperMode(if (it) 1 else 0) }
+                    )
+
+                    // Switch 4: Auto-Apply WFS / Harmonic Gain
+                    EngineToggleRow(
+                        title = "Acoplamiento Automático a WFS Spread & Ganancia Armónica",
+                        spec = FusedControlSpecs.miWfsCouple,
+                        subtitle = "Sincroniza la apertura de campo de ondas con el arquetipo activo",
+                        checked = autoApply,
+                        onCheckedChange = {
+                            autoApply = it
+                            MusicIntelligenceWorker.autoApply = it
+                        }
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+
+                    // Slider de Calidez Armónica (Auto por Estilo vs Manual T2/T3)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (snap.userWarmth < 0f)
+                                String.format(Locale.US, "Balance Armónico Par/Impar (Auto: %.0f%% Par T2)", snap.warmth * 100f)
+                            else
+                                String.format(Locale.US, "Balance Armónico Manual: %.0f%% Par T2 / %.0f%% Impar T3",
+                                    snap.userWarmth * 100f, (1f - snap.userWarmth) * 100f),
+                            color = TextPrimary,
+                            style = IvannaType.MicroLabel
+                        )
+                        if (snap.userWarmth >= 0f) {
+                            TextButton(
+                                onClick = { MusicIntelligenceWorker.setUserWarmthOverride(-1f) },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) {
+                                Text("AUTO", color = cyan, style = IvannaType.MicroLabel)
+                            }
+                        }
+                    }
+                    Slider(
+                        value = if (snap.userWarmth >= 0f) snap.userWarmth else snap.warmth,
+                        onValueChange = { MusicIntelligenceWorker.setUserWarmthOverride(it) },
+                        valueRange = 0f..1f,
+                        colors = IvannaComponents.safmusSliderColors()
+                    )
+                // Señalización magistral: etiqueta llana del control.
+                PlainLabelBlock(spec = FusedControlSpecs.miWarmth)
+
+                    // Slider de Techo de Supresión de Cola Difusa (maxInvGain M4)
                     Text(
-                        text = if (snap.userWarmth < 0f)
-                            String.format(Locale.US, "Balance Armónico Par/Impar (Auto: %.0f%% Par T2)", snap.warmth * 100f)
-                        else
-                            String.format(Locale.US, "Balance Armónico Manual: %.0f%% Par T2 / %.0f%% Impar T3",
-                                snap.userWarmth * 100f, (1f - snap.userWarmth) * 100f),
+                        String.format(Locale.US, "Techo de Limpieza de Sala (maxInvGain): %.0f%%", snap.maxInvGain * 100f),
                         color = TextPrimary,
                         style = IvannaType.MicroLabel
                     )
-                    if (snap.userWarmth >= 0f) {
-                        TextButton(
-                            onClick = { MusicIntelligenceWorker.setUserWarmthOverride(-1f) },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                        ) {
-                            Text("AUTO", color = cyan, style = IvannaType.MicroLabel)
-                        }
-                    }
+                    Slider(
+                        value = snap.maxInvGain,
+                        onValueChange = {
+                            MusicIntelligenceWorker.setMaxCeilings(it, snap.maxProjWet, snap.maxExcWet)
+                        },
+                        valueRange = 0.10f..0.45f,
+                        colors = SliderDefaults.colors(thumbColor = emerald, activeTrackColor = emerald)
+                    )
+                // Señalización magistral: etiqueta llana del control.
+                PlainLabelBlock(spec = FusedControlSpecs.miInvGainMax)
+
+                    // Slider de Techo de Proyección Espacial 3D (maxProjWet M4)
+                    Text(
+                        String.format(Locale.US, "Techo de Proyección de Sala 3D (maxProjWet): %.0f%%", snap.maxProjWet * 100f),
+                        color = TextPrimary,
+                        style = IvannaType.MicroLabel
+                    )
+                    Slider(
+                        value = snap.maxProjWet,
+                        onValueChange = {
+                            MusicIntelligenceWorker.setMaxCeilings(snap.maxInvGain, it, snap.maxExcWet)
+                        },
+                        valueRange = 0.08f..0.40f,
+                        colors = SliderDefaults.colors(thumbColor = cyan, activeTrackColor = cyan)
+                    )
+                // Señalización magistral: etiqueta llana del control.
+                PlainLabelBlock(spec = FusedControlSpecs.miProjWetMax)
                 }
-                Slider(
-                    value = if (snap.userWarmth >= 0f) snap.userWarmth else snap.warmth,
-                    onValueChange = { MusicIntelligenceWorker.setUserWarmthOverride(it) },
-                    valueRange = 0f..1f,
-                    colors = IvannaComponents.safmusSliderColors()
-                )
-            // Señalización magistral: etiqueta llana del control.
-            PlainLabelBlock(spec = FusedControlSpecs.miWarmth)
-
-                // Slider de Techo de Supresión de Cola Difusa (maxInvGain M4)
-                Text(
-                    String.format(Locale.US, "Techo de Limpieza de Sala (maxInvGain): %.0f%%", snap.maxInvGain * 100f),
-                    color = TextPrimary,
-                    style = IvannaType.MicroLabel
-                )
-                Slider(
-                    value = snap.maxInvGain,
-                    onValueChange = {
-                        MusicIntelligenceWorker.setMaxCeilings(it, snap.maxProjWet, snap.maxExcWet)
-                    },
-                    valueRange = 0.10f..0.45f,
-                    colors = SliderDefaults.colors(thumbColor = emerald, activeTrackColor = emerald)
-                )
-            // Señalización magistral: etiqueta llana del control.
-            PlainLabelBlock(spec = FusedControlSpecs.miInvGainMax)
-
-                // Slider de Techo de Proyección Espacial 3D (maxProjWet M4)
-                Text(
-                    String.format(Locale.US, "Techo de Proyección de Sala 3D (maxProjWet): %.0f%%", snap.maxProjWet * 100f),
-                    color = TextPrimary,
-                    style = IvannaType.MicroLabel
-                )
-                Slider(
-                    value = snap.maxProjWet,
-                    onValueChange = {
-                        MusicIntelligenceWorker.setMaxCeilings(snap.maxInvGain, it, snap.maxExcWet)
-                    },
-                    valueRange = 0.08f..0.40f,
-                    colors = SliderDefaults.colors(thumbColor = cyan, activeTrackColor = cyan)
-                )
-            // Señalización magistral: etiqueta llana del control.
-            PlainLabelBlock(spec = FusedControlSpecs.miProjWetMax)
             }
         }
     }

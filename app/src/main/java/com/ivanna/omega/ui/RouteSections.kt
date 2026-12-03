@@ -445,7 +445,7 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         oemAngle -> PlainLabel(AUD, "0°")
         oemHrtf -> PlainLabel(AUD, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
         oemAdapt -> PlainLabel(COM, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
-        oemAux -> PlainLabel(DOS, null) // SIN DEFINIR (§A.12): sin nivel recomendable en el código
+        oemAux -> PlainLabel(DOS, "OFF si no se usa AUX") // 518-E: alinear con la ficha canónica auxField: el modo es binario, no un nivel continuo
 
         // ── Re-señalización A.13 (MISCELÁNEA) ──
         abxScores -> PlainLabel(COM, null) // SIN DEFINIR (§A.13): sin nivel recomendable en el código
