@@ -232,7 +232,7 @@ object IvannaOmegaFileParser {
             ?: throw IllegalArgumentException("$path.position_3d.azimuth_deg falta")
         when {
             az is JsonPrimitive && !az.isString -> {
-                val v = az.doubleOrNull
+                val v = az.content.toDoubleOrNull()
                     ?: throw IllegalArgumentException("$path azimut no numérico")
                 require(v.isFinite() && v in -180.0..180.0) {
                     "$path azimut $v fuera de [-180, 180]"
@@ -240,9 +240,9 @@ object IvannaOmegaFileParser {
             }
             az is JsonArray -> {
                 require(az.size == 2) { "$path azimut rango debe tener exactamente [min, max]" }
-                val lo = (az[0] as? JsonPrimitive)?.doubleOrNull
+                val lo: Double? = (az[0] as? JsonPrimitive)?.content?.toDoubleOrNull()
                     ?: throw IllegalArgumentException("$path azimut rango no numérico")
-                val hi = (az[1] as? JsonPrimitive)?.doubleOrNull
+                val hi: Double? = (az[1] as? JsonPrimitive)?.content?.toDoubleOrNull()
                     ?: throw IllegalArgumentException("$path azimut rango no numérico")
                 require(lo.isFinite() && hi.isFinite()) {
                     "$path azimut rango no finito"
@@ -253,18 +253,23 @@ object IvannaOmegaFileParser {
             }
             else -> throw IllegalArgumentException("$path azimut debe ser número o [min, max]")
         }
-        val el = (pos["elevation_deg"] as? JsonPrimitive)?.doubleOrNull
+        val el: Double? = (pos["elevation_deg"] as? JsonPrimitive)?.content?.toDoubleOrNull()
         require(el != null && el.isFinite() && el in -90.0..90.0) {
             "$path elevación fuera de [-90, 90]"
         }
-        val d = (pos["distance_m"] as? JsonPrimitive)?.doubleOrNull
+        val d: Double? = (pos["distance_m"] as? JsonPrimitive)?.content?.toDoubleOrNull()
         require(d != null && d.isFinite() && d > 0.0 && d <= 2.0) {
             "$path distancia fuera de (0, 2.0] m"
         }
-        val spread = (item["spread_deg"] as? JsonPrimitive)?.doubleOrNull
+        val spread: Double? = (item["spread_deg"] as? JsonPrimitive)?.content?.toDoubleOrNull()
         require(spread != null && spread.isFinite() && spread in 0.0..360.0) {
             "$path spread fuera de [0, 360]"
         }
+        // v2.5.525 (fix CI 525, job 145271797940): el fix ee990d00 solo
+        // cubrió :221 y :263; el mismo `doubleOrNull` inexistente seguía
+        // en az/lo/hi/el/d/spread y la línea de gain llevaba `?.content.`
+        // sin `?` (String? no admite llamada directa). Mismo patrón en
+        // todos los sitios: `?.content?.toDoubleOrNull()` + Double? explícito.
         // v2.5.525 (fix CI 525, job 145191019102): el compilador 2.4.21
         // resolvía `gain` como Any en esta línea (`isFinite` sin
         // resolver, `contains` con mismatch Any vs Double) aunque el
@@ -273,7 +278,7 @@ object IvannaOmegaFileParser {
         // en vez de `in` sobre el rango, y `content.toDoubleOrNull()`
         // en vez de `doubleOrNull` (ese accesor lo implementa así:
         // mismo parseo, mismos archivos aceptados/rechazados).
-        val gainDb: Double? = (item["gain_db"] as? JsonPrimitive)?.content.toDoubleOrNull()
+        val gainDb: Double? = (item["gain_db"] as? JsonPrimitive)?.content?.toDoubleOrNull()
         require(gainDb != null && gainDb.isFinite() && gainDb >= -12.0 && gainDb <= 12.0) {
             "$path gain_db fuera de [-12, 12]"
         }
@@ -406,3 +411,4 @@ object IvannaOmegaApplier {
         }
     }
 }
+
