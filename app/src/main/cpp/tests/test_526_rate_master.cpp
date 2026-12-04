@@ -86,6 +86,10 @@ void runChainAt(double fs, std::vector<double>& l, std::vector<double>& r) {
 
 // Tau (ms) de la cola del impulso por ajuste log-lineal de la envolvente.
 // Devuelve -1 si la cola no es medible (falla la medición, no el motor).
+// NOTA: el motor tiene rampa de wet de 15 ms (smoothWet_) y el bloque
+// Klippel solo corre con vMix > 0: hay que pre-calentar con ceros antes
+// del impulso, o el impulso pasa con vMix ≈ 0 y nunca entra al banco
+// Laguerre (la cola medida sería cero y el test daría -1).
 double impulseTailTauMs(double fs) {
     NewPhysicsEngine eng;
     eng.prepare(static_cast<float>(fs));
@@ -95,11 +99,21 @@ double impulseTailTauMs(double fs) {
     c.volterraMix = 1.0f;
     c.hasMeasuredKernel = true;
     eng.setControls(c);
+    constexpr int kBlock = 4096;
+    // Pre-calentamiento: 0.1 s de ceros en bloques (smoothWet_ llega a 1.0).
+    {
+        std::vector<float> z(kBlock, 0.0f), zr(kBlock, 0.0f);
+        const int warmBlocks = static_cast<int>(0.1 * fs / kBlock) + 1;
+        for (int b = 0; b < warmBlocks; ++b) eng.process(z.data(), zr.data(), kBlock);
+    }
     const std::size_t n = static_cast<std::size_t>(0.5 * fs);
     std::vector<float> l(n, 0.0f), r(n, 0.0f);
     l[0] = 1.0f;
     r[0] = 1.0f;
-    eng.process(l.data(), r.data(), static_cast<int>(n));
+    for (std::size_t pos = 0; pos < n; pos += kBlock) {
+        const int m = static_cast<int>(std::min<std::size_t>(kBlock, n - pos));
+        eng.process(l.data() + pos, r.data() + pos, m);
+    }
 
     // Pico y su índice (primeros 50 ms).
     const std::size_t peakWin = static_cast<std::size_t>(0.05 * fs);
