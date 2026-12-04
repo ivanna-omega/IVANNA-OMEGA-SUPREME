@@ -48,8 +48,8 @@ import kotlinx.serialization.json.JsonPrimitive
  *  - eq_bands_db: solo viajan las 4 bandas con slot (low/mid/high/
  *    presence); las otras 6 (sub, lowmid, highmid, air, ultra) quedan en
  *    la huella para uso futuro.
- *  - bed + objects[] (v2.0, 523): diseño espacial descriptivo, se valida
- *    la forma y se ignora en el DSP; el motor 2.5.523 no tiene slot por
+ *  - bed + objects[] (v2.0, 525): diseño espacial descriptivo, se valida
+ *    la forma y se ignora en el DSP; el motor 2.5.525 no tiene slot por
  *    objeto; la cama y los objetos suenan a través del campo global
  *    ORBE/HOLOS (los montos orbe_amount/holos_amount del engine son lo
  *    que realmente suena). Un 1.0 también puede traerlos (2112).
@@ -202,7 +202,7 @@ object IvannaOmegaFileParser {
         if (file.format_version == "2.0" || file.objects != null || file.bed != null) {
             Log.w(TAG, "Perfil ${file.format_version} cargado: ${file.displayLabel} — " +
                 "${file.objects?.size ?: 0} objetos + cama son SOLO diseño descriptivo; " +
-                "el motor 2.5.523 no tiene slot DSP por objeto " +
+                "el motor 2.5.525 no tiene slot DSP por objeto " +
                 "(suenan por el campo global ORBE/HOLOS)")
         }
         Log.i(TAG, "Parse OK: ${file.displayLabel}")
