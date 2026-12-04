@@ -28,6 +28,10 @@ void FusedSplit::prepare(double sampleRate) noexcept {
         sampleRate = 48000.0;
     }
     sampleRate_ = sampleRate;
+    // Fase 3 (v2.5.525): por encima de 96 kHz la etapa se bypasea (la
+    // ventana N=512 colapsa y la FFT se multiplica ×8). Solo prepare()
+    // cambia este flag; reset() no lo toca.
+    rateBypassed_ = (sampleRate_ > kHpssMaxSampleRate);
     // Hann periódica w[n] = 0.5·(1 − cos(2πn/N)).
     for (int n = 0; n < kFftN; ++n) {
         win_[static_cast<std::size_t>(n)] =
@@ -43,7 +47,9 @@ void FusedSplit::setControls(const SplitControls& c) noexcept {
     const bool wasActive = targetActive_;
     controls_ = c;
     controls_.clamp();
-    targetActive_ = !controls_.isNeutral();
+    // Fase 3: con bypass por tasa la etapa nunca se activa, aunque los
+    // controles no sean neutros (isNeutral() también lo refleja).
+    targetActive_ = !controls_.isNeutral() && !rateBypassed_;
     // Al activarse, la historia es rancia (del bypass o de una señal
     // vieja): se resetea para que las medianas partan de la señal
     // nueva. El wet arranca en 0, así los primeros frames parciales

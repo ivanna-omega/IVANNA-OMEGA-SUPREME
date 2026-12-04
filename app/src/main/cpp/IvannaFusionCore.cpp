@@ -299,12 +299,19 @@ void IvannaFusionEngine::syncFusedControlsFromAtomics() noexcept {
     // EvoEQ: si m_evoEqEnabled es false, curve=0 (FusedTonal::useEvo
     // exige curve != 0, así el EvoEQ queda apagado).
     if (!m_evoEqEnabled.load(std::memory_order_relaxed)) c.tonal.curve = 0;
-    // NEURO·Ω (cerebro): NPE on/off + intensidad de adaptación.
+    // NEURO·Ω (cerebro): NPE on/off + adaptación del cerebro.
+    // v2.5.525 (ABI v21): la adaptación NO es la intensidad maestra
+    // (m_intensityTarget_ = s.intensity, 0.92 por defecto — antes el sync
+    // ponía adaptation = m_intensityTarget_ y el perfil .ivanna nunca
+    // llegaba a Ruta B); es m_brainAdaptationTarget_, que fija
+    // setBrainAdaptation() desde s.neuro_adaptation (default 1.0 =
+    // adaptación plena, el valor vivo de Ruta A). Con NPE apagado el
+    // cerebro queda en MANUAL (clamp() fuerza adaptation = 0) como antes.
     if (!m_npeOn_) {
         c.brain.mode = 1;  // MANUAL: clamp() fuerza adaptation = 0.
     } else {
         c.brain.mode = 0;  // AUTO.
-        c.brain.adaptation = m_intensityTarget_;
+        c.brain.adaptation = m_brainAdaptationTarget_;
     }
     // PULSO (dinámica): ratio del compresor, exciter, ancho M/S.
     c.dynamics.compRatio = m_compRatio_;

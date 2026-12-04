@@ -11,7 +11,10 @@
 //   render_2112 excerpt <in.wav> <out.wav> <offset_s> <seconds> [controles]
 //   render_2112 full <in.wav> <out.wav> [controles] — render completo con pre-roll + cola de flush
 // [controles] opcionales, en orden: low mid high presence threshold exciter
-// splitT splitH (defaults = 2112: -0.61 -0.83 0.25 1.19 -14.0 0.3 0.0 1.0).
+// splitT splitH (defaults = 2112: -0.61 -0.83 0.25 1.19 -14.0 0.0 0.0 1.0).
+// v2.5.525 (ítem 4 exciter): el default del exciter es 0.0 (CONGELADO —
+// medido muerto en música, nulo −67.65 dB; el override por CLI sigue
+// vivo para diagnóstico). El 0.3 viejo era el default de la 522.
 //
 // Pre-roll: 1 s de silencio antes del audio real (se descarta su salida).
 // Absorbe el fundido de modo HEADPHONES→GENEZI (256 OUT + 512 IN), las
@@ -26,7 +29,9 @@
 //   Volterra on, correction 0.55 (kernel .ivk1 MOTO_G85_PZ1D cargado);
 //   tonal Harman 1, trim 0.0, low -0.61 / mid -0.83 / high +0.25 / presence +1.19;
 //   compresor threshold -14.0 / ratio 2.0 / attack 5.0 / release 100.0;
-//   exciter 0.3; split bypass (0.0, 1.0); cerebro AUTO/adapt 1.0;
+//   exciter 0.0 (CONGELADO 525, ítem 4 — el 0.3 viejo está medido muerto
+//   en música; el override por CLI sigue vivo para diagnóstico);
+//   split bypass (0.0, 1.0); cerebro AUTO/adapt 1.0;
 //   conservación 0.0 (apagada). Todo lo demás: defaults del struct.
 // Posiciones por objeto (2112-ivanna-omega.json): SIN slot en el motor —
 // el render usa el campo global ORBE/HOLOS, no un renderer por objeto.
@@ -225,7 +230,7 @@ void applyEnvOverrides(FusedControls& c) {
 }
 FusedControls controlsFor(double lowDb = -0.61, double midDb = -0.83,
                           double highDb = 0.25, double presenceDb = 1.19,
-                          double thresholdDb = -14.0, double exciter = 0.3,
+                          double thresholdDb = -14.0, double exciter = 0.0,
                           double splitT = 0.0, double splitH = 1.0,
                           double volterraCorrection = 0.55,
                           double orbeAmount = 1.0) {
@@ -264,7 +269,7 @@ FusedControls controlsFor(double lowDb = -0.61, double midDb = -0.83,
 // Lee 10 doubles opcionales desde argv[start...]; lo que falte queda en
 // default de 2112. Orden: low mid high presence threshold exciter splitT splitH volterra orbe.
 FusedControls controlsFromArgv(int argc, char** argv, int start) {
-    double v[10] = {-0.61, -0.83, 0.25, 1.19, -14.0, 0.3, 0.0, 1.0, 0.55, 1.0};
+    double v[10] = {-0.61, -0.83, 0.25, 1.19, -14.0, 0.0, 0.0, 1.0, 0.55, 1.0};
     for (int i = 0; i < 10 && start + i < argc; ++i) v[i] = std::atof(argv[start + i]);
     return controlsFor(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]);
 }

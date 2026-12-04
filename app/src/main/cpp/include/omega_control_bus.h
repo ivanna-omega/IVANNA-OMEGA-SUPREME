@@ -300,7 +300,29 @@ constexpr uint32_t OMEGA_CTRL_MAGIC   = 0x4F4D4543u; // "OMEC"
 // Compatibilidad de prefijo: los primeros 852 bytes de un snapshot v20
 // son idénticos a v19; crc32/hmac se desplazaron +20, así que un lector
 // v19 rechaza el snapshot por versión (isValid) antes de validar CRC.
-constexpr uint16_t OMEGA_CTRL_VERSION = 20u;  // v20: omni_amount + attack/release del compresor + split HPSS en el snapshot.
+// ABI v21 (2026-12-04, v2.5.525, NEURO en Ruta B): 1 campo al FINAL
+// (antes de crc32): `neuro_adaptation` (adaptación del cerebro neural
+// 0..1 — antes solo vivía en Ruta A por JNI slot 43; en Ruta B el
+// snapshot no lo traía y brain.adaptation quedaba en m_intensityTarget_
+// (la intensidad maestra 0.92), así que el perfil .ivanna nunca llegaba).
+// 4 bytes. sizeof SIGUE en 912: v20 tenía 908 útiles + 4 de tail
+// padding (alineación a 8); el campo nuevo ocupa justo ese padding —
+// crc32 872 -> 876, hmac 876..907 -> 880..911, sin tail padding.
+// static_assert sigue en == 912. Mismo contrato que v9..v20: el bump
+// invalida snapshots viejos por diseño; el reader cae a defaults
+// (neuro_adaptation 1.0 = adaptación plena, el valor vivo de Ruta A)
+// hasta que el daemon publique con la ABI nueva. Daemon y efecto viajan
+// juntos en esta release, así que el bump coordinado es seguro: el
+// daemon republica v21 al arrancar y el efecto solo acepta v21 (isValid).
+// DESCARTADO reutilizar `reserved_v16` (u32 @784) para neuro_adaptation:
+// su default 0 leído como float son 0.0 = NEURO APAGADO, y cambiaría el
+// sonido vivo en el arranque (hoy NEURO suena con adaptación 1.0 en
+// Ruta A); solo se salvaría con un código "0 = ausente → 1.0" mágico y
+// frágil. Un campo tipado con default 1.0 es explícito y versionado.
+// Compatibilidad de prefijo: los primeros 872 bytes de un snapshot v21
+// son idénticos a v20; crc32/hmac se desplazaron +4, así que un lector
+// v20 rechaza el snapshot por versión (isValid) antes de validar CRC.
+constexpr uint16_t OMEGA_CTRL_VERSION = 21u;  // v21: neuro_adaptation (NEURO en Ruta B) en el snapshot.
 constexpr int      OMEGA_CTRL_EQ_BANDS = 10;
 constexpr int      OMEGA_CTRL_SAF_Q    = 7;   // Dim del morph vector Φ_SAF
 constexpr int      OMEGA_CTRL_WFS_SPEAKERS = 7; // FL,FR,SL,SR,TL,TR,SW
@@ -955,11 +977,18 @@ struct OmegaDspSnapshot {
     // fused_split_transient_amount: ganancia de la vía transitoria 0..1
     //   (default 0.0 = bypass bit-exacto con tonal en 1.0).
     // fused_split_tonal_amount: ganancia de la vía tonal 0..1 (default 1.0).
+    // ── NEURO EN RUTA B (ABI v21, 2026-12-04) ───────────────────────────
+    // neuro_adaptation: adaptación del cerebro neural 0..1 (default 1.0
+    // = adaptación plena, el valor vivo de Ruta A: BrainControls.
+    // adaptation default 1.0, clamp [0,1]). Al FINAL (antes de crc32)
+    // para no desplazar ningún offset existente. Ocupa el tail padding
+    // de v20: sizeof sigue en 912 (crc32 876, hmac 880..911).
     float    omni_amount;
     float    fused_comp_attack_ms;
     float    fused_comp_release_ms;
     float    fused_split_transient_amount;
     float    fused_split_tonal_amount;
+    float    neuro_adaptation;
 
     // ── Integridad ────────────────────────────────────────────────────────────
     uint32_t crc32;            // CRC32 de bytes [magic .. crc32) (todo el struct salvo crc32)
@@ -1165,11 +1194,14 @@ struct OmegaDspSnapshot {
         // attack/release con los fijos de la 521 (5/100 ms: un perfil sin
         // estos campos suena idéntico a antes) y split en bypass (0.0,
         // 1.0 = la señal pasa íntegra).
+        // ABI v21: NEURO con adaptación plena (1.0 = valor vivo de Ruta
+        // A, BrainControls.adaptation default 1.0).
         s.omni_amount = 1.0f;
         s.fused_comp_attack_ms = 5.0f;
         s.fused_comp_release_ms = 100.0f;
         s.fused_split_transient_amount = 0.0f;
         s.fused_split_tonal_amount = 1.0f;
+        s.neuro_adaptation = 1.0f;
         // FIX (v2.5.400, retumbo 2026-11-11): default neutro y fail-closed.
         // Antes el daemon publicaba en cada arranque Volterra + los 5 Ejes
         // Supremos + Reality Recon, ~10 motores encendidos que coloreaban
@@ -1288,10 +1320,13 @@ struct OmegaDspSnapshot {
         s.fused_hrtf_wet = 0.0f;
         // ABI v20: neutro = compresor apagado (attack/release en sus
         // defaults 5/100: no suenan con ratio 1.0) y split en bypass.
+        // ABI v21: neutro = NEURO apagado (adaptación 0.0, espejo de
+        // FusedControls.setNeutral(): brain MANUAL/adaptation 0).
         s.fused_comp_attack_ms = 5.0f;
         s.fused_comp_release_ms = 100.0f;
         s.fused_split_transient_amount = 0.0f;
         s.fused_split_tonal_amount = 1.0f;
+        s.neuro_adaptation = 0.0f;
         s.cochlear_intensity = 0.0f;
         s.high_cut_hz = 24000.f;
         s.saf_gain = 1.0f; s.saf_q_valid = 0u;
@@ -1386,14 +1421,13 @@ static_assert(std::is_trivially_copyable<OmegaDspSnapshot>::value,
 // DESPUÉS de crc32: 32 bytes. v18 era 856 (crc32 en 852); v19 es 888
 // (crc32 sigue en 852, hmac en 856..887). El CRC cubre [magic..crc32)
 // sin cambio; el HMAC cubre [magic..hmac).
-// ABI v20 (OmniField amount + FORMATO .ivanna, 2026-12-03/04, v2.5.522):
-// añade 5 campos al FINAL (antes de crc32): 20 bytes (5×4). v19 era 888
-// (crc32 en 852, hmac en 856..887); v20 es 912 (crc32 en 872, hmac en
-// 876..907, tail padding 908..911 por alineación a 8).
-// omni_amount en 852, fused_comp_attack_ms en 856,
-// fused_comp_release_ms en 860, fused_split_transient_amount en 864,
-// fused_split_tonal_amount en 868.
-static_assert(sizeof(OmegaDspSnapshot) == 912, "ABI v20: sizeof debe ser 912");
+// ABI v21 (NEURO en Ruta B, 2026-12-04, v2.5.525):
+// añade 1 campo al FINAL (antes de crc32): 4 bytes. v20 era 912
+// (crc32 en 872, hmac en 876..907, tail padding 908..911); v21 sigue
+// en 912 (crc32 en 876, hmac en 880..911, sin tail padding — el campo
+// nuevo ocupa el padding de v20).
+// neuro_adaptation en 872.
+static_assert(sizeof(OmegaDspSnapshot) == 912, "ABI v21: sizeof debe ser 912");
 static_assert(offsetof(OmegaDspSnapshot, effect_frames) == 440, "ABI: effect_frames se movió");
 static_assert(offsetof(OmegaDspSnapshot, raw_rms) == 412, "ABI: raw_rms se movió");
 static_assert(offsetof(OmegaDspSnapshot, raw_peak) == 416, "ABI: raw_peak se movió");
@@ -1454,8 +1488,9 @@ static_assert(offsetof(OmegaDspSnapshot, fused_comp_attack_ms) == 856, "ABI v20:
 static_assert(offsetof(OmegaDspSnapshot, fused_comp_release_ms) == 860, "ABI v20: fused_comp_release_ms");
 static_assert(offsetof(OmegaDspSnapshot, fused_split_transient_amount) == 864, "ABI v20: fused_split_transient_amount");
 static_assert(offsetof(OmegaDspSnapshot, fused_split_tonal_amount) == 868, "ABI v20: fused_split_tonal_amount");
-static_assert(offsetof(OmegaDspSnapshot, crc32) == 872, "ABI v20: crc32");
-static_assert(offsetof(OmegaDspSnapshot, hmac) == 876, "ABI v20: hmac");
+static_assert(offsetof(OmegaDspSnapshot, neuro_adaptation) == 872, "ABI v21: neuro_adaptation");
+static_assert(offsetof(OmegaDspSnapshot, crc32) == 876, "ABI v21: crc32");
+static_assert(offsetof(OmegaDspSnapshot, hmac) == 880, "ABI v21: hmac");
 
 
 // ══════════════════════════════════════════════════════════════════════════════

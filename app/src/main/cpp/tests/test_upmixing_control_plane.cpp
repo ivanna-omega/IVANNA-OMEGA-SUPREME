@@ -31,7 +31,7 @@ TEST(UpmixingControlPlane, SnapshotAbiEsPodYCompacto) {
     EXPECT_TRUE(d.isCrcValid());
     EXPECT_EQ(d.upmixing_enabled, 0u);          // default OFF (cero degradacion)
     EXPECT_FLOAT_EQ(d.upmixing_immersivity, 1.0f);
-    EXPECT_EQ(ivanna::OMEGA_CTRL_VERSION, 20u);  // v20: fused_* + omni_amount + 4 floats comp/split + hmac[32]
+    EXPECT_EQ(ivanna::OMEGA_CTRL_VERSION, 21u);  // v21: fused_* + omni_amount + 4 floats comp/split + neuro_adaptation + hmac[32]
     // FUSIÓN (ABI v12): apagada por defecto — fail-closed (el cerebro la enciende).
     EXPECT_EQ(d.fusion_active, 0u);
     EXPECT_FLOAT_EQ(d.fusion_eta, 0.f);

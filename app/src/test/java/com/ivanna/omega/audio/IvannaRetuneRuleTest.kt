@@ -118,4 +118,69 @@ class IvannaRetuneRuleTest {
         assertEquals(0.55f, v1.engine.volterra_mix)
         assertEquals(0.5f, v1.engine.holos_amount)
     }
+
+    // ── Guardarraíles v2.5.525 (fail-closed) ──────────────────────────
+
+    @Test fun nonFiniteDeficitReturnsInputUnchanged() {
+        // Déficit NaN/Infinity: no se produce un perfil corrupto, se
+        // devuelve el v1 tal cual (describe() vacío = nada cambió).
+        val v1 = v1File()
+        assertEquals(v1, IvannaRetuneRule.retune(v1, airDeficitDb = Float.NaN))
+        assertEquals(v1, IvannaRetuneRule.retune(v1, airDeficitDb = Float.POSITIVE_INFINITY))
+        assertTrue(IvannaRetuneRule.describe(v1, IvannaRetuneRule.retune(v1, Float.NaN)).isEmpty())
+    }
+
+    @Test fun nonFiniteEngineValueReturnsInputUnchanged() {
+        // Un valor no finito en el engine (p. ej. HOLOS NaN, que el
+        // parser dejaría pasar si viniera como literal en el JSON) no
+        // debe propagarse al perfil refinado: v1 sin cambios.
+        val v1 = v1File(holos = Float.NaN)
+        assertEquals(v1, IvannaRetuneRule.retune(v1, airDeficitDb = 3.0f))
+        val v1b = v1File().copy(
+            engine = v1File().engine.copy(
+                eq_bands_db = mapOf("low_60_120" to Float.NaN, "presence_4k_8k" to 1.5f)
+            )
+        )
+        assertEquals(v1b, IvannaRetuneRule.retune(v1b, airDeficitDb = 3.0f))
+    }
+
+    @Test fun lowFloorCapsPresenceDelta() {
+        // LOW en −11.5 solo puede financiar 0.5 dB: presence sube 1.0 →
+        // 1.5 (no al tope 2.5) y LOW queda en −12.0 (piso). Neto 0.
+        val refined = IvannaRetuneRule.retune(
+            v1File(low = -11.5f, presence = 1.0f), airDeficitDb = 3.0f
+        )
+        val e = refined.engine
+        assertEquals(1.5f, e.eq_bands_db["presence_4k_8k"]!!, 1e-6f)
+        assertEquals(-12.0f, e.eq_bands_db["low_60_120"]!!, 1e-6f)
+        val net = (e.eq_bands_db["presence_4k_8k"]!! - 1.0f) +
+            (e.eq_bands_db["low_60_120"]!! - (-11.5f))
+        assertEquals(0.0f, net, 1e-6f)
+    }
+
+    @Test fun hugeDeficitIsClampedNotChased() {
+        // Déficit absurdo (100 dB = medición rota): se clampa a 12 dB;
+        // presence no pasa del tope 2.5 y LOW no baja de −12.
+        val refined = IvannaRetuneRule.retune(v1File(), airDeficitDb = 100.0f)
+        val e = refined.engine
+        assertTrue(e.eq_bands_db["presence_4k_8k"]!! <= 2.5f)
+        assertTrue(e.eq_bands_db["low_60_120"]!! >= -12.0f)
+    }
+
+    @Test fun orbeAboveOneIsClamped() {
+        // ORBE 1.5 (fuera del rango del motor) no se hereda tal cual.
+        val refined = IvannaRetuneRule.retune(v1File(orbe = 1.5f), airDeficitDb = 0.0f)
+        assertEquals(1.0f, refined.engine.orbe_amount)
+    }
+
+    @Test fun exciterFrozenToZero() {
+        // Congelado 525 (ítem 4): el refinado fuerza exciter 0.0 aunque
+        // el v1 lo traiga en 0.3, y describe() lo muestra.
+        val v1 = v1File().copy(
+            engine = v1File().engine.copy(exciter_amount = 0.3f)
+        )
+        val refined = IvannaRetuneRule.retune(v1, airDeficitDb = 1.0f)
+        assertEquals(0.0f, refined.engine.exciter_amount)
+        assertTrue(IvannaRetuneRule.describe(v1, refined).any { it.startsWith("Exciter") })
+    }
 }

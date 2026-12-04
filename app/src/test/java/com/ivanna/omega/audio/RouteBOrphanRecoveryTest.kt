@@ -135,4 +135,95 @@ class RouteBOrphanRecoveryTest {
         )
         assertTrue(d.recreate)
     }
+
+    // ── NO_EFFECT fast path por timestamp (v2.5.525, ítem 1) ─────────────
+    private val noEffectBaseline = NoEffectHeartbeat(5000, 10_000L, 249)
+
+    @Test fun noEffect_firstObservationTakesBaseline() {
+        val d = decideNoEffectRecreation(
+            attachedSessionId = 249, sessionActivelyPlaying = true,
+            beaconFrames = 12345, state = NoEffectHeartbeat(-1, -1, 0), nowMs = 10_000L
+        )
+        assertFalse(d.recreate)
+        assertEquals(NoEffectHeartbeat(12345, 10_000L, 249), d.nextState)
+    }
+
+    @Test fun noEffect_framesAdvanceUpdatesBaseline() {
+        val d = decideNoEffectRecreation(
+            249, true, 6000, noEffectBaseline, nowMs = 11_000L
+        )
+        assertFalse(d.recreate)
+        assertEquals(NoEffectHeartbeat(6000, 11_000L, 249), d.nextState)
+    }
+
+    @Test fun noEffect_counterResetIsAdvanceNotOrphan() {
+        // El contador bajó: el efecto se recreó (o el beacon se reabrió).
+        val d = decideNoEffectRecreation(
+            249, true, 10, noEffectBaseline, nowMs = 11_000L
+        )
+        assertFalse(d.recreate)
+        assertEquals(NoEffectHeartbeat(10, 11_000L, 249), d.nextState)
+    }
+
+    @Test fun noEffect_frozenUnderThresholdDoesNotRecreate() {
+        // 1999 ms congelado: por debajo del umbral de 2000 ms.
+        val d = decideNoEffectRecreation(
+            249, true, 5000, noEffectBaseline, nowMs = 11_999L
+        )
+        assertFalse(d.recreate)
+        assertEquals(noEffectBaseline, d.nextState)
+    }
+
+    @Test fun noEffect_frozenOverThresholdRecreates() {
+        // 2001 ms congelado con música sonando: NO_EFFECT, desaloja.
+        val d = decideNoEffectRecreation(
+            249, true, 5000, noEffectBaseline, nowMs = 12_001L
+        )
+        assertTrue(d.recreate)
+        assertEquals(noEffectBaseline, d.nextState)
+    }
+
+    @Test fun noEffect_frozenExactlyAtThresholdDoesNotRecreate() {
+        // Justo 2000 ms: la condición es estrictamente mayor.
+        val d = decideNoEffectRecreation(
+            249, true, 5000, noEffectBaseline, nowMs = 12_000L
+        )
+        assertFalse(d.recreate)
+    }
+
+    @Test fun noEffect_pausedResetsBaseline() {
+        // En pausa los frames congelados son lo esperado, no orfandad.
+        val d = decideNoEffectRecreation(
+            249, false, 5000, noEffectBaseline, nowMs = 12_001L
+        )
+        assertFalse(d.recreate)
+        assertEquals(NoEffectHeartbeat(-1, -1, 0), d.nextState)
+    }
+
+    @Test fun noEffect_unavailableBeaconKeepsState() {
+        // Sin lectura no se destruye nada (fail-closed).
+        val d = decideNoEffectRecreation(
+            249, true, -1, noEffectBaseline, nowMs = 12_001L
+        )
+        assertFalse(d.recreate)
+        assertEquals(noEffectBaseline, d.nextState)
+    }
+
+    @Test fun noEffect_sessionChangeTakesBaseline() {
+        // La sesión cambió (249 → 297): el efecto acoplado es nuevo y
+        // merece su propio margen; no se desaloja con la línea base vieja.
+        val d = decideNoEffectRecreation(
+            297, true, 5000, noEffectBaseline, nowMs = 12_001L
+        )
+        assertFalse(d.recreate)
+        assertEquals(NoEffectHeartbeat(5000, 12_001L, 297), d.nextState)
+    }
+
+    @Test fun noEffect_customThresholdRespected() {
+        val d = decideNoEffectRecreation(
+            249, true, 5000, noEffectBaseline, nowMs = 12_001L,
+            frozenThresholdMs = 5000L
+        )
+        assertFalse(d.recreate)
+    }
 }

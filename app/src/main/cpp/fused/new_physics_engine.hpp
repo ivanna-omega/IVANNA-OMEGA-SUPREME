@@ -230,6 +230,13 @@ public:
             if (subStages_[i].enabled) mask |= (1u << i);
         return mask;
     }
+    // [2.5.525 Fase 2, 384 kHz] El polo por defecto 0.9983f es el polo
+    // @48 kHz (τ ≈ 12.5 ms). A OTRA TASA hay que pasar el polo derivado
+    // de fs — exp(-1/(0.0125·fs)) — o el kernel corre con otro banco
+    // (a 384k el default daría τ ≈ 1.5 ms, 8× más corto). wakeV3Organs()
+    // ya lo deriva de eng.sampleRate(); quien llame con el default a
+    // 192k/384k carga el banco equivocado. El default se conserva por
+    // compatibilidad (a 48k es el valor exacto).
     bool loadKlippelH2H3(const float* tri21L, const float* tri21R,
                          const float* h3DiagL, const float* h3DiagR,
                          float alpha3L, float alpha3R, float pole = 0.9983f) noexcept {
@@ -363,6 +370,14 @@ public:
     // loadKlippelH2H3 no cape el polo calibrado a la tasa vigente
     // (0.9983 @48k, 0.99979 @384k). Sin kernel cargado es el default.
     [[nodiscard]] float lagPole() const noexcept { return lagPole_; }
+
+    // Tasa de muestreo vigente (2.5.525 Fase 2, 384 kHz): la fija
+    // prepare() (48 kHz si nunca se llamó o si la tasa es inválida).
+    // La usan los llamadores que derivan coeficientes de la tasa — p.
+    // ej. wakeV3Organs() deriva el polo Laguerre np483 de aquí, no del
+    // literal 0.9983 (que es el polo @48 kHz y a 384k daría τ ≈ 1.5 ms
+    // en vez de los 12.5 ms diseñados).
+    [[nodiscard]] float sampleRate() const noexcept { return sampleRate_; }
 
     // Telemetría P1+P4 (2026-11-26): γ del lazo F por banda ERB (dB).
     // Es la salida observable del lazo (además de feGain_ interno).

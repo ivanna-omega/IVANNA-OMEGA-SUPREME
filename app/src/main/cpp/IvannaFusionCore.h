@@ -630,6 +630,19 @@ public:
         }
     }
 
+    // ── NEURO·Ω en Ruta B (ABI v21, v2.5.525) ─────────────────────────────
+    // Adaptación del cerebro desde el snapshot (neuro_adaptation). El
+    // sync por bloque la lee de aquí — NO de m_intensityTarget_ (la
+    // intensidad maestra 0.92 del snapshot NO es la adaptación del
+    // cerebro: antes el sync ponía adaptation = m_intensityTarget_ y el
+    // perfil .ivanna (brain_adaptation 0.3 en 2112) nunca llegaba a
+    // Ruta B). Default 1.0 = adaptación plena (valor vivo de Ruta A).
+    void setBrainAdaptation(float adaptation) noexcept {
+        if (std::isfinite(adaptation)) {
+            m_brainAdaptationTarget_ = std::clamp(adaptation, 0.0f, 1.0f);
+        }
+    }
+
     // ── Bucle cerrado neuro-acústico (v2.5.365, Ruta B) ─────────────────────
     // Apagado por defecto. Sin frames reales (EEG/ABR/fNIRS/micrófono por
     // JNI) el bucle nunca se activa: compute() falla cerrado a identidad y
@@ -828,6 +841,9 @@ private:
     float m_eqTrimTarget_         = 1.0f;
     float m_eqTrimSmoothed_       = 1.0f;
     float m_intensityTarget_      = 1.0f;
+    // Adaptación NEURO·Ω en Ruta B (ABI v21): la fija setBrainAdaptation
+    // desde s.neuro_adaptation; el sync por bloque la lee de aquí.
+    float m_brainAdaptationTarget_ = 1.0f;
     [[maybe_unused]] float m_intensitySmoothed_    = 1.0f;
 
     // Carry-over Ring FIFO para desinterleaving y tamaños arbitrarios de bloque

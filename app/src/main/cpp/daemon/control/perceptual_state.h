@@ -95,6 +95,10 @@ struct PendingPerceptual {
     // Lo empuja la app ("omniAmount", slider OmniField de OPERADORES).
     float omniAmount{kPerceptualAbsent};
 
+    // NEURO (ABI v21, 2026-12-04, v2.5.525): adaptación del cerebro 0..1.
+    // La empuja la app ("neuroAdaptation", buildFusedPerceptualFields).
+    float neuroAdaptation{kPerceptualAbsent};
+
     // Φ (HyperState) + Volterra (ABI v13, 0038+0040): paridad Ruta B.
     float hyperAmount{kPerceptualAbsent};
     float hyperPreset{kPerceptualAbsent};
@@ -313,6 +317,7 @@ struct PendingPerceptual {
                !std::isnan(holosEqHigh) || !std::isnan(holosEqPresence) ||
                !std::isnan(holosEqTiltDb) || !std::isnan(holosEqFreq) ||
                !std::isnan(omniAmount) ||  // ABI v20 (D5)
+               !std::isnan(neuroAdaptation) ||  // ABI v21 (NEURO en Ruta B)
                !std::isnan(hyperAmount) || !std::isnan(hyperPreset) ||
                !std::isnan(hyperXtcEnabled) || !std::isnan(volterraEnabled) ||
                !std::isnan(npAmount) || !std::isnan(npLgnMix) ||
@@ -410,6 +415,8 @@ struct PendingPerceptual {
         IVANNA_PERCEPTUAL_MERGE(holosEqFreq);
         // ABI v20 (D5): amount propio de OmniField.
         IVANNA_PERCEPTUAL_MERGE(omniAmount);
+        // ABI v21: adaptación NEURO.
+        IVANNA_PERCEPTUAL_MERGE(neuroAdaptation);
         IVANNA_PERCEPTUAL_MERGE(hyperAmount);
         IVANNA_PERCEPTUAL_MERGE(hyperPreset);
         IVANNA_PERCEPTUAL_MERGE(hyperXtcEnabled);
@@ -634,6 +641,11 @@ inline void applyPendingPerceptual(ivanna::OmegaDspSnapshot& s,
     // (518-V1 F2); en audífonos manda el usuario.
     if (!std::isnan(p.omniAmount))
         s.omni_amount = std::clamp(p.omniAmount, 0.f, 1.f);
+
+    // NEURO (ABI v21, v2.5.525): adaptación del cerebro 0..1 (default
+    // del snapshot 1.0 = adaptación plena, el valor vivo de Ruta A).
+    if (!std::isnan(p.neuroAdaptation))
+        s.neuro_adaptation = std::clamp(p.neuroAdaptation, 0.f, 1.f);
 
     // Φ + Volterra (ABI v13, 0038+0040): paridad Ruta B. Volterra se
     // gobierna por el bit OMEGA_FLAG_VOLTERRA_ON en flags (el efecto lo

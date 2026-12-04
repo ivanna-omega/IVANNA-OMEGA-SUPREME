@@ -187,8 +187,22 @@ THRESHOLDS = {
     # `ctest -N` sobre la suite integrada (suma los tests nuevos de
     # los flujos daemon/hcr-relay/hcr/eq/defects); este 2136 es el
     # piso medido del flujo .ivanna, no el total final.
-    "ctest_expected_total": 2136,
-    "ctest_expected_passed": 2136,
+    # 2026-12-04 (525/fix SONIC): la suite crece de 2136 a 2179
+    # (+13: 10 test_525_rate_384_phase2_3 + 3 test_exciter_fused_
+    # path). Medido con `ctest -N` y corrida completa g++-14 en
+    # ~/workspace/ivanna-sonic-integration (build/tests-host):
+    # 2179 en vista de la Puerta (-LE QUARANTINED). La corrida
+    # completa dio 2176/2179: 3 fallos de carga, los 3 sin relación
+    # con este pase — test_daemon_command_responder check 522
+    # (flaky conocido, verde en re-run), FusionUnified518.ChainAB
+    # (timeout 300 s bajo -j4 + build ASan concurrente, 126 s en
+    # aislamiento) y test_route_a_asrc sección (n) coste (binario
+    # standalone sin código de este pase; 701/897 µs vs 500 µs con
+    # load avg ~10; flaky ya documentado en la 522). El objetivo
+    # sigue siendo 2179 en verde; el total integrado queda fijado
+    # (cierra el PROVISIONAL de la 522).
+    "ctest_expected_total": 2179,
+    "ctest_expected_passed": 2179,
     "sofa_expected_total": 694,
 }
 

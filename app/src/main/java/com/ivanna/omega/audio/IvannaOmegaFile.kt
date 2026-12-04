@@ -96,7 +96,17 @@ data class IvannaOmegaEngine(
     val volterra_mix: Float = 0.55f,
     val eq_bands_db: Map<String, Float> = emptyMap(),
     val compressor: IvannaOmegaCompressor = IvannaOmegaCompressor(),
-    val exciter_amount: Float = 0.3f,
+    // v2.5.525 (SONIC, ítem 4 exciter): CONGELADO en 0.0. El exciter
+    // fusionado está verificado MUERTO en música (test host
+    // test_exciter_fused_path: nulo 0.3-vs-0.0 de −67.65 dB, delta de
+    // banda >3 kHz de −0.003 dB; el cableado está vivo — tono puro 4 kHz
+    // da armónicos a −41.5 dBc — pero la regresión de fundamental se
+    // come el residuo en banda ancha). El campo se sigue parseando y
+    // validando (un archivo que lo declare carga igual), pero el mapeo
+    // a FusedControls lo fija en 0.0 (ver toFusedControls) y el default
+    // es 0.0. Motor intacto (HarmonicExciter + slot JNI vivos para un
+    // futuro arreglo con pruebas psicoacústicas de IMD).
+    val exciter_amount: Float = 0.0f,
     val trim_db: Float = 0.0f,
     val net_gain_db: Float = 0.0f,
     val structural_split: IvannaOmegaStructuralSplit = IvannaOmegaStructuralSplit(),
@@ -334,7 +344,11 @@ fun IvannaOmegaFile.toFusedControls(current: FusedControls): FusedControls {
             // v2.5.522: attack/release YA tienen slot (defaults 5/100 ms).
             compAttackMs = e.compressor.attack_ms,
             compReleaseMs = e.compressor.release_ms,
-            exciter = e.exciter_amount,
+            // v2.5.525 (SONIC, ítem 4 exciter): CONGELADO en 0.0 — el
+            // campo del archivo se parsea pero NO se aplica (ver
+            // exciter_amount). El motor (HarmonicExciter vía
+            // FusedDynamics) queda intacto y con su slot vivo.
+            exciter = 0.0f,
         ),
         // v2.5.522: el split estructural YA existe en el DSP (HPSS).
         split = current.split.copy(
@@ -360,6 +374,11 @@ fun IvannaOmegaFile.toFusedControls(current: FusedControls): FusedControls {
 fun IvannaOmegaFile.toDspState(current: DSPState): DSPState {
     val e = engine
     return current.copy(
+        // NOTA 525 (ítem 4 exciter): este `wet` es el wet LEGACY de
+        // DSPState (motor viejo, vía pushToNative), NO el exciter
+        // fusionado (dynamics.exciter). El congelado en 0.0 cubre solo
+        // el exciter fusionado (medido muerto); el legacy no se midió
+        // y no se toca — su comportamiento queda como estaba.
         wet = e.exciter_amount,
         low = e.eqBand("low_60_120") ?: current.low,
         mid = e.eqBand("mid_500_1k") ?: current.mid,

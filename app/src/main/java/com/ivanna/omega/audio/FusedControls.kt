@@ -1405,6 +1405,14 @@ object FusedControlsBridge {
             "compReleaseMs" to clamped.dynamics.compReleaseMs,
             "splitTransientAmount" to clamped.split.transientAmount,
             "splitTonalAmount" to clamped.split.tonalAmount,
+            // v2.5.525 (NEURO en Ruta B, ABI v21): adaptación del cerebro
+            // (BrainControls.adaptation 0..1, default 1.0). Viaja en ambos
+            // modos: en AUTO es la adaptación del cerebro/perfil (1.0 por
+            // defecto); en MANUAL BrainControls.clamp() la fuerza a 0.0
+            // (el cerebro observa, no actúa). El daemon la publica como
+            // neuro_adaptation y el efecto la aplica a c.brain.adaptation
+            // en omega_apply_snapshot.
+            "neuroAdaptation" to clamped.brain.adaptation,
         )
         // F3b (v2.5.512) — AUTORIDAD ÚNICA: en AUTO el cerebro es el único
         // escritor de sus 7 campos y el panel NO debe solaparlos en el

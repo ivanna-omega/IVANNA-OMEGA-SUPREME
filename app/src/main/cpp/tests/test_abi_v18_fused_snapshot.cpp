@@ -30,28 +30,42 @@
 // salvo crc32/hmac (que se desplazan 20 B con la cola): la compatibilidad
 // es de prefijo hasta el byte 852.
 //
-// Este test fija el contrato completo de ABI v20 (hereda todo el contrato
-// v18 de los fused_* — verificado aquí — y añade el hmac, omni_amount y
-// los 4 campos comp/split):
-//   1. Versión 20 y tamaño exacto 912.
+// ABI v21 (2026-12-04, v2.5.525, NEURO en Ruta B): añade al FINAL
+// (antes de crc32) 1 campo: `neuro_adaptation` (adaptación del cerebro
+// neural 0..1 — antes solo vivía en Ruta A por JNI slot 43; en Ruta B
+// brain.adaptation quedaba en m_intensityTarget_, la intensidad maestra
+// 0.92, y el perfil .ivanna nunca llegaba). 4 bytes: sizeof SIGUE en 912
+// (v20 tenía 908 útiles + 4 de tail padding; el campo nuevo ocupa justo
+// ese padding), crc32 872 -> 876, hmac 876..907 -> 880..911 (sin tail
+// padding), OMEGA_CTRL_VERSION 20 -> 21. Ningún campo v20 ni anterior se
+// mueve salvo crc32/hmac (que se desplazan 4 B con la cola): la
+// compatibilidad es de prefijo hasta el byte 872.
+//
+// Este test fija el contrato completo de ABI v21 (hereda todo el contrato
+// v18 de los fused_* — verificado aquí — y añade el hmac, omni_amount,
+// los 4 campos comp/split y neuro_adaptation):
+//   1. Versión 21 y tamaño exacto 912 (igual que v20: el campo nuevo
+//      ocupa el tail padding).
 //   2. Offset exacto de cada uno de los 12 campos fused_* y de los 5
-//      campos v20, más crc32 (872) y hmac en 876 (32 B, termina en 908;
-//      sizeof 912 con 4 B de tail padding por alineación a 8).
+//      campos v20 + neuro_adaptation (v21), más crc32 (876) y hmac en
+//      880 (32 B, termina en 912 = sizeof, sin tail padding).
 //   3. makeDefault(): los 12 campos con sus defaults (iguales que
-//      FusedControls en Kotlin) + omni_amount 1.0 (campo pleno) y los 4
-//      campos comp/split con sus defaults; snapshot válido
+//      FusedControls en Kotlin) + omni_amount 1.0 (campo pleno), los 4
+//      campos comp/split con sus defaults y neuro_adaptation 1.0
+//      (adaptación plena, valor vivo de Ruta A); snapshot válido
 //      (magic+versión+CRC).
-//   4. makeNeutral(): espejo de FusedControls.setNeutral() + omni_amount 0
-//      y split en bypass; snapshot válido.
-//   5. Round-trip con CRC: valores no-default en los 12 campos sobreviven
-//      a una copia byte a byte (memcpy) y el CRC sigue válido; corromper
-//      un byte de un campo fused_* invalida el CRC (los fused_* están
-//      dentro del área cubierta por el CRC, [magic .. crc32)).
+//   4. makeNeutral(): espejo de FusedControls.setNeutral() + omni_amount 0,
+//      split en bypass y neuro_adaptation 0.0; snapshot válido.
+//   5. Round-trip con CRC: valores no-default en los 12 campos + los 5
+//      v20 + neuro_adaptation sobreviven a una copia byte a byte (memcpy)
+//      y el CRC sigue válido; corromper un byte de un campo fused_* (o
+//      de neuro_adaptation) invalida el CRC (están dentro del área
+//      cubierta por el CRC, [magic .. crc32)).
 //   6. Compatibilidad de prefijo: los offsets de los campos v17 y
 //      anteriores NO se movieron.
 //
-// Sin NDK, sin red: solo el header. Escrito contra ABI v20 (OMEGA_CTRL_VERSION
-// 20, sizeof 912); el layout fused_* es el de v18, preservado íntegro.
+// Sin NDK, sin red: solo el header. Escrito contra ABI v21 (OMEGA_CTRL_VERSION
+// 21, sizeof 912); el layout fused_* es el de v18, preservado íntegro.
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -84,9 +98,9 @@ bool near(float a, float b, float eps = 1e-6f) {
 int main() {
     using namespace ivanna;
 
-    // 1. Versión y tamaño exactos de ABI v20.
-    check(OMEGA_CTRL_VERSION == 20u, "v20: OMEGA_CTRL_VERSION == 20");
-    check(sizeof(OmegaDspSnapshot) == 912u, "v20: sizeof(OmegaDspSnapshot) == 912");
+    // 1. Versión y tamaño exactos de ABI v21.
+    check(OMEGA_CTRL_VERSION == 21u, "v21: OMEGA_CTRL_VERSION == 21");
+    check(sizeof(OmegaDspSnapshot) == 912u, "v21: sizeof(OmegaDspSnapshot) == 912 (igual que v20: el campo nuevo ocupa el tail padding)");
 
     // 2. Offsets exactos de los 12 campos fused_* (en el orden del struct) y crc32.
     check(offsetof(OmegaDspSnapshot, fused_azimuth_deg) == 804u, "v18: fused_azimuth_deg @804");
@@ -107,11 +121,13 @@ int main() {
     check(offsetof(OmegaDspSnapshot, fused_comp_release_ms) == 860u, "v20: fused_comp_release_ms @860");
     check(offsetof(OmegaDspSnapshot, fused_split_transient_amount) == 864u, "v20: fused_split_transient_amount @864");
     check(offsetof(OmegaDspSnapshot, fused_split_tonal_amount) == 868u, "v20: fused_split_tonal_amount @868");
-    check(offsetof(OmegaDspSnapshot, crc32) == 872u, "v20: crc32 @872");
+    // 1 campo v21: neuro_adaptation (NEURO en Ruta B).
+    check(offsetof(OmegaDspSnapshot, neuro_adaptation) == 872u, "v21: neuro_adaptation @872");
+    check(offsetof(OmegaDspSnapshot, crc32) == 876u, "v21: crc32 @876");
     // Los 12 campos fused_* son contiguos y ocupan exactamente [804, 852);
     // tras ellos va omni_amount (v20, [852, 856)), luego los 4 campos
-    // comp/split [856, 872), luego crc32, y tras crc32 el hmac[32] de
-    // v19 ([876, 908)).
+    // comp/split [856, 872), luego neuro_adaptation (v21, [872, 876)),
+    // luego crc32, y tras crc32 el hmac[32] de v19 ([880, 912)).
     check(offsetof(OmegaDspSnapshot, consv_inertia) + sizeof(float) ==
               offsetof(OmegaDspSnapshot, fused_azimuth_deg),
           "v18: bloque consv_* contiguo, termina justo en fused_azimuth_deg");
@@ -122,14 +138,19 @@ int main() {
               offsetof(OmegaDspSnapshot, fused_comp_attack_ms),
           "v20: omni_amount contiguo, termina justo en fused_comp_attack_ms");
     check(offsetof(OmegaDspSnapshot, fused_split_tonal_amount) + sizeof(float) ==
+              offsetof(OmegaDspSnapshot, neuro_adaptation),
+          "v21: bloque v20 contiguo, termina justo en neuro_adaptation");
+    check(offsetof(OmegaDspSnapshot, neuro_adaptation) + sizeof(float) ==
               offsetof(OmegaDspSnapshot, crc32),
-          "v20: bloque v20 contiguo, termina justo en crc32");
-    check(offsetof(OmegaDspSnapshot, hmac) == 876u, "v20: hmac @876");
+          "v21: neuro_adaptation contiguo, termina justo en crc32");
+    check(offsetof(OmegaDspSnapshot, hmac) == 880u, "v21: hmac @880");
     check(offsetof(OmegaDspSnapshot, crc32) + sizeof(uint32_t) ==
               offsetof(OmegaDspSnapshot, hmac),
-          "v20: crc32 contiguo, termina justo en hmac");
-    check(offsetof(OmegaDspSnapshot, hmac) + 32u == 908u,
-          "v20: hmac[32] contiguo, termina en 908 (sizeof 912: 4 B tail padding por alineacion a 8)");
+          "v21: crc32 contiguo, termina justo en hmac");
+    check(offsetof(OmegaDspSnapshot, hmac) + 32u == 912u,
+          "v21: hmac[32] contiguo, termina en 912 == sizeof (sin tail padding)");
+    check(offsetof(OmegaDspSnapshot, hmac) + 32u == sizeof(OmegaDspSnapshot),
+          "v21: hmac termina justo en sizeof");
 
     // 3. makeDefault(): los 12 campos con sus defaults (iguales que
     // FusedControls en Kotlin); snapshot válido.
@@ -160,6 +181,8 @@ int main() {
     check(near(d.fused_comp_release_ms, 100.0f), "default: fused_comp_release_ms 100.0");
     check(near(d.fused_split_transient_amount, 0.0f), "default: fused_split_transient_amount 0.0");
     check(near(d.fused_split_tonal_amount, 1.0f), "default: fused_split_tonal_amount 1.0");
+    // v21: NEURO con adaptación plena (valor vivo de Ruta A).
+    check(near(d.neuro_adaptation, 1.0f), "default: neuro_adaptation 1.0 (adaptacion plena)");
 
     // 4. makeNeutral(): espejo de FusedControls.setNeutral().
     const OmegaDspSnapshot n = OmegaDspSnapshot::makeNeutral();
@@ -183,6 +206,8 @@ int main() {
     check(near(n.fused_comp_release_ms, 100.0f), "neutral: fused_comp_release_ms 100.0");
     check(near(n.fused_split_transient_amount, 0.0f), "neutral: fused_split_transient_amount 0.0");
     check(near(n.fused_split_tonal_amount, 1.0f), "neutral: fused_split_tonal_amount 1.0");
+    // v21: neutro = NEURO apagado (espejo de FusedControls.setNeutral()).
+    check(near(n.neuro_adaptation, 0.0f), "neutral: neuro_adaptation 0.0");
 
     // 5. Round-trip con CRC: valores no-default en los 12 campos sobreviven
     // a una copia byte a byte y el CRC sigue válido; corromper un byte de un
@@ -205,6 +230,7 @@ int main() {
         s.fused_comp_release_ms = 120.0f;
         s.fused_split_transient_amount = 0.46f;
         s.fused_split_tonal_amount = 1.0f;
+        s.neuro_adaptation = 0.3f;  // 2112.ivanna.json (re-afinado)
         s.stampCrc();
         check(s.isValid(), "round-trip: snapshot con fused_* no-default valido tras stampCrc()");
 
@@ -227,6 +253,7 @@ int main() {
         check(near(copy.fused_comp_release_ms, 120.0f), "round-trip: fused_comp_release_ms 120.0 sobrevive");
         check(near(copy.fused_split_transient_amount, 0.46f), "round-trip: fused_split_transient_amount 0.46 sobrevive");
         check(near(copy.fused_split_tonal_amount, 1.0f), "round-trip: fused_split_tonal_amount 1.0 sobrevive");
+        check(near(copy.neuro_adaptation, 0.3f), "round-trip: neuro_adaptation 0.3 sobrevive");
 
         // Corromper UN byte dentro de un campo fused_* (sin re-estampar) debe
         // invalidar el CRC: prueba que los fused_* están dentro del área CRC.
@@ -246,6 +273,9 @@ int main() {
         std::memcpy(&corrupted, &s, sizeof(OmegaDspSnapshot));
         reinterpret_cast<char*>(&corrupted)[offsetof(OmegaDspSnapshot, fused_split_transient_amount)] ^= 0x01;
         check(!corrupted.isValid(), "crc: corromper 1 byte de fused_split_transient_amount invalida el CRC");
+        std::memcpy(&corrupted, &s, sizeof(OmegaDspSnapshot));
+        reinterpret_cast<char*>(&corrupted)[offsetof(OmegaDspSnapshot, neuro_adaptation)] ^= 0x01;
+        check(!corrupted.isValid(), "crc: corromper 1 byte de neuro_adaptation invalida el CRC");
         // Re-estampar tras la corrupción vuelve a validar.
         corrupted.stampCrc();
         check(corrupted.isValid(), "crc: re-estampar tras corrupcion vuelve a validar");
@@ -254,7 +284,8 @@ int main() {
     // 6. Compatibilidad de prefijo: los offsets v17 y anteriores NO se
     // movieron — ABI v18 solo añadió al final (antes de crc32); v19 solo
     // añade hmac[32] tras crc32 (sin mover nada); v20 solo añade 5 campos
-    // al final (antes de crc32: crc32/hmac se desplazan 20 B).
+    // al final (antes de crc32: crc32/hmac se desplazan 20 B); v21 solo
+    // añade neuro_adaptation al final (crc32/hmac se desplazan 4 B).
     check(offsetof(OmegaDspSnapshot, consumer_generation) == 32u,
           "prefijo: consumer_generation @32 (sin mover)");
     check(offsetof(OmegaDspSnapshot, raw_rms) == 412u,

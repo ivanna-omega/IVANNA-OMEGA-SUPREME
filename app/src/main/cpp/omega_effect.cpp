@@ -1197,6 +1197,12 @@ static inline void omega_apply_snapshot(IvannaFusionEngine* fc,
     // ABI v20 (FORMATO .ivanna, 2026-12-04): +4 campos — attack/release
     // del compresor y split estructural HPSS, mismo patrón (guarda
     // all-or-nothing por snapshot, con clamp de fused_controls.hpp).
+    // ABI v21 (NEURO en Ruta B, 2026-12-04, v2.5.525): +1 campo —
+    // neuro_adaptation. OJO: brain.adaptation NO se preserva sola como
+    // los demás fused_* (el sync por bloque la reescribe desde
+    // m_brainAdaptationTarget_): por eso aquí se fija TAMBIÉN el miembro
+    // vía fc->setBrainAdaptation() — es la fuente durable; la asignación
+    // a c.brain.adaptation la aplica de inmediato en este snapshot.
     if (std::isfinite(s.fused_azimuth_deg) && std::isfinite(s.fused_field_pumping) &&
         std::isfinite(s.fused_field_coherence) && std::isfinite(s.fused_room_size_m) &&
         std::isfinite(s.fused_trim_db) && std::isfinite(s.fused_dyn_safety) &&
@@ -1204,7 +1210,8 @@ static inline void omega_apply_snapshot(IvannaFusionEngine* fc,
         std::isfinite(s.fused_hrtf_wet) &&
         std::isfinite(s.fused_comp_attack_ms) && std::isfinite(s.fused_comp_release_ms) &&
         std::isfinite(s.fused_split_transient_amount) &&
-        std::isfinite(s.fused_split_tonal_amount)) {
+        std::isfinite(s.fused_split_tonal_amount) &&
+        std::isfinite(s.neuro_adaptation)) {
         auto c = fc->fusedControls();
         c.spatial.azimuthDeg = std::clamp(s.fused_azimuth_deg, -180.f, 180.f);
         c.field.pumping = std::clamp(s.fused_field_pumping, 0.f, 1.f);
@@ -1221,7 +1228,13 @@ static inline void omega_apply_snapshot(IvannaFusionEngine* fc,
         c.dynamics.compReleaseMs = std::clamp(s.fused_comp_release_ms, 10.f, 5000.f);
         c.split.transientAmount = std::clamp(s.fused_split_transient_amount, 0.f, 1.f);
         c.split.tonalAmount = std::clamp(s.fused_split_tonal_amount, 0.f, 1.f);
+        // NEURO en Ruta B (ABI v21): adaptación del cerebro 0..1.
+        c.brain.adaptation = std::clamp(s.neuro_adaptation, 0.f, 1.f);
         fc->setFusedControls(c);
+        // Fuente durable: el sync por bloque reescribe brain.adaptation
+        // desde m_brainAdaptationTarget_ (IvannaFusionCore.cpp); sin esta
+        // línea el valor del snapshot duraría un solo bloque.
+        fc->setBrainAdaptation(std::clamp(s.neuro_adaptation, 0.f, 1.f));
         g_hrtf_wet_dry.store(std::clamp(s.fused_hrtf_wet, 0.f, 1.f),
                              std::memory_order_relaxed);
     }

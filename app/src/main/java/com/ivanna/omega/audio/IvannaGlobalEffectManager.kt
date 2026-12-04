@@ -538,6 +538,59 @@ internal fun decideOrphanRecreation(
 }
 
 /**
+ * Estado del heartbeat NO_EFFECT por timestamp (v2.5.525, ítem 1 —
+ * diseño auditoría Gemini 523 §3a): `lastFrames` = último contador del
+ * beacon visto (-1 = sin línea base); `lastAdvanceMs` = reloj
+ * (currentTimeMillis) en que el contador avanzó por última vez (-1 =
+ * sin línea base); `sessionId` = sesión a la que pertenece la línea
+ * base (si cambia la sesión, la línea base se retoma: un efecto recién
+ * creado merece su propio margen antes de declararlo huérfano).
+ */
+internal data class NoEffectHeartbeat(val lastFrames: Long, val lastAdvanceMs: Long, val sessionId: Int)
+
+/** Resultado de la decisión NO_EFFECT por timestamp. */
+internal data class NoEffectDecision(val recreate: Boolean, val nextState: NoEffectHeartbeat)
+
+/**
+ * Decisión pura: ¿el efecto está en NO_EFFECT (congelado >2 s con música)?
+ *
+ * Fast path por TIMESTAMP frente al conteo por ciclos de
+ * [decideOrphanRecreation] (3 ciclos × 3 s = 9 s): con el ciclo del
+ * watchdog a 3 s, la condición "congelado >2 s" se detecta en 3–6 s
+ * efectivos (la granularidad es el ciclo; la CONDICIÓN es 2 s).
+ *
+ *   - sin música (pausa): no; resetea la línea base (en pausa los
+ *     frames congelados son lo esperado).
+ *   - beacon no disponible (frames < 0): no; conserva el estado
+ *     (fail-closed: sin lectura no se destruye nada).
+ *   - sin línea base aún, o cambió la sesión: no; la toma.
+ *   - frames avanzan (o el contador se reinició): no; procesando.
+ *   - frames congelados: recrea solo si llevan congelados más de
+ *     `frozenThresholdMs` (default 2000 ms, diseño §3a).
+ */
+internal fun decideNoEffectRecreation(
+    attachedSessionId: Int,
+    sessionActivelyPlaying: Boolean,
+    beaconFrames: Long,
+    state: NoEffectHeartbeat,
+    nowMs: Long,
+    frozenThresholdMs: Long = 2000L
+): NoEffectDecision {
+    val reset = NoEffectHeartbeat(-1, -1, 0)
+    if (!sessionActivelyPlaying) return NoEffectDecision(false, reset)
+    if (beaconFrames < 0) return NoEffectDecision(false, state)
+    if (state.lastFrames < 0 || state.lastAdvanceMs < 0 || state.sessionId != attachedSessionId) {
+        return NoEffectDecision(false, NoEffectHeartbeat(beaconFrames, nowMs, attachedSessionId))
+    }
+    if (beaconFrames != state.lastFrames) {
+        return NoEffectDecision(false, NoEffectHeartbeat(beaconFrames, nowMs, attachedSessionId))
+    }
+    val frozenMs = nowMs - state.lastAdvanceMs
+    if (frozenMs <= frozenThresholdMs) return NoEffectDecision(false, state)
+    return NoEffectDecision(true, state)
+}
+
+/**
  * 518-QOBUZ — Decisión pura: ¿qué sesión suprime la guarda de huérfano tras
  * un desalojo por beacon congelado? Devuelve la sesión desalojada (usable)
  * o 0 (sin supresión).
@@ -721,12 +774,30 @@ class IvannaGlobalEffectManager(
     // anonimiza las configs: entonces se confía en isMusicActive()).
     // orphanBeaconState = línea base del contador de frames del beacon.
     // lastOrphanRecreateMs = última recreación por huérfano (anti-churn:
-    // como mucho 1 recreación cada 30 s aunque el beacon siga congelado).
+    // v2.5.525: como mucho 1 recreación cada 20 s — la auditoría §3a pide
+    // anti-bucle 3/min y el escalado a DISABLED_BY_HAL_ERROR en la 3ª
+    // solo es alcanzable con separación ≤ 20 s; con 30 s el contador de
+    // 3-en-60-s nunca llegaba a 3. La guarda de huérfano de 60 s sigue
+    // suprimiendo el re-acople a la misma sesión, así el churn real no
+    // crece: el intervalo solo acota desalojos en sesiones DISTINTAS).
     @Volatile private var lastDiscoveredSessionId: Int = 0
     @Volatile private var activePlayingSessionIds: Set<Int> = emptySet()
     @Volatile private var orphanBeaconState: OrphanBeaconState = OrphanBeaconState(-1, 0)
     @Volatile private var lastOrphanRecreateMs: Long = 0L
-    private val orphanRecreateMinIntervalMs: Long = 30_000L
+    private val orphanRecreateMinIntervalMs: Long = 20_000L
+    // v2.5.525 (ítem 1, NO_EFFECT fast path — auditoría Gemini §3a):
+    // noEffectHeartbeat = línea base por timestamp del beacon (2 s);
+    // noEffectRecreateTimes = instantes de los desalojos (ventana 60 s,
+    // anti-bucle 3/min); noEffectHalError = motor marcado
+    // DISABLED_BY_HAL_ERROR (sin más desalojos 60 s, visible para
+    // UI/telemetría). El ArrayDeque solo se toca bajo @Synchronized
+    // (checkAttachedEffectOrphan) o en el hilo del watchdog.
+    @Volatile private var noEffectHeartbeat: NoEffectHeartbeat = NoEffectHeartbeat(-1, -1, 0)
+    private val noEffectRecreateTimes = ArrayDeque<Long>()
+    @Volatile private var noEffectHalErrorUntilMs: Long = 0L
+    /** true mientras el motor está marcado DISABLED_BY_HAL_ERROR (visible para UI/telemetría). */
+    @Volatile var noEffectHalError: Boolean = false
+        private set
     // v2.5.443 — Doctor de Ruta B (RouteBDoctor): diagnostica la puerta
     // exacta que corta el procesado y decide reparaciones runtime con
     // whitelist. Lo llama el watchdog cada 3 s (runRouteBDoctorCycle).
@@ -1025,9 +1096,11 @@ class IvannaGlobalEffectManager(
         // que el broadcast no avisó (ver scanActivePlaybackSessions).
         runCatching { scanActivePlaybackSessions() }.onFailure { Log.w(TAG, "watchdog scan: ${it.message}") }
         // v2.5.386 — Bucle de retroalimentación por beacon: si el
-        // efecto acoplado a la sesión real lleva ~9 s sin procesar
-        // frames mientras la música suena (huérfano), se destruye
-        // y el próximo ciclo lo re-acopla en la misma sesión.
+        // efecto acoplado a la sesión real no procesa frames mientras
+        // la música suena (huérfano), se destruye y el próximo ciclo
+        // lo re-acopla en la misma sesión. v2.5.525: fast path NO_EFFECT
+        // por timestamp (>2 s congelado, detección 3–6 s) + respaldo
+        // por ciclos (~9 s, decideOrphanRecreation).
         runCatching { checkAttachedEffectOrphan() }.onFailure { Log.w(TAG, "watchdog orphan: ${it.message}") }
         // v2.5.443 — Doctor de Ruta B: diagnostica la puerta exacta
         // que corta el procesado (log IvannaOmegaEffect + beacon +
@@ -1502,8 +1575,16 @@ class IvannaGlobalEffectManager(
      * re-acople a esa sesión queda suprimido hasta que la descubierta
      * cambie (rotación de Qobuz: acople inmediato a la viva) o pasen 60 s
      * (ORPHAN_GUARD_TIMEOUT_MS: una sonda fresca tras un transitorio).
-     * Anti-churn: como mucho 1 recreación cada 30 s. Fail-closed: si el
-     * beacon no se puede leer, no se destruye nada.
+     * Anti-churn: como mucho 1 recreación cada 20 s (v2.5.525: 30 s →
+     * 20 s para que el anti-bucle 3/min de la auditoría §3a sea
+     * alcanzable) y como mucho 3 en 60 s — a la tercera, el motor se
+     * marca DISABLED_BY_HAL_ERROR (sin desalojos 60 s). Fail-closed:
+     * si el beacon no se puede leer, no se destruye nada.
+     *
+     * v2.5.525 (ítem 1, fast path NO_EFFECT): antes del conteo por
+     * ciclos (9 s), el timestamp del beacon desaloja si lleva >2 s
+     * congelado con música sonando (decideNoEffectRecreation).
+     * Detección efectiva 3–6 s por la granularidad del ciclo de 3 s.
      *
      * @return true si se desalojó el efecto huérfano, false en caso contrario.
      */
@@ -1512,6 +1593,7 @@ class IvannaGlobalEffectManager(
         val attached = discoveredAttachedSessionId
         if (attached <= 0) {
             orphanBeaconState = OrphanBeaconState(-1, 0)
+            noEffectHeartbeat = NoEffectHeartbeat(-1, -1, 0)
             return false
         }
         val frames = runCatching { com.ivanna.omega.dsp.DSPBridge.effectBeaconFrames() }.getOrDefault(-1L)
@@ -1522,18 +1604,61 @@ class IvannaGlobalEffectManager(
         val musicActive = runCatching { audioManager?.isMusicActive }.getOrDefault(false) == true
         val playing = musicActive &&
             (activePlayingSessionIds.isEmpty() || activePlayingSessionIds.contains(attached))
-        val decision = decideOrphanRecreation(
+        val now = System.currentTimeMillis()
+        // v2.5.525 — DISABLED_BY_HAL_ERROR: mientras está armado no se
+        // desaloja nada (ni fast path ni ciclos); expira a los 60 s
+        // (misma ventana que la guarda de huérfano) y el watchdog vuelve
+        // a vigilar. El re-acople a la sesión desalojada sigue suprimido
+        // por la guarda de huérfano (detachedOrphanSessionId).
+        if (noEffectHalError) {
+            if (now < noEffectHalErrorUntilMs) return false
+            noEffectHalError = false
+            Log.i(TAG, "NO_EFFECT: DISABLED_BY_HAL_ERROR expirado (60 s) — el watchdog vuelve a vigilar")
+        }
+        // v2.5.525 — FAST PATH por timestamp (2 s, auditoría §3a): antes
+        // que el conteo por ciclos (9 s). Si el beacon lleva >2 s
+        // congelado con música sonando, se desaloja sin esperar los 3
+        // ciclos. La decisión por ciclos queda como respaldo (si el
+        // fast path no dispara, p. ej. por reloj).
+        val fast = decideNoEffectRecreation(
             attachedSessionId = attached,
-            discoveredSessionId = lastDiscoveredSessionId,
             sessionActivelyPlaying = playing,
             beaconFrames = frames,
-            state = orphanBeaconState
+            state = noEffectHeartbeat,
+            nowMs = now
         )
+        noEffectHeartbeat = fast.nextState
+        val decision = if (fast.recreate) {
+            OrphanDecision(true, OrphanBeaconState(-1, 0))
+        } else {
+            decideOrphanRecreation(
+                attachedSessionId = attached,
+                discoveredSessionId = lastDiscoveredSessionId,
+                sessionActivelyPlaying = playing,
+                beaconFrames = frames,
+                state = orphanBeaconState
+            )
+        }
         orphanBeaconState = decision.nextState
         if (!decision.recreate) return false
-        val now = System.currentTimeMillis()
         if (now - lastOrphanRecreateMs < orphanRecreateMinIntervalMs) return false
         lastOrphanRecreateMs = now
+        // v2.5.525 — Anti-bucle 3/min (auditoría §3a) + telemetría: como
+        // mucho 3 desalojos en 60 s. A la tercera se marca el motor
+        // DISABLED_BY_HAL_ERROR: sin más desalojos durante 60 s (el
+        // motor deja de churnear contra un HAL roto). recovery_event=1
+        // es la marca de telemetría (grepeable en logcat).
+        noEffectRecreateTimes.removeAll { now - it > 60_000L }
+        noEffectRecreateTimes.addLast(now)
+        Log.i(TAG, "recovery_event=1 no_effect_recreate session=$attached " +
+            "recreations_last_min=${noEffectRecreateTimes.size}")
+        if (noEffectRecreateTimes.size >= 3 && !noEffectHalError) {
+            noEffectHalError = true
+            noEffectHalErrorUntilMs = now + ORPHAN_GUARD_TIMEOUT_MS
+            Log.w(TAG, "recovery_event=1 no_effect_hal_error session=$attached — " +
+                "3 desalojos en 60 s: motor marcado DISABLED_BY_HAL_ERROR " +
+                "(sin desalojos ${ORPHAN_GUARD_TIMEOUT_MS / 1000} s)")
+        }
         Log.w(TAG, "Ruta B HUÉRFANA: efecto acoplado a sesión $attached sin procesar frames " +
             "(${orphanBeaconState.unchangedCycles} ciclos × 3 s) mientras la música sigue sonando — " +
             "desalojando el efecto en la sesión muerta")

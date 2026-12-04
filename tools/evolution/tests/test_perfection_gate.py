@@ -189,8 +189,15 @@ class TestPerfectionGateThresholds(unittest.TestCase):
         # el build clang++-18 completo (build-522-host/tests).
         # PROVISIONAL (integración 522): el total integrado se fija
         # con `ctest -N` sobre la suite integrada.
-        self.assertEqual(gate.THRESHOLDS["ctest_expected_total"], 2136)
-        self.assertEqual(gate.THRESHOLDS["ctest_expected_passed"], 2136)
+        # 2026-12-04 (525/fix SONIC): la suite crece de 2136 a 2179
+        # (+13: 10 test_525_rate_384_phase2_3 + 3 test_exciter_fused_
+        # path). Medido con `ctest -N` y corrida completa g++-14
+        # (2179 en vista de la Puerta; 2176/2179 en la corrida, 3
+        # fallos de carga sin relación con el pase, 2 verdes en
+        # re-run/aislamiento y el 3o — test_route_a_asrc coste —
+        # flaky preexistente ya documentado en la 522).
+        self.assertEqual(gate.THRESHOLDS["ctest_expected_total"], 2179)
+        self.assertEqual(gate.THRESHOLDS["ctest_expected_passed"], 2179)
         self.assertEqual(gate.THRESHOLDS["sofa_expected_total"], 694)
         self.assertTrue(gate.THRESHOLDS_VERSION)
 

@@ -1711,6 +1711,12 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         p.holosEqFreq = num("holosEqFreq");
         // OmniField (ABI v20, 2026-12-03, v2.5.522, D5): amount propio.
         p.omniAmount = num("omniAmount");
+        // NEURO (ABI v21, 2026-12-04, v2.5.525): adaptación del cerebro
+        // (la pone la app en buildFusedPerceptualFields como
+        // "neuroAdaptation"; el clamp [0,1] se hace al aplicar en
+        // perceptual_state.h, no aquí; ausente = NaN = se conserva el
+        // vigente).
+        p.neuroAdaptation = num("neuroAdaptation");
         // Φ + Volterra (ABI v13, 0038+0040): paridad Ruta B.
         p.hyperAmount = num("hyperAmount");
         p.hyperPreset = num("hyperPreset");

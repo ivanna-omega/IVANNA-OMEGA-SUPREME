@@ -9,6 +9,7 @@ import com.ivanna.omega.audio.IvannaOmegaEngine
 import com.ivanna.omega.audio.IvannaOmegaFile
 import com.ivanna.omega.audio.IvannaOmegaFileParser
 import com.ivanna.omega.audio.IvannaOmegaStructuralSplit
+import com.ivanna.omega.audio.IvannaRetuneRule
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.dsp.DSPState
 import kotlinx.serialization.encodeToString
@@ -29,6 +30,13 @@ import org.json.JSONObject
  * usuario, [ControlTabScreen.kt:133-137](app/src/main/java/com/ivanna/omega/ui/ControlTabScreen.kt)):
  *   1. [IvannaOmegaFileParser.parse] — fail-closed (formato, versión,
  *      ganancia neta Matched-LUFS, valores finitos).
+ *   1b. [IvannaRetuneRule.retune] — SOLO si el llamador trae el déficit
+ *      de aire MEDIDO (`airDeficitDb`): el perfil fusionado se re-afina
+ *      (topes + presence/LOW a neto 0 + exciter 0.0) ANTES de serializar
+ *      y validar. Sin déficit medido no se re-afina. La regla vive aquí,
+ *      en el pipeline de perfiles (v2.5.525, ítem 5); la carga de archivo
+ *      manual (ControlTabScreen) no re-afina porque la app no mide el
+ *      déficit ahí — la Fase B pasa por aquí con el déficit medido.
  *   2. [IvannaOmegaApplier.apply] — FusedControls + DSPState, `pushToNative()`,
  *      `FusedControlsBridge.safeSetFusedControls`, guardado y etiqueta.
  *   No se llama al motor directo por JNI ni se inventa una vía nueva.
@@ -142,6 +150,13 @@ object SonicProfileApplier {
      * @param currentDsp el [DSPState] vigente (el `dsp.value` de la UI).
      * @param onDspUpdated callback con el nuevo [DSPState] (asignar a
      *   `dsp.value`), igual que el cargador de ControlTabScreen.
+     * @param airDeficitDb déficit de aire MEDIDO en dB (> 0 = falta
+     *   aire), o null si no se mide (default: no se re-afina). Cuando
+     *   se pasa, el perfil fusionado se re-afina con
+     *   [IvannaRetuneRule.retune] antes de serializar y validar; la
+     *   regla es fail-closed (déficit inválido → perfil sin cambios) y
+     *   el diff se loguea. Nunca se inventa un déficit: sin medición
+     *   no hay re-afinación.
      * @return true si el perfil quedó aplicado al motor; false si la
      *   aplicación falló a mitad (el motor queda como estaba en lo que
      *   [IvannaOmegaApplier.apply] pudo no tocar; ver su log).
@@ -152,14 +167,36 @@ object SonicProfileApplier {
         context: Context,
         job: JSONObject,
         currentDsp: DSPState,
-        onDspUpdated: (DSPState) -> Unit
+        onDspUpdated: (DSPState) -> Unit,
+        airDeficitDb: Float? = null
     ): Boolean {
         val patch = validateGuard(job)
         val current = runCatching {
             ParameterStore(context.applicationContext).loadFusedControls()
         }.getOrNull() ?: FusedControls()
         val file = mergeWithCurrent(patch, current)
-        val text = json.encodeToString(IvannaOmegaFile.serializer(), file)
+        // v2.5.525 (ítem 5) — LA REGLA VIVE AQUÍ: si el llamador trae el
+        // déficit de aire MEDIDO, el perfil fusionado se re-afina antes
+        // de serializar y validar (el parser vuelve a exigir Matched-LUFS
+        // y finitos sobre el refinado). retune() es fail-closed: con un
+        // déficit inválido devuelve el archivo sin cambios y se aplica
+        // tal cual, con WARN. Sin déficit (null) no se re-afina.
+        val toApply = if (airDeficitDb != null) {
+            val refined = IvannaRetuneRule.retune(file, airDeficitDb)
+            val diff = IvannaRetuneRule.describe(file, refined)
+            if (diff.isEmpty()) {
+                Log.w(TAG, "Re-afinación sin efecto para ${file.displayLabel} " +
+                    "(déficit $airDeficitDb dB inválido o perfil ya refinado) — " +
+                    "se aplica el perfil sin re-afinar")
+            } else {
+                Log.i(TAG, "Perfil re-afinado (déficit aire $airDeficitDb dB): " +
+                    diff.joinToString("; "))
+            }
+            refined
+        } else {
+            file
+        }
+        val text = json.encodeToString(IvannaOmegaFile.serializer(), toApply)
         val parsed = IvannaOmegaFileParser.parse(text).getOrElse {
             throw IllegalStateException("El perfil SONIC fusionado no pasa el parser .ivanna.json: ${it.message}")
         }

@@ -940,6 +940,29 @@ ivanna_add_test(test_master_output_stage LABELS dsp)
 # efectivo, sin ráfaga en el onset y acotado/finito.
 ivanna_add_test(test_harmonic_exciter_fundamental LABELS dsp)
 
+# ── Exciter por la RUTA FUSIONADA (v2.5.525, decisión congelar-vs-arreglar) ──
+# El módulo aislado está vivo (StillGeneratesHarmonics pasa) pero el render
+# 2112 mide 0.0 ≡ 0.3 en música. Este test decide por evidencia: tono puro
+# 4 kHz por FusedDynamics (¿llega el wet al motor?) + nulo 0.0-vs-0.3 con
+# señal tipo-música (¿mueve algo audible?). Si el tono da armónicos y el
+# nulo es profundo, la falta es ESTRUCTURAL (regresión de fundamental en
+# banda ancha) y el exciter se congela en 0.0 en superficie, motor intacto.
+# Manual (no ivanna_add_test): FusedDynamics vive en ../fused/, igual que
+# test_fused_dynamics — el .cpp debe ir como fuente explícita o process()
+# queda sin definir en el link.
+add_executable(test_exciter_fused_path
+  test_exciter_fused_path.cpp
+  ../fused/fused_dynamics.cpp
+)
+target_include_directories(test_exciter_fused_path PRIVATE .. ../include host_stubs)
+target_compile_options(test_exciter_fused_path PRIVATE -Wall -Wextra)
+target_link_libraries(test_exciter_fused_path PRIVATE GTest::gtest_main ivanna_dsp_under_test)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_exciter_fused_path PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_exciter_fused_path PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_exciter_fused_path PROPERTIES LABELS dsp)
+
 # ── Timing hi-res del SafetyLimiter: barrera de regresión del bug 2026-08-27 ──
 # setSampleRate()/setParams() nunca se llamaban: soft-knee anulado (threshold
 # == ceiling) y ataque/release a 48 kHz fijos (a 384 kHz: ataque 12 ms,
@@ -4478,6 +4501,25 @@ if(IVANNA_SAN_FLAGS)
   target_link_options(test_523_rate_384_phase1 PRIVATE ${IVANNA_SAN_FLAGS})
 endif()
 gtest_discover_tests(test_523_rate_384_phase1 PROPERTIES LABELS fused)
+
+# ── test_525_rate_384_phase2_3: Fases 2–3 384 kHz (2.5.525) ───────────────
+# Fase 2: polo np483 consciente de tasa (wakeV3Organs deriva el polo de
+# eng.sampleRate(); τ ≈ 12.5 ms a 48/96/192/384 kHz, sin regresión a 48k).
+# Fase 3: protección HPSS por tasa (FusedSplit bypass bit-exacto a fs >
+# 96 kHz, activo a ≤96 kHz, reversible con prepare()). NewPhysicsEngine
+# es header-only; fused_split.cpp va explícito (patrón test_fused_split).
+add_executable(test_525_rate_384_phase2_3
+  test_525_rate_384_phase2_3.cpp
+  ../fused/fused_split.cpp
+)
+target_include_directories(test_525_rate_384_phase2_3 PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_options(test_525_rate_384_phase2_3 PRIVATE -Wall -Wextra)
+target_link_libraries(test_525_rate_384_phase2_3 PRIVATE GTest::gtest_main ivanna_dsp_under_test)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_525_rate_384_phase2_3 PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_525_rate_384_phase2_3 PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_525_rate_384_phase2_3 PROPERTIES LABELS fused)
 
 # ── render_2112: renderer offline por la FusedChain real (SONIC 523) ───────
 # Driver con su propio main() (sin gtest): alimenta un WAV 48 kHz por la

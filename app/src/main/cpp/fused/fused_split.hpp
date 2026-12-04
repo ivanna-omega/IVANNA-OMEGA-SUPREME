@@ -31,6 +31,16 @@
 //    buffer (in-place: lo deja como está). Sin STFT, sin FFT. El
 //    enganche parte con el wet en 0 y la historia reseteada, así los
 //    primeros frames parciales no suenan.
+//  - Protección de tasa (v2.5.525 Fase 3, 384 kHz — auditoría Gemini
+//    §4): a fs > 96 kHz la ventana N=512 cae a <5.33 ms (1.33 ms a
+//    384k, resolución frecuencial 8× peor) y la FFT corre 8× más
+//    veces por segundo; N no puede escalar (kMaxUnifiedFft = 512).
+//    Por encima de 96 kHz la etapa se BYPASEA (bit-exacto, sin STFT):
+//    process() es passthrough y isNeutral() es true aunque los
+//    controles no sean neutros. Los controles se siguen guardando
+//    (readback intacto) y al volver a ≤96 kHz la etapa se re-activa
+//    con prepare(). A 96 kHz exactos sigue activa (el umbral es
+//    estrictamente mayor).
 //  - Latencia mientras está ACTIVO: N − hop = 384 muestras (~8 ms
 //    @ 48 kHz), constante. El enganche/desenganche se funde con un wet
 //    por muestra (~20 ms) contra el seco SIN retrasar (mismo patrón que
@@ -67,6 +77,8 @@ public:
     static constexpr int kTimeMedianLen = 9;
     // Mediana frecuencial: 17 bins centrados (~1.6 kHz de ancho).
     static constexpr int kFreqMedianLen = 17;
+    // Tasa máxima con HPSS activo (v2.5.525 Fase 3): por encima, bypass.
+    static constexpr double kHpssMaxSampleRate = 96000.0;
     // Latencia de la etapa activa, en muestras (N − hop).
     static constexpr int kLatencySamples = kFftN - kHop;  // 384
     // Fundido de enganche/desenganche del wet, en segundos.
@@ -87,7 +99,11 @@ public:
     void separate(double* left, double* right,
                   double* transL, double* transR,
                   double* tonalL, double* tonalR, int frames) noexcept;
-    bool isNeutral() const noexcept { return controls_.isNeutral(); }
+    bool isNeutral() const noexcept { return controls_.isNeutral() || rateBypassed_; }
+    // Bypass por tasa vigente (Fase 3): true si prepare() vio fs > 96 kHz.
+    // Lo lee FusedChain/tests para saber que el split no corre aunque los
+    // controles no sean neutros. Solo lo cambia prepare().
+    bool rateBypassed() const noexcept { return rateBypassed_; }
     // Wet vigente del fundido (0 = seco, 1 = split pleno). Lo lee
     // FusedChain para saber si aún hay cola de fundido.
     double wet() const noexcept { return wet_; }
@@ -106,6 +122,9 @@ private:
 
     SplitControls controls_{};
     double sampleRate_ = 48000.0;
+    // Bypass por tasa (Fase 3): true si fs > 96 kHz. Lo fija prepare();
+    // reset() NO lo toca (es función de la tasa preparada, no del estado).
+    bool rateBypassed_ = false;
     double wet_ = 0.0;       // fundido vigente 0..1 (por muestra)
     double wetStep_ = 0.0;   // paso por muestra hacia el objetivo
     bool targetActive_ = false;

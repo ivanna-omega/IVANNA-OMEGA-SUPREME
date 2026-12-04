@@ -86,10 +86,19 @@ inline bool wakeV3Organs(NewPhysicsEngine& eng) noexcept {
     eng.setKlippelH3(kNp483C3Approx, kNp483C3Approx,
                      kNp483Alpha3Approx, kNp483Alpha3Approx);
     eng.setKlippelH3Mix(1.0f);
+    // [2.5.525 Fase 2, 384 kHz] El polo se deriva de la tasa vigente
+    // del motor (exp(-1/(0.0125·fs))): kNp483LagPoleApprox (0.9983) es
+    // el polo @48 kHz — pasarlo literal a 192k/384k acortaría τ 4×/8×
+    // (de 12.5 ms a ~3.1/~1.5 ms) y el kernel correría con otro banco
+    // (mismo patrón que el bug de la 482). Sin prepare() previo,
+    // sampleRate() es 48000 y el polo derivado es 0.998335 (≈0.9983;
+    // τ 12.5 ms exactos en vez de los 12.25 ms del literal redondeado —
+    // cambio de 2% en τ, dentro del error de la aproximación).
+    const float lagPole = std::exp(-1.0f / (0.0125f * eng.sampleRate()));
     const bool klippel = eng.loadKlippelH2H3(
         kNp483Tri21Approx, kNp483Tri21Approx,
         kNp483C3Approx, kNp483C3Approx,
-        kNp483Alpha3Approx, kNp483Alpha3Approx, kNp483LagPoleApprox);
+        kNp483Alpha3Approx, kNp483Alpha3Approx, lagPole);
     const bool tail = eng.loadMeasuredRoomMimoTail(
         kRoomIrDefaultLL, kRoomIrDefaultLR, kRoomIrDefaultRL, kRoomIrDefaultRR,
         kRoomIrDefaultLen, kNp483RoomTailMixDefault);
