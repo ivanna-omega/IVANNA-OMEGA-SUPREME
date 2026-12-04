@@ -4,9 +4,16 @@ import android.content.Context
 import android.util.Log
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.dsp.DSPState
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -123,12 +130,39 @@ data class IvannaOmegaEngine(
     val tomega_enabled: Boolean = true,
 )
 
+/**
+ * `source` acepta string u objeto de metadatos: los 41 objetos v2.0
+ * reales traen `source` como objeto ({provider, file, track_id, ...}) y
+ * el campo se declaraba String — kotlinx tiraba JsonDecodingException en
+ * TODOS los archivos reales (test realTomSawyerFileLoads). Un objeto se
+ * reduce a su `file` si lo trae, si no a "". Al serializar sale siempre
+ * string (el round-trip mergeWithCurrent → parse sigue válido).
+ */
+internal object SourceAsStringSerializer : KSerializer<String> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("IvannaOmegaFile.source", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): String {
+        val element = decoder.decodeSerializableValue(JsonElement.serializer())
+        return when (element) {
+            is JsonPrimitive -> if (element.isString) element.content else ""
+            is JsonObject -> (element["file"] as? JsonPrimitive)?.content ?: ""
+            else -> ""
+        }
+    }
+
+    override fun serialize(encoder: Encoder, value: String) {
+        encoder.encodeString(value)
+    }
+}
+
 @Serializable
 data class IvannaOmegaFile(
     val format: String,
     val format_version: String,
     val track: String = "",
     val artist: String = "",
+    @Serializable(with = SourceAsStringSerializer::class)
     val source: String = "",
     val duration_s: Double = 0.0,
     val fingerprint: JsonObject? = null,

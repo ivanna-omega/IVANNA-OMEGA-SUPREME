@@ -6,19 +6,35 @@
 // del applier exige confidence ≥ 0.85 (≙ ≥ 25.5 s de audio); sin el campo,
 // con un valor no finito, o por debajo del umbral, se rechaza fail-closed.
 //
-// Test JVM sin Robolectric (validateConfidence es función interna pura
-// sobre JSONObject, sin Android): como IvannaOmegaFileTest.
+// ROBOLECTRIC OBLIGATORIO: validateConfidence lee org.json.JSONObject, que
+// en los unit tests JVM sin Robolectric es el stub del android.jar
+// (isReturnDefaultValues = true: el put no guarda nada, has devuelve
+// false, getDouble devuelve 0.0) — con el stub, validateConfidence tira
+// IllegalStateException PARA CUALQUIER entrada y los tests de "pasa"
+// fallan mientras los de "rechaza" pasan por la razón equivocada
+// (CI 525, job 145371823366). Mismo patrón que FusedControlsBridgeTest,
+// RouteBDoctorTest y PerceptualStateDedupJsonTest.
 package com.ivanna.omega.sonic
 
 import org.json.JSONObject
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class SonicProfileApplierTest {
 
     private fun proposalWithConfidence(confidence: Double?): JSONObject {
         val proposal = JSONObject()
-        if (confidence != null) proposal.put("confidence", confidence)
+        if (confidence != null) {
+            // Un NaN/Infinity NUMÉRICO no cabe en un JSONObject real (AOSP
+            // lo rechaza en put): en producción llega como string (Gson lo
+            // stringifica, igual que en finiteDouble). Se pone como string
+            // para ejercitar el isFinite de validateConfidence.
+            if (confidence.isFinite()) proposal.put("confidence", confidence)
+            else proposal.put("confidence", confidence.toString())
+        }
         return proposal
     }
 

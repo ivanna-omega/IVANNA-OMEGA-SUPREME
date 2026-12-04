@@ -84,7 +84,13 @@ class IvannaOmegaFileTest {
         assertEquals(-0.5f, mapped.tonal.trimDb)
         assertEquals(-12.0f, mapped.dynamics.compThresholdDb)
         assertEquals(2.0f, mapped.dynamics.compRatio)
-        assertEquals(0.3f, mapped.dynamics.exciter)
+        // v2.5.525 (ítem 4 exciter): CONGELADO en 0.0 — el archivo declara
+        // 0.3 pero el mapeo fusionado lo fija en 0.0 (medido muerto en
+        // música: nulo 0.3-vs-0.0 de −67.65 dB). El campo se sigue parseando
+        // (engine.exciter_amount sigue siendo 0.3) y el wet LEGACY de
+        // DSPState sí lo conserva (mappingToDspState).
+        assertEquals(0.3f, file.engine.exciter_amount)
+        assertEquals(0.0f, mapped.dynamics.exciter)
         // v2.5.522 (FORMATO .ivanna): attack/release y split YA se
         // mapean (antes se validaban pero no llegaban al motor).
         assertEquals(10.0f, mapped.dynamics.compAttackMs)
@@ -220,6 +226,10 @@ class IvannaOmegaFileTest {
         assertEquals("2.0", file.format_version)
         assertEquals("Tom Sawyer", file.track)
         assertEquals("Rush", file.artist)
+        // v2.5.525 (fix CI 525): el `source` real es un OBJETO de metadatos
+        // ({provider, file, track_id, ...}), no un string — el parser lo
+        // reduce a su `file` (ver SourceAsStringSerializer).
+        assertEquals("Rush - Tom Sawyer.flac", file.source)
         assertEquals(5, file.objects?.size)
         assertEquals("bed-tom-sawyer", (file.bed?.get("id") as? JsonPrimitive)?.content)
         assertEquals(1.0f, file.engine.orbe_amount)
