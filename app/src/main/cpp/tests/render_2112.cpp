@@ -153,7 +153,16 @@ bool readWav(const std::string& path, int& channels, int& sampleRate,
             int32_t v = 0;
             if (fmtBits == 16) {
                 v = static_cast<int16_t>(s[0] | (s[1] << 8));
-                v <<= 8;  // a escala 24-bit para normalizar igual
+                // [2.5.526] Era `v <<= 8` ("a escala 24-bit"): con el
+                // divisor final 2^31 (escala 32-bit) eso dejaba la
+                // entrada 16-bit 256x (48.16 dB) por debajo — medido:
+                // un WAV 16-bit RMS -15.4 dBFS se leía como -63.5 dBFS
+                // y el render salía 48 dB bajo (el camino 24-bit, con
+                // su propio <<= 8, sí llega a escala 32-bit y era
+                // correcto — por eso los renders reales de 2112, desde
+                // FLAC 24-bit, salían a nivel normal). <<= 16 lleva el
+                // int16 a escala 32-bit (32767<<16 < 2^31, sin overflow).
+                v <<= 16;
             } else if (fmtBits == 24) {
                 v = (s[0] | (s[1] << 8) | (s[2] << 16));
                 if (v & 0x800000) v -= 0x1000000;
