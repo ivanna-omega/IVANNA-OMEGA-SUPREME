@@ -246,16 +246,19 @@ fun IvannaControlPanel(
     // v2.5.473 (§1.3 C1–C8): CONTROL renderiza el estado fusionado (misma
     // instancia que FUSIÓN, §2.5) pero no lo posee: estos valores llegan ya
     // hoisteados desde ControlTabScreen.
-    initialMasterDb: Float = 0f,
+    // REORG 524 (DUP-02): initialMasterDb retirado — el volumen maestro
+    // único vive en ESCUCHA → Eq518Screen (espejo de ARMONÍA). El campo
+    // DSPState.master sigue existiendo; aquí ya no se edita.
     initialFusedOrbe: Float = 1f,
     initialFusedHolos: Float = 0.5f,
     initialFusedPhi: Float = 0.5f,
     initialFusedVolterra: Boolean = true,
-    initialSpatialModeSpeakers: Boolean = false,
+    // REORG 524 (DUP-05): initialSpatialModeSpeakers retirado — la salida
+    // se cambia en OPERADORES → ORBE · Modo (y en ESCUCHA, su espejo).
+    // Aquí solo se LEE, vía spatialModeLabel (FusedSpatialMode.label).
+    spatialModeLabel: String = "Audífonos",
     initialCaptureActive: Boolean = false,
-    fusedProfileName: String = "",
-    onMasterChange: (Float) -> Unit = {},
-    onSpatialModeChange: (Boolean) -> Unit = {},
+    fusedProfileName: String = "", 
     onToggleCapture: () -> Unit = {},
     onOpenFusion: () -> Unit = {},
     initialAntiDolby: Boolean = true,
@@ -690,8 +693,8 @@ fun IvannaControlPanel(
         val cur = AdaptiveControlsPrefs.load(context)
         AdaptiveControlsPrefs.save(context, cur.copy(phaseOracleIntensity = phaseOracleIntensity))
     }
-    var masterDb by remember { mutableFloatStateOf(initialMasterDb) }
-    var spatialModeSpeakers by remember { mutableStateOf(initialSpatialModeSpeakers) }
+    // REORG 524 (DUP-02/05): estados masterDb / spatialModeSpeakers
+    // retirados con sus sliders (dueños únicos: ESCUCHA y OPERADORES).
     var captureActiveState by remember { mutableStateOf(initialCaptureActive) }
 
     var antiDolbyEnabled by remember { mutableStateOf(initialAntiDolby) }
@@ -1026,7 +1029,9 @@ fun IvannaControlPanel(
 
         // ── v2.5.520 · PHA-6 PORTAL HOLOGRÁFICO (Fase 1) ─────────────────────
         // Tarjeta del portal: OFF por defecto, renderer 2.0, sin calibración.
-        PortalControlCard()
+        // REORG 524 (P5): el botón MEDIR AHORA del portal abre el
+        // barrido/medición de sala de esta misma pantalla.
+        PortalControlCard(onOpenMeasure = onRoomMeasure)
 
         // ── v2.5.484 · GUÍA DE CONTROLES ───────────────────────────────────
         // La ayuda existía en ControlHelpCatalog.kt pero nunca se montaba:
@@ -1086,11 +1091,11 @@ fun IvannaControlPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Salida: ${if (spatialModeSpeakers) "Genezi (bocinas)" else "Audífonos"}", color = TextPrimary)
+                // REORG 524 (DUP-05): salida de solo lectura. El modo se
+                // cambia en OPERADORES → ORBE · Modo (dueño) o en ESCUCHA
+                // ("AHORA ESTOY ESCUCHANDO", su espejo).
+                Text("Salida: $spatialModeLabel · se cambia en OPERADORES → ORBE · Modo", color = TextPrimary)
                 SpecInfoButtonSmall(spec = FusedControlSpecs.outputMode)
-                MagistralSwitch(checked = spatialModeSpeakers, onCheckedChange = {
-                    spatialModeSpeakers = it; onSpatialModeChange(it)
-                })
             }
             // Señalización magistral: etiqueta llana del control.
             PlainLabelBlock(spec = FusedControlSpecs.outputMode)
@@ -1132,11 +1137,9 @@ fun IvannaControlPanel(
             }
         }
 
-        // C3 · Volumen maestro (dB, un solo sitio).
-        GlassCard(title = "VOLUMEN MAESTRO", accent = AmberSignal, subtitle = "Un solo sitio para el volumen", rightSlot = { SpecInfoButton(spec = FusedControlSpecs.masterVolume) }) {
-            AuroraSlider("MASTER", masterDb, -24f..12f, unit = "dB", spec = FusedControlSpecs.masterVolume) { masterDb = it; onMasterChange(it) }
-        }
-
+        // REORG 524 (DUP-02): la tarjeta VOLUMEN MAESTRO salió de
+        // CONTROL CLÁSICO. El único volumen maestro vive en ESCUCHA →
+        // Eq518Screen (DSPState.master + pushToNative + PiLstmBridge).
         // C8 · Indicadores fusionados, solo lectura (tap → FUSIÓN, donde se
         // editan: ORBE #1, HOLOS #2, Φ #3, Volterra #4).
         Row(
@@ -1207,7 +1210,7 @@ fun IvannaControlPanel(
             subtitle = when {
                 roomBusy -> "Midiendo… no hables ni te muevas. Tonos de prueba por tus bocinas (~35 s)"
                 roomGains == null -> "Mide tu sala con el micrófono del teléfono y corrige el balance tonal de 50 Hz a 6 kHz. Sin medición = audio intacto"
-                roomEnabled -> "Activa: corrección medida aplicada en todas las salidas (AUX, USB-C, Bluetooth)"
+                roomEnabled -> "Activa: corrección medida aplicada en todas las salidas (AUX, USB-C, Bluetooth). Apagar pone las 10 bandas manuales a 0: en 0.0 dB en las 10 bandas manda la medición guardada (OPERADORES → SALA VIVA)" 
                 else -> "Medición guardada, corrección apagada"
             },
             rightSlot = {

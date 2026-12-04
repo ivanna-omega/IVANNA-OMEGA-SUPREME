@@ -3,6 +3,7 @@ package com.ivanna.omega.dsp
 import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.Immutable
+import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.magisk.OmegaEngineBridge
 
 /**
@@ -299,7 +300,13 @@ object NewPhysicsStore {
             lgnPinnaMix = p.getFloat("lgnPinnaMix", 1.0f),
             brightSpotDamp = p.getFloat("brightSpotDamp", 0.65f),
             torsoEchoMix = p.getFloat("torsoEchoMix", 0.18f),
-            headRadiusM = p.getFloat("headRadiusM", 0.0875f),
+            // REORG 524 (DUP-16): el radio de cabeza tiene DUEÑO ÚNICO
+            // en MEDIR CABEZA (ParameterStore.orbe_head_radius_m, KEMAR
+            // 0.0875 m si nunca se midió). load() ya NO lee su propia pref
+            // "headRadiusM" (ivanna_new_physics_v1): leerla aquí creaba
+            // el segundo escritor que pisaba la medida. save() sigue
+            // escribiéndola (inofensivo: nadie la lee ya).
+            headRadiusM = ParameterStore(ctx).getOrbeHeadRadiusM(),
             azimuthDeg = p.getFloat("azimuthDeg", 0.0f),
             elevationDeg = p.getFloat("elevationDeg", 0.0f),
             eqClass = p.getInt("eqClass", 0),

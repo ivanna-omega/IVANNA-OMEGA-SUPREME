@@ -370,12 +370,17 @@ fun MiSalaScreen(
     onBack: () -> Unit,
     onOpenRirSaf: () -> Unit,
     onOpenControl: () -> Unit,
+    onOpenHeadMeasure: () -> Unit = {},
 ) {
     val ivannaColors = IvannaDesignSystem.colors
     val context = LocalContext.current
     val paramStore = remember { ParameterStore(context.applicationContext) }
     val roomEnabled = remember { paramStore.isRoomCorrectionEnabled() }
     val roomGains = remember { paramStore.getRoomCorrectionGains() }
+    // REORG 524 (DUP-16): el radio de cabeza tiene dueño único en
+    // MEDIR CABEZA; aquí solo se LEE. 0.0875 m = KEMAR estándar (la
+    // misma convención que HeadMeasureScreen: sin medición, KEMAR).
+    val headRadiusM = remember { paramStore.getOrbeHeadRadiusM() }
     val sweepSummary = remember {
         val sp = context.getSharedPreferences("genezi_sweep", android.content.Context.MODE_PRIVATE)
         val date = sp.getString("date", null)
@@ -405,9 +410,26 @@ fun MiSalaScreen(
             )
         }
         MagistralAnimatedCard(visible = visible, index = 1) {
-            Iso226CalibratorPanel()
+            MagistralSectionTitle("CABEZA (ORBE)")
+            Text(
+                text = "Cabeza: radio ${"%.1f".format(headRadiusM * 100f)} cm " +
+                    if (headRadiusM == 0.0875f) "(estándar KEMAR — sin medir)"
+                    else "(tu medida)",
+                color = TextSecondary, style = IvannaType.BodySmall, lineHeight = 16.sp
+            )
+            OutlinedButton(onClick = onOpenHeadMeasure, colors = IvannaComponents.ghostButtonColors()) {
+                Text("MEDIR CABEZA (Ψ)", style = IvannaType.ControlLabel, fontWeight = FontWeight.Bold, color = ivannaColors.accentGoldMuted)
+            }
+            Text(
+                text = "El radio se mide en MEDIR CABEZA (foto + tarjeta de referencia). " +
+                    "Sin medición, ORBE usa KEMAR (8.75 cm).",
+                color = ivannaColors.textSecondary, style = IvannaType.BodySmall, lineHeight = 14.sp
+            )
         }
         MagistralAnimatedCard(visible = visible, index = 2) {
+            Iso226CalibratorPanel()
+        }
+        MagistralAnimatedCard(visible = visible, index = 3) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)

@@ -6,19 +6,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -26,52 +29,114 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ivanna.omega.audio.FusedControls
+import com.ivanna.omega.audio.FusedControlsBridge
+import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.dsp.DSPState
+import com.ivanna.omega.neuromorphic.PiLstmBridge
 import com.ivanna.omega.ui.Slider as SafmusSlider
 import com.ivanna.omega.ui.magistral517.Accent517
 import com.ivanna.omega.ui.magistral517.Outline517
 import com.ivanna.omega.ui.magistral517.SectionHeader517
 import com.ivanna.omega.ui.magistral517.Surface517
 import com.ivanna.omega.ui.theme.MagistralGold
-import com.ivanna.omega.ui.theme.MagistralVoid
 import com.ivanna.omega.ui.theme.TextPrimary
 import com.ivanna.omega.ui.theme.TextSecondary
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
- * Eq518Screen — pestaña EQ del boceto 518.
+ * Eq518Screen — EQ tonal (REORG 524).
  *
- * Las 4 bandas del EQ vivo ([DSPState]: low / mid / high / presence,
- * ±18 dB) con su curva dibujada arriba, más el volumen maestro
- * (−24..+12 dB). Cada banda responde al tacto y empuja al DSP nativo
- * con [DSPState.pushToNative] en cada cambio (el mismo camino que el
- * slider de volumen de la consola 517).
+ * REORG 524 (DUP-01): esta pantalla YA NO escribe `DSPState.low/mid/
+ * high/presence` ni empuja `holos_eq_*` por PF[8..11]. Era el segundo
+ * escritor de la EQ de 4 bandas: cada `pushToNative()` re-emitía el
+ * array PF completo y pisaba la EQ que el usuario puso en ARMONÍA (y
+ * viceversa; ganaba el último push). El dueño único es **ARMONÍA**
+ * (OPERADORES → `FusedControls.tonal` → keys `holosEq*`); esta pantalla
+ * es su **espejo**: lee y escribe EL MISMO estado (`ParameterStore` +
+ * `FusedControlsBridge.safeSetFusedControls`, debounce 120 ms, mismo
+ * patrón que OPERADORES y que la consola). Un solo estado, un solo
+ * puente, ningún segundo escritor. La derivación PF[8..11] → holos_eq
+ * se retiró también del daemon (`perceptual_state.h`) y del servidor
+ * legacy, así que ni un `pushToNative()` viejo puede pisarla.
  *
- * Las etiquetas de frecuencia de la curva son POSICIONES (Graves →
- * Presencia), no centros medidos: DSPState no define frecuencias de
- * centro por banda, así que no se inventa ningún Hz.
+ * Los campos `DSPState.low/mid/high/presence` se conservan en el modelo
+ * como LEGACY: solo alimentan la Ruta A (`g_params_ui`) y las sesiones
+ * externas (`adjustLiveParams`); en Ruta B ya no mueven la EQ.
  *
- * Presets: "Plano" (todo a 0 dB) y "Magistral" (los defaults de
- * DSPState: 2.2 / 0.8 / 1.8 / 1.6 dB, la Curva Magistral).
+ * Volumen maestro (DUP-02): el ÚNICO slider de volumen de la app vive
+ * aquí (antes también en CONTROL CLÁSICO, ruta outer enterrada). Se
+ * escribe en `DSPState.master` + `pushToNative()` + `PiLstmBridge`
+ * (lo que hacía el de Clásico).
+ *
+ * Es una sección (sin scroll propio ni `fillMaxSize`): se incrusta en
+ * ESCUCHA, bajo las tarjetas de operadores. Las etiquetas de frecuencia
+ * de la curva son POSICIONES (Graves → Presencia), no centros medidos:
+ * el tonal fusionado no define frecuencias de centro por banda, así que
+ * no se inventa ningún Hz.
+ *
+ * Presets: "Plano" (todo a 0 dB) y "Magistral" (2.2 / 0.8 / 1.8 / 1.6 dB,
+ * la Curva Magistral), ambos sobre el tonal fusionado.
  */
 @Composable
 fun Eq518Screen(
     dsp: MutableState<DSPState>,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val fusedStore = remember { ParameterStore(appContext) }
+    var controls by remember { mutableStateOf(fusedStore.loadFusedControls()) }
+    val scope = rememberCoroutineScope()
+    var pushJob by remember { mutableStateOf<Job?>(null) }
+    var pushPending by remember { mutableStateOf(false) }
+
+    fun pushSoon(next: FusedControls) {
+        pushJob?.cancel()
+        pushPending = true
+        pushJob = scope.launch {
+            delay(120L)
+            FusedControlsBridge.safeSetFusedControls(next)
+            fusedStore.saveFusedControls(next)
+            pushPending = false
+        }
+    }
+
+    fun updateTonal(next: FusedControls) {
+        controls = next.clamp()
+        pushSoon(controls)
+    }
+
+    // Relectura del tonal cada segundo (si no hay empuje pendiente), para
+    // que el espejo no se quede con valores viejos si el usuario movió
+    // las bandas en ARMONÍA (OPERADORES) o aplicó un perfil.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000L)
+            if (!pushPending) {
+                val fresh = fusedStore.loadFusedControls()
+                if (fresh != controls) controls = fresh
+            }
+        }
+    }
+
+    val tonal = controls.tonal
     val state = dsp.value
-    fun setBand(update: DSPState.() -> DSPState) {
-        dsp.value = dsp.value.update()
+    fun setMaster(v: Float) {
+        dsp.value = dsp.value.copy(master = v)
         dsp.value.pushToNative()
+        if (PiLstmBridge.isReady) PiLstmBridge.setMasterGain(v)
     }
 
     Column(
         modifier = modifier
-            .fillMaxSize()
-            .background(MagistralVoid)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 20.dp),
+            .fillMaxWidth()
+            .padding(horizontal = 0.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         SectionHeader517(
@@ -79,6 +144,11 @@ fun Eq518Screen(
             title = "Ecualizador",
             subtitle = "Cuatro bandas en dB, del DSP vivo. Mueve una banda y el sonido cambia en el acto.",
             accent = Accent517.gold
+        )
+        Text(
+            "Espejo de ARMONÍA (OPERADORES): un solo dueño, un solo estado. Lo que muevas aquí es lo mismo que mueve ARMONÍA.",
+            color = TextSecondary,
+            style = MaterialTheme.typography.bodySmall
         )
 
         // ── Curva del EQ (4 bandas, ±18 dB) ──────────────────────────
@@ -89,7 +159,7 @@ fun Eq518Screen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val gains = listOf(state.low, state.mid, state.high, state.presence)
+            val gains = listOf(tonal.lowDb, tonal.midDb, tonal.highDb, tonal.presenceDb)
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -145,37 +215,36 @@ fun Eq518Screen(
             }
         }
 
-        // ── Bandas ────────────────────────────────────────────────────
+        // ── Bandas (espejo de ARMONÍA) ───────────────────────────────
         EqBandRow518(
             label = "Graves",
-            valueDb = state.low,
-            onValueChange = { v -> setBand { copy(low = v) } }
+            valueDb = tonal.lowDb,
+            onValueChange = { v -> updateTonal(controls.copy(tonal = tonal.copy(lowDb = v))) }
         )
         EqBandRow518(
             label = "Medios",
-            valueDb = state.mid,
-            onValueChange = { v -> setBand { copy(mid = v) } }
+            valueDb = tonal.midDb,
+            onValueChange = { v -> updateTonal(controls.copy(tonal = tonal.copy(midDb = v))) }
         )
         EqBandRow518(
             label = "Agudos",
-            valueDb = state.high,
-            onValueChange = { v -> setBand { copy(high = v) } }
+            valueDb = tonal.highDb,
+            onValueChange = { v -> updateTonal(controls.copy(tonal = tonal.copy(highDb = v))) }
         )
         EqBandRow518(
             label = "Presencia",
-            valueDb = state.presence,
-            onValueChange = { v -> setBand { copy(presence = v) } }
+            valueDb = tonal.presenceDb,
+            onValueChange = { v -> updateTonal(controls.copy(tonal = tonal.copy(presenceDb = v))) }
         )
 
-        // ── Presets ───────────────────────────────────────────────────
+        // ── Presets (sobre el tonal fusionado) ───────────────────────
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             OutlinedButton(
                 onClick = {
-                    dsp.value = dsp.value.copy(low = 0f, mid = 0f, high = 0f, presence = 0f)
-                    dsp.value.pushToNative()
+                    updateTonal(controls.copy(tonal = tonal.copy(lowDb = 0f, midDb = 0f, highDb = 0f, presenceDb = 0f)))
                 },
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
@@ -184,8 +253,7 @@ fun Eq518Screen(
             }
             OutlinedButton(
                 onClick = {
-                    dsp.value = dsp.value.copy(low = 2.2f, mid = 0.8f, high = 1.8f, presence = 1.6f)
-                    dsp.value.pushToNative()
+                    updateTonal(controls.copy(tonal = tonal.copy(lowDb = 2.2f, midDb = 0.8f, highDb = 1.8f, presenceDb = 1.6f)))
                 },
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MagistralGold)
@@ -194,7 +262,7 @@ fun Eq518Screen(
             }
         }
 
-        // ── Volumen maestro ───────────────────────────────────────────
+        // ── Volumen maestro (DUP-02: el único de la app) ─────────────
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -221,7 +289,7 @@ fun Eq518Screen(
             }
             SafmusSlider(
                 value = state.master,
-                onValueChange = { v -> setBand { copy(master = v) } },
+                onValueChange = { v -> setMaster(v) },
                 valueRange = -24f..12f,
                 modifier = Modifier.fillMaxWidth(),
                 colors = SliderDefaults.colors(

@@ -92,11 +92,37 @@ fun SpatialAudioPanel(
         SpatialAudioPrefs.save(context, f(state))
     }
 
+    // REORG 524 (DUP-09): las 5 tarjetas de ejes supremos salieron de
+    // este panel (su dueño es el Hub, SupremeFiveAxesScreen). supremeState
+    // se conserva: se aplica al nativo en applyToNative (:167); la
+    // telemetría y updateSupreme se retiraron con las tarjetas.
     var supremeState by remember { mutableStateOf(SupremeAxesPrefs.load(context)) }
-    val supremeTelemetry by rememberSupremeAxesTelemetry()
-    fun updateSupreme(f: (SupremeAxesState) -> SupremeAxesState) {
-        supremeState = f(supremeState)
-        SupremeAxesPrefs.save(context, supremeState)
+    // REORG 524 (DUP-12): selector de sala RIR movido aquí desde
+    // SpatialControlPanel (era el segundo dueño del RIR). Lista "nombre ·
+    // RT60 nominal" del dataset; al elegir, fija el RT60 objetivo del
+    // slider y llama a setRoom(rt60, wet, idx) (3 args).
+    var rirRooms by remember { mutableStateOf<List<Pair<String, Float>>>(emptyList()) }
+    var reflectionDistance by remember { mutableStateOf(IvannaSpatialEngine.distanceMeters) }
+    var rirRoomIdx by remember { mutableStateOf(-1) }
+    var rirRoomsChecked by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            OmegaEngineBridge.ensureRirDataset(context)
+            repeat(20) {
+                val n = OmegaEngineBridge.rirRoomCount()
+                if (n > 0) {
+                    rirRooms = (0 until n).mapNotNull { i ->
+                        OmegaEngineBridge.rirRoomInfo(i)?.split('|')?.let { f ->
+                            f[0].removeSuffix(".wav") to (f.getOrNull(1)?.toFloatOrNull() ?: 0f)
+                        }
+                    }
+                    rirRoomsChecked = true
+                    return@withContext
+                }
+                kotlinx.coroutines.delay(500L)
+            }
+            rirRoomsChecked = true
+        }
     }
 
     // Estado real leído del motor (FASE 5)
@@ -233,15 +259,11 @@ fun SpatialAudioPanel(
             }
         )
 
-        // ── Fotoholografía·Nanotomix: escena paramétrica + ancho estéreo adaptativo ──
-        FotoHoloCard()
-
-        // Perfil Genezy MHCPZ1: 16 posiciones virtuales y extensión lateral declarada.
-        GenezyMhcpz1ProfileCard()
-
-        // Declaración general de bocinas: estéreo/surround + subwoofer, para cualquier sistema (no solo Genezy).
-        SpeakerLayoutPanel()
-
+        // REORG 524 (DUP-08/13/14): FotoHoloCard, GenezyMhcpz1ProfileCard y
+        // SpeakerLayoutPanel salieron de este panel. Sus dueños únicos son
+        // OPERADORES (FotoHolo, al final de la cadena) y MI EQUIPO
+        // (Genezi + layout de bocinas). La escena WebGL de abajo se queda:
+        // es visualización con telemetría, no controles.
         // The same React/WebGL FotoHolo scene, packaged as a local asset and fed by
         // the native read-only telemetry bridge. No remote page receives this bridge.
         Text(
@@ -454,6 +476,46 @@ fun SpatialAudioPanel(
                 update { it.copy(rirWet = v) }
                 if (state.rirEnabled && !lineOutActive) OmegaEngineBridge.setRoom(state.rirRt60, v)
             }
+            // REORG 524 (DUP-12): selector de sala, movido desde
+            // SpatialControlPanel. Elegir una sala fija su RT60 nominal
+            // en el slider de arriba y la asigna por índice al motor.
+            if (rirRooms.isNotEmpty()) {
+                Text("Sala (${rirRooms.size} medidas):", color = TextSecondary, style = IvannaType.MicroLabel)
+                val room = rirRooms[rirRoomIdx.coerceIn(0, rirRooms.size - 1)]
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = {
+                        val idx = if (rirRoomIdx < 0) 0 else (rirRoomIdx - 1 + rirRooms.size) % rirRooms.size
+                        rirRoomIdx = idx
+                        update { it.copy(rirRt60 = rirRooms[idx].second) }
+                        if (state.rirEnabled && !lineOutActive) OmegaEngineBridge.setRoom(rirRooms[idx].second, state.rirWet, idx)
+                    }) { Text("◀", style = IvannaType.ControlLabel) }
+                    Text("${room.first} · RT60 nominal ${"%.2f".format(room.second)}s",
+                        color = AuroraCyan, style = IvannaType.Telemetry)
+                    TextButton(onClick = {
+                        val idx = if (rirRoomIdx < 0) 0 else (rirRoomIdx + 1) % rirRooms.size
+                        rirRoomIdx = idx
+                        update { it.copy(rirRt60 = rirRooms[idx].second) }
+                        if (state.rirEnabled && !lineOutActive) OmegaEngineBridge.setRoom(rirRooms[idx].second, state.rirWet, idx)
+                    }) { Text("▶", style = IvannaType.ControlLabel) }
+                }
+            } else {
+                Text(if (!rirRoomsChecked) "IR: cargando dataset…" else "IR: dataset no disponible — usando síntesis algorítmica",
+                    color = AmberSignal, style = IvannaType.Telemetry)
+            }
+            // REORG 524: Distancia/Reflexiones vivía en la tarjeta RIR de
+            // SpatialControlPanel (panel A) y es la única UI de
+            // IvannaSpatialEngine.setDistance. Se mueve aquí, con el RIR,
+            // para no perder la función al retirar esa tarjeta.
+            LabeledSlider("Distancia/Reflexiones", reflectionDistance, 0.5f..2.0f, "%.2f m") { v ->
+                reflectionDistance = v
+                IvannaSpatialEngine.setDistance(v)
+            }
+            Text(
+                "Reflexiones: dist=${"%.2f".format(IvannaSpatialEngine.distanceMeters)} m · " +
+                "delay=${"%.1f".format(IvannaSpatialEngine.reflectionDelayMs)} ms · " +
+                "gain=${"%.2f".format(IvannaSpatialEngine.reflectionGain)}",
+                color = AuroraCyan, style = IvannaType.Telemetry
+            )
             LabeledSlider("Reverb de objetos", state.objectReverbLevel, 0f..1f, "%.2f") { v ->
                 update { it.copy(objectReverbLevel = v) }
                 IvannaSpatialManager.setReverbLevel(v)
@@ -542,12 +604,8 @@ fun SpatialAudioPanel(
             )
         }
 
-        // ── 5 Ejes de Supremacía Cuántico-Neuromórfica (C++23 Lock-Free) ──
-        WarpedLatticeAxisCard(supremeState, supremeTelemetry, ::updateSupreme)
-        TransharmonicCvnnAxisCard(supremeState, supremeTelemetry, ::updateSupreme)
-        SnnNmfHoaAxisCard(supremeState, supremeTelemetry, ::updateSupreme)
-        PinnaManifoldAxisCard(supremeState, supremeTelemetry, ::updateSupreme)
-        ShmFarrowArbitratorAxisCard(supremeState, supremeTelemetry, ::updateSupreme)
+        // REORG 524 (DUP-09): las 5 tarjetas de ejes supremos vivían aquí
+        // y en el Hub (SupremeFiveAxesScreen). Quedan solo en el Hub.
     }
 }
 

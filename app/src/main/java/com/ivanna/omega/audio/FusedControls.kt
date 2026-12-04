@@ -315,6 +315,12 @@ data class DynamicsControls(
     val compRatio: Float = 1.0f,       // ratio 1..20 (1 = sin compresión).
     val exciter: Float = 0.0f,         // exciter 0..1.
     val voice: Float = 0.0f,           // voz / prosodia 0..1.
+    // REORG 524 (DUP-06, LEGACY): el slider "Inmersividad upmix
+    // (dinámica)" de PULSO se retiró de la superficie — era el segundo
+    // escritor de upmixing_immersivity y en Ruta B no llegaba (el mapa
+    // fusionado solo envía spatial.upmixImmersivity, el dueño único:
+    // ORBE → "Inmersividad upmix"). El campo se conserva en el modelo
+    // para no romper perfiles guardados; no tiene UI.
     val upmixImmersivity: Float = 0.0f, // inmersión del upmixer espacial 0..2 (0 = off).
     // v2.5.522 (FORMATO .ivanna, ítem 12 de la auditoría 521): attack/
     // release del compresor multibanda. ANTES eran fijos 5/100 ms en

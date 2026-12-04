@@ -462,7 +462,7 @@ fun FusedOperatorsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FusedActionButton(
-                    label = "TODO NEUTRO",
+                    label = "NEUTRO (todo a 0)",
                     enabled = true,
                     modifier = Modifier.weight(1f)
                 ) {
@@ -474,8 +474,14 @@ fun FusedOperatorsScreen(
                     FusedControlsBridge.safeSetFusedNeutral()
                     fusedStore.saveFusedControls(neutral)
                 }
+                // REORG 524 (DUP-17 / P10): "RESTABLECER" era ambiguo
+                // (parecía el neutro de al lado y el de SISTEMA, que
+                // además borra el perfil). Este botón restaura los
+                // VALORES DE FÁBRICA (FusedControls() con amounts en
+                // 1.0/ATREVIDA), no el neutro. El borrado de perfil
+                // vive solo en SISTEMA → "RESTABLECER Y BORRAR PERFIL".
                 FusedActionButton(
-                    label = "RESTABLECER",
+                    label = "VALORES DE FÁBRICA",
                     enabled = true,
                     modifier = Modifier.weight(1f)
                 ) {
@@ -504,6 +510,48 @@ fun FusedOperatorsScreen(
                 ) { onOpenAprende() }
             }
 
+            // REORG 524: OPERADORES en orden de cadena de señal —
+            // VOLTERRA (transductor) → ORBE (cabeza/espacial) → HOLOS
+            // (campo) → ARMONÍA (tono) → PULSO (dinámica) → SALA VIVA
+            // (sala) → NEURO (cerebro) → FotoHolo. Cada operador: 1
+            // slider principal + detalle al tocar la tarjeta.
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OperatorCard(
+                    title = "VOLTERRA·Ω",
+                    subtitle = "Corrector de transductor",
+                    neutral = controls.transducer.isNeutral(),
+                    modifier = Modifier.weight(1f),
+                    abActive = "volterra" in abNeutralOps,
+                    onAbToggle = {
+                        toggleOperatorAb("volterra") { c ->
+                            c.copy(transducer = c.transducer.copy(correction = 0.0f, temporalAmount = 0.0f))
+                        }
+                    }
+                ) {
+                    val t = controls.transducer
+                    FusedSliderRow(
+                        label = "Corrección", value = t.correction, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Corrección 0..1",
+                        spec = FusedControlSpecs.volterraCorrection,
+                    ) { update(controls.copy(transducer = t.copy(correction = it))) }
+                    FusedSliderRow(
+                        label = "Dinámica temporal", value = t.temporalAmount, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Dinámica espacial temporal 0..1",
+                        spec = FusedControlSpecs.volterraTemporal,
+                    ) { update(controls.copy(transducer = t.copy(temporalAmount = it))) }
+                    FusedSwitchRow(
+                        label = "Sensado Back-EMF", checked = t.emfEnabled,
+                        spec = FusedControlSpecs.volterraEmf,
+                    ) { update(controls.copy(transducer = t.copy(emfEnabled = it))) }
+                }
+            }
+
                         // ── SECCIÓN AUDÍFONOS ──────────────────────────────────────────
             // Solo audífonos: HRTF, seguimiento de cabeza, parallax. Con
             // bocinas estos controles no hacen nada útil (ver cabecera).
@@ -530,7 +578,7 @@ fun FusedOperatorsScreen(
                 ) {
                     val s = controls.spatial
                     FusedSliderRow(
-                        label = "Azimut (°)", value = s.azimuthDeg, range = -180f..180f,
+                        label = "Azimut ORBE (°)", value = s.azimuthDeg, range = -180f..180f,
                         format = { "%.0f°".format(it) },
                         hint = "Azimut −180..180°",
                         spec = FusedControlSpecs.orbeAzimuth,
@@ -569,7 +617,7 @@ fun FusedOperatorsScreen(
             }
 
             // ── SECCIÓN SISTEMAS 2.0 EN ADELANTE ───────────────────────────
-            // Bocinas 2.0 en adelante (Genezi): XTC, SALA VIVA, corrector
+            // Bocinas 2.0 en adelante (Genezi): XTC y corrector
             // del altavoz. Es la escucha principal de IVANNA.
             RouteSectionHeader(RouteSection.SISTEMAS_2_0)
             Row(
@@ -604,180 +652,10 @@ fun FusedOperatorsScreen(
                         spec = FusedControlSpecs.orbeXtc,
                     ) { update(controls.copy(spatial = s.copy(xtcEnabled = it))) }
                 }
-                OperatorCard(
-                    title = "SALA VIVA",
-                    subtitle = "Oyente + sala",
-                    neutral = controls.listenerRoom.isNeutral(),
-                    modifier = Modifier.weight(1f),
-                    abActive = "sala" in abNeutralOps,
-                    onAbToggle = {
-                        toggleOperatorAb("sala") { c ->
-                            c.copy(listenerRoom = c.listenerRoom.copy(
-                                roomWet = 0.0f, hearingProfile = FusedHearingProfile.FLAT,
-                                signatureRoom = 0, roomCorrDb = List(10) { 0.0f },
-                            ))
-                        }
-                    }
-                ) {
-                    val r = controls.listenerRoom
-                    FusedSliderRow(
-                        label = "RT60 (s)", value = r.rt60Sec, range = 0.05f..1.5f,
-                        format = { "%.2f s".format(it) },
-                        hint = "RT60 0.05..1.5 s",
-                        spec = FusedControlSpecs.salaRoom,
-                    ) { update(controls.copy(listenerRoom = r.copy(rt60Sec = it))) }
-                    FusedSliderRow(
-                        label = "Tamaño de sala (m)", value = r.roomSizeM, range = 2f..12f,
-                        format = { "%.1f m".format(it) },
-                        hint = "Tamaño 2..12 m",
-                        spec = FusedControlSpecs.salaRoom,
-                    ) { update(controls.copy(listenerRoom = r.copy(roomSizeM = it))) }
-                    FusedSliderRow(
-                        label = "Wet RIR", value = r.roomWet, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Wet RIR 0..1",
-                        spec = FusedControlSpecs.salaRoom,
-                    ) { update(controls.copy(listenerRoom = r.copy(roomWet = it))) }
-                    FusedOptionRow(
-                        label = "Perfil auditivo",
-                        options = FusedHearingProfile.entries.map { it.label },
-                        selected = r.hearingProfile.ordinal,
-                        spec = FusedControlSpecs.salaHearing,
-                    ) {
-                        update(controls.copy(listenerRoom = r.copy(hearingProfile = FusedHearingProfile.entries[it])))
-                    }
-                    FusedOptionRow(
-                        label = "Sala firma (medida)",
-                        options = listOf("Ninguna") + SignatureRooms.rooms.map { it.name },
-                        selected = r.signatureRoom,
-                        spec = FusedControlSpecs.salaSignatureRoom,
-                    ) {
-                        // applyTo pone signatureRoom + su RT60/tamaño/wet
-                        // medidos (0 solo quita la sala, el resto intacto).
-                        // El id viaja a Ruta A por el slot JNI 62.
-                        update(controls.copy(listenerRoom = SignatureRooms.applyTo(r, it)))
-                    }
-                    Text(
-                        "Corrección de sala por banda (10 bandas, solo corte −12..0 dB). " +
-                            "En 0.0 dB en las 10 bandas manda la medición guardada; " +
-                            "al mover una banda, manda tu ajuste.",
-                        color = ivannaColors.textSecondary, style = IvannaType.Telemetry
-                    )
-                    // Fase 2 UI: controles nuevos (§C.1 del mapa). Las 10
-                    // bandas son las de RoomProbe (31.5 Hz–16 kHz, una
-                    // octava, Q ≈ 1.41); viajan por roomCorrDb0..9 del JNI
-                    // fusionado y se persisten con el resto de FUSIÓN.
-                    fun setRoomCorrBand(i: Int, v: Float) {
-                        update(controls.copy(listenerRoom = r.copy(roomCorrDb = r.roomCorrDb.toMutableList().also { it[i] = v })))
-                    }
-                    FusedSliderRow(
-                        label = "31.5 Hz", value = r.roomCorrDb[0], range = -12f..0f,
-                        format = { "${"%+.1f".format(it)} dB" },
-                        hint = "Banda 31.5 Hz −12..0 dB (solo corte)",
-                        spec = FusedControlSpecs.salaRoomCorr,
-                    ) { setRoomCorrBand(0, it) }
-                    FusedSliderRow(
-                        label = "63 Hz", value = r.roomCorrDb[1], range = -12f..0f,
-                        format = { "${"%+.1f".format(it)} dB" },
-                        hint = "Banda 63 Hz −12..0 dB (solo corte)",
-                        spec = FusedControlSpecs.salaRoomCorr,
-                    ) { setRoomCorrBand(1, it) }
-                    FusedSliderRow(
-                        label = "125 Hz", value = r.roomCorrDb[2], range = -12f..0f,
-                        format = { "${"%+.1f".format(it)} dB" },
-                        hint = "Banda 125 Hz −12..0 dB (solo corte)",
-                        spec = FusedControlSpecs.salaRoomCorr,
-                    ) { setRoomCorrBand(2, it) }
-                    FusedSliderRow(
-                        label = "250 Hz", value = r.roomCorrDb[3], range = -12f..0f,
-                        format = { "${"%+.1f".format(it)} dB" },
-                        hint = "Banda 250 Hz −12..0 dB (solo corte)",
-                        spec = FusedControlSpecs.salaRoomCorr,
-                    ) { setRoomCorrBand(3, it) }
-                    FusedSliderRow(
-                        label = "500 Hz", value = r.roomCorrDb[4], range = -12f..0f,
-                        format = { "${"%+.1f".format(it)} dB" },
-                        hint = "Banda 500 Hz −12..0 dB (solo corte)",
-                        spec = FusedControlSpecs.salaRoomCorr,
-                    ) { setRoomCorrBand(4, it) }
-                    FusedSliderRow(
-                        label = "1 kHz", value = r.roomCorrDb[5], range = -12f..0f,
-                        format = { "${"%+.1f".format(it)} dB" },
-                        hint = "Banda 1 kHz −12..0 dB (solo corte)",
-                        spec = FusedControlSpecs.salaRoomCorr,
-                    ) { setRoomCorrBand(5, it) }
-                    FusedSliderRow(
-                        label = "2 kHz", value = r.roomCorrDb[6], range = -12f..0f,
-                        format = { "${"%+.1f".format(it)} dB" },
-                        hint = "Banda 2 kHz −12..0 dB (solo corte)",
-                        spec = FusedControlSpecs.salaRoomCorr,
-                    ) { setRoomCorrBand(6, it) }
-                    FusedSliderRow(
-                        label = "4 kHz", value = r.roomCorrDb[7], range = -12f..0f,
-                        format = { "${"%+.1f".format(it)} dB" },
-                        hint = "Banda 4 kHz −12..0 dB (solo corte)",
-                        spec = FusedControlSpecs.salaRoomCorr,
-                    ) { setRoomCorrBand(7, it) }
-                    FusedSliderRow(
-                        label = "8 kHz", value = r.roomCorrDb[8], range = -12f..0f,
-                        format = { "${"%+.1f".format(it)} dB" },
-                        hint = "Banda 8 kHz −12..0 dB (solo corte)",
-                        spec = FusedControlSpecs.salaRoomCorr,
-                    ) { setRoomCorrBand(8, it) }
-                    FusedSliderRow(
-                        label = "16 kHz", value = r.roomCorrDb[9], range = -12f..0f,
-                        format = { "${"%+.1f".format(it)} dB" },
-                        hint = "Banda 16 kHz −12..0 dB (solo corte)",
-                        spec = FusedControlSpecs.salaRoomCorr,
-                    ) { setRoomCorrBand(9, it) }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SpecInfoButtonSmall(spec = FusedControlSpecs.salaSweep)
-                        Text(
-                            sweepSummary,
-                            color = ivannaColors.textSecondary, style = IvannaType.Telemetry
-                        )
-                    }
-                }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OperatorCard(
-                    title = "VOLTERRA·Ω",
-                    subtitle = "Corrector de transductor",
-                    neutral = controls.transducer.isNeutral(),
-                    modifier = Modifier.weight(1f),
-                    abActive = "volterra" in abNeutralOps,
-                    onAbToggle = {
-                        toggleOperatorAb("volterra") { c ->
-                            c.copy(transducer = c.transducer.copy(correction = 0.0f, temporalAmount = 0.0f))
-                        }
-                    }
-                ) {
-                    val t = controls.transducer
-                    FusedSliderRow(
-                        label = "Corrección", value = t.correction, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Corrección 0..1",
-                        spec = FusedControlSpecs.volterraCorrection,
-                    ) { update(controls.copy(transducer = t.copy(correction = it))) }
-                    FusedSliderRow(
-                        label = "Dinámica temporal", value = t.temporalAmount, range = 0f..1f,
-                        format = { "%.2f".format(it) },
-                        hint = "Dinámica espacial temporal 0..1",
-                        spec = FusedControlSpecs.volterraTemporal,
-                    ) { update(controls.copy(transducer = t.copy(temporalAmount = it))) }
-                    FusedSwitchRow(
-                        label = "Sensado Back-EMF", checked = t.emfEnabled,
-                        spec = FusedControlSpecs.volterraEmf,
-                    ) { update(controls.copy(transducer = t.copy(emfEnabled = it))) }
-                }
-            }
+            // REORG 524: SALA VIVA sale de la fila de bocinas y baja a
+            // su sitio en la cadena (tras PULSO, antes de NEURO). La fila
+            // SISTEMAS 2.0 queda solo con ORBE·Ω — BOCINAS.
 
             // ── SECCIÓN COMPARTIDO ─────────────────────────────────────────
             // Cadena fusionada, EQ, dinámica y cerebro: suena igual con
@@ -819,9 +697,9 @@ fun FusedOperatorsScreen(
                         spec = FusedControlSpecs.orbeDistance,
                     ) { update(controls.copy(spatial = s.copy(distanceM = it))) }
                     FusedSliderRow(
-                        label = "Ancho", value = s.width, range = 0f..2f,
+                        label = "Ancho ORBE", value = s.width, range = 0f..2f,
                         format = { "%.2f".format(it) },
-                        hint = "Ancho 0..2 (1 = neutro)",
+                        hint = "Ancho ORBE 0..2 (1 = neutro) · no es el Ancho M/S de PULSO",
                         spec = FusedControlSpecs.orbeWidth,
                     ) { update(controls.copy(spatial = s.copy(width = it))) }
                     // FUSIÓN (botón Fusión · Genezi, §3.5.1): la opción
@@ -1137,15 +1015,160 @@ fun FusedOperatorsScreen(
                         hint = "Voz 0..1",
                         spec = FusedControlSpecs.dynVoice,
                     ) { update(controls.copy(dynamics = d.copy(voice = it))) }
-                    // Fase 2 UI: control nuevo (§C.1 del mapa). Viaja por
-                    // dynUpmix del JNI fusionado; el A/B de PULSO ya lo
-                    // pone a 0. Nivel SIN DEFINIR en el mapa.
+                    // REORG 524 (DUP-06): el slider "Inmersividad upmix
+                    // (dinámica)" se RETIRÓ de la superficie. Era el
+                    // segundo escritor de upmixing_immersivity: el mapa
+                    // fusionado solo envía el valor espacial (ORBE) y en
+                    // Ruta B este slider no llegaba (FusedControls.kt
+                    // U1: "Dueño único: SpatialControls"). El campo
+                    // dynamics.upmixImmersivity se conserva en el modelo
+                    // como LEGACY (sin UI) para no romper perfiles
+                    // guardados; el dueño único es ORBE → "Inmersividad
+                    // upmix" (arriba, en ORBE·Ω — COMPARTIDO).
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OperatorCard(
+                    title = "SALA VIVA",
+                    subtitle = "Oyente + sala",
+                    neutral = controls.listenerRoom.isNeutral(),
+                    modifier = Modifier.weight(1f),
+                    abActive = "sala" in abNeutralOps,
+                    onAbToggle = {
+                        toggleOperatorAb("sala") { c ->
+                            c.copy(listenerRoom = c.listenerRoom.copy(
+                                roomWet = 0.0f, hearingProfile = FusedHearingProfile.FLAT,
+                                signatureRoom = 0, roomCorrDb = List(10) { 0.0f },
+                            ))
+                        }
+                    }
+                ) {
+                    val r = controls.listenerRoom
                     FusedSliderRow(
-                        label = "Inmersividad upmix (dinámica)", value = d.upmixImmersivity, range = 0f..2f,
+                        label = "RT60 · SALA VIVA (s)", value = r.rt60Sec, range = 0.05f..1.5f,
+                        format = { "%.2f s".format(it) },
+                        hint = "RT60 0.05..1.5 s",
+                        spec = FusedControlSpecs.salaRoom,
+                    ) { update(controls.copy(listenerRoom = r.copy(rt60Sec = it))) }
+                    FusedSliderRow(
+                        label = "Tamaño de sala (m)", value = r.roomSizeM, range = 2f..12f,
+                        format = { "%.1f m".format(it) },
+                        hint = "Tamaño 2..12 m",
+                        spec = FusedControlSpecs.salaRoom,
+                    ) { update(controls.copy(listenerRoom = r.copy(roomSizeM = it))) }
+                    FusedSliderRow(
+                        label = "Wet RIR · SALA VIVA", value = r.roomWet, range = 0f..1f,
                         format = { "%.2f".format(it) },
-                        hint = "Inmersividad dinámica 0..2 (0 = apagado)",
-                        spec = FusedControlSpecs.dynUpmixImmersivity,
-                    ) { update(controls.copy(dynamics = d.copy(upmixImmersivity = it))) }
+                        hint = "Wet RIR 0..1",
+                        spec = FusedControlSpecs.salaRoom,
+                    ) { update(controls.copy(listenerRoom = r.copy(roomWet = it))) }
+                    FusedOptionRow(
+                        label = "Perfil auditivo",
+                        options = FusedHearingProfile.entries.map { it.label },
+                        selected = r.hearingProfile.ordinal,
+                        spec = FusedControlSpecs.salaHearing,
+                    ) {
+                        update(controls.copy(listenerRoom = r.copy(hearingProfile = FusedHearingProfile.entries[it])))
+                    }
+                    FusedOptionRow(
+                        label = "Sala firma (medida)",
+                        options = listOf("Ninguna") + SignatureRooms.rooms.map { it.name },
+                        selected = r.signatureRoom,
+                        spec = FusedControlSpecs.salaSignatureRoom,
+                    ) {
+                        // applyTo pone signatureRoom + su RT60/tamaño/wet
+                        // medidos (0 solo quita la sala, el resto intacto).
+                        // El id viaja a Ruta A por el slot JNI 62.
+                        update(controls.copy(listenerRoom = SignatureRooms.applyTo(r, it)))
+                    }
+                    Text(
+                        "Corrección de sala por banda (10 bandas, solo corte −12..0 dB). " +
+                            "En 0.0 dB en las 10 bandas manda la medición guardada; " +
+                            "al mover una banda, manda tu ajuste.",
+                        color = ivannaColors.textSecondary, style = IvannaType.Telemetry
+                    )
+                    // Fase 2 UI: controles nuevos (§C.1 del mapa). Las 10
+                    // bandas son las de RoomProbe (31.5 Hz–16 kHz, una
+                    // octava, Q ≈ 1.41); viajan por roomCorrDb0..9 del JNI
+                    // fusionado y se persisten con el resto de FUSIÓN.
+                    fun setRoomCorrBand(i: Int, v: Float) {
+                        update(controls.copy(listenerRoom = r.copy(roomCorrDb = r.roomCorrDb.toMutableList().also { it[i] = v })))
+                    }
+                    FusedSliderRow(
+                        label = "31.5 Hz", value = r.roomCorrDb[0], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 31.5 Hz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(0, it) }
+                    FusedSliderRow(
+                        label = "63 Hz", value = r.roomCorrDb[1], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 63 Hz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(1, it) }
+                    FusedSliderRow(
+                        label = "125 Hz", value = r.roomCorrDb[2], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 125 Hz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(2, it) }
+                    FusedSliderRow(
+                        label = "250 Hz", value = r.roomCorrDb[3], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 250 Hz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(3, it) }
+                    FusedSliderRow(
+                        label = "500 Hz", value = r.roomCorrDb[4], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 500 Hz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(4, it) }
+                    FusedSliderRow(
+                        label = "1 kHz", value = r.roomCorrDb[5], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 1 kHz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(5, it) }
+                    FusedSliderRow(
+                        label = "2 kHz", value = r.roomCorrDb[6], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 2 kHz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(6, it) }
+                    FusedSliderRow(
+                        label = "4 kHz", value = r.roomCorrDb[7], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 4 kHz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(7, it) }
+                    FusedSliderRow(
+                        label = "8 kHz", value = r.roomCorrDb[8], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 8 kHz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(8, it) }
+                    FusedSliderRow(
+                        label = "16 kHz", value = r.roomCorrDb[9], range = -12f..0f,
+                        format = { "${"%+.1f".format(it)} dB" },
+                        hint = "Banda 16 kHz −12..0 dB (solo corte)",
+                        spec = FusedControlSpecs.salaRoomCorr,
+                    ) { setRoomCorrBand(9, it) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpecInfoButtonSmall(spec = FusedControlSpecs.salaSweep)
+                        Text(
+                            sweepSummary,
+                            color = ivannaColors.textSecondary, style = IvannaType.Telemetry
+                        )
+                    }
                 }
             }
 
@@ -1251,6 +1274,7 @@ fun FusedOperatorsScreen(
                 }
             }
 
+
             // ── FOTOHOLO·Ω ───────────────────────────────────────────────
             // 520 ítem 1 (P0): el interruptor FotoHolo + estado vivo del
             // daemon (publicado/encendido/intensidad/generación) vivía solo
@@ -1260,6 +1284,7 @@ fun FusedOperatorsScreen(
             FotoHoloCard()
 
             Spacer(Modifier.height(8.dp))
+
             }
     }
 }

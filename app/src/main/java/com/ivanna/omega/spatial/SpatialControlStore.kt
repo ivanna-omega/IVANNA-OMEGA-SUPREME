@@ -3,14 +3,21 @@ package com.ivanna.omega.spatial
 import android.content.Context
 
 /**
- * SpatialControlStore — persistencia de los controles HRTF/RIR/SAF.
+ * SpatialControlStore — persistencia de los controles SAF (+ legacy).
  * SharedPreferences (mismo patrón que ParameterStore). Sobrevive cierres
  * y reboots; al abrir la app la UI restaura y reenvía la config al motor.
+ *
+ * REORG 524 (DUP-10/11/12): los campos HRTF/RIR de abajo son LEGACY en
+ * este store: ningún UI los edita ya (su dueño único es SpatialAudioPanel,
+ * con sus propias prefs). Se conservan y se siguen persistiendo para no
+ * romper prefs guardadas ni el `SpatialConfig` que lee SpatialControlPanel
+ * (SAF, reflectionDistance y upmixer siguen vivos aquí).
  */
 object SpatialControlStore {
     private const val PREFS = "ivanna_spatial_control"
 
     data class SpatialConfig(
+        // LEGACY (REORG 524): HRTF/RIR viven en SpatialAudioPanel.
         val hrtfEnabled: Boolean = true,
         val hrtfSubject: String = "MIT KEMAR",
         val rirEnabled: Boolean = true,

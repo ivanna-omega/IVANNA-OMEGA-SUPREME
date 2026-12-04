@@ -301,7 +301,14 @@ fun ControlTabScreen(
         roomProgress = roomProgress,
         roomStatus = roomStatus,
         onRoomMeasure = { roomLauncher.launch() },
-        onRoomToggle = { en -> roomLauncher.toggle(en) },
+        // REORG 524 (DUP-15): apagar la corrección medida pone también
+        // las 10 bandas manuales a 0 (regla del dueño: en 0.0 dB en las
+        // 10 bandas manda la medición guardada; si no, mandarían las
+        // bandas y la medición quedaría tapada en silencio).
+        onRoomToggle = { en ->
+            roomLauncher.toggle(en)
+            if (!en) pushFused(fusedControls.copy(listenerRoom = fusedControls.listenerRoom.copy(roomCorrDb = List(10) { 0.0f })))
+        },
         onRoomClear = { roomLauncher.clear() },
         sweepBusy = sweepBusy,
         sweepProgress = sweepProgress,
@@ -314,13 +321,15 @@ fun ControlTabScreen(
         initialAuxXoverHz = paramStore.getAuxXoverHz(),
         initialAuxCoherence = paramStore.getAuxCoherence(),
         // ── v2.5.473 §1.3 C1–C8: estado fusionado hoisteado ────────────────
-        initialMasterDb = dsp.value.master,
+        // REORG 524 (DUP-02/05): initialMasterDb / initialSpatialModeSpeakers
+        // / onMasterChange / onSpatialModeChange retirados (dueños únicos:
+        // volumen en ESCUCHA, salida en OPERADORES). La salida se lee aquí
+        // como etiqueta del modo espacial vivo.
+        spatialModeLabel = fusedControls.spatial.mode.label,
         initialFusedOrbe = fusedControls.spatial.amount,
         initialFusedHolos = fusedControls.field.amount,
         initialFusedPhi = fusedControls.field.phiAmount,
         initialFusedVolterra = fusedControls.transducer.correction > 0f,
-        initialSpatialModeSpeakers = fusedControls.spatial.mode == com.ivanna.omega.audio.FusedSpatialMode.SPEAKERS ||
-            fusedControls.spatial.mode == com.ivanna.omega.audio.FusedSpatialMode.GENEZI,
         initialCaptureActive = captureActive,
         // F4b — selector de ruta junto al panel de métricas.
         routeSelection = routeSelection,
@@ -331,16 +340,6 @@ fun ControlTabScreen(
         metrics              = metrics,
         adaptiveTelemetry    = adaptiveTelemetry,
         routeState           = routeState,
-        onMasterChange = { v ->
-            dsp.value = dsp.value.copy(master = v); dsp.value.pushToNative()
-            if (PiLstmBridge.isReady) PiLstmBridge.setMasterGain(v)
-        },
-        onSpatialModeChange = { speakers ->
-            pushFused(fusedControls.copy(spatial = fusedControls.spatial.copy(
-                mode = if (speakers) com.ivanna.omega.audio.FusedSpatialMode.SPEAKERS
-                       else com.ivanna.omega.audio.FusedSpatialMode.HEADPHONES
-            )))
-        },
         onToggleCapture = onToggleCapture,
         onOpenFusion = onOpenAdaptiveTab,
         // ── Organismo (v2.5.506): interruptor maestro + indicador ──────────

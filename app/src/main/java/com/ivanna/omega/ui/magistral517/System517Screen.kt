@@ -49,7 +49,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.ivanna.omega.BuildConfig
 import com.ivanna.omega.audio.FusedControls
-import com.ivanna.omega.audio.FusedControlsBridge
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.ui.DevMode
 import com.ivanna.omega.ui.IvannaRoute
@@ -198,15 +197,17 @@ fun System517Screen(
                         val store = ParameterStore(context)
                         store.saveFusedControls(FusedControls())
                         store.setCurrentAudioProfileId(null)
-                        // 520 ítem 2 (P0): empujar el neutro al motor EN EL
-                        // ACTO (mismo safeSetFusedNeutral de TODO NEUTRO en
-                        // FusedOperatorsScreen). Antes solo se persistía el
-                        // neutro y el motor conservaba los valores viejos
-                        // hasta el próximo push.
-                        FusedControlsBridge.safeSetFusedNeutral()
+                        // REORG 524 (DUP-17): el safeSetFusedNeutral() salió
+                        // de aquí. Era el segundo "restablecer": empujaba el
+                        // NEUTRO (todo a 0) al motor, no los valores de
+                        // fábrica, y duplicaba el botón de OPERADORES
+                        // ("VALORES DE FÁBRICA", que sí empuja la fábrica en
+                        // vivo). Este botón solo restaura la fábrica
+                        // persistida y borra el perfil; el motor la toma al
+                        // aplicar el próximo perfil o al reabrir.
                     }
-                    resetMessage = "Valores restablecidos y empujados al motor: FUSIÓN a fábrica y perfil borrado (al abrir, vuelve Rock 70s)."
-                }) { Text("RESTABLECER VALORES") }
+                    resetMessage = "Fusión restablecida a valores de fábrica y perfil borrado (al abrir, vuelve Rock 70s)."
+                }) { Text("RESTABLECER Y BORRAR PERFIL") }
                 if (resetMessage.isNotEmpty()) {
                     Text(resetMessage, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                 }

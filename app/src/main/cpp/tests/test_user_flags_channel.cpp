@@ -323,8 +323,13 @@ TEST(MagiskTextCommands, EveryControlReachesTheSnapshotAndUnknownIsRejected) {
     EXPECT_EQ(std::string(reply).find("text_echo"), std::string::npos);
 }
 
-// Los sliders PF (EQ/compresor del panel DSP) deben llegar al efecto, pero el primer vector (defaults
+// Los sliders PF (EQ del panel DSP) deben llegar al efecto, pero el primer vector (defaults
 // de la app al arrancar) solo fija la linea base: no cambia el sonido del sistema.
+// REORG 524 (DUP-07): PF[3]/PF[4] (alpha/beta) ya NO derivan el compresor:
+// el dueño único del umbral/ratio es PULSO (SET_PERCEPTUAL_STATE
+// "compressor"). PF solo se guarda en pf_params; el compresor solo se
+// mueve por la vía fusionada. La EQ global (eq_gains, delta de PF[9])
+// sigue llegando por command_server.cpp.
 TEST(MagiskTextCommands, PfSlidersReachEffectFieldsButBootDefaultsDoNot) {
     Harness h;
     CommandServer cs;
@@ -342,8 +347,10 @@ TEST(MagiskTextCommands, PfSlidersReachEffectFieldsButBootDefaultsDoNot) {
 
     cs.handleJsonCommand("{\"action\":\"SET_PF_PARAMS\",\"params\":[0.45,0.32,0.7,0.5,0.2,0.72,1000,0.707,0,3,0,0,0]}", reply, sizeof reply);
     OmegaDspSnapshot s1 = snap();
-    EXPECT_NEAR(s1.compressor, -12.f, 1e-3f);                  // -24 + 0.5*24
-    EXPECT_NEAR(s1.comp_amount, 0.2f*19.f/7.f, 1e-3f);
+    EXPECT_EQ(s1.compressor, s0.compressor);                    // DUP-07: PF ya NO mueve el compresor
+    EXPECT_EQ(s1.comp_amount, s0.comp_amount);                  // DUP-07: PF ya NO mueve comp_amount
+    EXPECT_EQ(s1.pf_params[3], 0.5f);                           // PF[3] sí se guarda (telemetría)
+    EXPECT_EQ(s1.pf_params[4], 0.2f);                           // PF[4] sí se guarda (telemetría)
     EXPECT_NEAR(s1.eq_gains[3], s0.eq_gains[3] + 3.f, 1e-3f);  // mid +3 dB desplaza el EQ global
     EXPECT_NEAR(s1.eq_gains[9], s0.eq_gains[9] + 3.f, 1e-3f);
 }

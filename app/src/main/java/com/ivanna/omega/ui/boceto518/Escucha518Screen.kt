@@ -38,8 +38,11 @@ import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,13 +65,14 @@ import androidx.compose.ui.unit.dp
 import com.ivanna.omega.R
 import com.ivanna.omega.audio.FusedControls
 import com.ivanna.omega.audio.FusedControlsBridge
+import com.ivanna.omega.audio.FusedSpatialMode
+import com.ivanna.omega.audio.ProfilesLoader
 import com.ivanna.omega.audio.MetricFreshness
 import com.ivanna.omega.audio.OmegaMetrics
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.dsp.DSPState
 import com.ivanna.omega.ui.FusionSection
 import com.ivanna.omega.ui.IvannaRoute
-import com.ivanna.omega.ui.Slider as SafmusSlider
 import com.ivanna.omega.ui.magistral517.Accent517
 import com.ivanna.omega.ui.magistral517.Outline517
 import com.ivanna.omega.ui.magistral517.ShapeCard517
@@ -91,12 +95,22 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 /**
- * Consola518Screen — la pantalla CONSOLA del boceto 518 de Esse.
+ * Escucha518Screen — la pantalla ESCUCHA (Home) del boceto 518 de Esse.
+ *
+ * REORG 524: la antigua CONSOLA pasa a llamarse ESCUCHA y es la única
+ * Home: lo diario y a la mano — buscador de controles, estado del motor,
+ * tarjeta "AHORA ESTOY ESCUCHANDO" (salida + sala + perfil), botón
+ * MEDIR, A/B global, tarjetas de ORBE·Ω y HOLOS·Ω (lectura + salto al
+ * operador) y el EQ como espejo de ARMONÍA al final. Los controles
+ * diarios ya no viven en dos sitios: aquí solo se LEE o se salta al
+ * dueño; el único ajuste que se mueve aquí es la salida (espejo del
+ * modo espacial de ORBE, mismo estado) y la EQ (espejo de ARMONÍA).
  *
  * Es la primera pantalla al abrir la app: fondo casi negro, barra superior
- * (menú · avatar · más), tarjeta principal con isla/notch, medidor de
- * espectro dorado, niveles IN/OUT, tres estadísticas, botón maestro
- * IVANNA ACTIVA + centrar ORBE, y las tarjetas de ORBE·Ω y HOLOS·Ω.
+ * (menú · avatar · más), buscador, tarjeta principal con isla/notch,
+ * medidor de espectro dorado, niveles IN/OUT, tres estadísticas, botón
+ * maestro IVANNA ACTIVA + A/B + centrar ORBE, y las tarjetas de ORBE·Ω
+ * y HOLOS·Ω.
  *
  * Cableado real (nada fingido):
  * - Hora, batería y red de la tarjeta: valores VIVOS del teléfono (reloj,
@@ -117,11 +131,21 @@ import kotlin.math.sin
  *   pushToNative). Activo = procesa; en pausa = bypass bit-exacto.
  * - Botón objetivo: centra ORBE (azimut 0°, distancia 1.0 m) en los
  *   FusedControls vivos, con empuje + persistencia.
- * - Tarjetas ORBE/HOLOS: slider CANTIDAD 0..1 cableado a
- *   FusedControls.spatial.amount / field.amount (debounce 120 ms +
- *   persistencia en ParameterStore, mismo patrón que
- *   FusedOperatorsScreen). Tocar la cabecera abre la ficha del operador
- *   en la pestaña OPERADORES.
+ * - Tarjetas ORBE/HOLOS (REORG 524, DUP-03/04): SIN slider. Eran el
+ *   segundo escritor de las cantidades: el mismo amount vivía aquí y en
+ *   OPERADORES. Aquí solo se LEE el valor vivo y tocar la tarjeta abre
+ *   la ficha del operador en OPERADORES, donde se mueve de verdad.
+ * - Buscador de controles (P8): filtra destinos reales (operadores,
+ *   medir cabeza/sala, HRTF, perfiles, sistema, laboratorio) y salta
+ *   al dueño de cada uno. Nunca inventa destinos.
+ * - "AHORA ESTOY ESCUCHANDO" (P11): salida (3 chips: Audífonos /
+ *   Bocinas · Genezi / Fusión · Genezi — espejo del modo espacial de
+ *   ORBE, mismo estado y mismo puente), línea de sala (medida con N
+ *   bandas o "sin medir — MEDIR") y línea de perfil (nombre vivo +
+ *   CAMBIAR PERFIL → pestaña PERFILES).
+ * - A/B global: guarda los FusedControls actuales (A), empuja el
+ *   neutro (B) y al tocar de nuevo restaura A. Sin stash no restaura.
+ * - EQ al final: Eq518Screen, espejo de ARMONÍA (DUP-01), mismo estado.
  * - Menús (hamburguesa y ···): destinos reales montados en el NavHost
  *   de MainActivity. El punto azul de la hamburguesa es un aviso real:
  *   aparece cuando el daemon NO está alcanzable (Ruta B sin daemon).
@@ -131,11 +155,12 @@ import kotlin.math.sin
  * del asistente, no para la app: nada aquí queda pendiente de ella.
  */
 @Composable
-fun Consola518Screen(
+fun Escucha518Screen(
     dsp: MutableState<DSPState>,
     metrics: OmegaMetrics,
     onOpenOperadores: (FusionSection?) -> Unit,
     onOpenOuter: (String) -> Unit,
+    onOpenTab: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -215,6 +240,40 @@ fun Consola518Screen(
 
     var showMenu by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
+
+    // REORG 524: buscador de controles (P8) + A/B global.
+    var query by remember { mutableStateOf("") }
+    var abStash by remember { mutableStateOf<FusedControls?>(null) }
+    var abIsB by remember { mutableStateOf(false) }
+    val profiles = remember { ProfilesLoader.load(context) }
+
+    // Índice de búsqueda: (etiqueta, palabras de búsqueda, destino).
+    // Solo destinos reales montados: operadores, rutas outer y pestañas.
+    val searchHits = remember {
+        listOf(
+            Triple("ORBE · cantidad", "orbe espacial binaural cantidad", { onOpenOperadores(FusionSection.ORBE) }),
+            Triple("HOLOS · cantidad", "holos campo cantidad", { onOpenOperadores(FusionSection.HOLOS) }),
+            Triple("Volterra · transductor", "volterra transductor", { onOpenOperadores(FusionSection.VOLTERRA) }),
+            Triple("ARMONÍA · EQ tonal", "armonia eq ecualizador tonal graves medios agudos presencia", { onOpenOperadores(FusionSection.ARMONIA) }),
+            Triple("EQ · ecualizador", "eq ecualizador curva magistral plano", { onOpenOperadores(FusionSection.ARMONIA) }),
+            Triple("PULSO · compresor", "pulso compresor dinamica", { onOpenOperadores(FusionSection.PULSO) }),
+            Triple("NEURO · cerebro", "neuro cerebro", { onOpenOperadores(FusionSection.NEURO) }),
+            Triple("SALA VIVA · RT60 / Wet RIR", "sala viva rt60 wet rir reverberacion", { onOpenOperadores(FusionSection.SALA) }),
+            Triple("FotoHolo · foto 3D", "fotoholo foto 3d", { onOpenOperadores(null) }),
+            Triple("WFS · frente de onda", "wfs frente onda", { onOpenOperadores(FusionSection.ORBE) }),
+            Triple("HRTF · cabeza", "hrtf cabeza sofa", { onOpenOuter(IvannaRoute.AUDIO_CONTROL_HUB) }),
+            Triple("MEDIR CABEZA · radio de cabeza", "medir cabeza radio kemar", { onOpenOuter(IvannaRoute.HEAD_MEASURE) }),
+            Triple("MEDIR SALA · barrido Genezi", "medir sala barrido genezi", { onOpenOuter(IvannaRoute.CONTROL_CLASICO) }),
+            Triple("Corrección de sala · HCR", "correccion sala hcr medicion", { onOpenOuter(IvannaRoute.CONTROL_CLASICO) }),
+            Triple("Perfiles de sonido", "perfiles sonido perfil", { onOpenTab("tab518_perfiles") }),
+            Triple("Sala y medición", "sala medicion", { onOpenTab("tab518_sala") }),
+            Triple("Sistema", "sistema ajustes", { onOpenTab("tab518_sistema") }),
+            Triple("Laboratorio", "laboratorio", { onOpenOuter(IvannaRoute.LABORATORIO) })
+        )
+    }
+    val filteredHits = if (query.isBlank()) emptyList() else searchHits.filter {
+        query.lowercase().split(" ").all { word -> word.isBlank() || it.second.contains(word) }
+    }.take(8)
 
     Column(
         modifier = modifier
@@ -327,6 +386,46 @@ fun Consola518Screen(
                         text = { Text("Laboratorio") },
                         onClick = { showMore = false; onOpenOuter(IvannaRoute.LABORATORIO) }
                     )
+                }
+            }
+        }
+
+        // ── Buscador de controles (REORG 524, P8) ───────────────────────
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Buscar control…  (ORBE, EQ, medir sala, HRTF…)", color = TextMuted517) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary)
+            )
+            if (query.isNotBlank()) {
+                if (filteredHits.isEmpty()) {
+                    Text(
+                        "Sin destino para “$query”. Prueba ORBE, EQ, PULSO, medir sala o HRTF.",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    filteredHits.forEach { hit ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Surface517,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Outline517.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                hit.first,
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { query = ""; hit.third() }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -460,7 +559,112 @@ fun Consola518Screen(
             )
         }
 
-        // ── IVANNA ACTIVA + centrar ORBE ────────────────────────────────
+        // ── AHORA ESTOY ESCUCHANDO (REORG 524, P11) ─────────────────────
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Surface517,
+            shape = ShapeCard517,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Outline517.copy(alpha = 0.55f)),
+            shadowElevation = 2.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "AHORA ESTOY ESCUCHANDO",
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                // Salida: espejo del modo espacial de ORBE (mismo estado,
+                // mismo puente; el dueño es OPERADORES → ORBE · Modo).
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FusedSpatialMode.entries.forEach { mode ->
+                        val selected = controls.spatial.mode == mode
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MagistralGold else Color.Transparent,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (selected) MagistralGold else Outline517
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                mode.label,
+                                color = if (selected) Color(0xFF241A05) else TextPrimary,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        updateControls(controls.copy(spatial = controls.spatial.copy(mode = mode)))
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+                // Sala: corrección medida (N bandas) o sin medir.
+                val roomEnabled = fusedStore.isRoomCorrectionEnabled()
+                val roomBands = fusedStore.getRoomCorrectionGains()?.size ?: 0
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { if (!roomEnabled) onOpenOuter(IvannaRoute.CONTROL_CLASICO) },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (roomEnabled) "Sala: medida · $roomBands bandas" else "Sala: sin medir — MEDIR",
+                        color = if (roomEnabled) TextPrimary else MagistralGold,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!roomEnabled) {
+                        Icon(
+                            Icons.Filled.KeyboardArrowRight,
+                            contentDescription = "Medir sala",
+                            tint = MagistralGold,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                // Perfil: nombre vivo + cambiar.
+                val profileId = fusedStore.getCurrentAudioProfileId()
+                val profileName = profiles.find { it.id == profileId }?.name ?: "Sin perfil"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Perfil: $profileName",
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "CAMBIAR PERFIL",
+                        color = MagistralGold,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { onOpenTab("tab518_perfiles") }
+                    )
+                }
+                // Botón MEDIR (barrido Genezi / sala).
+                OutlinedButton(
+                    onClick = { onOpenOuter(IvannaRoute.CONTROL_CLASICO) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MagistralGold)
+                ) {
+                    Text("MEDIR · Barrido Genezi / sala", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // ── IVANNA ACTIVA + A/B + centrar ORBE ────────────────────────────
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -500,6 +704,41 @@ fun Consola518Screen(
                         if (ivannaActiva) "IVANNA ACTIVA" else "IVANNA EN PAUSA",
                         color = if (ivannaActiva) Color(0xFF241A05) else TextSecondary,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            // A/B global (REORG 524): A = sonido actual guardado,
+            // B = neutro. Tocar de nuevo restaura A.
+            Surface(
+                shape = CircleShape,
+                color = if (abIsB) MagistralGold else Surface517,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MagistralGold.copy(alpha = 0.6f)),
+                modifier = Modifier.size(60.dp)
+            ) {
+                IconButton(onClick = {
+                    if (abIsB) {
+                        val stash = abStash
+                        if (stash != null) {
+                            controls = stash.clamp()
+                            pushNow(controls)
+                        }
+                        abStash = null
+                        abIsB = false
+                        Toast.makeText(context, "A/B: de vuelta a A", Toast.LENGTH_SHORT).show()
+                    } else {
+                        abStash = controls
+                        val neutral = controls.setNeutral()
+                        controls = neutral
+                        pushNow(controls)
+                        abIsB = true
+                        Toast.makeText(context, "A/B: neutro (B)", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
+                    Text(
+                        if (abIsB) "B" else "A",
+                        color = if (abIsB) Color(0xFF241A05) else MagistralGold,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -552,24 +791,24 @@ fun Consola518Screen(
                 modifier = Modifier.clickable { onOpenOperadores(null) }
             )
         }
+        // REORG 524 (DUP-03/04): tarjetas de lectura + salto al dueño.
+        // Sin slider: la cantidad se mueve en OPERADORES.
         OperatorCard518(
             title = "ORBE·Ω",
             subtitle = "Binaural esférico de campo cercano",
-            amount = controls.spatial.amount,
-            onAmountChange = { v ->
-                updateControls(controls.copy(spatial = controls.spatial.copy(amount = v)))
-            },
+            amountText = "%.2f".format(controls.spatial.amount),
+            amountHint = "Se mueve en OPERADORES → ORBE·Ω",
             onOpenDetail = { onOpenOperadores(FusionSection.ORBE) }
         )
         OperatorCard518(
             title = "HOLOS·Ω",
             subtitle = "Operador único de campo acústico",
-            amount = controls.field.amount,
-            onAmountChange = { v ->
-                updateControls(controls.copy(field = controls.field.copy(amount = v)))
-            },
+            amountText = "%.2f".format(controls.field.amount),
+            amountHint = "Se mueve en OPERADORES → HOLOS·Ω",
             onOpenDetail = { onOpenOperadores(FusionSection.HOLOS) }
         )
+        // EQ espejo de ARMONÍA (REORG 524, DUP-01) al final de ESCUCHA.
+        Eq518Screen(dsp = dsp)
         Spacer(Modifier.height(4.dp))
     }
 }
@@ -683,13 +922,19 @@ private fun SpectrumBar518(index: Int, tick: Int, levelNorm: Float, maxH: Float)
     )
 }
 
-/** Tarjeta de operador con slider CANTIDAD 0..1 (cableado real). */
+/**
+ * Tarjeta de operador de lectura (REORG 524, DUP-03/04).
+ *
+ * Muestra el valor vivo de CANTIDAD y salta a la ficha del operador en
+ * OPERADORES, donde se mueve de verdad. Sin slider: el segundo escritor
+ * de ORBE/HOLOS que vivía en la consola quedó retirado.
+ */
 @Composable
 private fun OperatorCard518(
     title: String,
     subtitle: String,
-    amount: Float,
-    onAmountChange: (Float) -> Unit,
+    amountText: String,
+    amountHint: String,
     onOpenDetail: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -754,19 +999,19 @@ private fun OperatorCard518(
                     color = TextMuted517,
                     style = MaterialTheme.typography.labelSmall
                 )
-                SafmusSlider(
-                    value = amount,
-                    onValueChange = onAmountChange,
-                    valueRange = 0f..1f,
-                    modifier = Modifier.weight(1f)
-                )
+                Spacer(Modifier.weight(1f))
                 Text(
-                    "%.2f".format(amount),
+                    amountText,
                     color = Accent517.gold,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold
                 )
             }
+            Text(
+                amountHint,
+                color = TextSecondary,
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }

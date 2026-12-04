@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ivanna.omega.dsp.NewPhysicsState
+import com.ivanna.omega.ui.theme.TextSecondary
 import com.ivanna.omega.dsp.NewPhysicsStore
 import com.ivanna.omega.dsp.NewPhysicsTelemetryUi
 import com.ivanna.omega.dsp.NewPhysicsV3TelemetryUi
@@ -207,13 +208,15 @@ fun NewPhysicsControlCard(
                 apply(state.copy(airCompMix = it))
             }
             PlainLabelBlock(spec = FusedControlSpecs.npAir)
-            // LEGACY (Fase 2 UI, mapa §B.2): segunda vía de escritura del
-            // radio de cabeza; la canónica es MEDIR CABEZA (HeadMeasureScreen).
-            NpSlider(
-                "Radio Cabeza Personal (${"%.1f".format(state.headRadiusM * 100f)} cm)",
-                state.headRadiusM, 0.065f..0.115f, "%.3f",
-                spec = FusedControlSpecs.npHeadRadius
-            ) { apply(state.copy(headRadiusM = it)) }
+            // REORG 524 (DUP-16): el slider de radio de cabeza salió de
+            // la superficie — era el segundo escritor (el dueño único es
+            // MEDIR CABEZA → ParameterStore.orbe_head_radius_m, que
+            // NewPhysicsStore.load() lee como fuente única). Aquí solo se
+            // LEE el valor vivo, sin slider.
+            Text(
+                text = "Radio de cabeza: ${"%.1f".format(state.headRadiusM * 100f)} cm · se mide en MEDIR CABEZA (OPERADORES → ORBE → MEDIR CABEZA)",
+                color = TextSecondary, style = MaterialTheme.typography.bodySmall
+            )
             PlainLabelBlock(spec = FusedControlSpecs.npHeadRadius)
             NpSlider("Ω Firma Élite Harman2018 − H_b", state.omegaSignatureMix, 0f..1f, "%.2f") {
                 apply(state.copy(omegaSignatureMix = it))

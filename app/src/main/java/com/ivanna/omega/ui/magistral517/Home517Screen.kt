@@ -73,7 +73,7 @@ import com.ivanna.omega.ui.theme.magistralGoldBrush
  * del estado del Organismo cambia amortiguado (el color nunca rebota).
  */
 @Deprecated(
-    "LEGACY 518: la pantalla de inicio es Consola518Screen (ui/boceto518). " +
+    "LEGACY 518: la pantalla de inicio es Escucha518Screen (ui/boceto518). " +
         "Se conserva sin borrar; la usa solo Magistral517Scaffold (legacy)."
 )
 @Composable

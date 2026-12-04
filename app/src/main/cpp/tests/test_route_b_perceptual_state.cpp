@@ -346,20 +346,22 @@ int main() {
         }
     }
 
-    // 11. v2.5.522 (EQ pestaña EQ en Ruta B, auditoría 521 §3.12 ítem 2):
-    // PF[8..11] (low/mid/high/presence de la pestaña EQ, DSPState) se
-    // derivan a holos_eq_* (la EQ que suena en Ruta B). REGLA
-    // DERIVA-SOLO-SI-CAMBIA: el array PF completo llega en cada tick de
-    // cualquier slider de DSPState, así que solo la banda que cambió
-    // toca holos_eq (mover el drive o re-emitir los defaults NO pisa la
-    // EQ de ARMONÍA). PF[12] (maestro) NO se deriva: sin slot vivo.
+    // 11. REORG 524 (DUP-01): PF ya NO deriva la EQ de 4 bandas.
+    // PF[8..11] (low/mid/high/presence de DSPState) era un segundo
+    // escritor de holos_eq_*: cada pushToNative() re-escribía la EQ de
+    // ARMONÍA. Dueño único desde la 524: ARMONÍA (FusedControls.tonal),
+    // vía SET_PERCEPTUAL_STATE holosEq* (los perfiles también escriben
+    // el tonal fusionado). El array PF y el slot único solo se guardan
+    // en pf_params (telemetría / EQ global legacy); holos_eq_* solo se
+    // mueve por SET_PERCEPTUAL_STATE. PF[12] (maestro) sigue sin
+    // derivarse a ningún slot de ganancia.
     {
         CommandPlaneState st;
         ivanna::OmegaDspSnapshot snap = ivanna::OmegaDspSnapshot::makeDefault();
         check(snap.holos_eq_low == 0.f, "pf-eq: makeDefault holos_eq_low 0");
         check(snap.pf_params[8] == 2.2f, "pf-eq: makeDefault pf low 2.2 (Magistral)");
-        // 11a. Re-emitir el array idéntico a los defaults NO deriva:
-        // el restore de arranque no impone la Magistral sobre ARMONÍA.
+        // 11a. Re-emitir el array PF idéntico a los defaults: pf_params
+        // se guarda, holos_eq_* no se toca.
         {
             const std::string r = handleCommand(
                 "{\"action\":\"SET_PF_PARAMS\",\"params\":[0.48,0.38,0.72,0.35,0.08,0.72,1000.0,0.707,2.2,0.8,1.8,1.6,0.8]}",
@@ -368,12 +370,14 @@ int main() {
             PendingPerceptual p;
             check(takePendingPerceptual(st, p), "pf-eq: identico take");
             applyPendingPerceptual(snap, p);
-            check(snap.holos_eq_low == 0.f, "pf-eq: array identico NO deriva low (sigue 0)");
-            check(snap.holos_eq_mid == 0.f, "pf-eq: array identico NO deriva mid (sigue 0)");
-            check(snap.holos_eq_high == 0.f, "pf-eq: array identico NO deriva high (sigue 0)");
-            check(snap.holos_eq_presence == 0.f, "pf-eq: array identico NO deriva presence (sigue 0)");
+            check(snap.holos_eq_low == 0.f, "pf-eq: array identico NO toca low (sigue 0)");
+            check(snap.holos_eq_mid == 0.f, "pf-eq: array identico NO toca mid (sigue 0)");
+            check(snap.holos_eq_high == 0.f, "pf-eq: array identico NO toca high (sigue 0)");
+            check(snap.holos_eq_presence == 0.f, "pf-eq: array identico NO toca presence (sigue 0)");
         }
-        // 11b. Cambiar solo low (2.2 -> 5.0) deriva SOLO low.
+        // 11b. Cambiar solo low (2.2 -> 5.0) en PF: se guarda en
+        // pf_params[8] pero holos_eq_low NO se mueve. El dueño (ARMONÍA)
+        // sí lo mueve por SET_PERCEPTUAL_STATE.
         {
             const std::string r = handleCommand(
                 "{\"action\":\"SET_PF_PARAMS\",\"params\":[0.48,0.38,0.72,0.35,0.08,0.72,1000.0,0.707,5.0,0.8,1.8,1.6,0.8]}",
@@ -382,12 +386,19 @@ int main() {
             PendingPerceptual p;
             check(takePendingPerceptual(st, p), "pf-eq: low 5.0 take");
             applyPendingPerceptual(snap, p);
-            check(snap.holos_eq_low == 5.0f, "pf-eq: low 2.2->5.0 deriva holos_eq_low 5.0");
-            check(snap.holos_eq_mid == 0.f, "pf-eq: mid intacto tras cambiar low");
-            check(snap.holos_eq_high == 0.f, "pf-eq: high intacto tras cambiar low");
             check(snap.pf_params[8] == 5.0f, "pf-eq: pf low guardado 5.0");
+            check(snap.holos_eq_low == 0.f, "pf-eq: PF low 5.0 NO mueve holos_eq_low (sigue 0)");
+            check(snap.holos_eq_mid == 0.f, "pf-eq: mid intacto tras cambiar low por PF");
+            const std::string r2 = handleCommand(
+                "{\"action\":\"SET_PERCEPTUAL_STATE\",\"holosEqLow\":5.0}",
+                st);
+            check(contains(r2, "\"ok\":true"), "pf-eq: SET_PERCEPTUAL_STATE holosEqLow 5.0 ok");
+            PendingPerceptual p2;
+            check(takePendingPerceptual(st, p2), "pf-eq: holosEqLow take");
+            applyPendingPerceptual(snap, p2);
+            check(snap.holos_eq_low == 5.0f, "pf-eq: ARMONIA holosEqLow 5.0 SI mueve holos_eq_low");
         }
-        // 11c. Clamp ±12 dB: presence 20.0 -> 12.0.
+        // 11c. Presence 20.0 por PF: NO se deriva (ni clampa) a holos_eq.
         {
             const std::string r = handleCommand(
                 "{\"action\":\"SET_PF_PARAMS\",\"params\":[0.48,0.38,0.72,0.35,0.08,0.72,1000.0,0.707,5.0,0.8,1.8,20.0,0.8]}",
@@ -396,10 +407,10 @@ int main() {
             PendingPerceptual p;
             check(takePendingPerceptual(st, p), "pf-eq: presence 20 take");
             applyPendingPerceptual(snap, p);
-            check(snap.holos_eq_presence == 12.f, "pf-eq: presence 20 clampa a 12.0");
-            check(snap.holos_eq_low == 5.0f, "pf-eq: low conserva 5.0");
+            check(snap.holos_eq_presence == 0.f, "pf-eq: PF presence 20 NO mueve holos_eq_presence (sigue 0)");
+            check(snap.holos_eq_low == 5.0f, "pf-eq: low conserva 5.0 (lo puso ARMONIA)");
         }
-        // 11d. Mover solo el drive NO toca la EQ (regla deriva-si-cambia).
+        // 11d. Mover solo el drive NO toca la EQ.
         {
             const std::string r = handleCommand(
                 "{\"action\":\"SET_PF_PARAMS\",\"params\":[1.0,0.38,0.72,0.35,0.08,0.72,1000.0,0.707,5.0,0.8,1.8,20.0,0.8]}",
@@ -409,17 +420,18 @@ int main() {
             check(takePendingPerceptual(st, p), "pf-eq: drive 1.0 take");
             applyPendingPerceptual(snap, p);
             check(snap.holos_eq_low == 5.0f, "pf-eq: drive no toca low (5.0)");
-            check(snap.holos_eq_presence == 12.f, "pf-eq: drive no toca presence (12.0)");
+            check(snap.holos_eq_presence == 0.f, "pf-eq: drive no toca presence (0)");
         }
-        // 11e. Un solo slot (texto SET_PF_MID, vía handleTextCommand)
-        // deriva solo esa banda.
+        // 11e. Un solo slot (texto SET_PF_MID) solo se guarda en
+        // pf_params[9]; holos_eq_mid NO se mueve.
         {
             const std::string r = handleTextCommand("SET_PF_MID:4.0", st);
             check(contains(r, "\"ok\":true"), "pf-eq: SET_PF_MID:4.0 ok");
             PendingPerceptual p;
             check(takePendingPerceptual(st, p), "pf-eq: single MID take");
             applyPendingPerceptual(snap, p);
-            check(snap.holos_eq_mid == 4.0f, "pf-eq: single MID deriva holos_eq_mid 4.0");
+            check(snap.pf_params[9] == 4.0f, "pf-eq: pf mid guardado 4.0");
+            check(snap.holos_eq_mid == 0.f, "pf-eq: single MID NO mueve holos_eq_mid (sigue 0)");
             check(snap.holos_eq_low == 5.0f, "pf-eq: single MID no toca low");
         }
         // 11f. PF[12] (maestro) NO se deriva a ningún slot de ganancia.

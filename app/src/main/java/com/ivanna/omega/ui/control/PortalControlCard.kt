@@ -594,8 +594,20 @@ private val HCR_SLIDERS: List<HcrSliderSpec> = listOf(
     )
 )
 
+/**
+ * PortalControlCard — portal HCR (P5).
+ *
+ * REORG 524: los candados de nivel (N0→N3) ya se muestran en cada slider
+ * bloqueado con su motivo; lo que faltaba era el botón que desbloquea:
+ * [MEDIR AHORA] abre el barrido/medición de sala (el dueño es CONTROL
+ * CLÁSICO, que recibe `onOpenMeasure`). Sin callback, el botón no se
+ * muestra: el candado nunca finge estar activo ni esconde el camino.
+ */
 @Composable
-fun PortalControlCard(modifier: Modifier = Modifier) {
+fun PortalControlCard(
+    modifier: Modifier = Modifier,
+    onOpenMeasure: (() -> Unit)? = null
+) {
     val context = LocalContext.current
     var state by remember { mutableStateOf(loadHcrState(context)) }
     var telemetry by remember { mutableStateOf(HcrTelemetryUi()) }
@@ -716,6 +728,14 @@ fun PortalControlCard(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            // REORG 524 (P5): el botón que desbloquea. Medir sube el nivel
+            // del perfil (N0→N3) y abre los sliders hoy bloqueados.
+            if (onOpenMeasure != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(onClick = onOpenMeasure, modifier = Modifier.fillMaxWidth()) {
+                    Text("MEDIR AHORA · subir de nivel (N0→N3)", fontWeight = FontWeight.Bold)
+                }
+            }
             Spacer(modifier = Modifier.height(8.dp))
 
             // ── 02 · Sistema de salida ─────────────────────────────────────

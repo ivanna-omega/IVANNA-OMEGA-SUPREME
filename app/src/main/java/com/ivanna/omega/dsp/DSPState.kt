@@ -24,6 +24,13 @@ data class DSPState(
     // este mismo defecto para DSPParams. 0.50 = 0 dB (neutro); el volumen lo
     // pone el sistema, no una ganancia oculta.
     val mix: Float       = 0.50f,
+    // REORG 524 (DUP-07, LEGACY en Ruta B): alpha/beta ya NO mueven el
+    // compresor de Ruta B (la derivación PF[3]/[4] → compressor se retiró
+    // del daemon y del servidor legacy). El dueño es PULSO
+    // (dynamics.compThresholdDb / compRatio). alpha/beta solo alimentan
+    // la Ruta A legacy (g_params_ui) y las sesiones externas
+    // (adjustLiveParams). No borrar: DSPState sigue siendo el estado de
+    // la Ruta A.
     val alpha: Float     = 0.35f,  // Comp threshold -15.6 dB (preserva micro-dinámica)
     val beta: Float      = 0.08f,  // Ratio ~2.5:1 (musical y cinematográfico)
     val gamma: Float     = 0.72f,  // Attack 31ms, release 176ms
@@ -31,6 +38,13 @@ data class DSPState(
     val resonance: Float = 0.707f,
 
     // EQ gains (dB) — Curva Magistral (autoridad sub-grave, vocales claras, aire 3D)
+    // REORG 524 (DUP-01, LEGACY en Ruta B): low/mid/high/presence ya NO
+    // mueven la EQ de Ruta B (la derivación PF[8..11] → holos_eq se retiró
+    // del daemon y del servidor legacy). El dueño es ARMONÍA
+    // (FusedControls.tonal → holosEq*); Eq518Screen es su espejo. Estos
+    // campos solo alimentan la Ruta A legacy (g_params_ui) y las sesiones
+    // externas (adjustLiveParams). No borrar: DSPState sigue siendo el
+    // estado de la Ruta A y los perfiles legacy los leen.
     var low: Float      = 2.2f,
     var mid: Float      = 0.8f,
     var high: Float     = 1.8f,

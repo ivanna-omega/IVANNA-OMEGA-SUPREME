@@ -989,23 +989,26 @@ inline void applyPendingPerceptual(ivanna::OmegaDspSnapshot& s,
     }
 
     if (p.hasPfParams) {
-        // v2.5.522 (EQ pestaña EQ en Ruta B, auditoría 521 §3.12 ítem 2):
-        // PF[8..11] (low/mid/high/presence de la pestaña EQ, DSPState) →
-        // holos_eq_* (la EQ de 4 bandas que SÍ suena en Ruta B vía
-        // setHolosEq → sync → tonal.lowDb/midDb/highDb/presenceDb).
-        // Mismo patrón que pf[3]/pf[4] → compresor. Los valores PF son
-        // ±18 dB (DSPState) y holos_eq clampa a ±12 dB, igual que la EQ
-        // de ARMONÍA. REGLA DERIVA-SOLO-SI-CAMBIA: el array PF completo
-        // llega en CADA tick de CUALQUIER slider de DSPState
-        // (pushToNative), así que derivar incondicionalmente pisaría la
-        // EQ de ARMONÍA al mover p. ej. el drive, y en el restore de
-        // arranque impondría la curva Magistral (2.2/0.8/1.8/1.6) sobre
-        // el plano de ARMONÍA (0). Solo se deriva la banda cuyo valor PF
-        // realmente cambió respecto al snapshot acumulado; mover un
-        // slider no-EQ no toca holos_eq. Contención residual (igual que
-        // el compresor pf[3]/pf[4]): las dos UIs comparten UN slot de 4
-        // bandas y gana el último push. La puerta SPEAKERS/GENEZI de
-        // abajo pone holos_eq_* a 0 igual que con la EQ de ARMONÍA.
+        // REORG 524 (DUP-01 / DUP-07): el array PF ya NO deriva ni la EQ
+        // de 4 bandas ni el compresor. PF[8..11] (low/mid/high/presence
+        // de DSPState) y PF[3]/PF[4] (alpha/beta) eran un segundo escritor
+        // de holos_eq_* y de compressor/comp_amount: cada pushToNative()
+        // (cada tick de cualquier slider DSPState) re-escribía lo que el
+        // usuario puso en ARMONÍA (EQ) y en PULSO (umbral en dB), y
+        // ganaba el último push. Dueños únicos desde la 524:
+        //   - EQ 4 bandas (holos_eq_*): ARMONÍA (FusedControls.tonal),
+        //     vía SET_PERCEPTUAL_STATE holosEq* (los perfiles también
+        //     escriben el tonal fusionado, así que su EQ sigue sonando).
+        //   - Compresor (compressor/comp_amount): PULSO
+        //     (dynamics.compThresholdDb / compRatio), vía
+        //     SET_PERCEPTUAL_STATE "compressor" (+ ratio en Ruta A).
+        // pf_params se sigue guardando (telemetría / EQ global legacy en
+        // command_server.cpp: el delta de PF[9] desplaza eq_gains, y
+        // DSPState.low/mid/high/presence siguen alimentando la Ruta A
+        // legacy g_params_ui + sesiones externas), pero ya no toca
+        // holos_eq_*, compressor ni comp_amount. La puerta
+        // SPEAKERS/GENEZI de abajo pone holos_eq_* a 0 igual que con la
+        // EQ de ARMONÍA.
         // PF[12] (maestro, volumen): SIN efecto vivo en Ruta B — no hay
         // slot de ganancia maestra en la cadena fusionada ni en el
         // snapshot; el único slot con forma de ganancia (fused_trim_db)
@@ -1013,39 +1016,18 @@ inline void applyPendingPerceptual(ivanna::OmegaDspSnapshot& s,
         // perfiles .ivanna.json) y secuestrarlo rompería su
         // compensación. Pendiente: campo nuevo de snapshot + ganancia
         // post-cadena, con decisión de UI (volumen vs trim).
-        float oldPfEq[4] = {s.pf_params[8], s.pf_params[9],
-                            s.pf_params[10], s.pf_params[11]};
         for (int i = 0; i < 13; ++i) s.pf_params[i] = p.pfParams[i];
-        if (s.pf_params[3] != 0.f || s.pf_params[4] != 0.f) {
-            s.compressor = std::min(-0.5f, -24.f + s.pf_params[3] * 24.f);
-            s.comp_amount = std::min(1.f, std::max(0.f, s.pf_params[4] * 19.f / 7.f));
-        }
-        float* holosEqOut[4] = {&s.holos_eq_low, &s.holos_eq_mid,
-                                &s.holos_eq_high, &s.holos_eq_presence};
-        for (int b = 0; b < 4; ++b) {
-            const float v = s.pf_params[8 + b];
-            if (std::isfinite(v) && v != oldPfEq[b])
-                *holosEqOut[b] = std::clamp(v, -12.f, 12.f);
-        }
     }
     // PF de un solo slot (texto SET_PF_<NOMBRE>:<v>): se aplica DESPUÉS
     // del array completo. Rangos del servidor viejo (command_server.cpp).
     if (p.pfSingleIdx >= 0 && p.pfSingleIdx < 13 && !std::isnan(p.pfSingleValue)) {
         static const float kPfLo[13] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 20.f, 0.1f, -18.f, -18.f, -18.f, -18.f, -18.f};
         static const float kPfHi[13] = {4.f, 1.f, 1.f, 1.f, 1.f, 1.f, 20000.f, 10.f, 18.f, 18.f, 18.f, 18.f, 18.f};
-        // Deriva-solo-si-cambia (misma regla que el array): un push de un
-        // solo slot con el mismo valor no pisa la EQ de ARMONÍA.
-        const float oldSingle = s.pf_params[p.pfSingleIdx];
+        // REORG 524 (DUP-01 / DUP-07): un solo slot PF tampoco deriva
+        // nada a holos_eq_* ni a compressor/comp_amount (mismo motivo
+        // que el array: dueños únicos ARMONÍA y PULSO). Solo se guarda
+        // el valor PF (telemetría / EQ global legacy).
         s.pf_params[p.pfSingleIdx] = std::clamp(p.pfSingleValue, kPfLo[p.pfSingleIdx], kPfHi[p.pfSingleIdx]);
-        if (p.pfSingleIdx == 3) s.compressor = std::min(-0.5f, -24.f + s.pf_params[3] * 24.f);
-        if (p.pfSingleIdx == 4) s.comp_amount = std::min(1.f, std::max(0.f, s.pf_params[4] * 19.f / 7.f));
-        if (p.pfSingleIdx >= 8 && p.pfSingleIdx <= 11 &&
-            s.pf_params[p.pfSingleIdx] != oldSingle) {
-            float* holosEqOut[4] = {&s.holos_eq_low, &s.holos_eq_mid,
-                                    &s.holos_eq_high, &s.holos_eq_presence};
-            *holosEqOut[p.pfSingleIdx - 8] =
-                std::clamp(s.pf_params[p.pfSingleIdx], -12.f, 12.f);
-        }
     }
 
     // ── M1 (auditoría 39, 2026-12-01): la puerta de bocinas se hace cumplir
