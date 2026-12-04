@@ -6,10 +6,29 @@
 // 2112.ivanna.json, y escribe un WAV 48 kHz/24-bit.
 //
 // Uso:
-//   render_2112 neutral                       — tono 1 kHz -3 dBFS, 1 s, cadena neutra: debe ser bit-exacto
-//   render_2112 silence                      — 2 s de silencio por la cadena enganchada: mide auto-tono del campo
-//   render_2112 excerpt <in.wav> <out.wav> <offset_s> <seconds> [controles]
-//   render_2112 full <in.wav> <out.wav> [controles] — render completo con pre-roll + cola de flush
+//   render_2112 [--rate <hz>] neutral
+//   render_2112 [--rate <hz>] silence
+//   render_2112 [--rate <hz>] excerpt <in.wav> <out.wav> <offset_s> <seconds> [controles]
+//   render_2112 [--rate <hz>] full <in.wav> <out.wav> [controles]
+// --rate: tasa de render en Hz (default 48000). La entrada debe ser WAV
+// estéreo A ESA TASA (se rechaza cualquier otra) y la salida se escribe
+// con el header a esa tasa. Pre-roll (1 s), cola (máx 5 s, 0.5 s de
+// silencio < -100 dBFS) y offsets escalan con la tasa.
+// v2.5.526 (kFs parametrizado): la tasa ya no es una constante de
+// compilación. CAVEATS a tasa master (96/192k, medidos en la 526):
+//  - HPSS se bypasea bit-exacto a fs > 96 kHz (FusedSplit Fase 3, 525).
+//  - TΩ STFT (kVolFft=512) tiene el mismo colapso de ventana que el HPSS;
+//    para renders a 96/192k usar IVANNA_TOMEGA=0 (slot 68, sonido sin TΩ).
+//  - El kernel Volterra .ivk1 está calibrado a 48 kHz (K=64 taps): a 96k
+//    sus taps cubren la mitad de tiempo (0.67 ms en vez de 1.33 ms); el
+//    polo Laguerre SÍ es rate-aware (525 Fase 2, tau 12.5 ms a toda tasa)
+//    pero el kernel empaquetado NO se re-muestrea. Render a tasa master
+//    con Volterra exige re-muestreo del kernel (trabajo 526 Fase 2) o
+//    Volterra 0. NO es "tasa master" renderizar a 48k y upsamplear.
+//  - HRTF/SOFA: las HRIR se reconstruyen desde PCA a la tasa de prepare;
+//    su validez a 96/192k no está verificada (ORBE usa HRTF 0 en GENEZI).
+// A 48k (default) el comportamiento es bit-idéntico al de la 522/525:
+// gFs=48000 reproduce exactamente las mismas constantes.
 // [controles] opcionales, en orden: low mid high presence threshold exciter
 // splitT splitH (defaults = 2112: -0.61 -0.83 0.25 1.19 -14.0 0.0 0.0 1.0).
 // v2.5.525 (ítem 4 exciter): el default del exciter es 0.0 (CONGELADO —
@@ -52,9 +71,14 @@ using namespace ivanna::fused;
 
 namespace {
 
-constexpr double kFs = 48000.0;
+// Tasa de render vigente (v2.5.526): la fija --rate en main() (default
+// 48000 = comportamiento 522/525 exacto). Todas las constantes de tiempo
+// del driver derivan de aquí (pre-roll, cola, offsets, header WAV).
+double gFs = 48000.0;
 constexpr int kBlockFrames = 4096;
-constexpr int kPreRollFrames = 48000;  // 1 s de silencio
+std::size_t preRollFrames() {  // 1 s de silencio
+    return static_cast<std::size_t>(gFs + 0.5);
+}
 
 #ifndef IVANNA_SOFA_ASSET_DIR
 #define IVANNA_SOFA_ASSET_DIR ""
@@ -149,7 +173,8 @@ bool readWav(const std::string& path, int& channels, int& sampleRate,
 }
 
 bool writeWav24(const std::string& path, const std::vector<double>& l,
-                const std::vector<double>& r, long& clamped) {
+                const std::vector<double>& r, long& clamped, double rateHz) {
+    const uint32_t rate = static_cast<uint32_t>(rateHz + 0.5);
     std::ofstream out(path, std::ios::binary);
     if (!out) { std::cerr << "no se puede escribir " << path << "\n"; return false; }
     const uint32_t frames = static_cast<uint32_t>(l.size());
@@ -166,8 +191,8 @@ bool writeWav24(const std::string& path, const std::vector<double>& l,
     };
     out.write("RIFF", 4); put32(36 + dataBytes);
     out.write("WAVE", 4);
-    out.write("fmt ", 4); put32(16); put16(1); put16(2); put32(48000);
-    put32(48000 * 2 * 3); put16(2 * 3); put16(24);
+    out.write("fmt ", 4); put32(16); put16(1); put16(2); put32(rate);
+    put32(rate * 2 * 3); put16(2 * 3); put16(24);
     out.write("data", 4); put32(dataBytes);
     clamped = 0;
     for (std::size_t i = 0; i < l.size(); ++i) {
@@ -282,7 +307,7 @@ struct ChainSetup {
 
 void setupChain(FusedChain& chain, bool engaged, ChainSetup& setup,
                 const FusedControls& controls) {
-    chain.prepare(kFs);
+    chain.prepare(gFs);
     chain.setRouteTag("RutaA");
     const std::string sofaDir = IVANNA_SOFA_ASSET_DIR;
     if (!sofaDir.empty()) chain.spatial().setSofaSearchDir(sofaDir);
@@ -372,11 +397,11 @@ int runNeutral() {
     ChainSetup setup;
     FusedChain chain;
     setupChain(chain, false, setup, controlsFor());
-    const std::size_t n = 48000;
+    const std::size_t n = static_cast<std::size_t>(gFs + 0.5);  // 1 s
     std::vector<double> l(n), r(n), lIn(n), rIn(n);
     for (std::size_t i = 0; i < n; ++i) {
         const double s = 0.7071 * std::sin(2.0 * 3.141592653589793 * 1000.0 *
-                                           static_cast<double>(i) / kFs);
+                                           static_cast<double>(i) / gFs);
         l[i] = r[i] = s;
     }
     lIn = l; rIn = r;
@@ -397,8 +422,8 @@ int runSilence() {
     std::vector<double> outL, outR;
     // Pre-roll 1 s + 2 s de silencio medido (la salida del pre-roll se descarta).
     std::vector<double> preL, preR;
-    if (!runSilence(chain, kPreRollFrames, preL, preR)) return 1;
-    if (!runSilence(chain, 96000, outL, outR)) return 1;
+    if (!runSilence(chain, preRollFrames(), preL, preR)) return 1;
+    if (!runSilence(chain, static_cast<std::size_t>(2.0 * gFs + 0.5), outL, outR)) return 1;
     double rmsDb, peakDb;
     stats(outL, outR, rmsDb, peakDb);
     std::cout << "silencio_enganchado: rms_dbfs=" << rmsDb << " peak_dbfs=" << peakDb << "\n";
@@ -412,16 +437,17 @@ int runFile(const std::string& inPath, const std::string& outPath,
     int channels = 0, rate = 0;
     std::vector<double> inL, inR;
     if (!readWav(inPath, channels, rate, inL, inR)) return 1;
-    if (rate != 48000 || channels != 2) {
-        std::cerr << "se esperaba WAV 48 kHz estereo, llego " << rate << " Hz ch="
+    if (rate != static_cast<int>(gFs + 0.5) || channels != 2) {
+        std::cerr << "se esperaba WAV " << static_cast<int>(gFs + 0.5)
+                  << " Hz estereo, llego " << rate << " Hz ch="
                   << channels << "\n";
         return 1;
     }
     const std::size_t totalFrames = inL.size();
     std::size_t from = 0, count = totalFrames;
     if (!full) {
-        from = static_cast<std::size_t>(offsetSec * kFs);
-        count = std::min<std::size_t>(static_cast<std::size_t>(seconds * kFs),
+        from = static_cast<std::size_t>(offsetSec * gFs);
+        count = std::min<std::size_t>(static_cast<std::size_t>(seconds * gFs),
                                       totalFrames - std::min(from, totalFrames));
     }
     double inRms, inPeak;
@@ -430,9 +456,9 @@ int runFile(const std::string& inPath, const std::string& outPath,
         std::vector<double> segR(inR.begin() + from, inR.begin() + from + count);
         stats(segL, segR, inRms, inPeak);
     }
-    std::cout << "entrada: frames=" << totalFrames << " (" << totalFrames / kFs
+    std::cout << "entrada: frames=" << totalFrames << " (" << totalFrames / gFs
               << " s) segmento_frames=" << count << " rms_dbfs=" << inRms
-              << " peak_dbfs=" << inPeak << "\n";
+              << " peak_dbfs=" << inPeak << " tasa=" << gFs << " Hz\n";
     std::cout << "controles: low=" << controls.tonal.lowDb
               << " mid=" << controls.tonal.midDb
               << " high=" << controls.tonal.highDb
@@ -452,7 +478,7 @@ int runFile(const std::string& inPath, const std::string& outPath,
     // 1) Pre-roll de silencio (su salida se descarta).
     {
         std::vector<double> preL, preR;
-        if (!runSilence(chain, kPreRollFrames, preL, preR)) return 1;
+        if (!runSilence(chain, preRollFrames(), preL, preR)) return 1;
     }
     // 2) Audio real.
     if (!runBlocks(chain, inL.data() + from, inR.data() + from, count, outL, outR))
@@ -461,7 +487,8 @@ int runFile(const std::string& inPath, const std::string& outPath,
     {
         const double thresh = std::pow(10.0, -100.0 / 20.0);
         std::size_t quietRun = 0, flushed = 0;
-        const std::size_t maxFlush = 5 * 48000;
+        const std::size_t maxFlush = static_cast<std::size_t>(5.0 * gFs + 0.5);
+        const std::size_t quietNeed = static_cast<std::size_t>(0.5 * gFs + 0.5);
         std::vector<double> z(kBlockFrames, 0.0);
         while (flushed < maxFlush) {
             const int n = static_cast<int>(std::min<std::size_t>(kBlockFrames, maxFlush - flushed));
@@ -475,12 +502,12 @@ int runFile(const std::string& inPath, const std::string& outPath,
             flushed += n;
             if (pk < thresh) {
                 quietRun += n;
-                if (quietRun >= 24000) break;
+                if (quietRun >= quietNeed) break;
             } else {
                 quietRun = 0;
             }
         }
-        std::cout << "cola_flush_muestras=" << flushed << " (" << flushed / kFs << " s)\n";
+        std::cout << "cola_flush_muestras=" << flushed << " (" << flushed / gFs << " s)\n";
     }
     // 4) La salida del pre-roll ya se descartó (vectores preL/preR
     // separados): NO se borra nada de outL/outR. El erase() original
@@ -489,12 +516,12 @@ int runFile(const std::string& inPath, const std::string& outPath,
     // compás, intacta.
     double outRms, outPeak;
     stats(outL, outR, outRms, outPeak);
-    std::cout << "salida: frames=" << outL.size() << " (" << outL.size() / kFs
+    std::cout << "salida: frames=" << outL.size() << " (" << outL.size() / gFs
               << " s) rms_dbfs=" << outRms << " peak_dbfs=" << outPeak << "\n";
     printTelemetry(chain);
 
     long clamped = 0;
-    if (!writeWav24(outPath, outL, outR, clamped)) return 1;
+    if (!writeWav24(outPath, outL, outR, clamped, gFs)) return 1;
     std::cout << "escrito " << outPath << " muestras_clampeadas_24bit=" << clamped << "\n";
     return 0;
 }
@@ -502,8 +529,24 @@ int runFile(const std::string& inPath, const std::string& outPath,
 }  // namespace
 
 int main(int argc, char** argv) {
+    // --rate <hz> opcional en cualquier posición (se extrae de argv antes
+    // del dispatch por modo). Default 48000 = comportamiento 522/525.
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (std::string(argv[i]) == "--rate") {
+            const double r = std::atof(argv[i + 1]);
+            if (!std::isfinite(r) || r < 8000.0 || r > 384000.0) {
+                std::cerr << "--rate fuera de [8000, 384000]: " << argv[i + 1] << "\n";
+                return 2;
+            }
+            gFs = r;
+            std::cout << "tasa_render=" << gFs << " Hz\n";
+            for (int j = i; j + 2 < argc; ++j) argv[j] = argv[j + 2];
+            argc -= 2;
+            break;
+        }
+    }
     if (argc < 2) {
-        std::cerr << "uso: render_2112 neutral|silence|excerpt <in> <out> <off_s> <seg> [low mid high presence threshold exciter splitT splitH volterra orbe]|full <in> <out> [low mid high presence threshold exciter splitT splitH volterra orbe]\n";
+        std::cerr << "uso: render_2112 [--rate <hz>] neutral|silence|excerpt <in> <out> <off_s> <seg> [low mid high presence threshold exciter splitT splitH volterra orbe]|full <in> <out> [low mid high presence threshold exciter splitT splitH volterra orbe]\n";
         return 2;
     }
     const std::string mode = argv[1];

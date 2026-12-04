@@ -4521,6 +4521,38 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_525_rate_384_phase2_3 PROPERTIES LABELS fused)
 
+# ── test_526_exciter_isolated: PIN decisión 525 ítem 4 (2.5.526) ──────────
+# Exciter 0.0 ≡ 0.3 a nivel FusedChain con controles combo3t (nulo, aire,
+# dCorr). NO es un bug: si se pone en rojo, la decisión 525 dejó de ser
+# cierta y hay que re-medir, no "arreglar" el exciter.
+add_executable(test_526_exciter_isolated
+  test_526_exciter_isolated.cpp
+)
+target_include_directories(test_526_exciter_isolated PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_options(test_526_exciter_isolated PRIVATE -Wall -Wextra)
+target_link_libraries(test_526_exciter_isolated PRIVATE GTest::gtest_main ivanna_dsp_under_test)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_526_exciter_isolated PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_526_exciter_isolated PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_526_exciter_isolated PROPERTIES LABELS fused)
+
+# ── test_526_rate_master: render a tasa master (2.5.526, Paso 5) ──────────
+# Cadena a 96/192 kHz finita, re-prepare 48k→192k, y decaimiento temporal
+# del impulso idéntico en ms a 48k vs 192k (criterio Gemini Fase 2 medido
+# en el dominio del tiempo, no solo por la fórmula del polo).
+add_executable(test_526_rate_master
+  test_526_rate_master.cpp
+)
+target_include_directories(test_526_rate_master PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_options(test_526_rate_master PRIVATE -Wall -Wextra)
+target_link_libraries(test_526_rate_master PRIVATE GTest::gtest_main ivanna_dsp_under_test)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_526_rate_master PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_526_rate_master PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_526_rate_master PROPERTIES LABELS fused)
+
 # ── render_2112: renderer offline por la FusedChain real (SONIC 523) ───────
 # Driver con su propio main() (sin gtest): alimenta un WAV 48 kHz por la
 # cadena completa con controles de perfil y escribe un WAV 48 kHz/24-bit.
