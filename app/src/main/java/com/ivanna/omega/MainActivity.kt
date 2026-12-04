@@ -1013,12 +1013,19 @@ fun OmegaApp() {
                                 )
                 }
             }
+            // P1-8 (v2.5.522, auditoría 521 §5/§6): ruta legacy "lab"
+            // REDIRIGIDA al laboratorio unificado. Antes montaba
+            // IvannaLabScreen en paralelo a LABORATORIO (dos
+            // laboratorios); ahora hay UNA sola entrada. La medición
+            // (IvannaLabScreen: THD/IMD/LUFS/SNR) no se borra: vive
+            // como panel dentro de LaboratorioScreen (PanelOrfano.
+            // MEDICION). Nadie navegaba ya a "lab" (sin llamadores);
+            // el redirect es por compatibilidad de deep-link.
             composable("lab") {
-                DevGate(nav) {
-                                com.ivanna.omega.ui.IvannaLabScreen(
-                                    modifier = Modifier.fillMaxSize().background(Carbon)
-                                        .windowInsetsPadding(WindowInsets.systemBars)
-                                )
+                LaunchedEffect(Unit) {
+                    nav.navigate(IvannaRoute.LABORATORIO) {
+                        popUpTo("lab") { inclusive = true }
+                    }
                 }
             }
             // FUSIÓN MAGISTRAL (7 operadores, 2026-11-18): FusedOperatorsScreen

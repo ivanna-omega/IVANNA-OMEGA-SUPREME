@@ -469,9 +469,9 @@ TEST(TemporalFieldChannel, EncodeDecodeRoundTripAndDaemonPublishes) {
 }
 
 TEST(RoomCorrectionChannel, DaemonPublishesMeasuredCorrectionAndItSurvivesOtherCommands) {
-    EXPECT_EQ(OMEGA_CTRL_VERSION, 19u);                          // snapshot v19: fused_* + hmac[32] al final (Ruta B)
-    EXPECT_LE(sizeof(OmegaDspSnapshot), 888u);  // v19: +hmac[32] sube el snapshot a 888 B
-    EXPECT_EQ(sizeof(OmegaDspSnapshot), 888u);  // tamaño exacto v19 (856 + 32 B de hmac)
+    EXPECT_EQ(OMEGA_CTRL_VERSION, 20u);                          // snapshot v20: fused_* + omni_amount + 4 floats comp/split + hmac[32] al final (Ruta B)
+    EXPECT_LE(sizeof(OmegaDspSnapshot), 912u);  // v20: +omni_amount +4 floats comp/split sube el snapshot a 912 B
+    EXPECT_EQ(sizeof(OmegaDspSnapshot), 912u);  // tamaño exacto v20 (888 + 20 B de campos + 4 tail padding)
     Harness h;
     CommandServer cs;
     char reply[4096];
@@ -814,5 +814,5 @@ TEST(FotoHoloDaemon, RouteBControlReachesSnapshotWithoutChangingAbi) {
     omega_fotoholo_decode(snap.temporal_field, enabled, intensity);
     EXPECT_FALSE(enabled);
     EXPECT_NEAR(intensity, 0.75f, 1.0f / 511.0f);
-    EXPECT_EQ(OMEGA_CTRL_VERSION, 19u);  // v19: fused_* + hmac[32] al final (Ruta B)
+    EXPECT_EQ(OMEGA_CTRL_VERSION, 20u);  // v20: fused_* + omni_amount + 4 floats comp/split + hmac[32] al final (Ruta B)
 }

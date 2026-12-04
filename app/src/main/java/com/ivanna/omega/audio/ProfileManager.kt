@@ -130,8 +130,18 @@ data class DynamicsProfileParams(
     val safety: Float? = null,
     val compThresholdDb: Float? = null,
     val compRatio: Float? = null,
+    // v2.5.522 (FORMATO .ivanna, ítem 12): attack/release del compresor.
+    val compAttackMs: Float? = null,
+    val compReleaseMs: Float? = null,
     val exciter: Float? = null,
     val voice: Float? = null
+)
+
+// v2.5.522 (FORMATO .ivanna, ítem 11): split estructural HPSS del perfil.
+@Serializable
+data class SplitProfileParams(
+    val transientAmount: Float? = null,
+    val tonalAmount: Float? = null
 )
 
 @Serializable
@@ -175,6 +185,8 @@ data class AudioProfile(
     val sala: SalaProfileParams = SalaProfileParams(),
     val tonal: TonalProfileParams = TonalProfileParams(),
     val dynamics: DynamicsProfileParams = DynamicsProfileParams(),
+    // v2.5.522 (FORMATO .ivanna): split estructural HPSS del perfil.
+    val split: SplitProfileParams = SplitProfileParams(),
     val brain: BrainProfileParams = BrainProfileParams(),
     val output: OutputOverrides = OutputOverrides(),
     val referenceTrack: String = "",
@@ -359,8 +371,14 @@ class ProfileManager(private val context: Context, private val audioEngine: Audi
             safety = dynamics.safety,
             compThresholdDb = dynamics.compThresholdDb,
             compRatio = dynamics.compRatio,
+            compAttackMs = dynamics.compAttackMs,
+            compReleaseMs = dynamics.compReleaseMs,
             exciter = dynamics.exciter,
             voice = dynamics.voice
+        ),
+        split = SplitProfileParams(
+            transientAmount = split.transientAmount,
+            tonalAmount = split.tonalAmount
         ),
         brain = BrainProfileParams(
             mode = brain.mode,
@@ -660,9 +678,17 @@ class ProfileManager(private val context: Context, private val audioEngine: Audi
                         safety = profile.dynamics.safety ?: cur.dynamics.safety,
                         compThresholdDb = profile.dynamics.compThresholdDb ?: cur.dynamics.compThresholdDb,
                         compRatio = profile.dynamics.compRatio ?: cur.dynamics.compRatio,
+                        // v2.5.522: attack/release del compresor.
+                        compAttackMs = profile.dynamics.compAttackMs ?: cur.dynamics.compAttackMs,
+                        compReleaseMs = profile.dynamics.compReleaseMs ?: cur.dynamics.compReleaseMs,
                         exciter = profile.dynamics.exciter ?: exciterSafe,
                         voice = profile.dynamics.voice ?: cur.dynamics.voice,
                         upmixImmersivity = cur.dynamics.upmixImmersivity
+                    ),
+                    // v2.5.522: split estructural HPSS del perfil.
+                    split = SplitControls(
+                        transientAmount = profile.split.transientAmount ?: cur.split.transientAmount,
+                        tonalAmount = profile.split.tonalAmount ?: cur.split.tonalAmount
                     ),
                     brain = BrainControls(
                         mode = if (profile.brain.mode == 1) FusedBrainMode.MANUAL else FusedBrainMode.AUTO,

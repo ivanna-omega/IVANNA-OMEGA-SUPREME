@@ -19,7 +19,7 @@
 
 // C10: semilla global — imprime `seed=…` al inicio del log.
 namespace { [[maybe_unused]] const bool kIvannaSeedLogged =
-    [] { ivanna::test::PrintIvannaTestSeed(); return true; }(); }  // namespace
+    [] { ivanna::test::PrintIvannaTestSeed(); return true; }();}  // namespace
 
 using namespace ivanna::fused;
 using namespace ivanna::fused::measure;
@@ -306,6 +306,69 @@ TEST(FusedField, PumpingIsZero) {
                 "[%.2f, %.2f] dB, spread %.2f dB\n",
                 minGainDb, maxGainDb, spreadDb);
     EXPECT_LE(spreadDb, 1.0) << "la ganancia oscila más de ±0.5 dB entre bloques";
+}
+
+ TEST(FusedField, HolosDistanceProximityWidthDefaultsAndClamp) {
+    // D4 (auditoría 521 §3.2, v2.5.522): defaults del operador HOLOS
+    // (distancia 0.35 m, proximidad 6.0 dB, width 1.0) y clamps
+    // 0.15..2.0 / 0..12 / 0..1.5.
+    FieldControls c;
+    EXPECT_FLOAT_EQ(c.distanceM, 0.35f);
+    EXPECT_FLOAT_EQ(c.proximityDb, 6.0f);
+    EXPECT_FLOAT_EQ(c.width, 1.0f);
+    FusedField field;
+    field.prepare(kFs);
+    c.distanceM = 99.0f;
+    c.proximityDb = -5.0f;
+    c.width = 9.0f;
+    field.setControls(c);
+    const FieldControls got = field.controls();
+    EXPECT_FLOAT_EQ(got.distanceM, 2.0f);
+    EXPECT_FLOAT_EQ(got.proximityDb, 0.0f);
+    EXPECT_FLOAT_EQ(got.width, 1.5f);
+}
+
+TEST(FusedField, HolosDistanceProximityWidthAudible) {
+    // D4: hp.proximityDb llega a greenBandBase (proxCap) y cambia la
+    // salida cuando el estimador infiere fuente lateral/cercana.
+    // Señal con ILD fuerte (L 0.7 / R 0.1 @1 kHz): con contenido
+    // diótico el estimador converge a r grande y la proximidad es ~0
+    // sea cual sea el cap, así que un tono diótico NO discrimina
+    // (medido: 5e-12). Tampoco discrimina el warmup: el PRIMER process
+    // del proceso difiere ~9e-05 de los siguientes con los MISMOS
+    // parámetros (cold-start), así que se descarta un primer process.
+    // Width es no-op por diseño (M1 power conservation fuerza
+    // widthSide/widthNorm a 1.0 en HolosOperator::computeBandGains) y
+    // distanceM solo siembra el prior del estimador: ambos se verifican
+    // a nivel de struct (defaults/clamp/readback arriba), no por audio.
+    {
+        FieldControls c = engagedControls();
+        FusedField warm;
+        warm.prepare(kFs);
+        warm.setControls(c);
+        std::vector<double> wl(kFrames, 0.0), wr(kFrames, 0.0);
+        warm.process(wl.data(), wr.data(), kFrames);  // cold-start, se descarta
+    }
+    auto run = [](float prox) {
+        FieldControls c = engagedControls();
+        c.proximityDb = prox;
+        FusedField field;
+        field.prepare(kFs);
+        field.setControls(c);
+        std::vector<double> l(kFrames), r(kFrames);
+        fillToneDouble(l.data(), kFrames, kFs, 1000.0, 0.7);
+        fillToneDouble(r.data(), kFrames, kFs, 1000.0, 0.1);
+        field.process(l.data(), r.data(), kFrames);
+        return std::make_pair(l, r);
+    };
+    const auto noProx = run(0.0f);
+    const auto fullProx = run(6.0f);
+    const NullResult n = nullTest(noProx.first.data(), fullProx.first.data(),
+                                  noProx.first.size());
+    ASSERT_TRUE(n.valid);
+    EXPECT_FALSE(n.bitExact) << "proximityDb 0-vs-6 no cambia la salida con ILD fuerte";
+    // Medido: 2.88e-03; el piso cálido mismo-param es ~5e-09.
+    EXPECT_GT(n.maxAbsDiff, 1e-4);
 }
 
 }  // namespace

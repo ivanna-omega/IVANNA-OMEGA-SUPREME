@@ -75,6 +75,15 @@ void FusedField::pushParamsToEngines() noexcept {
     hp.spread = ivanna::omega_output_is_speakers_like(controls_.mode)
                     ? 0.0f
                     : controls_.spread;
+    // v2.5.522 (D4): distancia/proximidad/ancho del usuario (antes
+    // quedaban los defaults de HolosParams y los sliders eran
+    // decorativos). Sin puerta extra de bocinas (como warmth/gamma):
+    // con greenBypass el núcleo Green ya no re-renderiza ILD ni
+    // proximidad en bocinas; el operador decide el resto. Defaults =
+    // HolosParams (0.35 m / 6.0 dB / 1.0): sin cambio de sonido.
+    hp.distanceM = controls_.distanceM;
+    hp.proximityDb = controls_.proximityDb;
+    hp.width = controls_.width;
     hp.gamma = controls_.gamma;
     hp.roomRt60 = controls_.roomRt60;
     // Guarda validada (v2.5.411): el K nunca recibe más de 0.002.

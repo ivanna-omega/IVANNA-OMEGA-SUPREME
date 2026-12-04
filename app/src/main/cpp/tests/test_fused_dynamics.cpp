@@ -244,3 +244,108 @@ TEST(FusedDynamics, SafetyLimiterCapsOutput) {
     // (el limitador no debe aplastar de más).
     EXPECT_GT(pkL, 0.90) << "pico L medido=" << pkL;
 }
+
+// ── v2.5.522 (FORMATO .ivanna, ítem 12 de la auditoría 521) ────────────────
+// Attack/release del compresor: ANTES eran fijos 5/100 ms en
+// FusedDynamics::prepare() y el .ivanna.json los declaraba sin slot.
+// Estos tests prueban que los campos nuevos (DynamicsControls.compAttackMs
+// / compReleaseMs) CAMBIAN la envolvente medida, no solo el struct.
+// Señal: 100 ms tono bajo 0.05 (pre-roll: el threshold/ratio suavizados
+// convergen desde sus inicios -12 dB/4.0) + 400 ms tono fuerte 0.9
+// (sobre umbral -20 dB, ratio 2) + 500 ms tono bajo 0.05 (observación
+// del release). Fase continua, 1 kHz, 48 kHz.
+namespace {
+
+constexpr double kTwoPi = 6.283185307179586476925286766559;
+
+Stereo makeBurstSignal() {
+    Stereo s;
+    for (int i = 0; i < kFrames; ++i) {
+        const double t = static_cast<double>(i) / kSr;
+        double amp = 0.05;
+        if (t >= 0.1 && t < 0.5) amp = 0.9;
+        const double v = amp * std::sin(kTwoPi * kToneHz * t);
+        s.l[static_cast<size_t>(i)] = v;
+        s.r[static_cast<size_t>(i)] = v;
+    }
+    return s;
+}
+
+double rmsWindow(const std::vector<double>& x, int from, int to) {
+    double p = 0.0;
+    for (int i = from; i < to; ++i) {
+        const double v = x[static_cast<size_t>(i)];
+        p += v * v;
+    }
+    return std::sqrt(p / static_cast<double>(to - from));
+}
+
+Stereo runCompressor(double attackMs, double releaseMs) {
+    Stereo s = makeBurstSignal();
+    FusedDynamics d;
+    d.prepare(kSr);
+    FusedControls c;
+    c.setNeutral();
+    c.dynamics.safety = 0.0f;  // aislar el compresor del limitador
+    c.dynamics.compThresholdDb = -20.0f;
+    c.dynamics.compRatio = 2.0f;
+    c.dynamics.compAttackMs = static_cast<float>(attackMs);
+    c.dynamics.compReleaseMs = static_cast<float>(releaseMs);
+    d.setControls(c.dynamics);
+    d.process(s.l.data(), s.r.data(), kFrames);
+    return s;
+}
+
+}  // namespace
+
+TEST(FusedDynamics, AttackMsChangesEarlyEnvelope) {
+    const Stereo fast = runCompressor(1.0, 100.0);
+    const Stereo slow = runCompressor(100.0, 100.0);
+    ASSERT_TRUE(isFiniteBuffer(fast.l.data(), fast.l.size()));
+    ASSERT_TRUE(isFiniteBuffer(slow.l.data(), slow.l.size()));
+    // Ventana 105..115 ms: 5..15 ms tras el onset del burst.
+    // Attack 1 ms: el detector ya subió → reducción casi plena (~-5 dB
+    // netos con makeup). Attack 100 ms: el detector apenas subió ~10% →
+    // casi sin reducción. El cociente debe ser claramente < 1.
+    const double rFast = rmsWindow(fast.l, 5040, 5520);
+    const double rSlow = rmsWindow(slow.l, 5040, 5520);
+    ASSERT_GT(rSlow, 0.0);
+    EXPECT_LT(rFast / rSlow, 0.8)
+        << "rms attack 1ms=" << rFast << " rms attack 100ms=" << rSlow;
+    // Estado estacionario (400..500 ms): el attack YA no es un
+    // transitorio de arranque — pero NO se espera igualdad: con attack
+    // 100 ms el detector de pico (τ = 100 períodos del tono de 1 kHz)
+    // no sigue los picos y su equilibrio queda por debajo del pico, así
+    // que reduce MENOS que con attack 1 ms. Física real del compresor,
+    // no un bug: ambos comprimen (por debajo del RMS sin comprimir,
+    // 0.9/√2 ≈ 0.636) y el attack corto comprime más.
+    const double sFast = rmsWindow(fast.l, 19200, 24000);
+    const double sSlow = rmsWindow(slow.l, 19200, 24000);
+    EXPECT_LT(sFast, 0.55)
+        << "attack 1ms debe comprimir en estacionario, rms=" << sFast;
+    EXPECT_LT(sSlow, 0.636)
+        << "attack 100ms debe comprimir algo en estacionario, rms=" << sSlow;
+    EXPECT_LT(sFast, sSlow)
+        << "attack corto comprime más en estacionario: rms 1ms=" << sFast
+        << " rms 100ms=" << sSlow;
+}
+
+TEST(FusedDynamics, ReleaseMsChangesRecovery) {
+    const Stereo fast = runCompressor(5.0, 10.0);
+    const Stereo slow = runCompressor(5.0, 2000.0);
+    ASSERT_TRUE(isFiniteBuffer(fast.l.data(), fast.l.size()));
+    ASSERT_TRUE(isFiniteBuffer(slow.l.data(), slow.l.size()));
+    // Ventana 520..580 ms: 20..80 ms tras el fin del burst, tono bajo
+    // 0.05 (bajo umbral: sin reducción nueva). Release 10 ms: el
+    // detector ya decayó → el tono sale ~íntegro (RMS ≈ 0.0354).
+    // Release 2000 ms: el detector sigue alto → el tono sigue reducido
+    // ~4-5 dB. El cociente debe ser claramente > 1.
+    const double rFast = rmsWindow(fast.l, 24960, 27840);
+    const double rSlow = rmsWindow(slow.l, 24960, 27840);
+    ASSERT_GT(rSlow, 0.0);
+    EXPECT_GT(rFast / rSlow, 1.3)
+        << "rms release 10ms=" << rFast << " rms release 2000ms=" << rSlow;
+    EXPECT_GT(rFast, 0.03)
+        << "con release corto el tono bajo debe salir casi íntegro, rms="
+        << rFast;
+}

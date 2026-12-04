@@ -50,6 +50,7 @@
 #include "fused/np483_defaults.hpp"  // v2.5.483: órganos v3 despiertos con los mismos defaults que Ruta A
 #include "portal/hcr/PortalHcrTypes.hpp"  // PHA-6 V2 HCR (2.5.520): contrato + HcrSnapshotV2
 #include "portal/hcr/HcrSnapshotBus.hpp"  // PHA-6 V2: transporte SHM propio (Ruta B)
+#include "portal/hcr/HcrTelemetryBus.hpp"  // PHA-6 V2 (2.5.522): telemetría SHM propia efecto->app (Ruta B)
 // PHA-6 V2 — renderer/compiler de los frentes 8–9 (Fase 2): solo si
 // existen (misma guarda que en fused/fused_chain.hpp; sin ellos el
 // cableado compila en modo referencia y se activa solo al entregarse
@@ -116,7 +117,9 @@ using namespace Ivanna;
 // AudioEffect.setParameter() enviado por la app se descartaba en silencio.
 // El bus cross-process (OmegaControlBus, seqlock SHM) YA existía y YA está
 // enganchado a omega_process/omega_apply_snapshot — pero solo lo alimentaba
-// el daemon (command_server.publish). En un dispositivo sin root ni daemon,
+// el daemon (el daemon v2 publica por ivanna_daemon.cpp; los comandos
+// llegan por control/daemon_command_responder.h — command_server.cpp es
+// código muerto desde la v2.5.401 y NO publica nada). En un dispositivo sin root ni daemon,
 // el bus quedaba mudo y omega_process corría con los defaults del core.
 //
 // Este bloque cierra el ciclo SIN romper nada:
@@ -253,7 +256,7 @@ static const effect_descriptor_t OMEGA_DESCRIPTOR = {
  * AUDIT FIX (control plane reconnect): campo lastAppliedGen guarda la
  * última generation del OmegaControlBus (SHM) aplicada por esta instancia.
  * Antes, omega_process ignoraba TOTALMENTE el snapshot publicado por el
- * daemon (command_server publica pero el efecto no consumía): la UI
+ * daemon (el daemon v2 publica; el efecto no consumía): la UI
  * movía sliders pero AudioFlinger corría con los defaults inmutables.
  * Ahora cada instancia lee readLatest() al principio del callback y
  * aplica los parámetros a su ctx->fusionCore, restaurando el puente
@@ -316,7 +319,8 @@ struct omega_effect_context_t {
     // — process() no garantiza in-place, y rtDryL/R NO se reutilizan (son
     // el seco de referencia del bypass).
     // Transporte: HcrSnapshotBus (SHM propio `omega_hcr_snapshot`,
-    // HcrSnapshotBus.hpp). El productor es el lado app/JNI (frente 10);
+    // HcrSnapshotBus.hpp). El productor es el lado app/JNI (2.5.522:
+    // hcrFanOut en ivanna_omega_jni.cpp publica cada cambio de controles);
     // el efecto SOLO lee (openReader + readLatest lock-free por callback).
     // OmegaDspSnapshot v1 NO se toca (V2.1 M3): el snapshot HCR viaja
     // aparte, con magic + schemaVersion + checksum propios (isValid).
@@ -325,7 +329,8 @@ struct omega_effect_context_t {
     // (defaultsActive20) si la puerta de altavoces lo permite (M2).
     // hcrPlanControls: controles con los que se compiló el plan vigente;
     // hcrPlanStale: controles nuevos sin plan compilado ⇒ HCR OFF hasta
-    // el refresco off-RT (omega_hcr_refresh_plan_off_rt, vía SET_CONFIG).
+    // el refresco off-RT (omega_hcr_refresh_plan_off_rt, vía worker
+    // 2.5.522 — omega_hcr_worker_loop — o vía SET_CONFIG si llega).
 #if defined(IVANNA_HCR_RENDERER_AVAILABLE)
     portal::hcr::HcrRenderer* hcrRenderer = nullptr;
 #endif
@@ -342,6 +347,15 @@ struct omega_effect_context_t {
     portal::hcr::HcrControlsV2 hcrPlanControls{};
     bool hcrSnapshotValid = false;
     bool hcrPlanStale = false;
+    // PHA-6 V2 HCR (2.5.522): telemetría del renderer hacia la app por SHM
+    // propio `omega_hcr_telemetry` (writer: este efecto; reader: JNI).
+    portal::hcr::HcrTelemetryBus hcrTelemetryBus;
+    bool hcrTelemetryBusOpen = false;
+    uint64_t hcrTelemetryLastPublishMs = 0;  // throttle 250 ms (CLOCK_MONOTONIC)
+    // PHA-6 V2 HCR (2.5.522): petición de refresco del plan al worker
+    // off-RT (la adopción RT solo levanta este flag + notifica; NUNCA
+    // compila en el hilo de audio).
+    std::atomic<bool> hcrRefreshRequested{false};
     // ── RIR sala — instanciados per-session, cargados lazy al primer SET_ROOM_RT60
     Ivanna::RirConvolver* rirConvolver; // convolucionador overlap-save (null hasta 1er load)
     Ivanna::RirDataset*   rirDataset;   // dataset de 200 salas (cargado una vez por proceso)
@@ -519,7 +533,10 @@ struct omega_effect_context_t {
 // instancia con effectControlBus(), que sigue siendo reader del snapshot
 // autoritativo del daemon (/data/adb/ivanna_omega/omega_control_snapshot).
 // El writer local es único por proceso audioserver; app/JNI lo abre como reader.
-// Publicar aquí no compite con command_server ni modifica el control plane.
+// Publicar aquí no compite con el daemon v2 ni modifica el control plane.
+// (El publicador vivo es el daemon v2 por ivanna_daemon.cpp; los comandos
+// llegan por control/daemon_command_responder.h. command_server.cpp es
+// código muerto desde la v2.5.401.)
 static constexpr const char* OMEGA_LOCAL_BUS_PATH =
     ivanna::OMEGA_EFFECT_LOCAL_BUS_PATH;
 
@@ -697,6 +714,51 @@ static inline void omega_forward_snapshot_new_physics(
 // SAF, etc.) se ignoran hasta que se añadan setters en fases posteriores
 // — lo que importa aquí es que los sliders visibles de la UI (spatial
 // width, harmonic gain, compresor) SI lleguen al audio real.
+// ── PHA-6 V2 HCR (2.5.522): worker off-RT del plan ────────────────────────
+// Trampa latente de la auditoría 521 §3.11: con el productor conectado,
+// cualquier cambio de controles marca el plan stale y el refresco solo
+// ocurría vía SET_CONFIG — que JAMÁS llega en este HAL — así que HCR
+// quedaría OFF. El worker lo cierra: la adopción RT (omega_process) solo
+// levanta el flag atómico hcrRefreshRequested + notifica; este hilo
+// (proceso audioserver, detached, ciclo de vida del proceso — mismo
+// patrón que el worker RIR omega_rir_worker_loop) recompila el plan
+// off-RT con omega_hcr_refresh_plan_off_rt(). NUNCA se compila el plan
+// en el hilo de audio: la compilación aloca (compile() + modelo
+// sintético §10) y el hilo RT solo hace seqlock + gate + FIR.
+// Seguridad UAF (patrón RIR): el worker solo toca ctx registrados en
+// g_hcrLive y compila CON g_hcrWorkerMtx tomado; release_effect
+// des-registra bajo ese mismo mutex ANTES de liberar el renderer, así
+// que ningún ctx se libera mientras se compila su plan. La adopción RT
+// nunca toma este mutex (solo el flag atómico + notify_one, acotado y
+// solo al cambiar controles, no por bloque).
+// Dos instancias del efecto (dos sesiones simultáneas) comparten este
+// SHM: el publish se serializa con try-lock sin bloqueo (mismo patrón
+// que g_omegaLocalTelemetryPublishBusy del bus local): si otro ctx está
+// publicando, este tick se salta (throttle 250 ms, el siguiente lo
+// intenta). Sin esto, dos writers podrían intercalar el memcpy bajo el
+// seqlock y el lector vería telemetría rota.
+static std::atomic_flag g_hcrTelemetryPublishBusy = ATOMIC_FLAG_INIT;
+static std::mutex g_hcrWorkerMtx;
+static std::condition_variable g_hcrWorkerCv;
+static std::atomic<bool> g_hcrWorkerStarted{false};
+static std::vector<omega_effect_context_t*> g_hcrLive;  // ctx vivos
+
+static bool omega_hcr_ctx_alive_locked(omega_effect_context_t* ctx) {
+    for (auto* c : g_hcrLive)
+        if (c == ctx) return true;
+    return false;
+}
+
+static void omega_hcr_worker_loop();  // definida tras refresh_plan_off_rt
+
+// Desde la adopción RT: pide el refresco del plan. Solo notifica en la
+// transición false->true (un cambio por ráfaga de controles).
+static void omega_hcr_request_refresh(omega_effect_context_t* ctx) noexcept {
+    if (!ctx) return;
+    if (!ctx->hcrRefreshRequested.exchange(true, std::memory_order_acq_rel))
+        g_hcrWorkerCv.notify_one();
+}
+
 // ── PHA-6 V2 HCR (Ruta B, spec §9.5, V2.1 M2/M3) ─────────────────────────
 // Layout canónico Genezi N1 (M4): portal::hcr::geneziN1Layout() — una
 // sola fuente de geometría. La v1.0 duplicaba una geometría manual 2.0
@@ -787,6 +849,38 @@ static void omega_hcr_refresh_plan_off_rt(omega_effect_context_t* ctx,
 #endif
 }
 
+// Worker off-RT del plan HCR (2.5.522): duerme en la CV hasta que una
+// adopción pida refresco; recoge los pendientes, limpia el flag ANTES de
+// compilar (un cambio que llegue durante la compilación vuelve a pedir
+// refresh y se recompila en la siguiente vuelta, nunca se pierde) y
+// compila CON g_hcrWorkerMtx tomado (ver comentario de las globales:
+// release_effect des-registra bajo ese mutex). La SR es la de la sesión
+// (lastConfiguredSr si es real, 48 kHz si no — misma convención que el
+// resto de este archivo; el renderer se preparó a esa tasa en creación).
+static void omega_hcr_worker_loop() {
+    std::unique_lock<std::mutex> lk(g_hcrWorkerMtx);
+    while (true) {
+        g_hcrWorkerCv.wait(lk, [] {
+            for (auto* c : g_hcrLive)
+                if (c->hcrRefreshRequested.load(std::memory_order_acquire)) return true;
+            return false;
+        });
+        std::vector<omega_effect_context_t*> pending;
+        for (auto* c : g_hcrLive) {
+            if (c->hcrRefreshRequested.exchange(false, std::memory_order_acq_rel))
+                pending.push_back(c);
+        }
+        for (auto* ctx : pending) {
+            if (!omega_hcr_ctx_alive_locked(ctx)) continue;
+            if (!ctx->hcrRenderer || !ctx->hcrPrepared) continue;
+            const uint32_t sr = (ctx->lastConfiguredSr >= 8000u &&
+                                 ctx->lastConfiguredSr <= 384000u)
+                                    ? ctx->lastConfiguredSr : 48000u;
+            omega_hcr_refresh_plan_off_rt(ctx, static_cast<float>(sr));
+        }
+    }
+}
+
 // Asegura el renderer propio del efecto (nothrow, un solo intento).
 // FIX CI 2.5.521 (FALLO 2c RT-safety): se llama SOLO desde
 // omega_create_effect y desde SET_CONFIG (hilo no-RT), JAMÁS desde
@@ -803,9 +897,10 @@ static void omega_hcr_refresh_plan_off_rt(omega_effect_context_t* ctx,
 // init; el loop estacionario por bloque NUNCA compila, NUNCA calcula
 // Gramianos, NUNCA parsea JSON ni carga kernels: solo readLatest
 // (seqlock) + gate + FIR preasignado. Los refrescos posteriores por
-// cambio de controles son SOLO vía SET_CONFIG (hilo no-RT); sin
-// SET_CONFIG el plan queda stale y HCR OFF hasta que llegue (ver
-// reporte: limitación Fase 2 / frente 10).
+// cambio de controles los hace el worker off-RT 2.5.522
+// (omega_hcr_worker_loop, pedido por la adopción RT); SET_CONFIG, si
+// llega, es segunda vía. Sin worker ni SET_CONFIG el plan quedaría
+// stale y HCR OFF (trampa latente de la auditoría 521 §3.11).
 // Sin JSON/SVD/alloc por bloque: todo queda preasignado aquí.
 static void omega_hcr_ensure(omega_effect_context_t* ctx, float sampleRate) noexcept {
     if (!ctx || ctx->hcrInitAttempted) return;
@@ -830,6 +925,21 @@ static void omega_hcr_ensure(omega_effect_context_t* ctx, float sampleRate) noex
     if (!ctx->hcrPrepared) return;
 #endif
     omega_hcr_refresh_plan_off_rt(ctx, sampleRate);
+    // PHA-6 V2 HCR (2.5.522): arrancar el worker off-RT del plan (una
+    // sola vez por proceso), registrar este ctx en su set de vivos y
+    // abrir el writer de telemetría hacia la app. Todo off-RT (creación
+    // / SET_CONFIG), nunca en omega_process.
+    {
+        std::lock_guard<std::mutex> lk(g_hcrWorkerMtx);
+        bool already = false;
+        for (auto* c : g_hcrLive)
+            if (c == ctx) already = true;
+        if (!already) g_hcrLive.push_back(ctx);
+    }
+    if (!g_hcrWorkerStarted.exchange(true, std::memory_order_acq_rel)) {
+        std::thread(omega_hcr_worker_loop).detach();
+    }
+    ctx->hcrTelemetryBusOpen = ctx->hcrTelemetryBus.openWriter();
 }
 
 // Adopción del snapshot HCR por callback (lock-free). Abre el reader con
@@ -862,8 +972,13 @@ static void omega_hcr_adopt_snapshot(omega_effect_context_t* ctx,
     c.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1), 0.0f);
     ctx->hcrControls = c;
     ctx->hcrSnapshotValid = true;
-    if (::memcmp(&c, &ctx->hcrPlanControls, sizeof(c)) != 0)
+    if (::memcmp(&c, &ctx->hcrPlanControls, sizeof(c)) != 0) {
         ctx->hcrPlanStale = true;
+        // 2.5.522 (trampa latente §3.11): sin esto el plan quedaría stale
+        // hasta un SET_CONFIG que jamás llega y HCR quedaría OFF. El
+        // worker off-RT recompila el plan; aquí (hilo RT) solo se pide.
+        omega_hcr_request_refresh(ctx);
+    }
 }
 
 // Gate de render Ruta B (§9.5). Todo fail-closed; solo lee atómicos,
@@ -905,9 +1020,21 @@ static inline void omega_apply_snapshot(IvannaFusionEngine* fc,
                                         AntiDolbyState* ad,
                                         const ivanna::OmegaDspSnapshot& s) noexcept {
     if (!fc) return;
-    if (ad && std::isfinite(s.anti_dolby)) {
-        ad->setAntiDolbyIntensity(s.anti_dolby);
-    }
+    // D17 (v2.5.522) — GUARDIÁN ÚNICO: la intensidad de la instancia
+    // legacy (ctx->antiDolby) YA NO se fija aquí desde s.anti_dolby. La
+    // única fuente de intensidad es el cerebro fusionado (NEURO·Ω,
+    // adaptation; fused_brain.hpp: applyGuardianIntensity): en cada
+    // bloque, tras fc->processStereo(), omega_process la sigue desde
+    // fc->fusedChain().brain().antiDolbyIntensity() (ver abajo). El campo
+    // s.anti_dolby conserva UN solo papel: puerta de encendido del
+    // guardián legacy (0 = apagado — el daemon lo pone a 0 en SPEAKERS,
+    // perceptual_state.h — y ahí el legacy queda en silencio como antes).
+    // Antes había DOS intensidades distintas a la vez (adaptation en el
+    // cerebro, anti_dolby del snapshot en el legacy) modulando las mismas
+    // dimensiones (widener M/S, spread, EQ 2-4 kHz). Consecuencia
+    // intencionada y coherente con el guardián fusionado: en MANUAL el
+    // legacy también queda en 0 (antes modulaba aunque el usuario pidiera
+    // MANUAL); en AUTO sigue al adaptation del cerebro.
     // El route arbiter marca quién aplica DSP. Si no somos SYSTEM_WIDE,
     // ni intensity ni el resto tocan; el efecto queda enabled pero pasa.
     // FIX (eco/desfase con sliders altos): cuando el daemon system-wide está activo,
@@ -1030,6 +1157,16 @@ static inline void omega_apply_snapshot(IvannaFusionEngine* fc,
         }
     }
     const bool holosOn = fc->isHolosEnabled();
+    // OmniField (ABI v20, 2026-12-03, v2.5.522, D5): amount propio en
+    // Ruta B. Antes no había campo `omni_*` en el snapshot y
+    // field.omniAmount quedaba fijo en su default 1.0 (el sync solo
+    // leía g_omni_amount para el chequeo de apagado total). setOmniAmount
+    // solo toca el amount: scenePull/distanceM/headTracking no tienen
+    // campo en el snapshot y se conservan. Sin puerta de bocinas aquí:
+    // pushEffectiveControls ya lleva omniAmount a 0 en SPEAKERS/GENEZI.
+    if (std::isfinite(s.omni_amount)) {
+        fc->setOmniAmount(std::clamp(s.omni_amount, 0.f, 1.f));
+    }
     // CONSERVACIÓN PERCEPTUAL — Árbitro de campo (ABI v17, 2026-11-21):
     // los parámetros llegan por el snapshot desde la app y se aplican al
     // FusionCore de esta instancia. amount 0 = apagado (bypass bit-exacto).
@@ -1057,11 +1194,17 @@ static inline void omega_apply_snapshot(IvannaFusionEngine* fc,
     // y se aplica en cuanto el interruptor correspondiente se enciende.
     // hrtfWet NO va por setFusedControls (el sync lo reescribe cada bloque
     // desde g_hrtf_wet_dry): va por el atomic, tras setHrtfEnabled().
+    // ABI v20 (FORMATO .ivanna, 2026-12-04): +4 campos — attack/release
+    // del compresor y split estructural HPSS, mismo patrón (guarda
+    // all-or-nothing por snapshot, con clamp de fused_controls.hpp).
     if (std::isfinite(s.fused_azimuth_deg) && std::isfinite(s.fused_field_pumping) &&
         std::isfinite(s.fused_field_coherence) && std::isfinite(s.fused_room_size_m) &&
         std::isfinite(s.fused_trim_db) && std::isfinite(s.fused_dyn_safety) &&
         std::isfinite(s.fused_dyn_voice) && std::isfinite(s.fused_transducer_correction) &&
-        std::isfinite(s.fused_hrtf_wet)) {
+        std::isfinite(s.fused_hrtf_wet) &&
+        std::isfinite(s.fused_comp_attack_ms) && std::isfinite(s.fused_comp_release_ms) &&
+        std::isfinite(s.fused_split_transient_amount) &&
+        std::isfinite(s.fused_split_tonal_amount)) {
         auto c = fc->fusedControls();
         c.spatial.azimuthDeg = std::clamp(s.fused_azimuth_deg, -180.f, 180.f);
         c.field.pumping = std::clamp(s.fused_field_pumping, 0.f, 1.f);
@@ -1074,6 +1217,10 @@ static inline void omega_apply_snapshot(IvannaFusionEngine* fc,
         c.dynamics.safety = std::clamp(s.fused_dyn_safety, 0.f, 1.f);
         c.dynamics.voice = std::clamp(s.fused_dyn_voice, 0.f, 1.f);
         c.transducer.correction = std::clamp(s.fused_transducer_correction, 0.f, 1.f);
+        c.dynamics.compAttackMs = std::clamp(s.fused_comp_attack_ms, 0.1f, 500.f);
+        c.dynamics.compReleaseMs = std::clamp(s.fused_comp_release_ms, 10.f, 5000.f);
+        c.split.transientAmount = std::clamp(s.fused_split_transient_amount, 0.f, 1.f);
+        c.split.tonalAmount = std::clamp(s.fused_split_tonal_amount, 0.f, 1.f);
         fc->setFusedControls(c);
         g_hrtf_wet_dry.store(std::clamp(s.fused_hrtf_wet, 0.f, 1.f),
                              std::memory_order_relaxed);
@@ -1691,9 +1838,23 @@ static void omega_apply_new_physics(omega_effect_context_t* ctx, float* L, float
             // Ruta A (sub-graves, Klippel H2+H3 aproximados, cola rir_0101).
             // Una sola vez, en el init lazy (no en creación ni dlopen);
             // si algo falla, el órgano queda OFF y el efecto sigue vivo.
-            // NOTA: el control EN VIVO de estos órganos en Ruta B (sliders
-            // de la app) llega con la extensión ABI del snapshot (pendiente):
-            // Ruta B suena con estos defaults hasta entonces.
+            // D19 (v2.5.522) — CORRECCIÓN a la NOTA anterior: los 17
+            // controles np_* SÍ están en vivo en Ruta B (NewPhysicsStore.
+            // pushToDaemon → SET_PERCEPTUAL_STATE → daemon → snapshot
+            // np_* → omega_forward_snapshot_new_physics → atomics g_np_*
+            // → setControls por chunk, ver omega_apply_new_physics).
+            // Lo que sigue en defaults fijos en Ruta B son SOLO los
+            // parámetros de los ÓRGANOS v3 que despierta wakeV3Organs
+            // (5 etapas de sub-graves modal, mezcla Klippel H3, mezcla
+            // de cola de sala): no tienen campo en el snapshot (ABI v15)
+            // y solo viajan por JNI a Ruta A (DSPBridge.
+            // setNewPhysicsSubBassStage/RoomTailMix/KlippelH3Mix). Para
+            // moverlos en vivo en Ruta B falta la extensión ABI del
+            // snapshot con esos campos + parseo en el daemon; hasta
+            // entonces Ruta B suena con los defaults compilados
+            // (np483_defaults.hpp) en esos órganos. Los kernels Klippel
+            // aproximados NO son controles de usuario (constantes del
+            // modelo), así que no necesitan campo.
             (void)ivanna::newphys::wakeV3Organs(*np);
             ctx->newPhysicsEngine = np;
             // Sin evento rtlog: reutilizar kFusionCreated mentiría en la
@@ -2414,6 +2575,22 @@ static int32_t omega_process(effect_handle_t self,
 
         // Render binaural de objetos (VBAP + HRTF) + DSP de salida
         fc->processStereo(L, R, (size_t)chunk);
+        // D17 (v2.5.522) — GUARDIÁN ÚNICO: la instancia legacy sigue la
+        // intensidad del cerebro fusionado (adaptation; 0 en MANUAL/neutro),
+        // nunca el campo anti_dolby del snapshot (ese campo solo es la
+        // puerta de encendido: 0 en SPEAKERS por el daemon → legacy en
+        // silencio, como antes). Se hace por bloque, tras processStereo(),
+        // porque el cerebro actualiza su intensidad en el sync por bloque
+        // (syncFusedControlsFromAtomics → brain_.setControls →
+        // applyGuardianIntensity); fijarla en omega_apply_snapshot la
+        // dejaría una generación desfasada. Solo stores relaxed, RT-safe.
+        if (ctx->antiDolby) {
+            const float brainIntensity =
+                fc->fusedChain().brain().antiDolbyIntensity();
+            const float legacyGate =
+                (ctx->pendingSnap.anti_dolby > 0.0f) ? 1.0f : 0.0f;
+            ctx->antiDolby->setAntiDolbyIntensity(brainIntensity * legacyGate);
+        }
         ctx->stabilityGuard.enforceStageEnergyCeiling(
             ivanna::supreme::AcousticModuleId::ObjectRenderer,
             L, R, (size_t)chunk, 1.25f, 0.96f);
@@ -2444,6 +2621,28 @@ static int32_t omega_process(effect_handle_t self,
         } else if (ctx->hcrBypassCleared) {
             ctx->hcrRenderer->setBypass(true);
             ctx->hcrBypassCleared = false;
+        }
+#endif
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+        // PHA-6 V2 HCR (2.5.522, telemetría Ruta B): el renderer publica
+        // su telemetría al SHM propio `omega_hcr_telemetry` para que la
+        // app la lea en nativeGetHcrTelemetry. Throttle 250 ms (4/s):
+        // publish() es atómicos + memcpy, sin I/O/alloc/locks, pero la
+        // tarjeta necesita ~1 Hz, no cadencia de bloque. Se publica
+        // renderice o no (hcrActive=0 fresco dice "no renderizando";
+        // sin publicar, la app vería telemetría rancia como viva).
+        if (ctx->hcrRenderer && ctx->hcrPrepared && ctx->hcrTelemetryBusOpen) {
+            const uint64_t nowMsHcrTelem =
+                static_cast<uint64_t>(cpuT0.tv_sec) * 1000ull +
+                static_cast<uint64_t>(cpuT0.tv_nsec) / 1000000ull;
+            if (nowMsHcrTelem - ctx->hcrTelemetryLastPublishMs >= 250ull) {
+                ctx->hcrTelemetryLastPublishMs = nowMsHcrTelem;
+                if (!g_hcrTelemetryPublishBusy.test_and_set(std::memory_order_acquire)) {
+                    (void)ctx->hcrTelemetryBus.publish(ctx->hcrRenderer->telemetry(),
+                                                       nowMsHcrTelem);
+                    g_hcrTelemetryPublishBusy.clear(std::memory_order_release);
+                }
+            }
         }
 #endif
         // FÍSICA NUEVA (Fase 2, v2.5.472): tras el render fusionado, sobre
@@ -2630,6 +2829,34 @@ static int32_t omega_process(effect_handle_t self,
                     aiOut.confidence,
                     aiOut.scene_energy
                 );
+            } else {
+                // YAMNet (v2.5.522) — CONSUMIDOR DE RESPALDO: los scores
+                // viajan en el snapshot (PlaybackCaptureService →
+                // PUSH_YAMNET_SCORES → daemon → yamnet_*), pero el daemon
+                // v2 no los usaba y ningún consumidor los leía. Cuando el
+                // clasificador local NO tiene salida válida, el guardián
+                // legacy se alimenta de ellos vía updateFromClassification
+                // (antes sin llamador vivo, solo tests). Válido solo con
+                // class_id >= 0 (default -1 = nunca llegó un push) y
+                // confianza > 0: los 0/0 del estado sin push NO son una
+                // medición. bass = 0: YAMNet no trae score de bajos (solo
+                // speech/music + classId); 0 es neutro en esa fórmula
+                // (sin término de bajos), no un dato inventado. Si tampoco
+                // hay scores YAMNet, el guardián conserva sus objetivos
+                // vigentes (como antes).
+                const auto& ysnap = ctx->pendingSnap;
+                const bool yamnetValid =
+                    (ysnap.yamnet_class_id >= 0) &&
+                    std::isfinite(ysnap.yamnet_speech) &&
+                    std::isfinite(ysnap.yamnet_music) &&
+                    std::isfinite(ysnap.yamnet_confidence) &&
+                    ysnap.yamnet_confidence > 0.0f;
+                if (yamnetValid) {
+                    ctx->antiDolby->updateFromClassification(
+                        std::clamp(ysnap.yamnet_speech, 0.0f, 1.0f),
+                        std::clamp(ysnap.yamnet_music, 0.0f, 1.0f),
+                        0.0f);
+                }
             }
             const uint32_t srNow = (ctx->config.outputCfg.samplingRate != 0)
                                  ? ctx->config.outputCfg.samplingRate : 48000u;
@@ -3054,6 +3281,11 @@ if (ctx->adaptive && ctx->adaptiveEnabled) {
                     ev.hrtfAzimuthDeg = h.azimuthDeg; ev.hrtfSafBiasDeg = h.safBiasDeg;
                     ev.hrtfCurvature = h.curvature;
                     ev.hrtfDatasetLoaded = h.datasetLoaded ? 1u : 0u;
+                    // SAF (v2.5.522): read-back del q APLICADO (no el
+                    // deseado del snapshot). safQValid=0 = nunca llegó
+                    // un q válido al HRTF.
+                    for (int i = 0; i < 7; ++i) ev.safQ[i] = h.safQ[i];
+                    ev.safQValid = h.safQValid ? 1u : 0u;
                 }
             }
             // IVANNA (v2.5.380): evidencia de la fusión en Ruta B (mismo
@@ -3070,6 +3302,37 @@ if (ctx->adaptive && ctx->adaptiveEnabled) {
                     ev.omniSceneAzimuthDeg = oe.sceneAzimuthDeg;
                     ev.omniDiffuseness = oe.diffuseness;
                     ev.omniFault = oe.fault ? 1u : 0u;
+                }
+            }
+            // D10 (v2.5.522): estado del kernel VOLTERRA·Ω del transductor
+            // fusionado (mismo patrón que HRTF/Omni; cada 32 callbacks,
+            // RT-safe: solo lecturas de atomics + strcmp acotado). Sin
+            // kernel efectivo el operador es identidad (memcpy) aunque
+            // esté "encendido": este flag es la lectura honesta que la UI
+            // y GET_PROCESSOR_EVIDENCE pueden mostrar. El kernel llega
+            // por EFFECT_CMD_INIT desde los .ivk1 del repo
+            // (app/src/main/assets/kernels/, copiados por la app a
+            // files/ivanna_omega/kernels/); vacío = no cargó ninguno.
+            // El id textual no cabe en el presupuesto de 256 B (ver
+            // omega_effect_evidence.h): se publica el código
+            // (0 ninguno / 1 PZ1D / 2 GENEZY / 3 otro id).
+            if (ctx->fusionCore) {
+                const auto& volterra =
+                    ctx->fusionCore->fusedChain().transducer();
+                const bool kLoaded = volterra.volterraHasEffectiveKernel();
+                ev.volterraKernelLoaded = kLoaded ? 1u : 0u;
+                const char* kdev = volterra.volterraActiveKernelDeviceId();
+                ev.volterraKernelDevice = ivanna::kVolterraKernelDeviceNone;
+                if (kLoaded && kdev != nullptr) {
+                    if (std::strcmp(kdev, "MOTO_G85_PZ1D") == 0)
+                        ev.volterraKernelDevice =
+                            ivanna::kVolterraKernelDeviceMotoG85Pz1d;
+                    else if (std::strcmp(kdev, "MOTO_G85_GENEZY") == 0)
+                        ev.volterraKernelDevice =
+                            ivanna::kVolterraKernelDeviceMotoG85Genezy;
+                    else if (kdev[0] != '\0')
+                        ev.volterraKernelDevice =
+                            ivanna::kVolterraKernelDeviceOther;
                 }
             }
             if (ctx->rirConvolver) {
@@ -3242,7 +3505,10 @@ static int32_t omega_command(effect_handle_t self, uint32_t cmdCode,
                 // no-RT). En este HAL SET_CONFIG no llega: la creación en
                 // omega_create_effect lo cubre (ensure no-op si ya se creó
                 // allí). Si un snapshot HCR nuevo dejó el plan stale, se
-                // recompila aquí (off-RT), no en omega_process.
+                // recompila aquí (off-RT), no en omega_process. Desde la
+                // 2.5.522 el refresco también lo hace el worker off-RT
+                // (omega_hcr_worker_loop) al adoptar controles nuevos;
+                // este camino queda como segunda vía si SET_CONFIG llega.
                 omega_hcr_ensure(ctx, (float)sr);
                 if (ctx->hcrPlanStale)
                     omega_hcr_refresh_plan_off_rt(ctx, (float)sr);
@@ -4149,6 +4415,23 @@ static int32_t omega_release_effect(effect_handle_t handle) {
         if (ctx->rtDryL) { free(ctx->rtDryL); ctx->rtDryL = nullptr; }
         if (ctx->rtDryR) { free(ctx->rtDryR); ctx->rtDryR = nullptr; }
         if (ctx->rtVolterraScratch) { free(ctx->rtVolterraScratch); ctx->rtVolterraScratch = nullptr; }
+        // PHA-6 V2 HCR (2.5.522): des-registrar del worker off-RT ANTES
+        // de liberar el renderer (el worker solo refresca ctx registrados
+        // y compila bajo este mutex; sin esto, un refresh en curso
+        // escribiría sobre memoria liberada). Cerrar los buses SHM
+        // propios (antes solo se liberaban con la destrucción del ctx).
+        {
+            std::lock_guard<std::mutex> lk(g_hcrWorkerMtx);
+            for (size_t i = 0; i < g_hcrLive.size(); ++i) {
+                if (g_hcrLive[i] == ctx) {
+                    g_hcrLive[i] = g_hcrLive.back();
+                    g_hcrLive.pop_back();
+                    break;
+                }
+            }
+        }
+        ctx->hcrBus.close();
+        ctx->hcrTelemetryBus.close();
         // PHA-6 V2 HCR (FIX CI 2.5.521): hcrOutL/R + renderer se crean
         // en omega_create_effect / SET_CONFIG; sin esto cada ciclo
         // crear/destruir fugaba 2×32 KB + el renderer (no se liberaban).

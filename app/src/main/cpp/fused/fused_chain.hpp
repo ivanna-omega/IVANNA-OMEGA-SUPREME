@@ -93,6 +93,7 @@
 #include "fused/fused_tonal.hpp"
 #include "fused/fused_dynamics.hpp"
 #include "fused/fused_brain.hpp"
+#include "fused/fused_split.hpp"  // 6b. Split estructural HPSS (v2.5.522)
 #include "fused/ivanna_apex_kernel.hpp"  // IVANNA-APEX: splitter + delay Lagrange
 #include "fused/perceptual_conservation.hpp"  // 8. Árbitro de campo (2026-11-21)
 #include "fused/total_conservation/total_conservation.hpp"  // P7 (CORONA, cableado 2026-11-24)
@@ -386,6 +387,8 @@ public:
     FusedTransducer& transducer() noexcept { return transducer_; }
     FusedTonal& tonal() noexcept { return tonal_; }
     FusedDynamics& dynamics() noexcept { return dynamics_; }
+    // 6b. Split estructural HPSS (acondicionamiento de entrada).
+    FusedSplit& split() noexcept { return split_; }
     // Acceso a la capa de conservación (telemetría / Ruta B / tests).
     PerceptualConservation& conservation() noexcept { return conservation_; }
     const PerceptualConservation& conservation() const noexcept { return conservation_; }
@@ -654,6 +657,13 @@ private:
     FusedTransducer transducer_;
     FusedTonal tonal_;
     FusedDynamics dynamics_;
+    // ── 6b. SPLIT ESTRUCTURAL HPSS (v2.5.522, FORMATO .ivanna) ─────────
+    // Etapa de acondicionamiento a la entrada de la cadena (antes de
+    // NEURO·Ω), NO un 8º operador: no reordena los 7 canónicos ni tiene
+    // wet por operador. Bypass bit-exacto por defecto (SplitControls
+    // neutro); con controles activos corre su STFT (latencia 384
+    // muestras mientras está activo, fundido wet ~20 ms).
+    FusedSplit split_;
     // ── 8. CONSERVACIÓN PERCEPTUAL (árbitro de campo, 2026-11-21) ─────────
     // NO es un operador: arbitra tras los 7 + APEX, antes de TΩ. Apagado
     // por defecto (amount 0 = no toca el buffer, bit-exacto).

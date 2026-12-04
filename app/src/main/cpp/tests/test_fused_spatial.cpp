@@ -657,4 +657,70 @@ TEST(FusedSpatial, HrtfGateWhenOrbeOff) {
     EXPECT_TRUE(isFiniteBuffer(outER.data(), outER.size()));
 }
 
+TEST(FusedSpatial, OrbeSpreadProximityDiffuseDefaultsAndClamp) {
+    // D1 (auditoría 521 §3.1, v2.5.522): defaults ATREVIDA/legacy
+    // (spread 1.0, proximidad 3.0 dB, difuso 0.5) y clamps 0..1.5 / 0..6 / 0..1.
+    SpatialControls c;
+    EXPECT_FLOAT_EQ(c.spread, 1.0f);
+    EXPECT_FLOAT_EQ(c.proximityDb, 3.0f);
+    EXPECT_FLOAT_EQ(c.diffuse, 0.5f);
+    FusedSpatial s;
+    s.prepare(kSr);
+    c.spread = 9.0f;
+    c.proximityDb = 99.0f;
+    c.diffuse = -1.0f;
+    s.setControls(c);
+    const SpatialControls got = s.controls();
+    EXPECT_FLOAT_EQ(got.spread, 1.5f);
+    EXPECT_FLOAT_EQ(got.proximityDb, 6.0f);
+    EXPECT_FLOAT_EQ(got.diffuse, 0.0f);
+}
+
+TEST(FusedSpatial, OrbeSpreadProximityDiffuseAudible) {
+    // D1: los controles nuevos llegan a applyControls() y cambian la
+    // salida de ORBE (antes eran valores duros: spread=width, 3.0 dB, 0.5).
+    // Warmup: el primer process del proceso difiere del resto con los
+    // mismos parámetros (cold-start, medido en FusedField ~9e-05); se
+    // descarta un primer process para que la medida sea solo de params.
+    {
+        SpatialControls c;
+        c.amount = 1.0f;
+        c.azimuthDeg = 30.0f;
+        c.distanceM = 1.0f;
+        c.mode = OmegaOutputMode::HEADPHONES;
+        FusedSpatial w;
+        w.prepare(kSr);
+        w.setControls(c);
+        std::vector<double> wl = makeTone(), wr = makeTone();
+        processBoth(w, wl, wr);
+    }
+    auto run = [](float spread, float prox, float diff) {
+        SpatialControls c;
+        c.amount = 1.0f;
+        c.azimuthDeg = 30.0f;
+        c.distanceM = 1.0f;
+        c.mode = OmegaOutputMode::HEADPHONES;
+        c.spread = spread;
+        c.proximityDb = prox;
+        c.diffuse = diff;
+        FusedSpatial s;
+        s.prepare(kSr);
+        s.setControls(c);
+        std::vector<double> l = makeTone(), r = makeTone();
+        processBoth(s, l, r);
+        return std::make_pair(l, r);
+    };
+    const auto base = run(1.0f, 3.0f, 0.5f);
+    const auto wide = run(1.5f, 6.0f, 1.0f);
+    const auto narrow = run(0.0f, 0.0f, 0.0f);
+    const NullResult n1 = nullTest(base.first.data(), wide.first.data(), base.first.size());
+    ASSERT_TRUE(n1.valid);
+    EXPECT_FALSE(n1.bitExact) << "spread/proximidad/difuso 1.5/6/1 no cambia la salida";
+    EXPECT_GT(n1.maxAbsDiff, 1e-6);
+    const NullResult n2 = nullTest(base.first.data(), narrow.first.data(), base.first.size());
+    ASSERT_TRUE(n2.valid);
+    EXPECT_FALSE(n2.bitExact) << "spread/proximidad/difuso 0/0/0 no cambia la salida";
+    EXPECT_GT(n2.maxAbsDiff, 1e-6);
+}
+
 }  // namespace

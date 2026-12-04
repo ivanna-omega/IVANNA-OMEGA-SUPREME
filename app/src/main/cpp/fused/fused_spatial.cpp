@@ -139,9 +139,18 @@ void FusedSpatial::applyControls() noexcept {
     OrbeParams op;
     op.amount = effectiveOrbeAmount();  // 0 efectivo en SPEAKERS
     op.distanceM = controls_.distanceM;
-    op.spread = std::clamp(controls_.width, 0.0f, 1.5f);
-    op.proximityDb = 3.0f;
-    op.diffuse = 0.5f;
+    // v2.5.522 (D1): el spread ya NO es solo el width. El spread del
+    // usuario (snapshot orbe_spread, que la app deriva del slider Ancho)
+    // MULTIPLICA al width: en Ruta B el width de la cadena es 1.0 en
+    // reposo (el sync no lo gobierna) y solo lo mueve el guardián
+    // AntiDolby (pushEffectiveControls: width × factor del guardián), así
+    // que spread × width = slider × guardián, sin doble conteo; en Ruta A
+    // el spread queda en su default 1.0 (sin slot JNI) y el producto es
+    // exactamente el width de siempre. Con spread en default (1.0) el
+    // sonido es bit-idéntico al anterior.
+    op.spread = std::clamp(controls_.spread * controls_.width, 0.0f, 1.5f);
+    op.proximityDb = controls_.proximityDb;
+    op.diffuse = controls_.diffuse;
     op.headTracking = controls_.headTracking;
     op.headRadiusM = kHeadRadiusM;
     op.bandCount = 24;

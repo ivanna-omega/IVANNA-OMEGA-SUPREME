@@ -180,8 +180,17 @@ class TestPerfectionGateThresholds(unittest.TestCase):
         # 2026-12-03 (520): la suite crece de 2001 a 2002 (+1). Medido
         # por la propia Puerta en main 90aa3cfe (run 47091214379):
         # CTest 2002/2002, 0 fallos.
-        self.assertEqual(gate.THRESHOLDS["ctest_expected_total"], 2002)
-        self.assertEqual(gate.THRESHOLDS["ctest_expected_passed"], 2002)
+        # 2026-12-04 (522/FORMATO.ivanna): la suite crece de 2002 a
+        # 2136 en vista de la Puerta (-LE QUARANTINED: 2137 en total
+        # menos test_perf_auditor, 1 en cuarentena preexistente).
+        # Desglose: +121 Portal/HCR de la 521 (04fde88) + 1 sin
+        # atribuir en el diff 520→521 + 13 de este pase (8 HPSS + 2
+        # attack/release + 3 integración). Medido con `ctest -N` en
+        # el build clang++-18 completo (build-522-host/tests).
+        # PROVISIONAL (integración 522): el total integrado se fija
+        # con `ctest -N` sobre la suite integrada.
+        self.assertEqual(gate.THRESHOLDS["ctest_expected_total"], 2136)
+        self.assertEqual(gate.THRESHOLDS["ctest_expected_passed"], 2136)
         self.assertEqual(gate.THRESHOLDS["sofa_expected_total"], 694)
         self.assertTrue(gate.THRESHOLDS_VERSION)
 

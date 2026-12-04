@@ -56,6 +56,7 @@
 #include "fused/np483_defaults.hpp"  // v2.5.483: valores por defecto de los órganos v3 (sub-graves, Klippel H2+H3, cola rir_0101)
 #include "../portal/PortalBridge.hpp"  // PHA-6 Fase 1 (v2.5.520): snapshot + puente JNI/cadena
 #include "../portal/hcr/PortalHcrTypes.hpp"  // PHA-6 V2 HCR (v2.5.520): HcrControlsV2/Telemetry/SnapshotV2
+#include "../portal/hcr/HcrTelemetryBus.hpp"  // PHA-6 V2 HCR (2.5.522): lector telemetría Ruta B (SHM omega_hcr_telemetry)
 #include "../include/GainStage.h"
 #include "../include/SafetyLimiter.h"
 #include "../include/fatigue_highcut.hpp"  // v2.5.428 — Fatigue Mitigator local (Ruta A)
@@ -398,6 +399,11 @@ extern std::atomic<float> g_holos_eq_presence;  // S3/510: syncFusedControlsRout
                                                  // más abajo (~615); redeclarar
                                                  // extern aquí es legal en C++.
 extern std::atomic<float> g_room_corr_db[10];
+// D8 (v2.5.522): notch modal 171.5 Hz — prominencia medida (0 = OFF) y
+// temperatura ambiente; definidos en wfs_controls_bridge.cpp (Ruta A) y
+// wfs_globals_effect.cpp (Ruta B), mismo patrón que g_room_corr_db.
+extern std::atomic<float> g_modal_peak_prominence_db;
+extern std::atomic<float> g_modal_peak_temp_c;
 // PARCHE v2.6 (punto 10): estos 3 atomics se usan en syncFusedControlsRouteA()
 // (líneas ~432-435) pero sus externs estaban más abajo (~576-582), después
 // del uso — el NDK fallaba con "use of undeclared identifier" y el Build APK
@@ -485,6 +491,12 @@ static void syncFusedControlsRouteA() noexcept {
         c.listenerRoom.roomCorrDb[i] = g_room_corr_db[i].load(std::memory_order_relaxed);
         if (c.listenerRoom.roomCorrDb[i] != 0.0f) roomCorrZero = false;
     }
+    // D8 (v2.5.522): notch modal 171.5 Hz — mismo patrón que roomCorrDb:
+    // el sync lee los atomics que el JNI espeja en cada push.
+    c.listenerRoom.modalPeakProminenceDb =
+        g_modal_peak_prominence_db.load(std::memory_order_relaxed);
+    c.listenerRoom.modalPeakTempC =
+        g_modal_peak_temp_c.load(std::memory_order_relaxed);
     c.tonal.lowDb = g_holos_eq_low.load(std::memory_order_relaxed);
     c.tonal.midDb = g_holos_eq_mid.load(std::memory_order_relaxed);
     c.tonal.highDb = g_holos_eq_high.load(std::memory_order_relaxed);
@@ -501,13 +513,16 @@ static void syncFusedControlsRouteA() noexcept {
     // cadena conservaba sus defaults de encendido (Harman, loudnessComp,
     // roomWet, AUTO, safety) y FusedControls::isNeutral() nunca era true.
     // Misma fórmula que EffectsOffTransition en Kotlin y que Ruta B.
+    // v2.5.522: el split HPSS también cuenta — un perfil SOLO-split
+    // (transitorios atenuados, resto apagado) NO es "todo apagado":
+    // sin esta condición el sync lo neutralizaría a bypass cada bloque.
     const bool allOperatorsOff =
         c.spatial.amount <= 0.0f && c.field.amount <= 0.0f &&
         c.field.phiAmount <= 0.0f &&
         g_omni_amount.load(std::memory_order_relaxed) <= 0.0f &&
         roomCorrZero && c.tonal.lowDb == 0.0f &&
         c.tonal.midDb == 0.0f && c.tonal.highDb == 0.0f &&
-        c.tonal.presenceDb == 0.0f;  // S3/510: solo presencia tampoco es "todo apagado".
+        c.tonal.presenceDb == 0.0f && c.split.isNeutral();  // S3/510: solo presencia tampoco es "todo apagado".
     if (allOperatorsOff) {
         c.setNeutral();
         c.tonal.loudnessComp = false;
@@ -1855,14 +1870,23 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeGetPortalTelemetry(JNIEnv* env, jobjec
 // ruta legacy sigue intacta; solo se rechaza el cambio).
 //
 // ESTADO: el snapshot HCR vive en ESTA TU (proceso app, off-RT). El DSP
-// system-wide corre en audioserver: este es el lado PRODUCTOR. El
-// consumidor (Route B / renderer, otro frente) lo lee por la costura
-// hcrJniCurrentSnapshot() y lo valida con HcrSnapshotV2::isValid() (magic +
-// schemaVersion + checksum FNV-1a). OmegaDspSnapshot v1 NO se toca (M3).
+// system-wide corre en audioserver: este es el lado PRODUCTOR de la Ruta A.
+// La Ruta B NO se publica desde aquí (2.5.522, relevo): la app envía los
+// controles por socket SET_HCR_CONTROLS al daemon (root) y el daemon es el
+// ÚNICO escritor del SHM propio `omega_hcr_snapshot` (la app NO puede
+// crear el fichero en /data/adb/ivanna_omega/ y el publish directo del JNI
+// al SHM quedó ELIMINADO). La cadena Ruta A lo recibe por
+// FusedChain::setHcrControls() en el mismo push. La costura
+// hcrJniCurrentSnapshot() queda como lectura en proceso (compatibilidad /
+// tests), ya no es el único puente. OmegaDspSnapshot v1 NO se toca (M3).
 // JNI no entrega punteros de memoria RT: todo cruce es copia por valor.
-// La telemetría es ceros hasta que el renderer publique por
-// hcrJniPublishTelemetry(); hcrActive=1 solo entonces (M8: la telemetría
-// dice si HCR renderiza de verdad, no solo "enabled" pedido por UI).
+// La telemetría llega por dos vías: Ruta A la publica el renderer de la
+// cadena vía hcrJniPublishTelemetry() (hook en nativeProcess, con
+// throttle); Ruta B la publica el renderer del efecto en el SHM propio
+// `omega_hcr_telemetry` y nativeGetHcrTelemetry la lee si es fresca
+// (<= 3000 ms). hcrActive=1 solo cuando un renderer reporta renderizando
+// (M8: la telemetría dice si HCR renderiza de verdad, no solo "enabled"
+// pedido por UI).
 //
 // PERFIL INICIAL: "genezi-n1" (N1 precargado, M4: topología Genezi medida
 // de Esse) y snapshot inicial = defaultsActive20() (ACTIVO, FOCUS, mezcla
@@ -1910,6 +1934,37 @@ bool hcrPublishLocked(portal::hcr::HcrControlsV2 c) noexcept {
     g_hcrSnapshot.generation += 1;
     g_hcrSnapshot.seal();
     return g_hcrSnapshot.isValid();
+}
+
+// ── Push HCR 2.5.522: solo Ruta A ────────────────────────────────────────
+// Cada cambio de controles publicado por el JNI (setEnabled/setMode/
+// setControls/loadProfile/resetProfile) se empuja a la cadena in-process
+// (g_fusedChainRouteA): sanitiza (N1 Genezi, ORBIT gated) y recompila el
+// plan off-RT si los controles cambiaron; sin preparar aún, guarda los
+// controles y el plan se compila en nativeInit/nativeInitDSP. Un OFF
+// explícito viaja igual que cualquier control: enabled=0 apaga el HCR
+// (el plan se desarma / el gate lo exige). La Ruta B viaja por socket
+// (SET_HCR_CONTROLS → daemon → bus propio); este JNI NUNCA escribe el SHM
+// HCR (el publish directo quedó eliminado en la integración 522).
+portal::hcr::HcrTelemetryBus g_hcrTelemetryBus;  // reader telemetría Ruta B
+bool g_hcrTelemetryBusOpen = false;
+
+void hcrPushRouteA(const portal::hcr::HcrSnapshotV2& snap) noexcept {
+    g_fusedChainRouteA.setHcrControls(snap.controls);
+}
+
+// Lee el snapshot vigente bajo el mutex y lo empuja a la cadena Ruta A.
+// Para nativeInit/nativeInitDSP: la cadena se acaba de preparar (tag
+// RutaA) y los controles que la UI ya empujó antes del init (o los
+// defaults N0) aún no tienen plan compilado.
+void hcrSyncProducersFromSnapshot() noexcept {
+    portal::hcr::HcrSnapshotV2 snap{};
+    {
+        const std::lock_guard<std::mutex> lock(g_hcrMutex);
+        hcrEnsureInitLocked();
+        snap = g_hcrSnapshot;
+    }
+    hcrPushRouteA(snap);
 }
 
 bool hcrInRange(float v, float lo, float hi) noexcept {
@@ -1972,11 +2027,21 @@ float hcrJniTrajectoryConfidence() noexcept {
 extern "C" JNIEXPORT void JNICALL
 Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrEnabled(
         JNIEnv*, jobject, jboolean enabled) {
-    const std::lock_guard<std::mutex> lock(g_hcrMutex);
-    hcrEnsureInitLocked();
-    portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
-    c.enabled = enabled == JNI_TRUE ? 1u : 0u;
-    if (!hcrPublishLocked(c)) LOGE("HCR: setEnabled rechazado (snapshot inválido)");
+    portal::hcr::HcrSnapshotV2 snap{};
+    bool ok = false;
+    {
+        const std::lock_guard<std::mutex> lock(g_hcrMutex);
+        hcrEnsureInitLocked();
+        portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
+        c.enabled = enabled == JNI_TRUE ? 1u : 0u;
+        ok = hcrPublishLocked(c);
+        if (ok) snap = g_hcrSnapshot;
+    }
+    if (!ok) {
+        LOGE("HCR: setEnabled rechazado (snapshot inválido)");
+        return;
+    }
+    hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -1987,13 +2052,23 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrMode(
         LOGE("HCR: mode %d fuera de rango, rechazado", static_cast<int>(mode));
         return;
     }
-    const std::lock_guard<std::mutex> lock(g_hcrMutex);
-    hcrEnsureInitLocked();
-    portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
-    c.mode = static_cast<uint32_t>(mode);
-    // sanitize() aplica el gate ORBIT (M7: sin N2 o sin confianza ⇒ FOCUS)
-    // y LIVE_ARRAY sin N3/N4 ⇒ FOCUS.
-    if (!hcrPublishLocked(c)) LOGE("HCR: setMode rechazado (snapshot inválido)");
+    portal::hcr::HcrSnapshotV2 snap{};
+    bool ok = false;
+    {
+        const std::lock_guard<std::mutex> lock(g_hcrMutex);
+        hcrEnsureInitLocked();
+        portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
+        c.mode = static_cast<uint32_t>(mode);
+        // sanitize() aplica el gate ORBIT (M7: sin N2 o sin confianza ⇒ FOCUS)
+        // y LIVE_ARRAY sin N3/N4 ⇒ FOCUS.
+        ok = hcrPublishLocked(c);
+        if (ok) snap = g_hcrSnapshot;
+    }
+    if (!ok) {
+        LOGE("HCR: setMode rechazado (snapshot inválido)");
+        return;
+    }
+    hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
 }
 
 // 28 escalares en orden de campos de HcrControlsV2 (ver diseño arriba).
@@ -2062,43 +2137,54 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrControls(
         LOGE("HCR: setControls con float no finito o fuera de rango, rechazado");
         return;
     }
-    const std::lock_guard<std::mutex> lock(g_hcrMutex);
-    hcrEnsureInitLocked();
-    portal::hcr::HcrControlsV2 c{};
-    c.schemaVersion = portal::hcr::kHcrSchemaVersion;
-    c.enabled = enabled == JNI_TRUE ? 1u : 0u;
-    c.layout = static_cast<uint32_t>(layout);
-    c.mode = static_cast<uint32_t>(mode);
-    c.focus = focus;
-    c.zoneWidth = zoneWidth;
-    c.temporalApertureMs = temporalApertureMs;
-    c.temporalMix = temporalMix;
-    c.reachabilityThreshold = reachabilityThreshold;
-    c.boundaryMemory = boundaryMemory;
-    c.wavefrontCurvature = wavefrontCurvature;
-    c.curvatureWeight = curvatureWeight;
-    c.energyFlow = energyFlow;
-    c.flowDirection = flowDirection;
-    c.phaseTransport = phaseTransport;
-    c.causalOrder = causalOrder;
-    c.depth = depth;
-    c.halo = halo;
-    c.centerLock = centerLock;
-    c.impact = impact;
-    c.bassArticulation = bassArticulation;
-    c.roomCorrection = roomCorrection;
-    c.maxBoostDb = maxBoostDb;
-    c.maxCutDb = maxCutDb;
-    c.crossoverHz = crossoverHz;
-    c.perceptualTransition = perceptualTransition;
-    c.transitionHysteresis = transitionHysteresis;
-    c.reserveMargin = reserveMargin;
-    c.bassManagement = static_cast<uint32_t>(bassManagement);
-    c.preferenceLearning = 0;  // sin vía de aprendizaje en la 520
-    c.transducerGuard = 1;     // §8/M8: no desactivable en modo normal
-    c.profileGeneration = g_hcrProfileGeneration;
-    if (!hcrPublishLocked(c))
+    portal::hcr::HcrSnapshotV2 snap{};
+    bool ok = false;
+    {
+        const std::lock_guard<std::mutex> lock(g_hcrMutex);
+        hcrEnsureInitLocked();
+        portal::hcr::HcrControlsV2 c{};
+        c.schemaVersion = portal::hcr::kHcrSchemaVersion;
+        c.enabled = enabled == JNI_TRUE ? 1u : 0u;
+        c.layout = static_cast<uint32_t>(layout);
+        c.mode = static_cast<uint32_t>(mode);
+        c.focus = focus;
+        c.zoneWidth = zoneWidth;
+        c.temporalApertureMs = temporalApertureMs;
+        c.temporalMix = temporalMix;
+        c.reachabilityThreshold = reachabilityThreshold;
+        c.boundaryMemory = boundaryMemory;
+        c.wavefrontCurvature = wavefrontCurvature;
+        c.curvatureWeight = curvatureWeight;
+        c.energyFlow = energyFlow;
+        c.flowDirection = flowDirection;
+        c.phaseTransport = phaseTransport;
+        c.causalOrder = causalOrder;
+        c.depth = depth;
+        c.halo = halo;
+        c.centerLock = centerLock;
+        c.impact = impact;
+        c.bassArticulation = bassArticulation;
+        c.roomCorrection = roomCorrection;
+        c.maxBoostDb = maxBoostDb;
+        c.maxCutDb = maxCutDb;
+        c.crossoverHz = crossoverHz;
+        c.perceptualTransition = perceptualTransition;
+        c.transitionHysteresis = transitionHysteresis;
+        c.reserveMargin = reserveMargin;
+        c.bassManagement = static_cast<uint32_t>(bassManagement);
+        c.preferenceLearning = 0;  // sin vía de aprendizaje en la 520
+        c.transducerGuard = 1;     // §8/M8: no desactivable en modo normal
+        c.profileGeneration = g_hcrProfileGeneration;
+        ok = hcrPublishLocked(c);
+        if (ok) snap = g_hcrSnapshot;
+    }
+    // Fan-out SIN el mutex: bus SHM (I/O en la primera apertura) +
+    // compilación del plan off-RT en la cadena Ruta A.
+    if (!ok) {
         LOGE("HCR: setControls rechazado por isValid() tras sanitize()");
+        return;
+    }
+    hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
 }
 
 // Arma la máquina de estados de calibración (NO mide: sin mic/sweep aquí).
@@ -2178,17 +2264,24 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeLoadHcrProfile(
         LOGE("HCR: perfil desconocido, rechazado");
         return JNI_FALSE;
     }
-    const std::lock_guard<std::mutex> lock(g_hcrMutex);
-    hcrEnsureInitLocked();
-    g_hcrProfileId = id;
-    g_hcrProfileLevel = level;
-    g_hcrProfileGeneration += 1;
-    g_hcrTrajectoryConfidence = 0.0f;
-    portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
-    if (!hcrPublishLocked(c)) {
+    portal::hcr::HcrSnapshotV2 snap{};
+    bool ok = false;
+    {
+        const std::lock_guard<std::mutex> lock(g_hcrMutex);
+        hcrEnsureInitLocked();
+        g_hcrProfileId = id;
+        g_hcrProfileLevel = level;
+        g_hcrProfileGeneration += 1;
+        g_hcrTrajectoryConfidence = 0.0f;
+        portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
+        ok = hcrPublishLocked(c);
+        if (ok) snap = g_hcrSnapshot;
+    }
+    if (!ok) {
         LOGE("HCR: loadProfile rechazado por isValid() tras sanitize()");
         return JNI_FALSE;
     }
+    hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
     return JNI_TRUE;
 }
 
@@ -2202,21 +2295,28 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeResetHcrProfile(
     if (utf == nullptr) return JNI_FALSE;
     const std::string id(utf);
     env->ReleaseStringUTFChars(profileId, utf);
-    const std::lock_guard<std::mutex> lock(g_hcrMutex);
-    hcrEnsureInitLocked();
-    if (id != g_hcrProfileId) {
-        LOGE("HCR: reset de perfil no cargado, rechazado");
-        return JNI_FALSE;
+    portal::hcr::HcrSnapshotV2 snap{};
+    bool ok = false;
+    {
+        const std::lock_guard<std::mutex> lock(g_hcrMutex);
+        hcrEnsureInitLocked();
+        if (id != g_hcrProfileId) {
+            LOGE("HCR: reset de perfil no cargado, rechazado");
+            return JNI_FALSE;
+        }
+        g_hcrProfileId = "n0";
+        g_hcrProfileLevel = static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN0);
+        g_hcrProfileGeneration += 1;
+        g_hcrTrajectoryConfidence = 0.0f;
+        portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
+        ok = hcrPublishLocked(c);
+        if (ok) snap = g_hcrSnapshot;
     }
-    g_hcrProfileId = "n0";
-    g_hcrProfileLevel = static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN0);
-    g_hcrProfileGeneration += 1;
-    g_hcrTrajectoryConfidence = 0.0f;
-    portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
-    if (!hcrPublishLocked(c)) {
+    if (!ok) {
         LOGE("HCR: resetProfile rechazado por isValid() tras sanitize()");
         return JNI_FALSE;
     }
+    hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
     return JNI_TRUE;
 }
 
@@ -2240,9 +2340,39 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeGetHcrTelemetry(JNIEnv* env, jobject) 
         enabled = g_hcrSnapshot.controls.enabled;
         live = g_hcrTelemetryLive;
     }
-    t.profileLevel = level;
-    t.experimental = portal::hcr::kHcrExperimental;
-    t.hcrActive = (enabled == 1 && live) ? 1u : 0u;
+    // Ruta B (2.5.522): telemetría del renderer del efecto por SHM propio
+    // `omega_hcr_telemetry`. Si es fresca (<= 3000 ms), manda sobre la
+    // telemetría en proceso: es la del motor que realmente suena en
+    // system-wide. Si no hay nada fresco, rige la telemetría en proceso
+    // (Ruta A, hook en nativeProcess). hcrActive exige enabled de la UI
+    // Y renderizando de verdad según el renderer (M8).
+    portal::hcr::HcrTelemetryV2 busTelem{};
+    uint64_t busPublishedMs = 0;
+    bool busFresh = false;
+    if (!g_hcrTelemetryBusOpen) {
+        g_hcrTelemetryBusOpen = g_hcrTelemetryBus.openReader();
+    }
+    if (g_hcrTelemetryBusOpen) {
+        const uint64_t nowMs = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+        if (g_hcrTelemetryBus.readLatest(busTelem, busPublishedMs) &&
+            busPublishedMs != 0 && nowMs >= busPublishedMs &&
+            nowMs - busPublishedMs <= portal::hcr::kHcrTelemetryFreshMs) {
+            busFresh = true;
+        }
+    }
+    if (busFresh) {
+        t = busTelem;
+        t.profileLevel = level;
+        t.experimental = portal::hcr::kHcrExperimental;
+        t.hcrActive = (enabled == 1 && busTelem.hcrActive == 1) ? 1u : 0u;
+    } else {
+        t.profileLevel = level;
+        t.experimental = portal::hcr::kHcrExperimental;
+        t.hcrActive = (enabled == 1 && live && t.hcrActive == 1) ? 1u : 0u;
+    }
     jfloat vals[23] = {
         t.xiMean, t.xiMin, t.controllabilityRank, t.observabilityRank,
         t.minControlEnergy, t.unreachableResidual, t.boundaryReliability,
@@ -2343,6 +2473,10 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeInit(JNIEnv*, jobject, jint sr) {
     // instancia que usa nativeProcess. Ruta B tiene la suya (FusionEngine).
     g_fusedChainRouteA.prepare((double)sr);
     g_fusedChainRouteA.setRouteTag("RutaA");
+    // PHA-6 V2 HCR (2.5.522): los controles que la UI ya empujó antes del
+    // init (o los defaults N0) aún no tienen plan compilado: empujarlos
+    // ahora al bus SHM Ruta B y a la cadena Ruta A (compila el plan N0).
+    hcrSyncProducersFromSnapshot();
     g_newPhysicsRouteA.prepare((float)sr);  // FÍSICA NUEVA (Fase 2): OFF por defecto (amount=0)
     wakeNewPhysicsV3OrgansRouteA();  // v2.5.483: órganos v3 despiertos (sub-graves, Klippel H2+H3, cola rir_0101)
     g_neuroLoopRouteA.prepare((float)sr, 128);
@@ -2949,6 +3083,20 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeProcess(
     if (g_useFusedChainRouteA.load(std::memory_order_relaxed)) {
         syncFusedControlsRouteA();
         g_fusedChainRouteA.processFloat(g_ats.chL, g_ats.chR, n);
+        // PHA-6 V2 HCR (2.5.522, telemetría Ruta A): el renderer de la
+        // cadena publica su telemetría para nativeGetHcrTelemetry, con
+        // throttle (1 de cada 32 bloques, ~85 ms a 128 fr/48 kHz): la
+        // tarjeta necesita ~1 Hz, no cadencia de bloque, y el publish
+        // toma g_hcrMutex (no se hace en cada bloque del hilo de audio).
+        // hcrActive lo calcula el renderer (plan + bypass OFF + mezcla
+        // > 0); si la cadena no lo renderiza, la telemetría lleva
+        // hcrActive=0 y la tarjeta vuelve a "EN ESPERA".
+        {
+            static std::atomic<uint32_t> s_hcrTelemEvery{0};
+            if ((s_hcrTelemEvery.fetch_add(1, std::memory_order_relaxed) & 31u) == 0) {
+                (void)portal::hcr::hcrJniPublishTelemetry(g_fusedChainRouteA.hcrTelemetry());
+            }
+        }
         // FÍSICA NUEVA (Fase 2): tras la cadena fusionada, antes del limiter.
         // Con amount==0 es no-op bit-exacto.
         newPhysicsProcessRouteA(g_ats.chL, g_ats.chR, n);
@@ -3927,8 +4075,11 @@ JNIEXPORT void JNICALL Java_com_ivanna_omega_dsp_DSPBridge_nativeSetBypass(
 
 // ── FUSIÓN MAGISTRAL (2026-11-18) — puente JNI de controles fusionados ────
 // Corresponde a FusedControlsBridge (com.ivanna.omega.audio). La firma de
-// nativeSetFusedControls es la del Kotlin (62 parámetros, mismo orden;
-// 50 + tonalPresenceDb + roomCorrDb[10] + roomSignatureRoom (slot 62),
+// nativeSetFusedControls es la del Kotlin (68 parámetros, mismo orden;
+// 50 + tonalPresenceDb + roomCorrDb[10] + roomSignatureRoom (slot 61)
+// + dynCompAttackMs/dynCompReleaseMs (slots 62/63)
+// + splitTransientAmount/splitTonalAmount (slots 64/65, FORMATO .ivanna)
+// + modalPeakProminenceDb/modalPeakTempC (slots 66/67, D8 522),
 // S3/510 + sala firma — antes la presencia no tenía slot y la corrección
 // de sala solo vivía en el espejo Kotlin y en nativeSetRoomCorrection,
 // así que el push fusionado no la empujaba).
@@ -3968,9 +4119,17 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     jfloat roomCorrDb3, jfloat roomCorrDb4, jfloat roomCorrDb5,
     jfloat roomCorrDb6, jfloat roomCorrDb7, jfloat roomCorrDb8,
     jfloat roomCorrDb9,
-    // Slot 62 — sala firma (ListenerRoomControls::signatureRoom, 0..3).
+    // Slot 61 — sala firma (ListenerRoomControls::signatureRoom, 0..3).
     // Al final para no mover los 61 parámetros existentes.
-    jint roomSignatureRoom) {
+    jint roomSignatureRoom,
+    // v2.5.522 (FORMATO .ivanna, ítems 11-12): attack/release del
+    // compresor + split estructural HPSS (slots 62-65, al final).
+    jfloat dynCompAttackMs, jfloat dynCompReleaseMs,
+    jfloat splitTransientAmount, jfloat splitTonalAmount,
+    // D8 (v2.5.522) — slots 66/67: notch modal 171.5 Hz
+    // (modalPeakProminenceDb 0..12 dB, 0 = sin medir/OFF; modalPeakTempC
+    // -10..45 °C). Al final, tras attack/release + split.
+    jfloat modalPeakProminenceDb, jfloat modalPeakTempC) {
     using ivanna::fused::FusedControls;
     FusedControls c = g_fusedChainRouteA.controls();
     c.spatial.amount = spatialAmount;
@@ -4006,10 +4165,14 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     c.listenerRoom.roomSizeM = roomSizeM;
     c.listenerRoom.roomWet = roomWet;
     c.listenerRoom.hearingProfile = roomHearingProfile;
-    // Slot 62 — sala firma (0 = ninguna, 1..3 = catálogo SOFA). El clamp
+    // Slot 61 — sala firma (0 = ninguna, 1..3 = catálogo SOFA). El clamp
     // (0..3) lo hace c.clamp() abajo; el banco HRTF se aplica tras
     // setControls/setControlsRamped (applySignatureRoom, hilo de control).
     c.listenerRoom.signatureRoom = roomSignatureRoom;
+    // D8 (v2.5.522) — slots 66/67: notch modal 171.5 Hz. El clamp
+    // (0..12 dB, -10..45 °C) lo hace c.clamp() abajo; 0 = sin medir (OFF).
+    c.listenerRoom.modalPeakProminenceDb = modalPeakProminenceDb;
+    c.listenerRoom.modalPeakTempC = modalPeakTempC;
     // S3/510 — corrección de sala cut-only (10 bandas): por fin con slot
     // en la firma fusionada. El clamp (-12..0) lo hace c.clamp() abajo.
     {
@@ -4037,6 +4200,14 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     c.dynamics.exciter = dynExciter;
     c.dynamics.voice = dynVoice;
     c.dynamics.upmixImmersivity = dynUpmix;
+    // v2.5.522 (FORMATO .ivanna): attack/release del compresor (antes
+    // fijos 5/100 ms) + split estructural HPSS. El clamp lo hace
+    // c.clamp() abajo. Sin atomic: el sync por bloque parte de los
+    // controles actuales, así que se preservan entre bloques.
+    c.dynamics.compAttackMs = dynCompAttackMs;
+    c.dynamics.compReleaseMs = dynCompReleaseMs;
+    c.split.transientAmount = splitTransientAmount;
+    c.split.tonalAmount = splitTonalAmount;
     c.brain.mode = brainMode;
     c.brain.adaptation = brainAdaptation;
     // 8. Conservación perceptual (árbitro de campo, 2026-11-21).
@@ -4046,7 +4217,7 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     c.conservation.inertia = consvInertia;
     c.clamp();
     g_fusedChainRouteA.setControls(c);
-    // Slot 62 — sala firma: el id ya está en userControls_ (arriba) y
+    // Slot 61 — sala firma: el id ya está en userControls_ (arriba) y
     // aquí se aplica al banco HRTF (hilo de control; nunca en process()).
     // Discreto: se aplica en el push aunque el modo quede en fundido
     // pendiente; el HrtfManager conmuta con crossfade. No-op si el id ya
@@ -4097,10 +4268,16 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     g_holos_eq_presence.store(c.tonal.presenceDb, std::memory_order_relaxed);
     for (int i = 0; i < 10; ++i)
         g_room_corr_db[i].store(c.listenerRoom.roomCorrDb[i], std::memory_order_relaxed);
+    // D8 (v2.5.522): espejo del notch modal; sin esto el sync por bloque
+    // lo reescribiría con los valores viejos (prominencia 0 = OFF).
+    g_modal_peak_prominence_db.store(c.listenerRoom.modalPeakProminenceDb,
+                                     std::memory_order_relaxed);
+    g_modal_peak_temp_c.store(c.listenerRoom.modalPeakTempC,
+                              std::memory_order_relaxed);
 }
 
 // ── S12/510 — FUNDIDO DE APLICACIÓN POR HOP (SLEW) ───────────────────────
-// nativeSetFusedControlsRamped: MISMA firma que nativeSetFusedControls (62
+// nativeSetFusedControlsRamped: MISMA firma que nativeSetFusedControls (68
 // parámetros, mismo orden) + `rampHops` al final. F3c (v2.5.512): es el
 // ÚNICO camino de escritura de controles a Ruta A — TODOS los pushes
 // (sliders del panel, perfiles, restore) llegan aquí vía
@@ -4148,8 +4325,14 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
     jfloat roomCorrDb3, jfloat roomCorrDb4, jfloat roomCorrDb5,
     jfloat roomCorrDb6, jfloat roomCorrDb7, jfloat roomCorrDb8,
     jfloat roomCorrDb9,
-    // Slot 62 — sala firma (igual que la variante inmediata).
+    // Slot 61 — sala firma (igual que la variante inmediata).
     jint roomSignatureRoom,
+    // v2.5.522 (FORMATO .ivanna): attack/release + split (slots 62-65,
+    // mismo orden que la variante inmediata; rampHops sigue al final).
+    jfloat dynCompAttackMs, jfloat dynCompReleaseMs,
+    jfloat splitTransientAmount, jfloat splitTonalAmount,
+    // D8 (v2.5.522) — slots 66/67: notch modal (igual que la inmediata).
+    jfloat modalPeakProminenceDb, jfloat modalPeakTempC,
     jint rampHops) {
     using ivanna::fused::FusedControls;
     FusedControls c = g_fusedChainRouteA.controls();
@@ -4186,7 +4369,7 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
     c.listenerRoom.roomSizeM = roomSizeM;
     c.listenerRoom.roomWet = roomWet;
     c.listenerRoom.hearingProfile = roomHearingProfile;
-    // Slot 62 — sala firma (0 = ninguna, 1..3 = catálogo SOFA). El clamp
+    // Slot 61 — sala firma (0 = ninguna, 1..3 = catálogo SOFA). El clamp
     // (0..3) lo hace c.clamp() abajo; el banco HRTF se aplica tras
     // setControls/setControlsRamped (applySignatureRoom, hilo de control).
     c.listenerRoom.signatureRoom = roomSignatureRoom;
@@ -4217,6 +4400,14 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
     c.dynamics.exciter = dynExciter;
     c.dynamics.voice = dynVoice;
     c.dynamics.upmixImmersivity = dynUpmix;
+    // v2.5.522 (FORMATO .ivanna): attack/release del compresor (antes
+    // fijos 5/100 ms) + split estructural HPSS. El clamp lo hace
+    // c.clamp() abajo. Sin atomic: el sync por bloque parte de los
+    // controles actuales, así que se preservan entre bloques.
+    c.dynamics.compAttackMs = dynCompAttackMs;
+    c.dynamics.compReleaseMs = dynCompReleaseMs;
+    c.split.transientAmount = splitTransientAmount;
+    c.split.tonalAmount = splitTonalAmount;
     c.brain.mode = brainMode;
     c.brain.adaptation = brainAdaptation;
     // 8. Conservación perceptual (árbitro de campo, 2026-11-21).
@@ -4231,7 +4422,7 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
         ? ivanna::fused::FusedChain::rampHopsFor(g_fusedChainRouteA.controls(), c)
         : static_cast<int>(rampHops);
     g_fusedChainRouteA.setControlsRamped(c, hops);
-    // Slot 62 — sala firma: igual que el push inmediato (discreto, en
+    // Slot 61 — sala firma: igual que el push inmediato (discreto, en
     // el push, no en el snap final de la rampa; el HrtfManager conmuta
     // con crossfade). No-op si el id ya es el vigente.
     g_fusedChainRouteA.applySignatureRoom(c.listenerRoom.signatureRoom);
@@ -4275,13 +4466,24 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
     g_holos_eq_presence.store(c.tonal.presenceDb, std::memory_order_relaxed);
     for (int i = 0; i < 10; ++i)
         g_room_corr_db[i].store(c.listenerRoom.roomCorrDb[i], std::memory_order_relaxed);
+    // D8 (v2.5.522): espejo del notch modal; sin esto el sync por bloque
+    // lo reescribiría con los valores viejos (prominencia 0 = OFF).
+    g_modal_peak_prominence_db.store(c.listenerRoom.modalPeakProminenceDb,
+                                     std::memory_order_relaxed);
+    g_modal_peak_temp_c.store(c.listenerRoom.modalPeakTempC,
+                              std::memory_order_relaxed);
 }
 
 JNIEXPORT void JNICALL
 Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedNeutral(
     JNIEnv* /*env*/, jobject /*thiz*/) {
     g_fusedChainRouteA.setNeutral();
-    // Slot 62 — el neutro es sin sala firma (fused_controls.hpp:406):
+    // D8 (v2.5.522): el neutro también pone a cero los atomics del notch
+    // modal; sin esto el sync por bloque (syncFusedControlsRouteA) lo
+    // resucitaría desde los valores viejos en el siguiente bloque.
+    g_modal_peak_prominence_db.store(0.0f, std::memory_order_relaxed);
+    g_modal_peak_temp_c.store(20.0f, std::memory_order_relaxed);
+    // Slot 61 — el neutro es sin sala firma (fused_controls.hpp:406):
     // el banco HRTF vuelve a IHR1/síntesis. Sin esto el .sofa cargado
     // seguiría activo aunque los controles digan signatureRoom = 0.
     g_fusedChainRouteA.applySignatureRoom(0);
@@ -4485,6 +4687,10 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeInitDSP(JNIEnv*, jobject, jint 
     // instancia que usa nativeProcess. Ruta B tiene la suya (FusionEngine).
     g_fusedChainRouteA.prepare((double)sr);
     g_fusedChainRouteA.setRouteTag("RutaA");
+    // PHA-6 V2 HCR (2.5.522): los controles que la UI ya empujó antes del
+    // init (o los defaults N0) aún no tienen plan compilado: empujarlos
+    // ahora al bus SHM Ruta B y a la cadena Ruta A (compila el plan N0).
+    hcrSyncProducersFromSnapshot();
     g_newPhysicsRouteA.prepare((float)sr);  // FÍSICA NUEVA (Fase 2): OFF por defecto (amount=0)
     wakeNewPhysicsV3OrgansRouteA();  // v2.5.483: órganos v3 despiertos (sub-graves, Klippel H2+H3, cola rir_0101)
     g_neuroLoopRouteA.prepare((float)sr, 128);
@@ -5832,6 +6038,9 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetNeuroLoopEnabled(
         g_neuroLoopRouteA.reset();
         const std::array<float, 8> zero{};
         g_neuroBandEqRouteA.setGains(zero, 48000.0f);
+        // D16 (v2.5.522): también se resetea el bucle del cerebro
+        // fusionado (su NeuroBandEq vuelve a bypass bit-exacto).
+        g_fusedChainRouteA.brain().resetNeuroLoop();
     }
 }
 
@@ -5869,6 +6078,11 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeNeuroLoopIngest(
     // frames, ambos fallan cerrados a identidad.
     const bool okLoop = g_neuroLoopRouteA.ingest(frame);
     g_hyperRouteA.setNeuroFrame(frame);
+    // D16 (v2.5.522): el mismo frame alimenta al bucle cerrado del
+    // cerebro FUSIONADO (NEURO·Ω): antes su loop_ no tenía ingesta y
+    // compute() devolvía siempre identidad aunque hubiera sensor real.
+    // Sin frames (o con el bucle apagado) el cerebro sigue en identidad.
+    g_fusedChainRouteA.brain().ingestNeuroFrame(frame);
     return okLoop ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -5898,6 +6112,9 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeNeuroLoopIngestMic(
     if (!okMap) return JNI_FALSE;
     const bool okLoop = g_neuroLoopRouteA.ingest(frame);
     g_hyperRouteA.setNeuroFrame(frame);
+    // D16 (v2.5.522): igual que nativeNeuroLoopIngest — el frame del
+    // micrófono alimenta también al bucle del cerebro fusionado.
+    g_fusedChainRouteA.brain().ingestNeuroFrame(frame);
     return okLoop ? JNI_TRUE : JNI_FALSE;
 }
 

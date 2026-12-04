@@ -12,8 +12,12 @@
  * instalación en snapshot_hmac.key (0640 root:audio, grupo 1005). publish()
  * estampa el HMAC; readLatest() lo verifica antes de aceptar (con recarga
  * por mtime si la clave rotó) y exige timestamp_ms monótono (anti-replay).
- * Sin clave, el bus opera en modo CRC-only con un warning único
- * (degradación documentada).
+ * Sin clave, el bus opera en modo CRC-only SOLO en bootstrap (el fichero
+ * clave aún no existe) o para el lector app sin privilegio (EACCES por
+ * diseño, solo telemetría). Si el fichero clave EXISTE pero no se puede
+ * cargar, publish() se niega a publicar y readLatest() rechaza el
+ * snapshot (fail-closed, 522): un HMAC esperado no se degrada en
+ * silencio a CRC (eso hizo silencioso el fallo de la 519).
  */
 
 #include "../../include/omega_control_bus.h"
@@ -193,11 +197,19 @@ void OmegaControlBus::ensureHmacKey() const noexcept {
     // Distinguir "aún no existe" (el daemon no la creó: reintentar luego)
     // de "sin permiso" (este proceso nunca podrá leerla: la app).
     struct stat st{};
-    if (::stat(SNAPSHOT_HMAC_KEY_PATH, &st) != 0) {
+    if (::stat(m_hmacKeyPath, &st) != 0) {
         if (errno == EACCES) m_hmacKeyDenied = true;
         return;
     }
-    (void)loadHmacKey();
+    // 522: el fichero EXISTE: si no se puede cargar (corrupto, tamaño
+    // != 32 B, permisos rotos), la clave es esperada pero inutilizable:
+    // marcarlo para que publish() se niegue y readLatest() rechace
+    // (fail-closed). Si carga, limpiar la marca (rotación reparada).
+    if (loadHmacKey(m_hmacKeyPath)) {
+        m_hmacKeyUnreadable = false;
+    } else {
+        m_hmacKeyUnreadable = true;
+    }
 }
 
 // Copia consistente del snapshot bajo seqlock (sin checks de generación
@@ -366,7 +378,8 @@ bool OmegaControlBus::openWriter(const char* path) noexcept {
 
     // Clave HMAC del snapshot (best-effort): si no se puede generar, el
     // bus publica en CRC-only y readLatest() lo advertirá una vez.
-    if (!generateHmacKey()) {
+    // 522: con ruta de test redirigida, generar sobre el fichero temporal.
+    if (!generateHmacKey(m_hmacKeyPath)) {
         OMEGA_CTRL_LOGW("openWriter: sin clave HMAC — publicando en CRC-only (degradado)");
     }
 
@@ -415,6 +428,20 @@ bool OmegaControlBus::publish(const OmegaDspSnapshot& snap) noexcept {
     // del bus local quedaría en ceros de HMAC para siempre y el daemon la
     // rechazaría (fail-closed) aunque la clave ya existiera.
     ensureHmacKey();
+    // 522 (fail-closed HMAC, auditoría 521 §7 ítem 13): si el fichero
+    // clave EXISTE pero no se puede cargar, NO publicar un snapshot con
+    // HMAC en ceros: un lector con clave lo rechazaría y un lector sin
+    // clave lo aceptaría por CRC en silencio (el fallo de la 519). No
+    // publicar es mejor que publicar no autenticado: el efecto conserva
+    // su último snapshot válido y el watchdog cae a defaults seguros.
+    // El caso "aún no existe" (bootstrap) sigue publicando en CRC-only.
+    if (!m_hasHmacKey && m_hmacKeyUnreadable) {
+        if (!m_hmacPublishRefusedWarned) {
+            m_hmacPublishRefusedWarned = true;
+            OMEGA_CTRL_LOGW("publish: clave HMAC existe pero no se puede cargar — NO se publica (fail-closed)");
+        }
+        return false;
+    }
 
     // Copiar localmente para poder mutar generation, timestamp y crc32
     OmegaDspSnapshot local = snap;
@@ -514,7 +541,7 @@ bool OmegaControlBus::openReader(const char* path) noexcept {
     // Clave HMAC (best-effort): el efecto la lee (grupo audio); la
     // app no puede (EACCES: ensureHmacKey lo recordará y no reintentará).
     // Si aún no existe, ensureHmacKey() la reintentará <= 1/s.
-    (void)loadHmacKey();
+    (void)loadHmacKey(m_hmacKeyPath);
 
     // H6-lecturas: el log de attach usa copia bajo seqlock, no lectura
     // directa de m_region->snapshot.
@@ -579,7 +606,7 @@ consistent:
     if (m_hasHmacKey) {
         if (!snap.isHmacValid(m_hmacKey)) {
             bool reVerified = false;
-            if (loadHmacKey()) {
+            if (loadHmacKey(m_hmacKeyPath)) {
                 reVerified = snap.isHmacValid(m_hmacKey);
             }
             if (!reVerified) {
@@ -588,6 +615,20 @@ consistent:
                 return false;
             }
         }
+    } else if (m_hmacKeyUnreadable) {
+        // 522 (fail-closed HMAC, auditoría 521 §7 ítem 13): el fichero
+        // clave EXISTE pero no se puede cargar (corrupto, tamaño != 32 B,
+        // permisos rotos para un lector que sí debería leerlo). El HMAC
+        // es esperado y no verificable: rechazar, no aceptar por CRC en
+        // silencio. NO es el caso app (EACCES en stat → m_hmacKeyDenied,
+        // que sigue en CRC-only por diseño: solo consume telemetría) ni
+        // el bootstrap (fichero aún inexistente → CRC-only acotado hasta
+        // que el daemon cree la clave y ensureHmacKey la recoja <= 1/s).
+        if (!m_hmacRejectWarned) {
+            m_hmacRejectWarned = true;
+            OMEGA_CTRL_LOGW("readLatest: clave HMAC existe pero no se puede cargar — snapshot rechazado (fail-closed, no CRC-only)");
+        }
+        return false;
     } else if (!m_hmacNoKeyWarned) {
         m_hmacNoKeyWarned = true;
         OMEGA_CTRL_LOGW("readLatest: sin clave HMAC — verificando solo CRC (degradado; el lector de confianza debe tener clave)");

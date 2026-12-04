@@ -18,15 +18,23 @@
 // mismo snapshot serían un riesgo mayor que el hueco que se cierra):
 //   - Un hilo propio hace accept() sobre el socket abstracto YA bindeado
 //     por el daemon; el bucle de fusión (~20 Hz) nunca se bloquea.
-//   - Un comando por conexión, luego close (igual que el servidor viejo y
-//     que el cliente de la app espera: exchange() abre conexión efímera
-//     por comando).
+//   - 522 — SOCKET PERSISTENTE: una conexión despacha N comandos hasta
+//     que el cliente cierre, agote el idle (30 s) o el tope por conexión
+//     (10000). El accept delega cada conexión a su propio hilo (antes era
+//     secuencial y un cliente lento lo retenía). El camino viejo (un
+//     comando por conexión + close del cliente) sigue funcionando: es una
+//     conexión persistente de un solo comando.
 //   - HELLO (handshake, proto >= 2) y GET_STATUS (sesión descubierta viva
 //     + estado real del efecto por el beacon).
 //   - SET_PERCEPTUAL_STATE (alias SEND_PERCEPTUAL_STATE): el canal
 //     principal por el que la app envía sus ajustes (ORBE/HOLOS/upmixing/
 //     EQ) al daemon. El hilo de comandos hace stash del comando; el bucle
 //     principal lo aplica al snapshot antes de publicar.
+//   - SET_HCR_CONTROLS (v2.5.522, relevo Ruta B): mismo patrón para los
+//     controles HCR (HcrControlsV2): el hilo stashea, el bucle publica al
+//     bus HCR propio como único escritor (la app/JNI no puede crear
+//     omega_hcr_snapshot: /data/adb es root-only, EACCES verificado).
+//     GET_HCR_STATUS es su read-back (recibido vs publicado).
 //   - 0044: el protocolo COMPLETO del servidor viejo (Fallo 1): PING,
 //     GET_CLOCK_TELEMETRY, GET_PROCESSOR_EVIDENCE, GET_TELEMETRY y los
 //     SET_* (ROOM_RT60, AUX_FIELD, BYPASS, EQ_BANDS, WFS, WFS_LAYOUT, 4D,
@@ -79,6 +87,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <thread>  // v2.5.522: el bucle de comandos lanza std::thread por conexión (el header lo usa: debe incluirlo; en ivanna_daemon.cpp lo tapaba otro include, en los tests no)
 #include <unistd.h>
 #include <unordered_map>
 #include <utility>
@@ -96,6 +105,9 @@
 #include "ivanna_hires_config.hpp"
 #include "peer_auth.hpp"
 #include "perceptual_state.h"
+#include "portal/hcr/PortalHcrTypes.hpp"  // HCR 522 (relevo Ruta B): HcrControlsV2 + sanitize/isValid.
+// La ruta "portal/hcr/..." resuelve por el include dir cpp/ del build del
+// daemon (daemon/CMakeLists.txt) y de los tests host (tests/CMakeLists.txt).
 
 namespace ivanna::daemon {
 
@@ -115,6 +127,120 @@ inline constexpr int kDaemonAuthTtlSeconds = 120;
 // secuencial y dejar a la app sin comandos.
 inline constexpr int kControlRateLimitMax = 30;
 inline constexpr int kControlRateLimitWindowSeconds = 10;
+
+// 522 — SOCKET PERSISTENTE (auditoría 521 §7 ítem 16; orden de Esse):
+// el daemon ya no cierra tras cada respuesta. Una conexión despacha N
+// comandos hasta que el cliente cierre, agote el idle o el tope por
+// conexión. El rate-limit L6 sigue contando CONEXIONES (una persistente
+// autenticada = 1, no 30): los comandos sobre ella no re-pagan L6 y no
+// inflan clientsServed. Límites de la conexión persistente:
+//   - kPersistentIdleTimeoutMs (30 s): sin comandos tanto tiempo, se
+//     cierra en silencio. La app manda HELLO cada 5 s / heartbeat cada
+//     1,5 s / poller cada 2 s, así que una conexión viva nunca llega al
+//     idle; una app muerta no retiene un hilo para siempre.
+//   - kPersistentMaxCommands (10000): tope de comandos por conexión; al
+//     agotarlo se cierra y el cliente reconecta (re-paga L6 y re-autentica
+//     por HELLO si el TTL de 120 s venció). Acota un cliente que inunda.
+//   - kMaxCommandConnections (16): tope de hilos de conexión simultáneos;
+//     superarlo cierra la conexión nueva sin responder (el cliente cae al
+//     camino efímero). La app normal usa 1 conexión persistente.
+//   - El PRIMER comando de una conexión sigue con el contrato viejo:
+//     sin datos en 150 ms se cierra sin responder (sonda silenciosa).
+//     Un comando a medias se corta con el deadline de 1000 ms de antes
+//     (HALLAZGO-05) y la conexión se cierra: un cliente que gotea retiene
+//     UN hilo de conexión, nunca el accept (hilo por conexión).
+// Compatibilidad: el camino viejo (un comando por conexión + close del
+// cliente) sigue funcionando sin cambios: es una conexión persistente de
+// un solo comando.
+inline constexpr int kPersistentIdleTimeoutMs = 30000;
+inline constexpr int kPersistentMaxCommands = 10000;
+inline constexpr int kMaxCommandConnections = 16;
+
+// ── RELEVO HCR (v2.5.522) ───────────────────────────────────────────────────
+// La app NO puede publicar directo al SHM omega_hcr_snapshot: en el
+// teléfono en vivo /data/adb/ivanna_omega es root:root (DAC) y SELinux
+// (untrusted_app) no le da add_name. El productor de Ruta B es el daemon
+// (root): la app envía los controles por SET_HCR_CONTROLS al socket
+// autenticado, el hilo de comandos hace stash y el bucle principal los
+// publica al bus HCR como ÚNICO escritor (misma disciplina que
+// SET_PERCEPTUAL_STATE: el responder NUNCA publica directo).
+//
+// PendingHcr: controles HCR pendientes + máscara de presencia por campo.
+// SET_HCR_CONTROLS trae casi siempre el juego COMPLETO (28 escalares,
+// pushHcrToNative), pero setHcrEnabled/setHcrMode mandan un solo campo:
+// ausente = no tocar (merge por bit, no por NaN: HcrControlsV2 no usa
+// centinela NaN; sus defaults son valores válidos del spec). Los 4 campos
+// que el nativo fija (schemaVersion, transducerGuard=1,
+// preferenceLearning=0, profileGeneration) NO viajan por el socket y NO
+// tienen bit: el bucle del daemon los fuerza al publicar.
+// Orden de bits = orden de campos de DSPBridge.setHcrControls.
+enum HcrFieldBit : uint32_t {
+    kHcrEnabled = 0, kHcrLayout, kHcrMode, kHcrFocus, kHcrZoneWidth,
+    kHcrTemporalApertureMs, kHcrTemporalMix, kHcrReachabilityThreshold,
+    kHcrBoundaryMemory, kHcrWavefrontCurvature, kHcrCurvatureWeight,
+    kHcrEnergyFlow, kHcrFlowDirection, kHcrPhaseTransport, kHcrCausalOrder,
+    kHcrDepth, kHcrHalo, kHcrCenterLock, kHcrImpact, kHcrBassArticulation,
+    kHcrRoomCorrection, kHcrMaxBoostDb, kHcrMaxCutDb, kHcrCrossoverHz,
+    kHcrPerceptualTransition, kHcrTransitionHysteresis, kHcrReserveMargin,
+    kHcrBassManagement,  // 27; 28 bits en total
+};
+
+struct PendingHcr {
+    portal::hcr::HcrControlsV2 controls{};
+    uint32_t presentMask = 0;  // bit i = campo i presente en algún envío
+    uint64_t gen = 0;
+    // Entradas de sanitize(): último profileLevel (0..4) y
+    // trajectoryConfidence (0..1) recibidos con un SET_HCR_CONTROLS.
+    // No son controles (no tienen bit): viajan con el stash para que el
+    // bucle sanitice al publicar con el perfil vigente.
+    uint32_t profileLevel = 0;
+    float trajectoryConfidence = 0.0f;
+    bool any() const noexcept { return presentMask != 0; }
+    // Copia solo los campos presentes sobre `dst` (merge parcial).
+    void applyTo(portal::hcr::HcrControlsV2& dst) const noexcept {
+        if (presentMask == 0) return;
+#define HCR_APPLY(bit, field) \
+        if ((presentMask & (1u << static_cast<uint32_t>(bit))) != 0) dst.field = controls.field
+        HCR_APPLY(kHcrEnabled, enabled);
+        HCR_APPLY(kHcrLayout, layout);
+        HCR_APPLY(kHcrMode, mode);
+        HCR_APPLY(kHcrFocus, focus);
+        HCR_APPLY(kHcrZoneWidth, zoneWidth);
+        HCR_APPLY(kHcrTemporalApertureMs, temporalApertureMs);
+        HCR_APPLY(kHcrTemporalMix, temporalMix);
+        HCR_APPLY(kHcrReachabilityThreshold, reachabilityThreshold);
+        HCR_APPLY(kHcrBoundaryMemory, boundaryMemory);
+        HCR_APPLY(kHcrWavefrontCurvature, wavefrontCurvature);
+        HCR_APPLY(kHcrCurvatureWeight, curvatureWeight);
+        HCR_APPLY(kHcrEnergyFlow, energyFlow);
+        HCR_APPLY(kHcrFlowDirection, flowDirection);
+        HCR_APPLY(kHcrPhaseTransport, phaseTransport);
+        HCR_APPLY(kHcrCausalOrder, causalOrder);
+        HCR_APPLY(kHcrDepth, depth);
+        HCR_APPLY(kHcrHalo, halo);
+        HCR_APPLY(kHcrCenterLock, centerLock);
+        HCR_APPLY(kHcrImpact, impact);
+        HCR_APPLY(kHcrBassArticulation, bassArticulation);
+        HCR_APPLY(kHcrRoomCorrection, roomCorrection);
+        HCR_APPLY(kHcrMaxBoostDb, maxBoostDb);
+        HCR_APPLY(kHcrMaxCutDb, maxCutDb);
+        HCR_APPLY(kHcrCrossoverHz, crossoverHz);
+        HCR_APPLY(kHcrPerceptualTransition, perceptualTransition);
+        HCR_APPLY(kHcrTransitionHysteresis, transitionHysteresis);
+        HCR_APPLY(kHcrReserveMargin, reserveMargin);
+        HCR_APPLY(kHcrBassManagement, bassManagement);
+#undef HCR_APPLY
+    }
+    // Merge de otro pendiente sobre este (presentes de `o` ganan).
+    void merge(const PendingHcr& o) noexcept {
+        o.applyTo(controls);
+        presentMask |= o.presentMask;
+        if (o.any()) {
+            profileLevel = o.profileLevel;
+            trajectoryConfidence = o.trajectoryConfidence;
+        }
+    }
+};
 
 // Estado vivo que el hilo de comandos lee. El bucle principal del daemon
 // lo actualiza cada iteración con stores atómicos; el hilo solo lee.
@@ -160,6 +286,31 @@ struct CommandPlaneState {
     // "neutro porque la app no publicó".
     mutable std::atomic<uint64_t> perceptualGen{0};
 
+    // HCR (v2.5.522, relevo Ruta B): stash HCR pendiente + deseado
+    // acumulado (misma disciplina que el perceptual: el hilo solo
+    // stashea; el bucle principal toma y publica al bus HCR como ÚNICO
+    // escritor — la app/JNI NO puede escribir omega_hcr_snapshot:
+    // /data/adb/ivanna_omega/ es drwx--x--x root:root y la app recibe
+    // EACCES (verificado en vivo 2026-12-03)). hcrGen = nº de
+    // SET_HCR_CONTROLS aceptados (0 = la app nunca envió HCR: el bus
+    // publica el neutro del spec, OFF). hcrPublishedGen = generación del
+    // bus HCR (la que el efecto aplica), espejada por el bucle;
+    // hcrBusWriterOpen = el escritor del bus está abierto (espejo para
+    // GET_HCR_STATUS, igual que snapshotGeneration/busWriterOpen del bus
+    // de control). hcrProfileLevel/hcrTrajectoryConfidence = últimos
+    // valores recibidos (para sanitize() al publicar: el gate de perfil
+    // — ORBIT/curvatura/flujo/corrección/boost — depende de ellos).
+    // "pending" (hay empuje sin drenar) se deriva de pendingHcr.any(),
+    // no es un flag aparte.
+    mutable std::mutex pendingHcrMutex;
+    mutable PendingHcr pendingHcr;
+    mutable PendingHcr desiredHcr;
+    mutable std::atomic<uint64_t> hcrGen{0};
+    mutable std::atomic<uint64_t> hcrPublishedGen{0};
+    std::atomic<bool> hcrBusWriterOpen{false};
+    mutable std::atomic<uint32_t> hcrProfileLevel{0};
+    mutable std::atomic<float> hcrTrajectoryConfidence{0.0f};
+
     // H5 (auditoría 39): uid/pid del peer que envió el último comando que
     // stasheó estado perceptual (cualquier SET_* que pase por
     // stashPendingPerceptual). -1 = nadie escribió aún: GET_STATUS omite
@@ -200,6 +351,23 @@ struct CommandPlaneState {
     std::atomic<bool> busWriterOpen{false};
     std::atomic<float> snapshotOrbeAmount{0.f};
     std::atomic<float> snapshotHolosAmount{0.f};
+    // 522 (auditoría 521 §7 ítem 17): espejo del upmixing/WFS del último
+    // snapshot PUBLICADO, igual que orbe/holos (lo escribe el bucle
+    // principal leyéndolo de vuelta del bus). GET_STATUS los emite como
+    // valores reales en vez de 0.0 fijos: 0 con perceptualGen == 0 = la
+    // app nunca publicó su estado; 0 con perceptualGen > 0 = apagado por
+    // decisión del usuario o por puerta de modo. enabled se guarda como
+    // 0.0/1.0 (el snapshot lleva u32) para emitirlo con el mismo formato
+    // numérico que antes (0.0/1.0, que el parse Kotlin lee como >= 0.5).
+    std::atomic<float> snapshotUpmixingEnabled{0.f};
+    std::atomic<float> snapshotUpmixingImmersivity{0.f};
+    std::atomic<float> snapshotWfsEnabled{0.f};
+    std::atomic<float> snapshotWfsSpread{0.f};
+    // 522: conexiones persistentes vivas (hilo por conexión). Tope de
+    // concurrencia del plano de comandos (ver kMaxCommandConnections):
+    // superarlo cierra la conexión nueva sin responder; el cliente cae
+    // al camino efímero (un comando por conexión) y reintenta.
+    std::atomic<int> activeConnections{0};
 };
 
 // Guarda un comando perceptual (merge: los campos presentes sobrescriben,
@@ -385,6 +553,79 @@ inline bool copyDesiredPerceptual(const CommandPlaneState& st,
     return true;
 }
 
+// ── HCR (v2.5.522, relevo Ruta B) ────────────────────────────────────────────
+// Stash de un SET_HCR_CONTROLS (merge por campo presente; la generación
+// es hcrGen, independiente de perceptualGen). Los valores ya vienen
+// sanitizados por el handler (sanitize con el profileLevel del envío).
+// Registra el último escritor (H5) igual que el stash perceptual y
+// espeja profileLevel/trajectoryConfidence para que el bucle sanitice
+// al publicar con el perfil vigente.
+inline uint64_t stashPendingHcr(const CommandPlaneState& st,
+                                const PendingHcr& p,
+                                int peerUid = -1, int peerPid = -1) noexcept {
+    std::lock_guard<std::mutex> lk(st.pendingHcrMutex);
+    st.pendingHcr.merge(p);
+    st.desiredHcr.merge(p);
+    const uint64_t g =
+        st.hcrGen.fetch_add(1, std::memory_order_relaxed) + 1;
+    st.pendingHcr.gen = g;
+    st.desiredHcr.gen = g;
+    st.hcrProfileLevel.store(p.profileLevel, std::memory_order_relaxed);
+    st.hcrTrajectoryConfidence.store(p.trajectoryConfidence,
+                                     std::memory_order_relaxed);
+    if (peerPid > 0) {
+        st.lastWriterUid.store(peerUid, std::memory_order_relaxed);
+        st.lastWriterPid.store(peerPid, std::memory_order_relaxed);
+    }
+    return g;
+}
+
+// Vacía el pendiente HCR (el bucle principal lo aplica al bus HCR).
+// false = no había nada pendiente.
+inline bool takePendingHcr(CommandPlaneState& st,
+                           PendingHcr& out) noexcept {
+    std::lock_guard<std::mutex> lk(st.pendingHcrMutex);
+    if (!st.pendingHcr.any()) return false;
+    out = st.pendingHcr;
+    st.pendingHcr = PendingHcr{};
+    return true;
+}
+
+// Vacía el pendiente HCR y devuelve el estado DESEADO acumulado (los 28
+// escalares vigentes, ya sanitizados por el handler). Un empuje parcial
+// no resetea los campos que no trae. false = no había nada pendiente.
+inline bool takePendingHcr(CommandPlaneState& st,
+                           portal::hcr::HcrControlsV2& out) noexcept {
+    std::lock_guard<std::mutex> lk(st.pendingHcrMutex);
+    if (!st.pendingHcr.any()) return false;
+    st.pendingHcr = PendingHcr{};
+    out = st.desiredHcr.controls;
+    return true;
+}
+
+// Copia el estado DESEADO acumulado (no lo vacía).
+inline bool copyDesiredHcr(const CommandPlaneState& st,
+                           PendingHcr& out) noexcept {
+    std::lock_guard<std::mutex> lk(st.pendingHcrMutex);
+    if (!st.desiredHcr.any()) return false;
+    out = st.desiredHcr;
+    return true;
+}
+
+// Hay un empuje HCR sin drenar (para GET_HCR_STATUS "pending").
+inline bool hcrHasPending(const CommandPlaneState& st) noexcept {
+    std::lock_guard<std::mutex> lk(st.pendingHcrMutex);
+    return st.pendingHcr.any();
+}
+
+// La app murió: descartar un empuje HCR sin drenar para no resucitar
+// controles rancios tras el reset a neutro (el bucle publica el neutro
+// en la misma iteración; ver ivanna_daemon.cpp).
+inline void clearPendingHcr(const CommandPlaneState& st) noexcept {
+    std::lock_guard<std::mutex> lk(st.pendingHcrMutex);
+    st.pendingHcr = PendingHcr{};
+}
+
 // v2.5.472 (Fase 2, ítem E): escala de parallax vigente para la pose de
 // Ruta B. La guarda el deseado acumulado (SET_PERCEPTUAL_STATE la trae
 // desde SpatialControls.parallaxAmount); un comando de pose puede
@@ -404,9 +645,13 @@ inline float headPoseParallaxScale(const CommandPlaneState& st,
 // La app murió (forzar cierre / crash): limpiar el estado deseado para
 // no dejar bofo colgado sobre Tidal/Qobuz. El bucle principal vuelve el
 // snapshot a neutro en la misma iteración (ivanna_daemon.cpp).
+// RELEVO HCR: también se limpia el deseado HCR (el bucle republica el
+// neutro del spec, OFF, al bus HCR en la misma iteración).
 inline void clearOnAppExit(const CommandPlaneState& st) noexcept {
     std::lock_guard<std::mutex> lk(st.pendingMutex);
     st.desiredPerceptual = PendingPerceptual{};
+    std::lock_guard<std::mutex> hcrLk(st.pendingHcrMutex);
+    st.desiredHcr = PendingHcr{};
 }
 
 // Texto de estado para GET_STATUS, derivado del veredicto del cerebro.
@@ -518,6 +763,92 @@ inline bool jsonFloatArray(const std::string& req, const char* key, float* out,
     return true;
 }
 
+// ── HCR (v2.5.522, relevo Ruta B): parseo de SET_HCR_CONTROLS ───────────────
+// Parsea los 28 escalares de HcrControlsV2 (claves camelCase = nombres de
+// campo del struct; las pone la app en PortalControlCard.
+// buildHcrControlsJson). Ausente = default del spec (struct OFF), NO el
+// vigente: el merge parcial lo decide el llamador con presentMaskOut
+// (bit i = campo i presente y finito; ver HcrFieldBit). profileLevel
+// (0..4, opcional, default 0) y
+// trajectoryConfidence (0..1, opcional, default 0) salen por referencia:
+// el llamador sanitiza con ellos (fail-closed N0). La tarjeta misma
+// trata la confianza como 0 (sin fuente medida), así que ORBIT nunca
+// llega vivo por este canal. El clamp fino lo hace sanitize(), no aquí;
+// aquí solo se rechaza lo no finito (ausente = default).
+inline void parseHcrControls(const std::string& req,
+                             portal::hcr::HcrControlsV2& out,
+                             uint32_t& profileLevelOut,
+                             float& trajectoryConfidenceOut,
+                             uint32_t& presentMaskOut) noexcept {
+    namespace hcr = portal::hcr;
+    out = hcr::HcrControlsV2{};  // defaults del spec (OFF)
+    presentMaskOut = 0;
+    const float absent = std::numeric_limits<float>::quiet_NaN();
+    auto num = [&req, absent](const char* key) { return jsonNumber(req, key, absent); };
+    auto u = [&presentMaskOut](float v, uint32_t dflt, uint32_t max, HcrFieldBit bit) {
+        if (std::isnan(v)) return dflt;
+        presentMaskOut |= (1u << static_cast<uint32_t>(bit));
+        if (v < 0.0f) return 0u;
+        if (v > static_cast<float>(max)) return max;
+        return static_cast<uint32_t>(v);
+    };
+    auto f = [&presentMaskOut](float v, float dflt, HcrFieldBit bit) {
+        if (std::isnan(v)) return dflt;
+        presentMaskOut |= (1u << static_cast<uint32_t>(bit));
+        return v;
+    };
+    out.enabled = u(num("enabled"), 0u, 1u, kHcrEnabled);
+    out.layout = u(num("layout"), static_cast<uint32_t>(hcr::HcrLayout::kAuto),
+                   static_cast<uint32_t>(hcr::HcrLayout::kArrayN), kHcrLayout);
+    out.mode = u(num("mode"), static_cast<uint32_t>(hcr::HcrMode::kReference),
+                 static_cast<uint32_t>(hcr::HcrMode::kLiveArray), kHcrMode);
+    out.focus = f(num("focus"), out.focus, kHcrFocus);
+    out.zoneWidth = f(num("zoneWidth"), out.zoneWidth, kHcrZoneWidth);
+    out.temporalApertureMs = f(num("temporalApertureMs"), out.temporalApertureMs,
+                               kHcrTemporalApertureMs);
+    out.temporalMix = f(num("temporalMix"), out.temporalMix, kHcrTemporalMix);
+    out.reachabilityThreshold = f(num("reachabilityThreshold"),
+                                  out.reachabilityThreshold,
+                                  kHcrReachabilityThreshold);
+    out.boundaryMemory = f(num("boundaryMemory"), out.boundaryMemory, kHcrBoundaryMemory);
+    out.wavefrontCurvature = f(num("wavefrontCurvature"), out.wavefrontCurvature,
+                               kHcrWavefrontCurvature);
+    out.curvatureWeight = f(num("curvatureWeight"), out.curvatureWeight,
+                            kHcrCurvatureWeight);
+    out.energyFlow = f(num("energyFlow"), out.energyFlow, kHcrEnergyFlow);
+    out.flowDirection = f(num("flowDirection"), out.flowDirection, kHcrFlowDirection);
+    out.phaseTransport = f(num("phaseTransport"), out.phaseTransport, kHcrPhaseTransport);
+    out.causalOrder = f(num("causalOrder"), out.causalOrder, kHcrCausalOrder);
+    out.depth = f(num("depth"), out.depth, kHcrDepth);
+    out.halo = f(num("halo"), out.halo, kHcrHalo);
+    out.centerLock = f(num("centerLock"), out.centerLock, kHcrCenterLock);
+    out.impact = f(num("impact"), out.impact, kHcrImpact);
+    out.bassArticulation = f(num("bassArticulation"), out.bassArticulation,
+                             kHcrBassArticulation);
+    out.roomCorrection = f(num("roomCorrection"), out.roomCorrection, kHcrRoomCorrection);
+    out.maxBoostDb = f(num("maxBoostDb"), out.maxBoostDb, kHcrMaxBoostDb);
+    out.maxCutDb = f(num("maxCutDb"), out.maxCutDb, kHcrMaxCutDb);
+    out.crossoverHz = f(num("crossoverHz"), out.crossoverHz, kHcrCrossoverHz);
+    out.perceptualTransition = f(num("perceptualTransition"), out.perceptualTransition,
+                                 kHcrPerceptualTransition);
+    out.transitionHysteresis = f(num("transitionHysteresis"), out.transitionHysteresis,
+                                 kHcrTransitionHysteresis);
+    out.reserveMargin = f(num("reserveMargin"), out.reserveMargin, kHcrReserveMargin);
+    out.bassManagement = u(num("bassManagement"),
+                           static_cast<uint32_t>(hcr::HcrBassManagement::kAuto),
+                           static_cast<uint32_t>(hcr::HcrBassManagement::kManual),
+                           kHcrBassManagement);
+    // preferenceLearning / transducerGuard / profileGeneration los fija el
+    // contrato (sanitize fuerza guard=1, learning=0); no se aceptan por
+    // socket: un cliente no puede desactivar el guarda ni inventar un
+    // perfil.
+    const float pl = num("profileLevel");
+    profileLevelOut = std::isnan(pl) ? 0u
+        : (pl < 0.0f ? 0u : (pl > 4.0f ? 4u : static_cast<uint32_t>(pl)));
+    const float tc = num("trajectoryConfidence");
+    trajectoryConfidenceOut = std::isnan(tc) ? 0.0f : std::clamp(tc, 0.0f, 1.0f);
+}
+
 // Respuesta HELLO. Misma forma que el servidor viejo (command, proto,
 // compatible, status); sin shm_version/ctrl_version: el cerebro v2 no es
 // dueño de esos layouts. La app solo exige proto >= 2.
@@ -541,8 +872,9 @@ inline std::string buildHelloReply(uint32_t clientProto, bool authenticated = fa
 // status, consumer, upmixing_enabled/immersivity, wfs_enabled/spread,
 // discovered_session_id/gen. Los campos de efecto son REALES (beacon del
 // efecto, no inventados): sin beacon, effect_state=-1 y status=veredicto.
-// upmixing/wfs son 0.0 honestos: el cerebro v2 no los gestiona (los aplica
-// el efecto desde el snapshot de la app, no desde el daemon).
+// upmixing/wfs son REALES desde la 522 (espejo del snapshot publicado en
+// CommandPlaneState, como orbe/holos); antes eran 0.0 fijos ("el cerebro
+// v2 no los gestiona").
 // Campos NUEVOS (aditivos, 2026-11-14): snapshot_generation (gen del
 // último snapshot publicado), perceptual_generation (nº de
 // SET_PERCEPTUAL_STATE recibidos; 0 = la app nunca publicó su estado y el
@@ -577,6 +909,15 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
     const uint64_t percGen = st.perceptualGen.load(std::memory_order_relaxed);
     const float orbeAmt = st.snapshotOrbeAmount.load(std::memory_order_relaxed);
     const float holosAmt = st.snapshotHolosAmount.load(std::memory_order_relaxed);
+    // 522 (auditoría 521 §7 ítem 17): upmixing/WFS REALES del snapshot
+    // publicado (espejo del bucle principal, como orbe/holos). Ya no son
+    // 0.0 fijos: "apagado" (0.0 con perceptualGen > 0) se distingue de
+    // "la app nunca publicó" (0.0 con perceptualGen == 0). El parse
+    // Kotlin (parseControlPlaneEvidence) ya lee estos 4 campos.
+    const float upmixEnabled = st.snapshotUpmixingEnabled.load(std::memory_order_relaxed);
+    const float upmixImmersivity = st.snapshotUpmixingImmersivity.load(std::memory_order_relaxed);
+    const float wfsEnabled = st.snapshotWfsEnabled.load(std::memory_order_relaxed);
+    const float wfsSpread = st.snapshotWfsSpread.load(std::memory_order_relaxed);
     // H5: último escritor del estado perceptual (-1 = nadie escribió aún).
     const int32_t lwUid = st.lastWriterUid.load(std::memory_order_relaxed);
     const int32_t lwPid = st.lastWriterPid.load(std::memory_order_relaxed);
@@ -593,8 +934,8 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
         "{\"ok\":true,\"command\":\"GET_STATUS\",\"status\":\"%s\",\"generation\":%llu,"
         "\"route\":\"SYSTEM_WIDE\",\"consumer\":%s,\"effect_state\":%d,"
         "\"dsp_applied_generation\":%llu,\"dsp_frames\":%llu,\"error\":null,"
-        "\"upmixing_enabled\":0.0,\"upmixing_immersivity\":0.0,"
-        "\"wfs_enabled\":0.0,\"wfs_spread\":0.0,"
+        "\"upmixing_enabled\":%.3f,\"upmixing_immersivity\":%.3f,"
+        "\"wfs_enabled\":%.3f,\"wfs_spread\":%.3f,"
         "\"discovered_session_id\":%d,\"discovered_session_gen\":%llu,"
         "\"discovered_session_package\":\"%s\",\"foreground_package\":\"%s\","
         "\"snapshot_generation\":%llu,\"perceptual_generation\":%llu,"
@@ -606,6 +947,8 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
         view.effectState,
         (unsigned long long)view.dspAppliedGen,
         (unsigned long long)view.dspFrames,
+        static_cast<double>(upmixEnabled), static_cast<double>(upmixImmersivity),
+        static_cast<double>(wfsEnabled), static_cast<double>(wfsSpread),
         static_cast<int>(sid), (unsigned long long)sgen,
         sessionPkg.c_str(), foregroundPkg.c_str(),
         (unsigned long long)snapGen, (unsigned long long)percGen,
@@ -625,10 +968,20 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
     return reply;
 }
 
-// GET_TELEMETRY (texto, panel Magisk + OmegaDaemon): sin fuente viva para
-// temperatura/latencia/frames/SR en v2 — centinelas -1 (como el servidor
-// viejo), nunca datos inventados. bypass sale de desiredPerceptual (lo
-// último que la app pidió); generation es la del bus (Fallo 3).
+// GET_TELEMETRY (texto, panel Magisk + OmegaDaemon): frames y samplerate
+// son REALES desde la 522; temperatura y latencia siguen en -1 porque NO
+// hay fuente real en el daemon (ningún sensor térmico ni medidor de
+// latencia publica en este plano: inventarlos sería mentir; el -1 es el
+// centinela honesto que OmegaDaemon ya traduce a "no disponible").
+//   - frames: contador de frames del beacon del efecto (el mismo que
+//     GET_STATUS dsp_frames). Sin beacon (efecto apagado) = -1.
+//   - samplerate: sample_rate de la evidencia del efecto
+//     (GET_PROCESSOR_EVIDENCE); si no hay evidencia, la tasa observada
+//     del callback (GET_CLOCK_TELEMETRY); si tampoco hay, -1.
+//   - version: sigue "unknown": el daemon no conoce la versión del
+//     módulo (la publica HELLO como moduleVersion en la app, no aquí).
+// bypass sale de desiredPerceptual (lo último que la app pidió);
+// generation es la del bus (Fallo 3).
 // OmegaDaemon.parseField acepta JSON ("temp":-1.0) igual que texto.
 inline std::string buildTelemetryReply(const CommandPlaneState& st) noexcept {
     const uint64_t snapGen = st.snapshotGeneration.load(std::memory_order_relaxed);
@@ -639,13 +992,37 @@ inline std::string buildTelemetryReply(const CommandPlaneState& st) noexcept {
     const bool haveDesired = copyDesiredPerceptual(st, desired);
     const int bypass = (haveDesired && !std::isnan(desired.masterBypass) &&
                         desired.masterBypass >= 0.5f) ? 1 : 0;
+    int64_t frames = -1;
+    {
+        uint64_t beaconFrames = 0, beaconAppliedGen = 0;
+        const EffectBeaconState beacon =
+            readEffectBeacon(2000ull, OMEGA_EFFECT_BEACON_PATH, &beaconFrames, &beaconAppliedGen);
+        if (beacon != EffectBeaconState::Unavailable) {
+            frames = static_cast<int64_t>(beaconFrames);
+        }
+    }
+    int64_t samplerate = -1;
+    {
+        ivanna::EffectEvidence ev{};
+        if (ivanna::readEffectEvidence(ev) && ev.sampleRate > 0) {
+            samplerate = static_cast<int64_t>(ev.sampleRate);
+        } else {
+            ivanna::EffectCallbackClockStatus cb{};
+            if (ivanna::readEffectCallbackClockStatus(cb) && cb.valid &&
+                cb.observedSampleRateHz > 0.0) {
+                samplerate = static_cast<int64_t>(cb.observedSampleRateHz + 0.5);
+            }
+        }
+    }
     char buf[512];
     std::snprintf(buf, sizeof(buf),
         "{\"ok\":true,\"command\":\"GET_TELEMETRY\",\"temp\":-1.0,\"latency\":-1.0,"
-        "\"frames\":-1,\"bypass\":%d,\"samplerate\":-1,\"version\":\"unknown\","
+        "\"frames\":%lld,\"bypass\":%d,\"samplerate\":%lld,\"version\":\"unknown\","
         "\"generation\":%llu,\"status\":\"%s\",\"discovered_session_id\":%d,"
         "\"clients_served\":%llu}",
-        bypass, (unsigned long long)snapGen, verdictStatus(verdict),
+        static_cast<long long>(frames), bypass,
+        static_cast<long long>(samplerate),
+        (unsigned long long)snapGen, verdictStatus(verdict),
         static_cast<int>(sid), (unsigned long long)clients);
     return std::string(buf);
 }
@@ -682,6 +1059,46 @@ inline std::string buildFotoHoloStatusReply(const CommandPlaneState& st) noexcep
         published ? "true" : "false",
         enabled ? "true" : "false",
         static_cast<double>(intensity));
+    return std::string(buf);
+}
+
+// GET_HCR_STATUS (RELEVO HCR, v2.5.522): read-back unificado del último
+// estado HCR aceptado por el daemon. Sin él, SET_HCR_CONTROLS era
+// solo-escritura: la app publicaba los 28 escalares y jamás podía
+// verificar qué cree el daemon (ni siquiera tras reiniciarlo, cuando el
+// deseado acumulado se pierde con el proceso). Fuente: desiredHcr
+// acumulado. generation/received_generation = nº de SET_HCR_CONTROLS
+// aceptados (0 = la app nunca envió: el bus publica neutro, HCR OFF);
+// published_generation = última generación estampada por el bucle al
+// bus (0 = nunca publicó); bus_writer_open = el escritor del bus está
+// abierto; pending = hay un empuje sin drenar. published=false: la app
+// nunca publicó en la vida de este daemon (enabled=false, mode=0,
+// temporalMix=0.0). published=true: enabled/mode/temporalMix son lo
+// último aceptado. La confirmación de APLICACIÓN por el DSP sigue siendo
+// la generación del bus HCR (readLatest del efecto), igual que GET_STATUS
+// para el snapshot de control.
+inline std::string buildHcrStatusReply(const CommandPlaneState& st) noexcept {
+    PendingHcr desired;
+    const bool haveDesired = copyDesiredHcr(st, desired);
+    const bool published = haveDesired && desired.presentMask != 0;
+    const bool enabled = published && desired.controls.enabled != 0;
+    const uint32_t mode = published ? desired.controls.mode : 0u;
+    const float mix = published ? desired.controls.temporalMix : 0.0f;
+    char buf[384];
+    std::snprintf(buf, sizeof(buf),
+        "{\"ok\":true,\"command\":\"GET_HCR_STATUS\",\"generation\":%llu,"
+        "\"received_generation\":%llu,\"published_generation\":%llu,"
+        "\"published\":%s,\"enabled\":%s,\"mode\":%u,\"temporalMix\":%.4f,"
+        "\"bus_writer_open\":%s,\"pending\":%s}",
+        (unsigned long long)st.hcrGen.load(std::memory_order_relaxed),
+        (unsigned long long)st.hcrGen.load(std::memory_order_relaxed),
+        (unsigned long long)st.hcrPublishedGen.load(std::memory_order_relaxed),
+        published ? "true" : "false",
+        enabled ? "true" : "false",
+        mode,
+        static_cast<double>(mix),
+        st.hcrBusWriterOpen.load(std::memory_order_relaxed) ? "true" : "false",
+        hcrHasPending(st) ? "true" : "false");
     return std::string(buf);
 }
 
@@ -1016,6 +1433,14 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
             (double)val(d.supremeMsoItdNs, 0.f));
         return std::string(buf);
     }
+    if (action == "GET_HCR_STATUS") {
+        // HCR (v2.5.522, relevo Ruta B): read-back unificado del relevo
+        // (ver buildHcrStatusReply): lo recibido, lo publicado, el
+        // escritor del bus, si hay empuje sin drenar y el estado deseado
+        // (enabled/mode/temporalMix). Sin esto la app no podía distinguir
+        // "el daemon tiene mis controles" de "el relevo no publica".
+        return buildHcrStatusReply(st);
+    }
     if (action == "GET_FOTOHOLO_STATUS") {
         // 518 (llamador FotoHolo): read-back del último SET_FOTOHOLO_STATE
         // aceptado. Sin este comando la app no podía distinguir "el daemon
@@ -1274,6 +1699,8 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         p.holosEqPresence = num("holosEqPresence");
         p.holosEqTiltDb = num("holosEqTiltDb");
         p.holosEqFreq = num("holosEqFreq");
+        // OmniField (ABI v20, 2026-12-03, v2.5.522, D5): amount propio.
+        p.omniAmount = num("omniAmount");
         // Φ + Volterra (ABI v13, 0038+0040): paridad Ruta B.
         p.hyperAmount = num("hyperAmount");
         p.hyperPreset = num("hyperPreset");
@@ -1330,6 +1757,16 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         p.fusedDynVoice = num("dynVoice");
         p.fusedTransducerCorrection = num("transducerCorrection");
         p.fusedHrtfWet = num("hrtfWet");
+        // FORMATO .ivanna (ABI v20, 2026-12-04, ítems 11-12): attack/
+        // release del compresor + split estructural HPSS. Claves
+        // camelCase, mismo patrón (las pone la app en
+        // buildFusedPerceptualFields, FusedControls.kt). El clamp se hace
+        // al aplicar (perceptual_state.h), no aquí; ausente = NaN = se
+        // conserva el vigente.
+        p.fusedCompAttackMs = num("compAttackMs");
+        p.fusedCompReleaseMs = num("compReleaseMs");
+        p.fusedSplitTransientAmount = num("splitTransientAmount");
+        p.fusedSplitTonalAmount = num("splitTonalAmount");
         // FIX 1 (bofo Genezi, v2.5.465): modo de salida (0 = desconocido,
         // 1 = audífonos, 2 = bocinas/Genezi). Lo pone la app
         // (PersistedStateRestorer, RouteBDeviceGate + usbDacTarget);
@@ -1353,6 +1790,61 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
             "{\"ok\":true,\"command\":\"%s\",\"status\":\"accepted_pending_consumer\",\"generation\":%llu}",
             action.c_str(),
             (unsigned long long)st.perceptualGen.load(std::memory_order_relaxed));
+        return std::string(buf);
+    }
+    // ── HCR (v2.5.522, relevo Ruta B): SET_HCR_CONTROLS ─────────────────
+    // Único canal app -> daemon para los 28 escalares de HcrControlsV2.
+    // El gate H4b ya se aplicó arriba: SET_* exige PID autenticado salvo
+    // UID 0 o secreto no configurado (esta rama no toca la autenticación
+    // ni el rate-limit L6: un push por slider sobre la conexión
+    // persistente no re-paga L6). Cada comando trae un subconjunto (el
+    // push completo trae los 28; setHcrEnabled/setHcrMode traen uno):
+    // ausente = no tocar (bit de presencia, no NaN: los defaults del
+    // struct son valores válidos). Los valores presentes se sanitizan
+    // contra el deseado acumulado con el profileLevel del envío
+    // (fail-closed N0: ORBIT sin N2/confianza -> FOCUS, curvatura/flujo/
+    // corrección/boost sin perfil -> 0); el bucle vuelve a sanitizar al
+    // publicar con el último perfil. No se publica directo: el stash lo
+    // aplica el bucle principal al bus HCR (único escritor del SHM).
+    // Claves planas camelCase, mismo patrón que orbeAmount/holosAmount
+    // (las pone OmegaEngineBridge.sendHcrControls). jsonNumber encuentra
+    // la clave tanto plana como dentro de un objeto "controls" anidado.
+    if (action == "SET_HCR_CONTROLS") {
+        portal::hcr::HcrControlsV2 c;
+        uint32_t profileLevel = 0;
+        float trajectoryConfidence = 0.0f;
+        uint32_t presentMask = 0;
+        parseHcrControls(req, c, profileLevel, trajectoryConfidence, presentMask);
+        if (presentMask == 0) {
+            char buf[192];
+            std::snprintf(buf, sizeof(buf),
+                "{\"ok\":true,\"command\":\"%s\",\"status\":\"no_fields\",\"generation\":%llu}",
+                action.c_str(),
+                (unsigned long long)st.hcrGen.load(std::memory_order_relaxed));
+            return std::string(buf);
+        }
+        // Sanitize del merge (deseado acumulado + campos presentes) con
+        // el perfil del envío; el PendingHcr lleva solo los presentes
+        // (ya sanitizados) para que el bucle no resucite valores viejos.
+        PendingHcr desired;
+        portal::hcr::HcrControlsV2 merged =
+            copyDesiredHcr(st, desired) ? desired.controls
+                                        : portal::hcr::HcrControlsV2{};
+        PendingHcr incoming;
+        incoming.controls = c;
+        incoming.presentMask = presentMask;
+        incoming.applyTo(merged);
+        merged.sanitize(profileLevel, trajectoryConfidence);
+        PendingHcr p;
+        p.controls = merged;
+        p.presentMask = presentMask;
+        p.profileLevel = profileLevel;
+        p.trajectoryConfidence = trajectoryConfidence;
+        const uint64_t g = stashPendingHcr(st, p, peerUid, peerPid);
+        char buf[256];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"command\":\"SET_HCR_CONTROLS\",\"status\":\"accepted_pending_consumer\",\"generation\":%llu}",
+            (unsigned long long)g);
         return std::string(buf);
     }
     // ── Fallo 1: resto del protocolo real de la app ─────────────────────
@@ -1609,15 +2101,158 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
     return std::string("{\"ok\":false,\"error\":\"unsupported\"}");
 }
 
-// Una conexión: auth, recv con acumulador (JSON con balanceo de llaves o
-// comando de texto de una línea), una respuesta, close. Sin datos en
-// 150 ms se cierra sin responder (conexión silenciosa; ver nota Modo B
-// arriba). Deadline total 1000 ms por conexión (HALLAZGO-05): un cliente
-// que gotea no retiene el hilo de accept más de ~1 s. Fallo 5: el viejo hacía un solo recv() de 4096 B — un JSON
-// fragmentado se perdía. El acumulador lee hasta 16 KiB con balanceo de
-// llaves (consciente de strings/escapes); un JSON incompleto al agotar el
-// timeout se descarta sin responder (nunca aplicar un comando a medias).
-// Los comandos de texto se despachan por línea (o al timeout, sin '\n').
+// 522 — SOCKET PERSISTENTE (auditoría 521 §7 ítem 16; orden de Esse).
+// Una conexión despacha N comandos hasta que el cliente cierre, agote el
+// idle o el tope por conexión. Esto repara la causa raíz del parpadeo del
+// indicador de Salud: antes el daemon cerraba tras cada respuesta y la
+// app reabría un socket por comando; cualquier EPIPE/read=-1 en el
+// intersticio volcaba isConnected a false un ciclo. Ahora el canal vive
+// y el indicador solo cae si el daemon muere de verdad (o el canal se
+// rompe dos veces seguidas en la app, con histéresis de 2 fallos).
+//
+// Seguridad de hilos: handleCommand() corre ahora desde varios hilos de
+// conexión a la vez. Todo el estado compartido ya estaba protegido antes
+// de la 522 (pending/auth/rate bajo mutex, contadores y espejos con
+// atómicos; los lectores de beacon/evidencia/reloj son lecturas de
+// fichero sin estado). No se añade estado mutable sin guarda.
+//
+// Límites (ver kPersistent* en la cabecera de este archivo):
+//   - 1.er comando: sin datos en 150 ms se cierra sin responder (sonda
+//     silenciosa, contrato viejo intacto).
+//   - Comandos siguientes: idle de 30 s; la app manda tráfico cada
+//     <= 5 s, así que una conexión viva nunca llega al idle.
+//   - Un comando a medias se corta con el deadline de 1000 ms de antes
+//     (HALLAZGO-05) y la conexión se cierra: un cliente que gotea retiene
+//     UN hilo de conexión, nunca el accept.
+//   - Máx 10000 comandos por conexión; al agotarlo se cierra y el
+//     cliente reconecta (re-paga L6).
+// Fallo 5 intacto: el acumulador reensambla JSON fragmentado (hasta
+// 16 KiB, balanceo de llaves consciente de strings/escapes); un JSON
+// incompleto al agotar el deadline se descarta sin responder (nunca
+// aplicar un comando a medias). El sobrante de un recv() que traiga DOS
+// comandos se conserva para el siguiente (leftover), no se tira.
+enum class ReadCommandResult { kGot, kIdleTimeout, kClosed, kIncomplete };
+struct ReadCommandOutcome {
+    ReadCommandResult result = ReadCommandResult::kClosed;
+    std::string req;
+    bool isJson = false;
+};
+
+// Extrae UN comando completo del buffer (sin I/O). Devuelve true si hay
+// uno: lo pone en `out` (con su tipo) y lo borra del buffer, dejando el
+// sobrante para el siguiente comando. JSON: hasta la '}' que cierra el
+// objeto raíz. Texto: hasta '\n'/'\r', o 1024 caracteres (contrato viejo).
+inline bool extractOneCommand(std::string& buf, std::string& out, bool& isJson) noexcept {
+    std::size_t i = 0;
+    while (i < buf.size() && (buf[i] == ' ' || buf[i] == '\t' || buf[i] == '\r' || buf[i] == '\n')) ++i;
+    if (i >= buf.size()) return false;
+    if (buf[i] != '{') {
+        isJson = false;
+        std::size_t end = buf.find_first_of("\r\n", i);
+        if (end == std::string::npos) {
+            if (buf.size() - i >= 1024) {
+                out = buf.substr(i, 1024);
+                buf.erase(0, i + 1024);
+                return true;
+            }
+            return false;
+        }
+        out = buf.substr(i, end - i);
+        buf.erase(0, end + 1);
+        return true;
+    }
+    isJson = true;
+    int depth = 0;
+    bool inStr = false, esc = false, started = false;
+    for (std::size_t j = i; j < buf.size(); ++j) {
+        const char c = buf[j];
+        if (inStr) {
+            if (esc) esc = false;
+            else if (c == '\\') esc = true;
+            else if (c == '"') inStr = false;
+            continue;
+        }
+        if (c == '"') inStr = true;
+        else if (c == '{') { ++depth; started = true; }
+        else if (c == '}' && started && --depth == 0) {
+            out = buf.substr(i, j - i + 1);
+            buf.erase(0, j + 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+// Texto pendiente sin '\n' (p. ej. "SET_BYPASS:1" de MagiskBridge, que
+// envía sin salto de línea): el contrato viejo lo despacha AL TIMEOUT
+// (o al EOF), no espera el '\n'. Sin esto, los comandos de texto por
+// socket no responderían jamás. JSON incompleto NO se despacha nunca.
+inline bool takePendingText(std::string& buf, std::string& out) noexcept {
+    std::size_t i = 0;
+    while (i < buf.size() && (buf[i] == ' ' || buf[i] == '\t' || buf[i] == '\r' || buf[i] == '\n')) ++i;
+    if (i >= buf.size() || buf[i] == '{') return false;
+    const std::size_t len = buf.size() - i > 1024 ? 1024 : buf.size() - i;
+    out = buf.substr(i, len);
+    buf.clear();
+    return true;
+}
+
+// Lee UN comando de `cfd`, con el sobrante de lecturas anteriores en
+// `leftover`. Espera el primer byte hasta `idleTimeoutMs` (select); una
+// vez que llegan datos, el comando debe completarse antes del deadline
+// de 1000 ms (HALLAZGO-05). RCVTIMEO 150 ms ya está puesto en el socket.
+inline ReadCommandOutcome readOneCommand(int cfd, int idleTimeoutMs,
+                                         std::string& leftover) noexcept {
+    ReadCommandOutcome oc;
+    if (extractOneCommand(leftover, oc.req, oc.isJson)) {
+        oc.result = ReadCommandResult::kGot;
+        return oc;
+    }
+    fd_set rfds;
+    FD_ZERO(&rfds);
+    FD_SET(cfd, &rfds);
+    struct timeval tv{idleTimeoutMs / 1000, (idleTimeoutMs % 1000) * 1000};
+    const int sel = ::select(cfd + 1, &rfds, nullptr, nullptr, &tv);
+    if (sel <= 0) {
+        oc.result = (sel == 0) ? ReadCommandResult::kIdleTimeout
+                               : ReadCommandResult::kClosed;
+        return oc;
+    }
+    const uint64_t cmdStartMs = effectBeaconNowMs();
+    char chunk[2048];
+    while (leftover.size() < 16384 &&
+           (effectBeaconNowMs() - cmdStartMs) < 1000) {
+        const ssize_t n = ::recv(cfd, chunk, sizeof(chunk), 0);
+        if (n <= 0) {
+            // EOF/error/timeout (RCVTIMEO 150 ms sin datos): si el buffer
+            // ya trae un comando completo, despacharlo; si trae un texto
+            // pendiente sin '\n', despacharlo por timeout/EOF (contrato
+            // viejo); un JSON a medias se descarta sin responder.
+            if (extractOneCommand(leftover, oc.req, oc.isJson)) {
+                oc.result = ReadCommandResult::kGot;
+            } else if (takePendingText(leftover, oc.req)) {
+                oc.isJson = false;
+                oc.result = ReadCommandResult::kGot;
+            } else if (n == 0) {
+                oc.result = ReadCommandResult::kClosed;
+            } else {
+                oc.result = ReadCommandResult::kIncomplete;
+            }
+            return oc;
+        }
+        leftover.append(chunk, static_cast<std::size_t>(n));
+        if (extractOneCommand(leftover, oc.req, oc.isJson)) {
+            oc.result = ReadCommandResult::kGot;
+            return oc;
+        }
+    }
+    // Deadline agotado o buffer > 16 KiB sin comando completo: se
+    // descarta sin responder y se cierra la conexión (nunca aplicar un
+    // comando a medias; el cliente que gotea no retiene el hilo).
+    oc.result = ReadCommandResult::kIncomplete;
+    return oc;
+}
+
 inline void handleCommandConnection(int cfd, CommandPlaneState& st,
                                     bool enforcePeerAuth) noexcept {
     // H3/L6 (auditoría 39): las credenciales del peer se leen UNA vez
@@ -1657,6 +2292,11 @@ inline void handleCommandConnection(int cfd, CommandPlaneState& st,
     // secuencial). Se aplica también con enforcePeerAuth=false (el gate
     // HMAC no limita el ritmo). Un peer rechazado por auth no llega aquí,
     // así que no consume presupuesto de ritmo.
+    // 522: L6 cuenta CONEXIONES, no comandos: una conexión persistente
+    // autenticada paga 1 y despacha N comandos sin re-pagar. Un cliente
+    // que inunda por una sola conexión queda acotado por el tope de
+    // comandos por conexión (kPersistentMaxCommands) y por el deadline
+    // de 1000 ms por comando.
     if (haveCreds && !controlPeerRateOk(st, static_cast<uint32_t>(peer.uid))) {
         ::close(cfd);
         return;
@@ -1679,78 +2319,45 @@ inline void handleCommandConnection(int cfd, CommandPlaneState& st,
     }
     struct timeval rcvTv{0, 150000};
     ::setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &rcvTv, sizeof(rcvTv));
-    // HALLAZGO-05 (513): deadline TOTAL por conexión (1000 ms desde
-    // accept). El RCVTIMEO de 150 ms solo cubre la espera SIN datos: un
-    // cliente que gotea 1 byte cada <150 ms retenía el ÚNICO hilo de
-    // accept indefinidamente (hasta 16 KiB) y dejaba el GET_STATUS de la
-    // app en el backlog (4). Con deadline, la retención máxima es ~1 s
-    // + un recv; el JSON incompleto se descarta igual que antes.
-    const uint64_t connStartMs = effectBeaconNowMs();
-    std::string req;
-    req.reserve(1024);
-    char chunk[2048];
-    int depth = 0;
-    bool started = false, inStr = false, esc = false, complete = false;
-    bool isJson = false, decided = false;
-    while (req.size() < 16384 && !complete &&
-           (effectBeaconNowMs() - connStartMs) < 1000) {
-        const ssize_t n = ::recv(cfd, chunk, sizeof(chunk), 0);
-        if (n <= 0) break;
-        for (ssize_t i = 0; i < n; ++i) {
-            const char c = chunk[i];
-            if (!decided) {
-                if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
-                decided = true;
-                isJson = (c == '{');
-                if (!isJson) {
-                    req.push_back(c);
-                    started = true;
-                    continue;
-                }
-            }
-            if (!isJson) {
-                if (c == '\n' || c == '\r') { complete = true; break; }
-                req.push_back(c);
-                if (req.size() >= 1024) { complete = true; break; }
-                continue;
-            }
-            req.push_back(c);
-            if (inStr) {
-                if (esc) esc = false;
-                else if (c == '\\') esc = true;
-                else if (c == '"') inStr = false;
-                continue;
-            }
-            if (c == '"') inStr = true;
-            else if (c == '{') { ++depth; started = true; }
-            else if (c == '}' && started && --depth == 0) { complete = true; break; }
-        }
-    }
-    (void)started;
-    if (!req.empty()) {
+    // H4b/H5: el despacho recibe las credenciales del peer (uid/pid):
+    // el gate HMAC y el registro del último escritor las necesitan.
+    // Sin credenciales (-1), un SET_* con secreto configurado se
+    // rechaza (fail-closed); sin secreto, manda solo el UID (512).
+    const int peerUid = haveCreds ? static_cast<int>(peer.uid) : -1;
+    const int peerPid = haveCreds ? static_cast<int>(peer.pid) : -1;
+    std::string leftover;
+    leftover.reserve(1024);
+    // Bucle persistente: un comando por iteración hasta cierre del
+    // cliente, idle, comando incompleto o tope por conexión. El camino
+    // viejo (el cliente cierra tras la 1.ª respuesta) es este mismo
+    // bucle con una sola iteración: readOneCommand ve EOF y cierra.
+    for (int cmdCount = 0; cmdCount < kPersistentMaxCommands; ++cmdCount) {
+        const int idleMs = (cmdCount == 0) ? 150 : kPersistentIdleTimeoutMs;
+        ReadCommandOutcome oc = readOneCommand(cfd, idleMs, leftover);
+        if (oc.result != ReadCommandResult::kGot) break;
         std::string reply;
-        // H4b/H5: el despacho recibe las credenciales del peer (uid/pid):
-        // el gate HMAC y el registro del último escritor las necesitan.
-        // Sin credenciales (-1), un SET_* con secreto configurado se
-        // rechaza (fail-closed); sin secreto, manda solo el UID (512).
-        const int peerUid = haveCreds ? static_cast<int>(peer.uid) : -1;
-        const int peerPid = haveCreds ? static_cast<int>(peer.pid) : -1;
-        if (isJson) {
-            if (complete) reply = handleCommand(req, st, peerUid, peerPid);
+        if (oc.isJson) {
+            reply = handleCommand(oc.req, st, peerUid, peerPid);
         } else {
-            reply = handleTextCommand(req, st, peerUid, peerPid);
+            reply = handleTextCommand(oc.req, st, peerUid, peerPid);
         }
         if (!reply.empty()) {
-            (void)::send(cfd, reply.data(), reply.size(), MSG_NOSIGNAL);
+            const ssize_t sent = ::send(cfd, reply.data(), reply.size(), MSG_NOSIGNAL);
+            if (sent < 0) break;  // cliente muerto a mitad de respuesta
         }
     }
     ::close(cfd);
 }
 
-// Bucle accept del hilo de comandos. Patrón del CommandServer viejo
-// (select 1 s, un comando por conexión). Nunca bloquea el bucle de fusión:
-// corre en su propio hilo. Si algo inesperado ocurre, el hilo muere y el
-// proceso sigue (la fusión y el descubrimiento no dependen de él).
+// Bucle accept del hilo de comandos. 522: hilo POR CONEXIÓN (antes el
+// accept era secuencial y un cliente que goteaba lo retenía hasta ~1 s,
+// con backlog 4). El accept solo acepta y delega; cada conexión vive en
+// su propio hilo detachado y se cierra sola (idle / tope / EOF). El
+// tope kMaxCommandConnections protege al daemon de una explosión de
+// hilos: la conexión nº 17+ se cierra sin responder y el cliente cae al
+// camino efímero. Nunca bloquea el bucle de fusión: corre en su propio
+// hilo. Si algo inesperado ocurre, el hilo muere y el proceso sigue
+// (la fusión y el descubrimiento no dependen de él).
 inline void serveCommandSocket(int listenFd, CommandPlaneState& st,
                                const std::atomic<bool>& running,
                                bool enforcePeerAuth) noexcept {
@@ -1769,7 +2376,21 @@ inline void serveCommandSocket(int listenFd, CommandPlaneState& st,
             // SOLO tras pasar la autenticación y el rate-limit (antes se
             // contaba aquí, antes de la auth: los rechazados inflaban el
             // contador).
-            handleCommandConnection(cfd, st, enforcePeerAuth);
+            if (st.activeConnections.load(std::memory_order_relaxed) >=
+                kMaxCommandConnections) {
+                ::close(cfd);
+                continue;
+            }
+            st.activeConnections.fetch_add(1, std::memory_order_relaxed);
+            std::thread([cfd, &st, enforcePeerAuth]() noexcept {
+                try {
+                    handleCommandConnection(cfd, st, enforcePeerAuth);
+                } catch (...) {
+                    // Un hilo de conexión nunca tumba el proceso.
+                    ::close(cfd);
+                }
+                st.activeConnections.fetch_sub(1, std::memory_order_relaxed);
+            }).detach();
         }
     } catch (...) {
         // El hilo de comandos nunca tumba el proceso.

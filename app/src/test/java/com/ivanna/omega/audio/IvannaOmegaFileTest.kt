@@ -84,6 +84,12 @@ class IvannaOmegaFileTest {
         assertEquals(-12.0f, mapped.dynamics.compThresholdDb)
         assertEquals(2.0f, mapped.dynamics.compRatio)
         assertEquals(0.3f, mapped.dynamics.exciter)
+        // v2.5.522 (FORMATO .ivanna): attack/release y split YA se
+        // mapean (antes se validaban pero no llegaban al motor).
+        assertEquals(10.0f, mapped.dynamics.compAttackMs)
+        assertEquals(120.0f, mapped.dynamics.compReleaseMs)
+        assertEquals(0.55f, mapped.split.transientAmount)
+        assertEquals(1.0f, mapped.split.tonalAmount)
         // Lo que el archivo NO define se conserva:
         assertEquals(FusedSpatialMode.SPEAKERS, mapped.spatial.mode)
         assertEquals(1.5f, mapped.spatial.width)

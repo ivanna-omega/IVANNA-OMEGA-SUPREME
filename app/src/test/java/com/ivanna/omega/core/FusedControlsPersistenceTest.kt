@@ -27,6 +27,7 @@ import com.ivanna.omega.audio.FusedSpatialMode
 import com.ivanna.omega.audio.FusedTonalCurve
 import com.ivanna.omega.audio.ListenerRoomControls
 import com.ivanna.omega.audio.SpatialControls
+import com.ivanna.omega.audio.SplitControls
 import com.ivanna.omega.audio.TonalControls
 import com.ivanna.omega.audio.TransducerControls
 import org.junit.Assert.assertEquals
@@ -103,9 +104,15 @@ class FusedControlsPersistenceTest {
             safety = 0.8f,
             compThresholdDb = -20.0f,
             compRatio = 4.0f,
+            compAttackMs = 10.0f,
+            compReleaseMs = 120.0f,
             exciter = 0.2f,
             voice = 0.6f,
             upmixImmersivity = 1.1f,
+        ),
+        split = SplitControls(
+            transientAmount = 0.46f,
+            tonalAmount = 1.0f,
         ),
         brain = BrainControls(
             mode = FusedBrainMode.MANUAL,

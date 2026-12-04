@@ -49,8 +49,11 @@ void FusedDynamics::prepare(double sampleRate) noexcept {
 
     const DSPParams p = unityParams(sampleRate_);
     comp_.setParams(p);
-    comp_.setAttack(5.0f);
-    comp_.setRelease(100.0f);
+    // v2.5.522: attack/release desde los controles (defaults 5/100 ms =
+    // los valores fijos de la 521). setParams() deriva 5/50 ms de gamma
+    // y los pisaría: el override va DESPUÉS, como threshold/ratio.
+    comp_.setAttack(controls_.compAttackMs);
+    comp_.setRelease(controls_.compReleaseMs);
     exciter_.setParams(p);
     widener_.setParams(p);
     gain_.setParams(p);
@@ -73,6 +76,13 @@ void FusedDynamics::applyControls() noexcept {
     // DSPParams (alpha/beta), así que el override va DESPUÉS.
     comp_.setThreshold(effectiveThresholdDb());
     comp_.setRatio(effectiveRatio());
+    // v2.5.522: attack/release desde los controles (defaults 5/100 ms).
+    // setAttack/setRelease solo recalculan los coeficientes one-pole
+    // del detector (sin reset de estado): cambiarlos en caliente no
+    // mete clic. No van por setParams() (ese deriva 5/50 ms de gamma
+    // y pisaría estos valores).
+    comp_.setAttack(controls_.compAttackMs);
+    comp_.setRelease(controls_.compReleaseMs);
 
     // Exciter: wet = exciter; drive fijo 0.45 (DSPParams default).
     // setParams() aplica drive/wet aunque el sample rate no cambie

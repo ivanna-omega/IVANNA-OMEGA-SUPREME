@@ -73,6 +73,11 @@ object OmegaEngineBridge {
                 try {
                     val nowConnected = connect()
                     if (nowConnected && !wasConnected) {
+                        // 522: el daemon pudo reiniciarse (quizá con
+                        // soporte persistente nuevo): levantar el veto
+                        // del canal persistente para re-probarlo.
+                        persistentDisabledUntilMs = 0L
+                        persistentConsecutiveFailures = 0
                         // Dedup perceptual: el daemon pudo reiniciarse mientras
                         // no había tráfico; invalidar el caché para que el
                         // próximo empuje perceptual se re-envíe aunque sea
@@ -247,6 +252,19 @@ object OmegaEngineBridge {
         override fun close() = s.close()
     }
     @Volatile private var persistentChannel: Channel? = null
+    // 522 — SOCKET PERSISTENTE (auditoría 521 §7 ítem 16; orden de Esse).
+    // El daemon 522 mantiene la conexión y despacha N comandos; el
+    // persistente es la vía primaria y el efímero el fallback. Si el
+    // daemon es viejo (cierra tras cada respuesta), el 2.º comando sobre
+    // el canal falla con EOF y exchangeRaw cae al efímero; tras 2 fallos
+    // seguidos el persistente se desactiva 60 s para no pagar un intento
+    // fallido por comando contra un daemon viejo (ver
+    // exchangeOnPersistent). La reconexión del keepalive resetea el
+    // veto: un daemon nuevo puede traer soporte persistente.
+    @Volatile private var persistentDisabledUntilMs: Long = 0L
+    @Volatile private var persistentConsecutiveFailures: Int = 0
+    private const val PERSISTENT_DISABLE_MS = 60_000L
+    private const val PERSISTENT_MAX_CONSECUTIVE_FAILURES = 2
 
     fun connect(): Boolean {
         if (reconnecting.compareAndSet(false, true)) {
@@ -281,18 +299,113 @@ object OmegaEngineBridge {
     }
     @Synchronized
     private fun ensureSocket(): Channel? {
-        if (persistentChannel != null && isConnected) return persistentChannel
-        runCatching { persistentChannel?.close() }
-        persistentChannel = null
-        // Vía 1: Unix abstracto (rápida, sin overhead de red).
+        // 522 — CANAL PERSISTENTE REAL. Antes código muerto: nadie lo
+        // llamaba y cada comando abría su propia conexión efímera. Ahora
+        // es la vía primaria de exchangeRaw: el daemon 522 mantiene la
+        // conexión y despacha N comandos. La validez del canal NO se
+        // deduce de isConnected (histéresis: puede estar en false
+        // transitorio con el canal vivo): se prueba usándolo; si el
+        // uso falla, exchangeOnPersistent lo cierra y cae al efímero.
+        // Peer H3 validado aquí, igual que en el camino efímero: solo
+        // UID 0 (root) es el daemon legítimo.
+        persistentChannel?.let { return it }
         val unix = runCatching {
             val sock = LocalSocket()
             sock.connect(LocalSocketAddress(SOCKET_PRIMARY, LocalSocketAddress.Namespace.ABSTRACT))
+            // CONNECT_TIMEOUT: espera máxima de respuesta por comando en
+            // el canal persistente (el daemon corta un comando a medias
+            // a los 1000 ms, así que 2000 ms deja margen sin colgar).
             sock.soTimeout = CONNECT_TIMEOUT
+            when (val peer = DaemonPeerValidator.validatePeer(sock)) {
+                is PeerValidation.Valid -> {
+                    lastValidatedPeerPid = peer.pid
+                    lastPeerValidationFailure = null
+                }
+                is PeerValidation.Invalid -> {
+                    lastValidatedPeerPid = -1
+                    lastPeerValidationFailure = peer.reason
+                    logExchangeFailureThrottled("H3: peer del socket persistente rechazado (${peer.reason}) — canal NO creado")
+                    runCatching { sock.close() }
+                    throw SecurityException("H3: peer inválido: ${peer.reason}")
+                }
+            }
             UnixChannel(sock)
-        }.getOrNull()
-        if (unix != null) { persistentChannel = unix; setConnectedHysteresis(true); return unix }
-        setConnectedHysteresis(false)
+        }.onFailure { e ->
+            logExchangeFailureThrottled("ensureSocket: connect persistente falló: ${e.message}")
+        }.getOrNull() ?: return null
+        persistentChannel = unix
+        return unix
+    }
+
+    /**
+     * Lee UNA respuesta JSON del canal (llaves balanceadas, consciente
+     * de strings/escapes). Devuelve null si el canal se cierra, el
+     * timeout vence o la respuesta supera 64 KiB sin cerrarse: en el
+     * canal persistente un EOF a mitad de respuesta es un canal muerto,
+     * no una respuesta parcial (nunca se entrega JSON truncado).
+     */
+    private fun readJsonReply(input: InputStream): String? {
+        val buf = ByteArray(8192)
+        val sb = StringBuilder()
+        var depth = 0
+        var started = false
+        var inStr = false
+        var esc = false
+        while (true) {
+            val n = try { input.read(buf) } catch (_: Exception) { -1 }
+            if (n <= 0) return null
+            for (i in 0 until n) {
+                val c = buf[i].toInt().toChar()
+                sb.append(c)
+                if (inStr) { if (esc) esc = false else if (c == '\\') esc = true else if (c == '"') inStr = false; continue }
+                when (c) {
+                    '"' -> inStr = true
+                    '{' -> { depth++; started = true }
+                    '}' -> if (started && --depth == 0) return sb.toString()
+                }
+            }
+            if (sb.length > 65536) return null
+        }
+    }
+
+    /**
+     * Intenta el comando por el canal persistente. Devuelve el Exchange
+     * si el canal respondió, o null si no se intentó (persistente vetado)
+     * o si falló (canal roto: se cierra y el llamador cae al efímero).
+     * Un fallo aquí NO toca isConnected directamente: el llamador
+     * (exchangeRaw -> exchange) lo deduce del resultado del efímero, y
+     * la histéresis (setConnectedHysteresis) absorbe el transitorio.
+     */
+    private fun exchangeOnPersistent(payload: JSONObject): Exchange? {
+        if (System.currentTimeMillis() < persistentDisabledUntilMs) return null
+        val t0 = System.nanoTime()
+        val channel = ensureSocket() ?: return null
+        val reply = try {
+            channel.output.write(payload.toString().toByteArray(Charsets.UTF_8))
+            channel.output.flush()
+            readJsonReply(channel.input)
+        } catch (e: Exception) {
+            logExchangeFailureThrottled("exchange persistente error: ${e.message}")
+            null
+        }
+        if (reply != null) {
+            persistentConsecutiveFailures = 0
+            lastLatencyMs = (System.nanoTime() - t0) / 1_000_000f
+            return Exchange(true, reply)
+        }
+        // Canal roto (daemon viejo que cerró tras la 1.ª respuesta,
+        // daemon reiniciado, EOF/timeout): cerrarlo y caer al efímero.
+        // No se reintenta sobre el mismo canal: el 2.º comando sobre un
+        // socket cerrado por el daemon es exactamente el bug viejo
+        // (EPIPE/read=-1) que parpadeaba isConnected.
+        runCatching { channel.close() }
+        if (persistentChannel === channel) persistentChannel = null
+        persistentConsecutiveFailures++
+        if (persistentConsecutiveFailures >= PERSISTENT_MAX_CONSECUTIVE_FAILURES) {
+            persistentDisabledUntilMs = System.currentTimeMillis() + PERSISTENT_DISABLE_MS
+            persistentConsecutiveFailures = 0
+            Log.w(TAG, "Canal persistente vetado ${PERSISTENT_DISABLE_MS / 1000}s tras $PERSISTENT_MAX_CONSECUTIVE_FAILURES fallos seguidos (daemon viejo o inestable); se usa el efímero")
+        }
         return null
     }
     @Synchronized
@@ -404,12 +517,21 @@ object OmegaEngineBridge {
     }
 
     /**
-     * FIX (estado del daemon parpadeando cada segundo, comandos perdidos): el daemon atiende UN
-     * comando por conexión y la cierra (command_server.cpp: close(cfd) tras responder). La app
-     * reutilizaba un «canal persistente»: el 1.er comando iba bien, el 2.º escribía en un socket ya
-     * cerrado (EPIPE / read=-1) → isConnected=false y el comando se perdía; el siguiente reconectaba
-     * → true. Resultado: «Corriendo · SHM lista» ↔ «Caído o sin root» y la mitad de los comandos
-     * sin entregar. Ahora cada comando usa su propia conexión (barata en loopback) con un reintento.
+     * FIX (estado del daemon parpadeando cada segundo, comandos perdidos,
+     * 522): el daemon 521 atendía UN comando por conexión y la cerraba.
+     * La app reutilizaba un «canal persistente»: el 1.er comando iba
+     * bien, el 2.º escribía en un socket ya cerrado (EPIPE / read=-1) →
+     * isConnected=false y el comando se perdía; el siguiente reconectaba
+     * → true. Resultado: «Corriendo · SHM lista» ↔ «Caído o sin root» y
+     * la mitad de los comandos sin entregar. Desde la 522 el daemon
+     * mantiene la conexión (N comandos) y la app reutiliza el canal
+     * persistente de verdad (ensureSocket/exchangeOnPersistent); si el
+     * canal se rompe, el comando cae al camino efímero (exchangeEphemeral,
+     * una conexión por comando, con un reintento) sin tocar isConnected
+     * hasta que la histéresis (2 fallos) lo declare. El daemon viejo
+     * (cierra tras cada respuesta) sigue funcionando: el persistente
+     * falla en el 2.º comando, el efímero entrega, y tras 2 fallos el
+     * persistente se veta 60 s.
      */
     @Synchronized
     private fun sendCommandBlocking(payload: JSONObject): Boolean {
@@ -846,9 +968,12 @@ object OmegaEngineBridge {
      * respuesta partida en 2 recv() dejaba el JSON truncado → JSONObject() lanzaba
      * y devolvía null → "Omega OFFLINE" aunque el daemon estuviera vivo.
      *
-     * Ahora: canal EFÍMERO dedicado por consulta (sin estado stale), lectura en
-     * bucle hasta '}' balanceado o EOF, timeout generoso, y fallback a PING si
-     * GET_STATUS no parsea. Devuelve SIEMPRE una cadena legible con la causa.
+     * 522: el canal persistente es real (el daemon 522 lo mantiene vivo) y
+     * ya no se queda medio-abierto sin detectarlo: un EOF/timeout a mitad
+     * de respuesta cierra el canal y el comando cae al camino efímero
+     * (exchangeEphemeral, una conexión por comando). La lectura es en
+     * bucle hasta '}' balanceado; un JSON truncado es fallo, no respuesta
+     * parcial. Devuelve SIEMPRE una cadena legible con la causa.
      */
     data class ControlPlaneEvidence(
         val daemonReachable: Boolean,
@@ -1042,6 +1167,16 @@ object OmegaEngineBridge {
     }
 
     private fun exchangeRaw(payload: JSONObject): Exchange {
+        // 522 — persistente primero, efímero como fallback. El daemon
+        // 522 mantiene la conexión; si el canal falla (daemon viejo que
+        // cerró, reinicio, EOF), el efímero entrega el comando igual.
+        // Nunca se reintenta sobre un canal roto: eso era el bug que
+        // parpadeaba isConnected (2.º comando sobre socket cerrado).
+        exchangeOnPersistent(payload)?.let { return it }
+        return exchangeEphemeral(payload)
+    }
+
+    private fun exchangeEphemeral(payload: JSONObject): Exchange {
         val t0 = System.nanoTime()
         val channel: Channel = runCatching {
             val sock = LocalSocket()
@@ -1077,33 +1212,12 @@ object OmegaEngineBridge {
         try {
             channel.output.write(payload.toString().toByteArray(Charsets.UTF_8))
             channel.output.flush()
-            val buf = ByteArray(8192)
-            val sb = StringBuilder()
-            var depth = 0
-            var started = false
-            var inStr = false
-            var esc = false
-            while (true) {
-                val n = try { channel.input.read(buf) } catch (_: Exception) { -1 }
-                if (n <= 0) break
-                for (i in 0 until n) {
-                    val c = buf[i].toInt().toChar()
-                    sb.append(c)
-                    if (inStr) { if (esc) esc = false else if (c == '\\') esc = true else if (c == '"') inStr = false; continue }
-                    when (c) {
-                        '"' -> inStr = true
-                        '{' -> { depth++; started = true }
-                        '}' -> if (started && --depth == 0) {
-                            lastLatencyMs = (System.nanoTime() - t0) / 1_000_000f
-                            return Exchange(true, sb.toString())
-                        }
-                    }
-                }
-                if (sb.length > 65536) break
-            }
-            val raw = sb.toString().trim()
+            // 522: solo se acepta JSON con llaves balanceadas; un EOF o
+            // timeout a mitad de respuesta es fallo (reached=false), no
+            // una respuesta parcial: el llamador reintenta una vez.
+            val reply = readJsonReply(channel.input)
             lastLatencyMs = (System.nanoTime() - t0) / 1_000_000f
-            return Exchange(true, if (raw.isNotEmpty()) raw else null)
+            return Exchange(reply != null, reply)
         } catch (e: Exception) {
             // v2.5.380 — throttle 1/30 s (antes logueaba en cada fallo).
             logExchangeFailureThrottled("exchange error: ${e.message}")
@@ -1178,6 +1292,19 @@ object OmegaEngineBridge {
         return sendCommand(JSONObject().apply { put("action","SEND_PERCEPTUAL_STATE"); put("compressor", comp); put("exciterRed", exciter); put("highCut", cutoff); put("spatialWidth", width); put("loudnessTarget", loudness); put("harmonicGain", harmonic); put("antiDolby", anti) })
     }
     fun sendPerceptualState(json: JSONObject): Boolean = sendCommand(JSONObject().apply { put("action","SEND_PERCEPTUAL_STATE"); put("state", json) })
+    /**
+     * HCR (v2.5.522, relevo Ruta B): envía los controles HCR completos al
+     * daemon por el socket ya autenticado (mismo canal que
+     * SEND_PERCEPTUAL_STATE; H4b: todo SET_* exige PID autenticado). El
+     * daemon los stashea y los publica al bus HCR como único escritor (la
+     * app no puede crear omega_hcr_snapshot: /data/adb es root-only).
+     * No pasa por el dedup/throttle perceptual (sendCommand solo los
+     * aplica a SEND/SET_PERCEPTUAL_STATE y SET_HEAD_POSE): cada push de
+     * la tarjeta llega al daemon. Los valores ya vienen sanitizados por
+     * la tarjeta (coerceIn); SAFMUS rechaza lo no finito.
+     */
+    fun sendHcrControls(json: JSONObject): Boolean =
+        sendCommand(JSONObject(json.toString()).apply { put("action", "SET_HCR_CONTROLS") })
     fun sendPerceptualState(vararg args: Any): Boolean {
         if (!areFiniteNumericArgs(args)) return false
         return sendCommand(JSONObject().apply { put("action","SEND_PERCEPTUAL_STATE"); put("args", args.map { it.toString() }) })
@@ -1296,7 +1423,7 @@ object OmegaEngineBridge {
         return accepted
     }
 
-    fun disconnect() { isConnected = false; controlPlaneConnectedFlow.value = false; runCatching { persistentChannel?.close() }; persistentChannel = null }
+    fun disconnect() { isConnected = false; controlPlaneConnectedFlow.value = false; runCatching { persistentChannel?.close() }; persistentChannel = null; persistentDisabledUntilMs = 0L; persistentConsecutiveFailures = 0 }
     fun getStatus(): Boolean = isConnected
     fun getLastLatencyMs(): Float = lastLatencyMs
 

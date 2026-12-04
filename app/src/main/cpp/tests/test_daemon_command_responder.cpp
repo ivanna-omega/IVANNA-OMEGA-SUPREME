@@ -29,8 +29,10 @@
 #include <cstring>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/un.h>
@@ -38,6 +40,7 @@
 
 #include "../daemon/control/daemon_command_responder.h"
 #include "../include/omega_control_bus.h"
+#include "portal/hcr/HcrSnapshotBus.hpp"  // HCR 522: relevo (bus propio)
 
 namespace {
 
@@ -166,6 +169,70 @@ int makeAbstractListener(const std::string& sockName) {
         return -1;
     }
     return fd;
+}
+
+// 522 — cliente de UNA conexión persistente: conecta una vez, envía N
+// comandos por el mismo fd y lee N respuestas (igual que
+// OmegaEngineBridge.exchangeOnPersistent). Si `pipeline`, los N comandos
+// se envían en un solo write (el servidor debe conservar el sobrante).
+// Devuelve las respuestas leídas (vacías si el servidor cerró).
+int connectAbstract(const std::string& sockName, int timeoutMs = 3000) {
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    struct timeval tv{timeoutMs / 1000, (timeoutMs % 1000) * 1000};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    struct sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    const socklen_t len = static_cast<socklen_t>(
+        offsetof(struct sockaddr_un, sun_path) + 1 + sockName.size());
+    addr.sun_path[0] = '\0';
+    std::memcpy(addr.sun_path + 1, sockName.data(), sockName.size());
+    if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), len) != 0) {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+std::string readOneReply(int fd) {
+    std::string out;
+    char buf[1024];
+    int depth = 0;
+    bool started = false;
+    while (true) {
+        const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        for (ssize_t i = 0; i < n; ++i) {
+            const char c = buf[i];
+            out.push_back(c);
+            if (c == '{') { ++depth; started = true; }
+            if (c == '}' && started && --depth == 0) return out;
+        }
+        if (out.size() > 65536) break;
+    }
+    return out;
+}
+
+std::vector<std::string> exchangeMulti(const std::string& sockName,
+                                       const std::vector<std::string>& reqs,
+                                       bool pipeline) {
+    std::vector<std::string> replies;
+    const int fd = connectAbstract(sockName);
+    if (fd < 0) return replies;
+    if (pipeline) {
+        std::string all;
+        for (const auto& r : reqs) all += r;
+        (void)::send(fd, all.data(), all.size(), MSG_NOSIGNAL);
+        for (std::size_t i = 0; i < reqs.size(); ++i) replies.push_back(readOneReply(fd));
+    } else {
+        for (const auto& r : reqs) {
+            (void)::send(fd, r.data(), r.size(), MSG_NOSIGNAL);
+            replies.push_back(readOneReply(fd));
+        }
+    }
+    ::close(fd);
+    return replies;
 }
 
 } // namespace
@@ -908,6 +975,209 @@ int main() {
             check(contains(t2, "\"ok\":false") && contains(t2, "preset desconocido"),
                   "v16: texto SET_PRESET:NoExiste -> ok:false preset desconocido");
         }
+    }
+
+    // ── 522. SOCKET PERSISTENTE + GET_STATUS upmix/WFS real + GET_TELEMETRY ──
+    // Dos comandos en UNA misma conexión responden bien los dos; un
+    // segundo cliente no queda hambriento mientras la primera conexión
+    // sigue abierta; el camino viejo (un comando por conexión) sigue
+    // funcionando; una conexión persistente cuenta 1 en L6/clientsServed.
+    {
+        const std::string sockName =
+            "ivanna_test_persist_" + std::to_string(static_cast<long long>(::getpid()));
+        const int listenFd = makeAbstractListener(sockName);
+        check(listenFd >= 0, "522: socket abstracto de prueba bindeado");
+        if (listenFd >= 0) {
+            CommandPlaneState st;
+            st.sessionId.store(329, std::memory_order_relaxed);
+            st.sessionGen.store(8, std::memory_order_relaxed);
+            st.snapshotGeneration.store(777, std::memory_order_relaxed);
+            st.verdict.store(IVANNA_VERDICT_LOADED, std::memory_order_relaxed);
+            st.startMs.store(1000, std::memory_order_relaxed);
+            // Espejo upmix/WFS del snapshot publicado (lo que el bucle
+            // del daemon copia de publishedSnapshotCopy).
+            st.snapshotUpmixingEnabled.store(1.0f, std::memory_order_relaxed);
+            st.snapshotUpmixingImmersivity.store(0.75f, std::memory_order_relaxed);
+            st.snapshotWfsEnabled.store(0.0f, std::memory_order_relaxed);
+            st.snapshotWfsSpread.store(1.5f, std::memory_order_relaxed);
+            std::atomic<bool> running{true};
+            std::thread server(serveCommandSocket, listenFd, std::ref(st),
+                               std::cref(running), false);
+            const uint64_t servedBefore = st.clientsServed.load(std::memory_order_relaxed);
+
+            // Dos comandos secuenciales en UNA conexión.
+            const std::vector<std::string> r12 = exchangeMulti(
+                sockName, {"{\"action\":\"HELLO\",\"proto\":2}", "{\"action\":\"GET_STATUS\"}"}, false);
+            check(r12.size() == 2 && contains(r12[0], "\"proto\":3") &&
+                  contains(r12[1], "\"ok\":true") &&
+                  contains(r12[1], "\"discovered_session_id\":329"),
+                  "522: HELLO + GET_STATUS en UNA conexión -> los dos responden");
+            check(contains(r12[1], "\"upmixing_enabled\":1.000") &&
+                  contains(r12[1], "\"upmixing_immersivity\":0.750") &&
+                  contains(r12[1], "\"wfs_enabled\":0.000") &&
+                  contains(r12[1], "\"wfs_spread\":1.500"),
+                  "522: GET_STATUS emite upmixing/WFS reales del espejo (1.0/0.75/0.0/1.5), no 0.0 fijos");
+            check(st.clientsServed.load(std::memory_order_relaxed) == servedBefore + 1,
+                  "522: una conexión persistente con 2 comandos cuenta 1 en clientsServed (L6 por conexión, no por comando)");
+
+            // Dos comandos en UN solo write (pipelined): el servidor
+            // conserva el sobrante y responde a los dos.
+            const std::vector<std::string> rp = exchangeMulti(
+                sockName, {"{\"action\":\"PING\"}", "{\"action\":\"GET_STATUS\"}"}, true);
+            check(rp.size() == 2 && contains(rp[0], "\"command\":\"PING\"") &&
+                  contains(rp[1], "\"discovered_session_id\":329"),
+                  "522: 2 comandos en un solo write -> los dos responden (leftover)");
+
+            // Segundo cliente mientras la primera conexión sigue abierta
+            // e idle: no queda hambriento (hilo por conexión).
+            const int fdA = connectAbstract(sockName);
+            check(fdA >= 0, "522: primera conexión persistente abierta");
+            if (fdA >= 0) {
+                const std::string qa = "{\"action\":\"GET_STATUS\"}";
+                (void)::send(fdA, qa.data(), qa.size(), MSG_NOSIGNAL);
+                const std::string ra = readOneReply(fdA);
+                check(contains(ra, "\"discovered_session_id\":329"),
+                      "522: primera conexión persistente responde");
+                const auto t0 = std::chrono::steady_clock::now();
+                const std::string rb = exchangeOnce(sockName, "{\"action\":\"GET_STATUS\"}");
+                const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - t0).count();
+                check(contains(rb, "\"discovered_session_id\":329") && elapsedMs < 2500,
+                      "522: segundo cliente responde mientras la primera conexión sigue abierta");
+                ::close(fdA);
+                // Dar tiempo al hilo de la conexión a ver el EOF y salir
+                // antes de que `st` (referencia del hilo) se destruya.
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            }
+
+            // Camino viejo: un comando por conexión sigue funcionando.
+            const std::string rOld = exchangeOnce(sockName, "{\"action\":\"GET_STATUS\"}");
+            check(contains(rOld, "\"discovered_session_id\":329"),
+                  "522: camino viejo (un comando por conexión) sigue funcionando");
+
+            // GET_TELEMETRY en host (sin beacon ni evidencia): los
+            // centinelas honestos se conservan (temp/latencia sin fuente
+            // real; frames/samplerate -1 sin efecto vivo).
+            const std::string rt = exchangeOnce(sockName, "{\"action\":\"GET_TELEMETRY\"}");
+            check(contains(rt, "\"ok\":true") && contains(rt, "\"temp\":-1.0") &&
+                  contains(rt, "\"latency\":-1.0") && contains(rt, "\"frames\":-1") &&
+                  contains(rt, "\"samplerate\":-1"),
+                  "522: GET_TELEMETRY en host -> centinelas -1 (sin beacon/evidencia, sin inventar)");
+
+            running.store(false);
+            server.join();
+            ::close(listenFd);
+        }
+    }
+
+    // ── 522 HCR. Relevo Ruta B: SET_HCR_CONTROLS -> stash -> publish ─────
+    // al bus propio -> readLatest lo ve con generación creciente. El
+    // productor app/JNI NO puede crear omega_hcr_snapshot en el teléfono
+    // (EACCES, /data/adb root-only): el único escritor es el bucle del
+    // daemon; aquí se simula ese bucle (take + publish) contra un fichero
+    // temporal.
+    {
+        using namespace portal::hcr;
+        CommandPlaneState st;
+        const std::string r = handleCommand(
+            "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1,\"layout\":1,\"mode\":1,"
+            "\"focus\":65,\"zoneWidth\":35,\"temporalApertureMs\":60,\"temporalMix\":35,"
+            "\"reachabilityThreshold\":0.65,\"boundaryMemory\":0,\"wavefrontCurvature\":0,"
+            "\"curvatureWeight\":20,\"energyFlow\":0,\"flowDirection\":50,"
+            "\"phaseTransport\":80,\"causalOrder\":90,\"depth\":35,\"halo\":0,"
+            "\"centerLock\":85,\"impact\":50,\"bassArticulation\":55,\"roomCorrection\":0,"
+            "\"maxBoostDb\":0,\"maxCutDb\":6,\"crossoverHz\":80,\"perceptualTransition\":0,"
+            "\"transitionHysteresis\":50,\"reserveMargin\":70,\"bassManagement\":0,"
+            "\"profileLevel\":0,\"trajectoryConfidence\":0}",
+            st);
+        check(contains(r, "\"ok\":true") && contains(r, "\"generation\":1"),
+              "522 HCR: SET_HCR_CONTROLS completo -> ok:true, generation 1");
+        HcrControlsV2 taken;
+        check(takePendingHcr(st, taken) && taken.enabled == 1u && taken.mode == 1u &&
+              taken.layout == 1u && taken.temporalMix == 35.0f &&
+              taken.transducerGuard == 1u && taken.preferenceLearning == 0u,
+              "522 HCR: takePendingHcr vacía el stash (enabled/mode/layout/mix, guard=1)");
+        check(!takePendingHcr(st, taken),
+              "522 HCR: segundo takePendingHcr -> nada pendiente");
+        const std::string hs = handleCommand("{\"action\":\"GET_HCR_STATUS\"}", st);
+        check(contains(hs, "\"ok\":true") &&
+              contains(hs, "\"received_generation\":1") &&
+              contains(hs, "\"published_generation\":0") &&
+              contains(hs, "\"bus_writer_open\":false") &&
+              contains(hs, "\"pending\":false"),
+              "522 HCR: GET_HCR_STATUS -> recibido 1, publicado 0, bus cerrado, sin pendiente");
+
+        // sanitize fail-closed N0: ORBIT sin N2/confianza -> FOCUS;
+        // curvatura/flujo, corrección y boost sin perfil medido -> 0.
+        const std::string r2 = handleCommand(
+            "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1,\"mode\":3,"
+            "\"wavefrontCurvature\":40,\"energyFlow\":30,\"roomCorrection\":50,"
+            "\"maxBoostDb\":3,\"profileLevel\":0,\"trajectoryConfidence\":0}",
+            st);
+        check(contains(r2, "\"ok\":true") && contains(r2, "\"generation\":2"),
+              "522 HCR: segundo SET_HCR_CONTROLS -> ok:true, generation 2");
+        check(takePendingHcr(st, taken) && taken.mode == 1u &&
+              taken.wavefrontCurvature == 0.0f && taken.energyFlow == 0.0f &&
+              taken.roomCorrection == 0.0f && taken.maxBoostDb == 0.0f,
+              "522 HCR: sanitize N0 demote ORBIT->FOCUS y cero curvatura/flujo/corrección/boost");
+        // H4b: con secreto configurado, un PID no autenticado no puede
+        // mutar (SET_HCR_CONTROLS cae en el gate genérico SET_*); root sí.
+        st.authSecretHex = std::string(64, 'a');
+        const std::string ra = handleCommand(
+            "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1}", st, 1000, 1234);
+        check(contains(ra, "\"ok\":false") && contains(ra, "auth_required"),
+              "522 HCR: H4b — PID sin autenticar -> auth_required");
+        const std::string rr = handleCommand(
+            "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1}", st, 0, 1);
+        check(contains(rr, "\"ok\":true"),
+              "522 HCR: H4b — UID 0 (root) no exige autenticación");
+
+        // Relevo completo contra fichero temporal (simula el bucle):
+        // SET -> take -> publish -> readLatest ve generación creciente.
+        const std::string dir =
+            "/tmp/hcr_relay_" + std::to_string(static_cast<long long>(::getpid()));
+        ::mkdir(dir.c_str(), 0755);
+        const std::string path = dir + "/omega_hcr_snapshot";
+        HcrSnapshotBus writer;
+        check(writer.openWriter(path.c_str()),
+              "522 HCR: openWriter del bus en fichero temporal");
+        {
+            CommandPlaneState st2;
+            handleCommand(
+                "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1,\"layout\":1,\"mode\":1,"
+                "\"temporalMix\":35,\"profileLevel\":0}",
+                st2);
+            HcrControlsV2 c1;
+            check(takePendingHcr(st2, c1), "522 HCR: take del relevo 1");
+            HcrSnapshotV2 s1;
+            s1.controls = c1;
+            check(writer.publish(s1), "522 HCR: publish 1 al bus");
+            handleCommand(
+                "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1,\"layout\":1,\"mode\":1,"
+                "\"temporalMix\":50,\"profileLevel\":0}",
+                st2);
+            HcrControlsV2 c2;
+            check(takePendingHcr(st2, c2), "522 HCR: take del relevo 2");
+            HcrSnapshotV2 s2;
+            s2.controls = c2;
+            check(writer.publish(s2), "522 HCR: publish 2 al bus");
+            check(writer.lastPublishedGeneration() == 2,
+                  "522 HCR: lastPublishedGeneration == 2 tras dos publishes");
+        }
+        HcrSnapshotBus reader;
+        check(reader.openReader(path.c_str()),
+              "522 HCR: openReader del bus en fichero temporal");
+        uint64_t seen = 0;
+        HcrSnapshotV2 out;
+        check(reader.readLatest(out, seen) && seen == 2 &&
+              out.controls.temporalMix == 50.0f && out.controls.enabled == 1u,
+              "522 HCR: readLatest ve generación 2 (mix 50, enabled 1)");
+        check(!reader.readLatest(out, seen),
+              "522 HCR: readLatest sin nada nuevo -> false");
+        reader.close();
+        writer.close();
+        ::unlink(path.c_str());
+        ::rmdir(dir.c_str());
     }
 
     std::printf("RESULTADO: %d pasan, %d fallan\n", g_pass, g_fail);

@@ -41,6 +41,8 @@ data class IvannaAudioProfile(
     val sala: IvannaSalaProfileParams = IvannaSalaProfileParams(),
     val tonal: IvannaTonalProfileParams = IvannaTonalProfileParams(),
     val dynamics: IvannaDynamicsProfileParams = IvannaDynamicsProfileParams(),
+    // v2.5.522 (FORMATO .ivanna): split estructural HPSS del perfil.
+    val split: IvannaSplitProfileParams = IvannaSplitProfileParams(),
     val brain: IvannaBrainProfileParams = IvannaBrainProfileParams(),
     val output: IvannaOutputOverrides = IvannaOutputOverrides(),
     val referenceTrack: String = "",
@@ -127,8 +129,20 @@ data class IvannaDynamicsProfileParams(
     val safety: Float? = null,
     val compThresholdDb: Float? = null,
     val compRatio: Float? = null,
+    // v2.5.522 (FORMATO .ivanna, ítem 12): attack/release del compresor.
+    // Nullable como el resto: null = conservar el vigente.
+    val compAttackMs: Float? = null,
+    val compReleaseMs: Float? = null,
     val exciter: Float? = null,
     val voice: Float? = null
+)
+
+// v2.5.522 (FORMATO .ivanna, ítem 11): split estructural HPSS del perfil.
+// Nullable: null = conservar el vigente (bypass por defecto del motor).
+@Serializable
+data class IvannaSplitProfileParams(
+    val transientAmount: Float? = null,
+    val tonalAmount: Float? = null
 )
 
 @Serializable

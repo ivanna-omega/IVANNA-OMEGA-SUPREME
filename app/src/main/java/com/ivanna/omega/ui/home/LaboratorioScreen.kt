@@ -34,6 +34,7 @@ import com.ivanna.omega.audio.toSnapshot
 import com.ivanna.omega.ui.AdaptiveEngineStatusCard
 import com.ivanna.omega.ui.DevMode
 import com.ivanna.omega.ui.FftOscilloscopePanel
+import com.ivanna.omega.ui.IvannaLabScreen
 import com.ivanna.omega.ui.NeuroLoopPanel
 import com.ivanna.omega.ui.OmegaControlCard
 import com.ivanna.omega.ui.SpatialAudioPanel
@@ -115,6 +116,15 @@ private enum class PanelOrfano(
         "RMS/Peak/GR/ganancia/compresión/exciter/espacial/voz/margen",
         "Motores",
     ),
+    // P1-8 (v2.5.522): la medición (THD/IMD/LUFS/SNR/Peak/True Peak)
+    // vivía en la ruta paralela "lab" (IvannaLabScreen), huérfana desde
+    // la 520 (nadie navegaba a ella). Ahora es un panel del laboratorio
+    // unificado, no una ruta aparte. No se borra contenido.
+    MEDICION(
+        "MEDICIÓN · THD / IMD / LUFS",
+        "THD · IMD · LUFS · SNR · Peak · True Peak (IvannaLabMonitor)",
+        "Validación",
+    ),
 }
 
 /** Host inline de las tarjetas huérfanas (las pantallas completas Spatial* se renderizan directas). */
@@ -146,7 +156,16 @@ private fun PanelOrfanoHost(panel: PanelOrfano, onBack: () -> Unit) {
             PanelOrfano.TINYML -> TinyMlClassifierPanel()
             PanelOrfano.FFT -> FftOscilloscopePanel()
             PanelOrfano.ADAPTIVE_STATUS -> AdaptiveStatusHost()
-            PanelOrfano.SPATIAL_AUDIO, PanelOrfano.SPATIAL_CONTROL -> Unit
+            // P1-8 (v2.5.522): SPATIAL_AUDIO/SPATIAL_CONTROL se
+            // renderizan directos en LaboratorioScreen (when de
+            // panelAbierto, arriba) y nunca llegan a este host; el
+            // `Unit` anterior era una entrada muerta. Se montan aquí
+            // también para que el host sea correcto si se le llama
+            // directo (defensa, mismo destino que arriba).
+            PanelOrfano.SPATIAL_AUDIO -> SpatialAudioPanel(onBack = onBack)
+            PanelOrfano.SPATIAL_CONTROL -> SpatialControlPanel(onBack = onBack)
+            // P1-8 (v2.5.522): la medición vive aquí (antes ruta "lab").
+            PanelOrfano.MEDICION -> IvannaLabScreen()
         }
     }
 }
@@ -249,7 +268,7 @@ fun LaboratorioScreen(outerNav: NavHostController, onBack: () -> Unit) {
             }
         } else {
             Text(
-                "7 paneles con controles reales (Spatial ×2, Ω, Neuro, TinyML, FFT, Adaptive) viven aquí. Activa el modo desarrollador para abrirlos.",
+                "8 paneles con controles reales (Spatial ×2, Ω, Neuro, TinyML, FFT, Adaptive, Medición) viven aquí. Activa el modo desarrollador para abrirlos.",
                 color = TextSecondary, style = MaterialTheme.typography.bodySmall
             )
         }

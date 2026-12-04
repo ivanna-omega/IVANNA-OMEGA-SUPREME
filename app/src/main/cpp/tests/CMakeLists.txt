@@ -369,6 +369,26 @@ target_link_libraries(test_daemon_command_responder PRIVATE Threads::Threads)
 add_test(NAME test_daemon_command_responder COMMAND test_daemon_command_responder)
 set_tests_properties(test_daemon_command_responder PROPERTIES LABELS daemon)
 
+# ── test_hcr_relay: relevo HCR Ruta B por daemon (v2.5.522) ───────────────
+# La app NO puede publicar directo al SHM omega_hcr_snapshot (/data/adb
+# root:root + SELinux sin add_name); el productor de Ruta B es el daemon
+# (root) por SET_HCR_CONTROLS al socket autenticado. Este test fija el
+# contrato del relevo: parse + stash + merge parcial + gate H4b (HELLO+HMAC)
+# + read-back GET_HCR_STATUS + publish al bus HCR con generación creciente
+# (mismo patrón que test_daemon_command_responder: header-only + bus real).
+add_executable(test_hcr_relay
+  test_hcr_relay.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../daemon/core/omega_control_bus.cpp
+)
+target_include_directories(test_hcr_relay PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/..
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+)
+target_compile_options(test_hcr_relay PRIVATE -Wall -Wextra)
+target_link_libraries(test_hcr_relay PRIVATE Threads::Threads)
+add_test(NAME test_hcr_relay COMMAND test_hcr_relay)
+set_tests_properties(test_hcr_relay PROPERTIES LABELS daemon)
+
 # ── test_fotoholo_session_policy: contrato numérico FotoHolo (518) ─────────
 # Header-only (include/fotoholo_session_policy.hpp): techo de confianza RSSI
 # 0.55, cadencia de escaneo 45 s, frescura del escaneo cacheado y umbrales
@@ -479,6 +499,23 @@ target_include_directories(test_p2_telemetry_mirror PRIVATE .. ../include)
 target_compile_options(test_p2_telemetry_mirror PRIVATE -Wall -Wextra)
 target_link_libraries(test_p2_telemetry_mirror PRIVATE GTest::gtest_main Threads::Threads)
 gtest_discover_tests(test_p2_telemetry_mirror PROPERTIES LABELS daemon)
+
+# ── test_hmac_fail_closed: 522 (auditoría 521 §7 ítem 13) ─────────────────
+# El escritor publicaba snapshots con HMAC en ceros cuando no podía leer
+# la clave y el lector los aceptaba por CRC en silencio (fallo 519).
+# Desde la 522: clave existente pero corrupta -> el escritor se niega a
+# publicar y el lector rechaza (fail-closed); bootstrap sin fichero clave
+# sigue en CRC-only acotado; la reparación recupera el camino. Usa el
+# OmegaControlBus REAL con la ruta de clave redirigida a /tmp
+# (setHmacKeyPathForTest), sin tocar /data/adb.
+add_executable(test_hmac_fail_closed
+  test_hmac_fail_closed.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../daemon/core/omega_control_bus.cpp
+)
+target_include_directories(test_hmac_fail_closed PRIVATE .. ../include)
+target_compile_options(test_hmac_fail_closed PRIVATE -Wall -Wextra)
+target_link_libraries(test_hmac_fail_closed PRIVATE GTest::gtest_main Threads::Threads)
+gtest_discover_tests(test_hmac_fail_closed PROPERTIES LABELS daemon)
 
 # ── test_p2_snapshot_watchdog: P2 (2026-11-26) ────────────────────────────
 # Si el daemon deja de publicar, el efecto seguía eternamente con los
@@ -3269,6 +3306,22 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_fused_dynamics PROPERTIES LABELS fused)
 
+# ── SPLIT ESTRUCTURAL HPSS (v2.5.522, FORMATO .ivanna) ─────────────────────
+# HPSS por STFT (median filtering): separación transitorio/tonal,
+# reconstrucción, bypass bit-exacto y ganancias del .ivanna.json.
+add_executable(test_fused_split
+  test_fused_split.cpp
+  ../fused/fused_split.cpp
+)
+target_include_directories(test_fused_split PRIVATE .. ../include host_stubs)
+target_compile_options(test_fused_split PRIVATE -Wall -Wextra)
+target_link_libraries(test_fused_split PRIVATE GTest::gtest_main ivanna_dsp_under_test)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_fused_split PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_fused_split PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_fused_split PROPERTIES LABELS fused)
+
 add_executable(test_fused_tonal
   test_fused_tonal.cpp
   ../fused/fused_tonal.cpp
@@ -3470,6 +3523,7 @@ set(FUSED_CHAIN_SOURCES
   ../fused/fused_tonal.cpp
   ../fused/fused_dynamics.cpp
   ../fused/fused_brain.cpp
+  ../fused/fused_split.cpp  # 6b. Split estructural HPSS (v2.5.522)
   ../EvolutionaryEQ.cpp
   ../Psychoacoustics.cpp
   ../IvannaAudioClassifier.cpp
@@ -4362,8 +4416,9 @@ ivanna_add_test(test_portal_pha6 LABELS portal)
 # T033/T036–T038 (§12) + bloques HcrRenderer/HcrPlanCompiler (§9.3).
 # Registra TODOS los tests HCR (frentes 1–11 + Frente 12):
 # gramian 9, boundary 12, curvature 9, flux 4, phase 15, bifurcation 12,
-# reserve 9, planner 9, renderer 11, portal_hcr 14 = 104 tests nuevos.
-# Con test_portal_pha6 (17, v1.0) la 520 suma 121 sobre la base 2002.
+# reserve 9, planner 9, renderer 11, portal_hcr 14, bus_roundtrip 8 = 112
+# tests nuevos. Con test_portal_pha6 (17, v1.0) la 522 suma 129 sobre la
+# base 2002 (umbral versionado: 2010).
 ivanna_add_test(test_hcr_gramian LABELS portal)
 ivanna_add_test(test_hcr_boundary LABELS portal)
 ivanna_add_test(test_hcr_curvature LABELS portal)
@@ -4374,3 +4429,4 @@ ivanna_add_test(test_hcr_reserve LABELS portal)
 ivanna_add_test(test_hcr_planner LABELS portal)
 ivanna_add_test(test_hcr_renderer LABELS portal)
 ivanna_add_test(test_portal_hcr LABELS portal)
+ivanna_add_test(test_hcr_bus_roundtrip LABELS portal)

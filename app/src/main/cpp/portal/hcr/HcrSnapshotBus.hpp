@@ -98,6 +98,15 @@ public:
     [[nodiscard]] bool isOpen() const noexcept { return m_region != nullptr; }
     [[nodiscard]] bool isWriter() const noexcept { return m_isWriter; }
 
+    // v2.5.522 (relevo HCR Ruta B): última generación estampada por
+    // publish() en este proceso (espejo de
+    // OmegaControlBus::lastPublishedGeneration, que el daemon usa para
+    // GET_HCR_STATUS y GET_STATUS). Solo lectura del contador interno;
+    // 0 = nunca publicó.
+    [[nodiscard]] uint64_t lastPublishedGeneration() const noexcept {
+        return m_lastGeneration;
+    }
+
     // Writer (app/JNI, frente 10): crea/abre el fichero 0644 y lo mapea
     // RW. Si el contenido existente es inválido (fichero nuevo, guard
     // impar por escritura interrumpida, magic/versión/checksum malos),

@@ -5,11 +5,12 @@ No usa indicadores de UI: solo contadores y energias medidos en el camino de aud
 Uso (root, en el telefono):  python3 read_processor_evidence.py [--interval 3] [--path ...]"""
 import argparse, struct, sys, time
 
-FMT = "<IIQ QQQQ QQQ dd dd ffff ffff II QII Q QQQ ffff I"
+FMT = "<IIQ QQQQ QQQ dd dd ffff ffff II QII Q QQQ ffff I II 7f I"
 SIZE = struct.calcsize(FMT)
 NAMES = ("magic version seq hrtfCpu hrtfDsp hrtfSafRefresh hrtfPose rirLoads rirRelinks rirActive "
          "hrtfIn hrtfOut rirIn rirOut hrtfAz hrtfBias hrtfCurv rirWet rirEarly rirDecor rirRt60 rirWetScale sr dataset controlGeneration hrtfEnabled adaptiveEnabled adaptiveApplyBlocks "
-         "omniCalls omniBlocks omniFrames omniWet omniR omniAz omniDiff omniFault").split()
+         "omniCalls omniBlocks omniFrames omniWet omniR omniAz omniDiff omniFault "
+         "volterraLoaded volterraDevice safQ0 safQ1 safQ2 safQ3 safQ4 safQ5 safQ6 safQValid").split()
 
 def read(path):
     for _ in range(50):
@@ -61,6 +62,16 @@ def verdict(a, b):
     out["SAF"] = ("; ".join(saf) if saf else "sin cambios de q en el intervalo") + \
         " | bias=%.2f deg curv=%.3f rirDecor=%.2f rirEarly=%.2f rirRt60d=%.3f wetScale=%.2f" % (
             b["hrtfBias"], b["hrtfCurv"], b["rirDecor"], b["rirEarly"], b["rirRt60"], b["rirWetScale"])
+    # D10/SAF (v2.5.522): telemetría del kernel VOLTERRA y read-back del q
+    # APLICADO. Sin kernel efectivo el transductor es identidad aunque esté
+    # "encendido": loaded=0 lo dice sin rodeos.
+    dev = {0: "ninguno", 1: "MOTO_G85_PZ1D", 2: "MOTO_G85_GENEZY", 3: "otro id"}.get(
+        b["volterraDevice"], "código %d?" % b["volterraDevice"])
+    out["VOLTERRA"] = ("kernel EFECTIVO cargado (%s)" % dev if b["volterraLoaded"]
+                       else "SIN kernel efectivo — transductor en identidad")
+    q = [b["safQ%d" % i] for i in range(7)]
+    out["SAF-Q"] = (("q aplicado [%s]" % " ".join("%.3f" % v for v in q))
+                    if b["safQValid"] else "sin q válido aplicado aún")
     return out
 
 if __name__ == "__main__":

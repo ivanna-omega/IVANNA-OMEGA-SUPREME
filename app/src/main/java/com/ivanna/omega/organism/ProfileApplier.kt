@@ -707,8 +707,10 @@ class ProfileApplier(
          *   («cantidad de corrección 0..1»). Nota: `IvannaOmegaFile`
          *   mapea el mix como correction; la VUELTA especifica on/off y
          *   manda la especificación aquí.
-         * - `structural_split` no tiene operador en el DSP (diseño aparte);
-         *   se valida pero no se traduce.
+         * - `structural_split` YA tiene operador en el DSP (v2.5.522,
+         *   HPSS fused/fused_split.hpp): se traduce a `split` del
+         *   perfil y de ahí a FusedControls.split (Ruta A) y al
+         *   snapshot ABI v20 (Ruta B).
          * - `profileId` null (solo en el camino de rollback, cuando el
          *   diario no lo registró) omite el id de la descripción; el
          *   resto del mapeo no cambia.
@@ -770,7 +772,16 @@ class ProfileApplier(
                 ),
                 dynamics = base.dynamics.copy(
                     compThresholdDb = validated.compressor.thresholdDb.toFloat(),
-                    compRatio = validated.compressor.ratio.toFloat()
+                    compRatio = validated.compressor.ratio.toFloat(),
+                    // v2.5.522: attack/release YA tienen slot en el motor.
+                    compAttackMs = validated.compressor.attackMs.toFloat(),
+                    compReleaseMs = validated.compressor.releaseMs.toFloat()
+                ),
+                // v2.5.522: split estructural HPSS (antes se validaba
+                // pero no se traducía; el operador ya existe).
+                split = base.split.copy(
+                    transientAmount = validated.structuralSplitTransientAmount.toFloat(),
+                    tonalAmount = validated.structuralSplitTonalAmount.toFloat()
                 ),
                 tags = listOf("muselink-live", status),
                 referenceTrack = validated.track,

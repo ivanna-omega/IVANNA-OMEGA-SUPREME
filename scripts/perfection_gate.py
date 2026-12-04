@@ -165,8 +165,30 @@ THRESHOLDS = {
     # la propia Puerta en main 90aa3cfe (run 47091214379): CTest
     # 2002/2002, 0 fallos; el único FALLO de esa Puerta era el umbral
     # desactualizado. El umbral sigue la medición real.
-    "ctest_expected_total": 2002,
-    "ctest_expected_passed": 2002,
+    # 2026-12-04 (522/FORMATO.ivanna): la suite crece de 2002 a 2136
+    # (+134 en vista de la Puerta, que excluye 1 en cuarentena con
+    # -LE QUARANTINED: test_perf_auditor, preexistente). Desglose
+    # medido con `ctest -N` en el build clang++-18 completo en
+    # ~/workspace/ivanna-522-ivanna (build-522-host/tests): 2137 en
+    # total = 2002 (520) + 121 tests Portal/HCR que la 521 ya traía
+    # sobre la 520 (04fde88, 17 portal + 104 HCR; lo dice el propio
+    # CMakeLists) + 1 sin atribuir en el diff 520→521 + 13 de este
+    # pase (8 test_fused_split HPSS + 2 attack/release en
+    # test_fused_dynamics + 3 integración en test_fused_chain).
+    # En verde 2135/2137 (2 fallos flaky de temporización, en verde
+    # en aislamiento y sin relación con este pase: NeuFase3Tail.
+    # TailCostLowerThanFftPair, mediana ON-OFF −17 µs bajo carga
+    # paralela, piso −5 µs; y test_route_a_asrc, coste ASRC+Ψ 513 µs
+    # vs presupuesto 500 µs en VM compartida — 2/3 verdes en
+    # aislamiento). El objetivo sigue siendo 2136 en verde; la
+    # Puerta queda en rojo en "passed" hasta que esos 2 se resuelvan
+    # o se pongan en cuarentena (decisión de Esse, C11/510).
+    # PROVISIONAL (integración 522): el total integrado se fija con
+    # `ctest -N` sobre la suite integrada (suma los tests nuevos de
+    # los flujos daemon/hcr-relay/hcr/eq/defects); este 2136 es el
+    # piso medido del flujo .ivanna, no el total final.
+    "ctest_expected_total": 2136,
+    "ctest_expected_passed": 2136,
     "sofa_expected_total": 694,
 }
 

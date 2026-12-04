@@ -287,4 +287,25 @@ class FusedControlsRampedTest {
         assertEquals(30, calls[1].hops)
         assertEquals(profile, calls[1].controls)
     }
+
+    @Test
+    fun `un cambio solo de attack o de split pide el centro de la ventana`() {
+        // v2.5.522 (FORMATO .ivanna): attack/release y split son continuos
+        // (espejo del probe de FusedChain::rampHopsFor): un cambio solo de
+        // ellos pide 24 hops (64 ms), no 0 (inmediato, con escalón) ni
+        // rampa de dB (no son dB).
+        val from = FusedControls()
+        val attack = from.copy(
+            dynamics = DynamicsControls(compAttackMs = 10.0f),
+        )
+        assertEquals(24, FusedRampPolicy.rampHopsFor(from, attack))
+        val release = from.copy(
+            dynamics = DynamicsControls(compReleaseMs = 120.0f),
+        )
+        assertEquals(24, FusedRampPolicy.rampHopsFor(from, release))
+        val split = from.copy(
+            split = SplitControls(transientAmount = 0.46f),
+        )
+        assertEquals(24, FusedRampPolicy.rampHopsFor(from, split))
+    }
 }

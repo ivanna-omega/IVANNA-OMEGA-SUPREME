@@ -54,6 +54,18 @@ struct SpatialControls {
     float azimuthDeg = 0.0f;        // azimut -180..180 deg.
     float distanceM = 1.0f;         // distancia 0.15..2.0 m.
     float width = 1.0f;             // ancho 0..2 (1 = neutro).
+    // v2.5.522 (D1, auditoría 521 §3.1): spread/proximidad/difuso de ORBE.
+    // Antes no existían aquí y FusedSpatial::applyControls() fijaba valores
+    // duros (spread = width, proximidad 3.0 dB, difuso 0.5), así que los
+    // sliders del snapshot (orbe_spread/proximity_db/diffuse) no sonaban
+    // en la cadena fusionada. Defaults = los valores duros viejos y los
+    // defaults del snapshot/atomics/OrbeParams (1.0 / 3.0 / 0.5): a sliders
+    // en default el sonido NO cambia. El spread del usuario multiplica al
+    // width en applyControls (el width lleva la modulación del guardián
+    // AntiDolby y en Ruta A es el propio slider Ancho; ver ahí).
+    float spread = 1.0f;            // escala del azimut estimado 0..1.5.
+    float proximityDb = 3.0f;       // techo del realce de proximidad 0..6 dB.
+    float diffuse = 0.5f;           // cuánto side pasa al render directo 0..1.
     OmegaOutputMode mode = OmegaOutputMode::HEADPHONES;  // audífonos / bocinas (Genezi).
     float wfsSpread = 0.0f;         // apertura WFS 0..1 (0 = WFS apagado).
     float hrtfWet = 1.0f;           // wet HRTF 0..1.
@@ -81,6 +93,9 @@ struct SpatialControls {
         azimuthDeg = clampf(azimuthDeg, -180.0f, 180.0f);
         distanceM = clampf(distanceM, 0.15f, 2.0f);
         width = clampf(width, 0.0f, 2.0f);
+        spread = clampf(spread, 0.0f, 1.5f);
+        proximityDb = clampf(proximityDb, 0.0f, 6.0f);
+        diffuse = clampf(diffuse, 0.0f, 1.0f);
         wfsSpread = clampf(wfsSpread, 0.0f, 1.0f);
         hrtfWet = clampf(hrtfWet, 0.0f, 1.0f);
         upmixImmersivity = clampf(upmixImmersivity, 0.0f, 2.0f);
@@ -159,6 +174,15 @@ struct FieldControls {
     // default 1.2 ATREVIDA 502). FusedField lo fuerza a 0 en bocinas
     // (SPEAKERS/GENEZI, puerta como F2/F4); en audífonos sigue vivo.
     float spread = 1.2f;
+    // v2.5.522 (D4, auditoría 521 §3.2): distancia/proximidad/ancho de
+    // HOLOS. Antes no existían aquí y pushParamsToEngines() dejaba los
+    // defaults de HolosParams, así que los sliders del snapshot
+    // (holos_distance_m/proximity_db/width) no sonaban en la cadena
+    // fusionada. Defaults = los defaults de HolosParams (0.35 m / 6.0 dB
+    // / 1.0, ATREVIDA 502): a sliders en default el sonido NO cambia.
+    float distanceM = 0.35f;  // distancia base 0.15..2.0 m ("íntimo").
+    float proximityDb = 6.0f;  // techo del realce de proximidad 0..6 dB.
+    float width = 1.0f;        // escala de Γ_ancho 0..1.5.
 
     void clamp() noexcept {
         amount = clampf(amount, 0.0f, 1.0f);
@@ -174,6 +198,9 @@ struct FieldControls {
         omniAmount = clampf(omniAmount, 0.0f, 1.0f);
         diffuse = clampf(diffuse, 0.0f, 1.0f);
         spread = clampf(spread, 0.0f, 1.5f);
+        distanceM = clampf(distanceM, 0.15f, 2.0f);
+        proximityDb = clampf(proximityDb, 0.0f, 6.0f);
+        width = clampf(width, 0.0f, 1.5f);
         // GENEZI (evol-holos, 2026-11-26) es modo válido: NO se reescribe
         // a HEADPHONES (ver SpatialControls::clamp).
         if (mode != OmegaOutputMode::HEADPHONES && mode != OmegaOutputMode::SPEAKERS &&
@@ -310,6 +337,16 @@ struct DynamicsControls {
     float exciter = 0.0f;         // exciter 0..1.
     float voice = 0.0f;           // voz / prosodia 0..1.
     float upmixImmersivity = 0.0f;  // inmersión del upmixer espacial 0..2 (0 = off).
+    // v2.5.522 (FORMATO .ivanna, ítem 12 de la auditoría 521): attack/
+    // release del compresor multibanda. ANTES eran fijos 5/100 ms en
+    // FusedDynamics::prepare() y el .ivanna.json los declaraba sin slot
+    // (IvannaOmegaFile.kt:50). Defaults 5.0/100.0 ms = el sonido de la
+    // 521 bit a bit: un perfil sin estos campos (o con los defaults)
+    // suena idéntico a antes. Rangos: attack 0.1..500 ms, release
+    // 10..5000 ms (los del validador ProfileApplier: (0,1000]/(0,5000],
+    // acotados aquí al rango musical útil del motor).
+    float compAttackMs = 5.0f;    // ataque del compresor 0.1..500 ms.
+    float compReleaseMs = 100.0f;  // release del compresor 10..5000 ms.
 
     void clamp() noexcept {
         punch = clampf(punch, 0.0f, 1.0f);
@@ -320,11 +357,49 @@ struct DynamicsControls {
         exciter = clampf(exciter, 0.0f, 1.0f);
         voice = clampf(voice, 0.0f, 1.0f);
         upmixImmersivity = clampf(upmixImmersivity, 0.0f, 2.0f);
+        compAttackMs = clampf(compAttackMs, 0.1f, 500.0f);
+        compReleaseMs = clampf(compReleaseMs, 10.0f, 5000.0f);
     }
     bool isNeutral() const noexcept {
         return punch <= 0.0f && width == 1.0f && compRatio <= 1.0f &&
                exciter <= 0.0f && voice <= 0.0f && safety <= 0.0f &&
                upmixImmersivity <= 0.0f;
+    }
+};
+
+// ── 6b. SPLIT ESTRUCTURAL HPSS (v2.5.522, FORMATO .ivanna) ───────────────
+// Separación armónico/percusiva por STFT (median filtering, Fitzgerald
+// 2010) — el operador Split estructural del formato .ivanna.json, MUERTO
+// en la 521 (auditoría §3.12 / ítem 11: los campos se validaban y se
+// guardaban pero nunca se aplicaban a ningún buffer).
+// NO es un 8º operador canónico: es una ETAPA DE ACONDICIONAMIENTO de
+// señal a la entrada de la cadena (antes de NEURO·Ω), sin reordenar los
+// 7 operadores (NEURO → ORBE → HOLOS → SALA → VOLTERRA → ARMONÍA →
+// PULSO). El diseño vive en analysis-ivanna/STRUCTURAL_SPLIT_DISENO_
+// 2026-11-19.md; el módulo en fused/fused_split.hpp.
+// Semántica (la que los perfiles .ivanna ya declaran):
+//   salida = transientAmount · T + tonalAmount · H, con T + H = entrada
+//   (máscaras de Wiener que suman 1: reconstrucción perfecta con
+//   ganancias (1, 1)). transientAmount = cuánto del ataque queda;
+//   tonalAmount = cuánto del cuerpo queda.
+//   (0.0, 1.0) = BYPASS bit-exacto (el split no corre: así lo declara
+//   xanadu.ivanna.json, "0.0 = sin split, la señal pasa íntegra").
+//   (0.46, 1.0) = transitorios al 46% (−6.7 dB), cuerpo intacto
+//   (voodoo_child.ivanna.json). Los ratios *_energy_ratio del archivo
+//   son HUELLA medida, no controles: no se aplican.
+// Default (0.0, 1.0) = apagado: los perfiles existentes suenan idéntico
+// a la 521 hasta que un .ivanna.json (o la UI) lo encienda.
+struct SplitControls {
+    float transientAmount = 0.0f;  // ganancia de la vía transitoria 0..1.
+    float tonalAmount = 1.0f;      // ganancia de la vía tonal 0..1.
+
+    void clamp() noexcept {
+        transientAmount = clampf(transientAmount, 0.0f, 1.0f);
+        tonalAmount = clampf(tonalAmount, 0.0f, 1.0f);
+    }
+    // Neutro = bypass: la etapa no toca el buffer (bit-exacto, sin STFT).
+    bool isNeutral() const noexcept {
+        return transientAmount <= 0.0f && tonalAmount >= 1.0f;
     }
 };
 
@@ -385,6 +460,7 @@ struct FusedControls {
     DynamicsControls dynamics;
     BrainControls brain;
     ConservationControls conservation;  // 8. Árbitro de campo (apagado por defecto).
+    SplitControls split;  // 6b. Split estructural HPSS (v2.5.522; bypass por defecto).
 
     void clamp() noexcept {
         spatial.clamp();
@@ -395,6 +471,7 @@ struct FusedControls {
         dynamics.clamp();
         brain.clamp();
         conservation.clamp();
+        split.clamp();
     }
     // Toda la cadena neutra = bit-transparente (la medida de THD+N en
     // neutro es el piso aritmético de la cadena en doble precisión).
@@ -402,7 +479,8 @@ struct FusedControls {
         return spatial.isNeutral() && field.isNeutral() &&
                listenerRoom.isNeutral() && transducer.isNeutral() &&
                tonal.isNeutral() && dynamics.isNeutral() &&
-               brain.isNeutral() && conservation.isNeutral();
+               brain.isNeutral() && conservation.isNeutral() &&
+               split.isNeutral();
     }
     // Pone toda la cadena en neutro (bypass total, ganancia 1.0 exacta).
     void setNeutral() noexcept {
@@ -444,6 +522,8 @@ struct FusedControls {
         conservation.energyCap = 1.0f;
         conservation.phaseCoherence = 0.5f;
         conservation.inertia = 0.82f;
+        split.transientAmount = 0.0f;  // 6b. Split en bypass (bit-exacto).
+        split.tonalAmount = 1.0f;
     }
 };
 

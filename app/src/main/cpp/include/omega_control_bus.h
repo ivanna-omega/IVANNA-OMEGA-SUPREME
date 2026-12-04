@@ -9,7 +9,10 @@
  *   Writer (daemon process):
  *     - OmegaControlBus::openWriter(path) → mmap con MAP_SHARED+PROT_WRITE
  *     - OmegaControlBus::publish(snapshot) → seqlock atómico en SHM
- *     - command_server.cpp es el único publicador autorizado
+ *     - Publicador vivo: el daemon v2 (ivanna_daemon.cpp, que publica con
+ *       un bus local; los comandos llegan por control/
+ *       daemon_command_responder.h). control/command_server.cpp es
+ *       CÓDIGO MUERTO desde la v2.5.401 y NO publica nada.
  *
  *   Reader (audioserver / omega_effect.so):
  *     - OmegaControlBus::openReader(path) → mmap con MAP_SHARED+PROT_READ
@@ -273,7 +276,31 @@ constexpr uint32_t OMEGA_CTRL_MAGIC   = 0x4F4D4543u; // "OMEC"
 // lector v18 puede leer los primeros 856 bytes de un snapshot v19 y
 // seguir viendo sus campos en su sitio; solo ignora la cola hmac y
 // rechaza la versión.
-constexpr uint16_t OMEGA_CTRL_VERSION = 19u;  // v19: fused_* (517) + hmac[32] (auditoría 39 H6) en el snapshot.
+// ABI v20 (2026-12-03/04, v2.5.522, D5 + FORMATO .ivanna): 5 campos al
+// FINAL (antes de crc32): `omni_amount` (amount propio de OmniField en
+// Ruta B — antes fijo 1.0), `fused_comp_attack_ms` /
+// `fused_comp_release_ms` (attack/release del compresor multibanda —
+// antes fijos 5/100 ms en FusedDynamics::prepare(), sin slot) y
+// `fused_split_transient_amount` / `fused_split_tonal_amount` (split
+// estructural HPSS — antes validado y guardado pero nunca aplicado).
+// 20 bytes (5×4). sizeof 888 -> 912, crc32 852 -> 872, hmac 856..887 ->
+// 876..907 (4 bytes de tail padding 908..911 por alineación a 8).
+// static_assert pasa a <= 912. Mismo contrato que v9..v19:
+// el bump invalida snapshots viejos por diseño; el reader cae a
+// defaults (omni_amount 1.0 = campo pleno, el valor vivo; attack 5 /
+// release 100 = sonido de la 521; split (0,1) = bypass bit-exacto)
+// hasta que el daemon publique con la ABI nueva. Daemon y efecto viajan
+// juntos en esta release, así que el bump coordinado es seguro: el
+// daemon republica v20 al arrancar y el efecto solo acepta v20 (isValid).
+// DESCARTADO reutilizar `reserved_v16` (u32 @784) para omni_amount: su
+// default 0 leído como float son 0.0 = OmniField APAGADO, y cambiaría el
+// sonido vivo en el arranque (hoy OmniField suena a 1.0 en Ruta B); solo
+// se salvaría con un código "0 = ausente → 1.0" mágico y frágil. Un campo
+// tipado con default 1.0 es explícito y versionado.
+// Compatibilidad de prefijo: los primeros 852 bytes de un snapshot v20
+// son idénticos a v19; crc32/hmac se desplazaron +20, así que un lector
+// v19 rechaza el snapshot por versión (isValid) antes de validar CRC.
+constexpr uint16_t OMEGA_CTRL_VERSION = 20u;  // v20: omni_amount + attack/release del compresor + split HPSS en el snapshot.
 constexpr int      OMEGA_CTRL_EQ_BANDS = 10;
 constexpr int      OMEGA_CTRL_SAF_Q    = 7;   // Dim del morph vector Φ_SAF
 constexpr int      OMEGA_CTRL_WFS_SPEAKERS = 7; // FL,FR,SL,SR,TL,TR,SW
@@ -909,6 +936,31 @@ struct OmegaDspSnapshot {
     float    fused_transducer_correction;
     float    fused_hrtf_wet;
 
+    // ── OMNI AMOUNT + FORMATO .ivanna (ABI v20, 2026-12-03/04) ──────────
+    // Amount propio de OmniField en Ruta B + attack/release del compresor
+    // multibanda + split estructural HPSS. Al FINAL (antes de crc32) para
+    // no desplazar ningún offset existente. sizeof 888 -> 912
+    // (908 útiles + 4 de tail padding por alineación a 8).
+    // omni_amount: 0..1, 1 = campo pleno (default 1.0 = valor vivo; antes
+    //   el snapshot no lo traía y field.omniAmount quedaba fijo en su
+    //   default 1.0: en Ruta B OmniField solo se apagaba apagando todo
+    //   el campo. La app lo empuja por SET_PERCEPTUAL_STATE
+    //   ("omniAmount", buildFusedPerceptualFields); el daemon lo parsea
+    //   y lo aplica al snapshot; el efecto lo aplica vía setOmniAmount →
+    //   g_omni_amount → sync → field.omniAmount).
+    // fused_comp_attack_ms: ataque del compresor 0.1..500 ms (default 5.0,
+    //   el fijo de la 521).
+    // fused_comp_release_ms: release del compresor 10..5000 ms (default
+    //   100.0, el fijo de la 521).
+    // fused_split_transient_amount: ganancia de la vía transitoria 0..1
+    //   (default 0.0 = bypass bit-exacto con tonal en 1.0).
+    // fused_split_tonal_amount: ganancia de la vía tonal 0..1 (default 1.0).
+    float    omni_amount;
+    float    fused_comp_attack_ms;
+    float    fused_comp_release_ms;
+    float    fused_split_transient_amount;
+    float    fused_split_tonal_amount;
+
     // ── Integridad ────────────────────────────────────────────────────────────
     uint32_t crc32;            // CRC32 de bytes [magic .. crc32) (todo el struct salvo crc32)
 
@@ -981,8 +1033,14 @@ struct OmegaDspSnapshot {
         s.orbe_proximity_db = 3.0f; s.orbe_diffuse = 0.5f; s.orbe_head_tracking = 1u;
         // HOLOS (ABI v10): apagado por defecto — amount 0 = bypass bit-exacto.
         // El resto son los defaults de FUSION.md §6; EQ estático plano (no-op).
-        s.holos_amount = 0.f; s.holos_distance_m = 0.35f; s.holos_spread = 1.0f;
-        s.holos_proximity_db = 3.0f; s.holos_diffuse = 0.5f;
+        // v2.5.522 (D4): spread/proximidad/difuso en ATREVIDA (1.2 / 6.0 /
+        // 0.85, como ParameterStore BOOT_PROFILE y los atomics
+        // g_holos_*): antes eran 1.0 / 3.0 / 0.5 y no importaba porque el
+        // sync no los leía (la cadena sonaba con los defaults del struct);
+        // ahora que el sync SÍ los lee, el default del snapshot debe ser
+        // el sonido vivo, o el arreglo regresaría la ventana pre-push.
+        s.holos_amount = 0.f; s.holos_distance_m = 0.35f; s.holos_spread = 1.2f;
+        s.holos_proximity_db = 6.0f; s.holos_diffuse = 0.85f;
         s.holos_harmonics = 0.32f; s.holos_warmth = 0.5f; s.holos_dynamics = 1.0f;
         s.holos_width = 1.0f; s.holos_gamma = 1.0f; s.holos_room_rt60 = 0.34f;
         s.holos_head_tracking = 1u; s.holos_band_count = 24u;
@@ -1101,6 +1159,17 @@ struct OmegaDspSnapshot {
         s.fused_dyn_voice = 0.0f;
         s.fused_transducer_correction = 1.0f;
         s.fused_hrtf_wet = 1.0f;
+        // ABI v20 (D5 + FORMATO .ivanna): OmniField a campo pleno por
+        // defecto (1.0 = valor vivo en Ruta A y en el struct
+        // FieldControls; BOOT_PROFILE de la app también es 1.0),
+        // attack/release con los fijos de la 521 (5/100 ms: un perfil sin
+        // estos campos suena idéntico a antes) y split en bypass (0.0,
+        // 1.0 = la señal pasa íntegra).
+        s.omni_amount = 1.0f;
+        s.fused_comp_attack_ms = 5.0f;
+        s.fused_comp_release_ms = 100.0f;
+        s.fused_split_transient_amount = 0.0f;
+        s.fused_split_tonal_amount = 1.0f;
         // FIX (v2.5.400, retumbo 2026-11-11): default neutro y fail-closed.
         // Antes el daemon publicaba en cada arranque Volterra + los 5 Ejes
         // Supremos + Reality Recon, ~10 motores encendidos que coloreaban
@@ -1163,6 +1232,9 @@ struct OmegaDspSnapshot {
         s.upmixing_enabled = 0; s.upmixing_immersivity = 0.0f;
         s.wfs_enabled = 0;
         s.orbe_amount = 0.f; s.holos_amount = 0.f;
+        // ABI v20: neutro = OmniField apagado (espejo de
+        // FusedControls.setNeutral(): omniAmount 0).
+        s.omni_amount = 0.f;
         // Φ + Volterra (ABI v13): apagados por defecto — amount 0 = bypass
         // bit-exacto; el flag VOLTERRA_ON tampoco va en flags (ver abajo).
         s.hyper_amount = 0.f; s.hyper_preset = 0; s.hyper_xtc_enabled = 0u;
@@ -1214,6 +1286,12 @@ struct OmegaDspSnapshot {
         s.fused_dyn_voice = 0.0f;
         s.fused_transducer_correction = 0.0f;
         s.fused_hrtf_wet = 0.0f;
+        // ABI v20: neutro = compresor apagado (attack/release en sus
+        // defaults 5/100: no suenan con ratio 1.0) y split en bypass.
+        s.fused_comp_attack_ms = 5.0f;
+        s.fused_comp_release_ms = 100.0f;
+        s.fused_split_transient_amount = 0.0f;
+        s.fused_split_tonal_amount = 1.0f;
         s.cochlear_intensity = 0.0f;
         s.high_cut_hz = 24000.f;
         s.saf_gain = 1.0f; s.saf_q_valid = 0u;
@@ -1273,8 +1351,8 @@ struct OmegaDspSnapshot {
 };
 
 // Validar tamaño en tiempo de compilación (host + ARM64)
-static_assert(sizeof(OmegaDspSnapshot) <= 888,
-    "OmegaDspSnapshot supera 888 bytes — revisar campos o padding");
+static_assert(sizeof(OmegaDspSnapshot) <= 912,
+    "OmegaDspSnapshot supera 912 bytes — revisar campos o padding");
 static_assert(std::is_trivially_copyable<OmegaDspSnapshot>::value,
     "OmegaDspSnapshot debe ser trivialmente copiable (POD) para seqlock + mmap");
 
@@ -1308,7 +1386,14 @@ static_assert(std::is_trivially_copyable<OmegaDspSnapshot>::value,
 // DESPUÉS de crc32: 32 bytes. v18 era 856 (crc32 en 852); v19 es 888
 // (crc32 sigue en 852, hmac en 856..887). El CRC cubre [magic..crc32)
 // sin cambio; el HMAC cubre [magic..hmac).
-static_assert(sizeof(OmegaDspSnapshot) == 888, "ABI v19: sizeof debe ser 888");
+// ABI v20 (OmniField amount + FORMATO .ivanna, 2026-12-03/04, v2.5.522):
+// añade 5 campos al FINAL (antes de crc32): 20 bytes (5×4). v19 era 888
+// (crc32 en 852, hmac en 856..887); v20 es 912 (crc32 en 872, hmac en
+// 876..907, tail padding 908..911 por alineación a 8).
+// omni_amount en 852, fused_comp_attack_ms en 856,
+// fused_comp_release_ms en 860, fused_split_transient_amount en 864,
+// fused_split_tonal_amount en 868.
+static_assert(sizeof(OmegaDspSnapshot) == 912, "ABI v20: sizeof debe ser 912");
 static_assert(offsetof(OmegaDspSnapshot, effect_frames) == 440, "ABI: effect_frames se movió");
 static_assert(offsetof(OmegaDspSnapshot, raw_rms) == 412, "ABI: raw_rms se movió");
 static_assert(offsetof(OmegaDspSnapshot, raw_peak) == 416, "ABI: raw_peak se movió");
@@ -1364,8 +1449,13 @@ static_assert(offsetof(OmegaDspSnapshot, fused_dyn_safety) == 836, "ABI v18: fus
 static_assert(offsetof(OmegaDspSnapshot, fused_dyn_voice) == 840, "ABI v18: fused_dyn_voice");
 static_assert(offsetof(OmegaDspSnapshot, fused_transducer_correction) == 844, "ABI v18: fused_transducer_correction");
 static_assert(offsetof(OmegaDspSnapshot, fused_hrtf_wet) == 848, "ABI v18: fused_hrtf_wet");
-static_assert(offsetof(OmegaDspSnapshot, crc32) == 852, "ABI v18: crc32");
-static_assert(offsetof(OmegaDspSnapshot, hmac) == 856, "ABI v19: hmac");
+static_assert(offsetof(OmegaDspSnapshot, omni_amount) == 852, "ABI v20: omni_amount");
+static_assert(offsetof(OmegaDspSnapshot, fused_comp_attack_ms) == 856, "ABI v20: fused_comp_attack_ms");
+static_assert(offsetof(OmegaDspSnapshot, fused_comp_release_ms) == 860, "ABI v20: fused_comp_release_ms");
+static_assert(offsetof(OmegaDspSnapshot, fused_split_transient_amount) == 864, "ABI v20: fused_split_transient_amount");
+static_assert(offsetof(OmegaDspSnapshot, fused_split_tonal_amount) == 868, "ABI v20: fused_split_tonal_amount");
+static_assert(offsetof(OmegaDspSnapshot, crc32) == 872, "ABI v20: crc32");
+static_assert(offsetof(OmegaDspSnapshot, hmac) == 876, "ABI v20: hmac");
 
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -1404,10 +1494,20 @@ public:
 
     // Clave HMAC del snapshot (ABI v19, auditoría 39 H6): 32 bytes crudos.
     // La genera el daemon en openWriter() (root) y la lee el efecto en
-    // openReader() (grupo audio 1005, 0640 — bug 519). Sin clave, el bus opera en
-    // modo CRC-only (degradación documentada: el lector de confianza —el
-    // efecto— siempre tiene clave tras el arranque del daemon; el proceso
-    // app nunca puede leerla por DAC y queda en CRC-only).
+    // openReader() (grupo audio 1005, 0640 — bug 519). Sin clave, el bus
+    // opera en modo CRC-only SOLO en dos casos (522, auditoría 521 §7
+    // ítem 13, fail-closed endurecido):
+    //   (a) bootstrap: el fichero clave aún NO existe (el daemon no lo
+    //       creó todavía); en cuanto aparece, el lector exige HMAC.
+    //   (b) lector sin privilegio por diseño: la app (JNI) no puede leer
+    //       la clave por DAC (EACCES) y queda en CRC-only; solo consume
+    //       telemetría, nunca aplica DSP, así que no decide sonido.
+    // En cambio, si el fichero clave EXISTE pero este proceso no puede
+    // cargarlo (corrupto, tamaño distinto de 32 B, permisos rotos para
+    // un lector que sí debería leerlo), el escritor SE NIEGA a publicar
+    // snapshots con HMAC en ceros y el lector RECHAZA el snapshot: un
+    // HMAC esperado que no se puede verificar no se degrada en silencio
+    // a CRC (eso fue lo que hizo silencioso el fallo de la 519).
     static constexpr const char* SNAPSHOT_HMAC_KEY_PATH =
         "/data/adb/ivanna_omega/snapshot_hmac.key";
 
@@ -1427,6 +1527,16 @@ public:
 
     bool hasHmacKey() const noexcept { return m_hasHmacKey; }
 
+    // Hook de test (host): redirige la ruta de la clave HMAC para poder
+    // probar el camino fail-closed con un fichero temporal corrupto sin
+    // tocar /data/adb. Solo lo usan los tests host; en producción la ruta
+    // es siempre SNAPSHOT_HMAC_KEY_PATH. El llamador mantiene vivo el
+    // buffer de `path` mientras el bus exista (se guarda el puntero).
+    void setHmacKeyPathForTest(const char* path) noexcept {
+        m_hmacKeyPath = (path != nullptr && path[0] != '\0')
+            ? path : SNAPSHOT_HMAC_KEY_PATH;
+    }
+
     OmegaControlBus() = default;
     ~OmegaControlBus() { close(); }
 
@@ -1443,7 +1553,9 @@ public:
 
     /** Publica un snapshot de forma atómica (seqlock).
      *  Incrementa generation, calcula CRC, escribe bajo seqlock.
-     *  Seguro llamar desde cualquier hilo serializado (command_server usa mutex). */
+     *  Seguro llamar desde cualquier hilo serializado (el bucle del
+     *  daemon v2 es el único escritor; command_server.cpp es código
+     *  muerto desde la v2.5.401 y no publica nada). */
     bool publish(const OmegaDspSnapshot& snap) noexcept;
 
     /** Generación más reciente publicada (para reportar en respuestas JSON). */
@@ -1490,6 +1602,9 @@ private:
     // Reintento espaciado (<= 1/s) de la carga de la clave cuando el fichero
     // aún no existe (el daemon no lo creó todavía). Un EACCES es permanente
     // (este proceso nunca podrá leerla: la app) y no se reintenta jamás.
+    // 522: si el fichero EXISTE pero la carga falla, se marca
+    // m_hmacKeyUnreadable (clave esperada pero inutilizable): publish() se
+    // niega a publicar y readLatest() rechaza (fail-closed, ver arriba).
     void ensureHmacKey() const noexcept;
 
     SharedControlRegion* m_region     = nullptr;
@@ -1516,6 +1631,16 @@ private:
     mutable bool         m_hmacNoKeyWarned = false;
     mutable uint64_t     m_lastKeyRetryMs = 0;
     mutable bool         m_hmacKeyDenied = false;
+    // 522 (fail-closed HMAC): el fichero clave existe pero no se pudo
+    // cargar (corrupto / tamaño != 32 B / permisos rotos para este
+    // proceso). Distinto de m_hmacKeyDenied (EACCES en stat: la app, que
+    // por diseño no lee la clave) y de "aún no existe" (bootstrap).
+    mutable bool         m_hmacKeyUnreadable = false;
+    mutable bool         m_hmacRejectWarned = false;
+    mutable bool         m_hmacPublishRefusedWarned = false;
+    // Ruta del fichero clave (por defecto la de producción; los tests
+    // host la redirigen con setHmacKeyPathForTest).
+    const char*          m_hmacKeyPath = SNAPSHOT_HMAC_KEY_PATH;
 };
 
 // ── Singleton del daemon (writer) ──────────────────────────────────────────

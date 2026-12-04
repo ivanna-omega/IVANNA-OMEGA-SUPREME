@@ -62,6 +62,7 @@
 #include "effect_local_files.h"
 #include "include/audio_hardware_clock_bridge.hpp"  // EVOL-LIVEPATH: HardwareClockPublisher (único publicador del snapshot de reloj)
 #include "include/omega_control_bus.h"
+#include "portal/hcr/HcrSnapshotBus.hpp"  // RELEVO HCR (v2.5.522): bus propio HCR, único escritor = daemon
 #include "include/omega_effect_beacon.h"
 #include "include/omega_effect_evidence.h"
 #include "include/psi_core.h"
@@ -158,7 +159,10 @@ int bindDaemonSocket() noexcept {
         ::close(fd);
         return -1;
     }
-    if (::listen(fd, 4) != 0) {
+    // 522: backlog 16 (antes 4). Con hilo por conexión el accept ya no
+    // se retiene, pero una ráfaga (poller + keepalive + heartbeat + UI)
+    // no debe encolar el GET_STATUS del poller.
+    if (::listen(fd, 16) != 0) {
         ::close(fd);
         return -1;
     }
@@ -334,6 +338,32 @@ int main() {
             "u:object_r:ivanna_data_file:s0");
         logLine((std::string("local-files: evidence ") +
             (evidence.ok ? "OK (" + evidence.detail + ")" : "FALLO (" + evidence.detail + ")")).c_str());
+        // HCR (v2.5.522, relevo Ruta B): el snapshot propio HCR y su
+        // telemetría tienen el MISMO defecto que beacon/ctrl/evidence: el
+        // efecto (audioserver, UID no-root) y la app (u0_a385) NO pueden
+        // crearlos en /data/adb/ivanna_omega/ (drwx--x--x root:root;
+        // EACCES verificado en vivo 2026-12-03). El daemon (root) los
+        // pre-crea aquí (0664 root:audioserver, ivanna_data_file):
+        //   - omega_hcr_snapshot (4096 B, HcrSnapshotBus::kRegionSize): lo
+        //     escribe SOLO el daemon (bucle principal, único escritor);
+        //     el efecto lo abre O_RDONLY.
+        //   - omega_hcr_telemetry (4096 B, HcrTelemetryBus::kRegionSize):
+        //     la escribe el efecto (O_RDWR) y la lee la app.
+        // Con el fichero ya existente, el open(O_CREAT) del efecto y el
+        // open de lectura de la app ya no necesitan permiso de creación
+        // del directorio (mismo patrón v2.5.443). Sin esto la Ruta B
+        // seguiría con N0 fijo: el bus HCR nunca existiría. No es fatal
+        // si falla (se loguea y se sigue; el bucle reintenta openWriter).
+        const auto hcrSnap = ivanna::precreateAndRelabelLocalFile(
+            portal::hcr::kHcrSnapshotShmPath, portal::hcr::HcrSnapshotBus::kRegionSize,
+            "u:object_r:ivanna_data_file:s0");
+        logLine((std::string("local-files: hcr_snapshot ") +
+            (hcrSnap.ok ? "OK (" + hcrSnap.detail + ")" : "FALLO (" + hcrSnap.detail + ")")).c_str());
+        const auto hcrTelem = ivanna::precreateAndRelabelLocalFile(
+            "/data/adb/ivanna_omega/omega_hcr_telemetry", 4096,
+            "u:object_r:ivanna_data_file:s0");
+        logLine((std::string("local-files: hcr_telemetry ") +
+            (hcrTelem.ok ? "OK (" + hcrTelem.detail + ")" : "FALLO (" + hcrTelem.detail + ")")).c_str());
     }
 
     // Kill switch del daemon: si existe, no arrancar.
@@ -362,6 +392,18 @@ int main() {
 
     ivanna::OmegaControlBus bus;
     bool shmOk = false;
+    // HCR (v2.5.522, relevo Ruta B): escritor del bus propio HCR
+    // (omega_hcr_snapshot). El daemon es root y es el ÚNICO escritor:
+    // abre el fichero (pre-creado arriba en 0664 root:audioserver) y
+    // publica cada empuje drenado del stash. Apertura perezosa best-effort
+    // (como localTelemetryBus): si falla, se reintenta en el próximo
+    // empuje; sin bus, HCR queda OFF en Ruta B (fail-closed, N0 fijo).
+    // lastHcrControls acumula los controles vigentes (empieza en el
+    // neutro del spec, HCR OFF); cada SET_HCR_CONTROLS mergea sus campos
+    // presentes encima.
+    portal::hcr::HcrSnapshotBus hcrBus;
+    bool hcrBusOpen = false;
+    portal::hcr::HcrControlsV2 lastHcrControls{};
     // Snapshot que publica el cerebro: se conserva entre iteraciones para
     // NO borrar los ajustes de efectos de la APK (ORBE, HOLOS, EQ, ...).
     // Cada vuelta se adopta el snapshot más reciente de la app (si publicó
@@ -665,6 +707,9 @@ int main() {
         const int32_t knownAppPid = cmdState.appPid.load(std::memory_order_relaxed);
         if (knownAppPid > 0 && ::kill(static_cast<pid_t>(knownAppPid), 0) != 0 && errno == ESRCH) {
             ivanna::daemon::clearOnAppExit(cmdState);
+            // HCR 522: descartar un empuje HCR sin drenar (el bucle publica
+            // el neutro HCR en la misma iteración, abajo).
+            ivanna::daemon::clearPendingHcr(cmdState);
             lastSnap = ivanna::OmegaDspSnapshot::makeNeutral();
             appDiedReset = true;
         }
@@ -937,9 +982,28 @@ int main() {
                 if (bus.publishedSnapshotCopy(published)) {
                     cmdState.snapshotOrbeAmount.store(published.orbe_amount, std::memory_order_relaxed);
                     cmdState.snapshotHolosAmount.store(published.holos_amount, std::memory_order_relaxed);
+                    // 522 (auditoría 521 §7 ítem 17): upmixing/WFS reales
+                    // para GET_STATUS, del snapshot publicado (no del
+                    // deseado): lo que el efecto aplica de verdad.
+                    cmdState.snapshotUpmixingEnabled.store(
+                        published.upmixing_enabled ? 1.0f : 0.0f, std::memory_order_relaxed);
+                    cmdState.snapshotUpmixingImmersivity.store(
+                        published.upmixing_immersivity, std::memory_order_relaxed);
+                    cmdState.snapshotWfsEnabled.store(
+                        published.wfs_enabled ? 1.0f : 0.0f, std::memory_order_relaxed);
+                    cmdState.snapshotWfsSpread.store(
+                        published.wfs_spread, std::memory_order_relaxed);
                 } else {
                     cmdState.snapshotOrbeAmount.store(lastSnap.orbe_amount, std::memory_order_relaxed);
                     cmdState.snapshotHolosAmount.store(lastSnap.holos_amount, std::memory_order_relaxed);
+                    cmdState.snapshotUpmixingEnabled.store(
+                        lastSnap.upmixing_enabled ? 1.0f : 0.0f, std::memory_order_relaxed);
+                    cmdState.snapshotUpmixingImmersivity.store(
+                        lastSnap.upmixing_immersivity, std::memory_order_relaxed);
+                    cmdState.snapshotWfsEnabled.store(
+                        lastSnap.wfs_enabled ? 1.0f : 0.0f, std::memory_order_relaxed);
+                    cmdState.snapshotWfsSpread.store(
+                        lastSnap.wfs_spread, std::memory_order_relaxed);
                 }
             }
             if (shmOk && sessionId != lastPublishedSession) {
@@ -950,6 +1014,61 @@ int main() {
                 logLine(buf);
                 lastPublishedSession = sessionId;
             }
+        }
+        // HCR (v2.5.522, relevo Ruta B): drenar el stash y publicar al bus
+        // propio como ÚNICO escritor. El bucle es el único escritor:
+        // drena el pendiente del hilo de comandos (merge por campo
+        // presente sobre lastHcrControls), sanitiza con el último perfil
+        // recibido, fuerza las guardas no negociables
+        // (transducerGuard=1, preferenceLearning=0) y publica solo si el
+        // juego resultante es válido (isValid: rangos + finitos); un juego
+        // inválido se descarta sin tocar lo publicado (fail-closed: el
+        // efecto conserva el último válido, HCR OFF si nunca hubo uno).
+        // Un publish por empuje drenado (no por iteración: sin empuje no
+        // se republica; la generación del bus solo crece cuando la app
+        // mueve un control). Si el openWriter falla (pre-creación fallida
+        // y el fichero no existe), se reintenta en el próximo empuje.
+        // Al morir la app (appDiedReset) se publica un snapshot NEUTRO
+        // (controles spec OFF): espejo del reset perceptual — sin app viva,
+        // HCR OFF en Ruta B en vez de controles rancios. La generación la
+        // estampa publish() (monótona, sobrevive a reinicios del daemon)
+        // y se espeja en cmdState.hcrPublishedGen para GET_HCR_STATUS.
+        // Independiente del bus de control (shmOk): aunque el snapshot de
+        // control no abra, HCR sigue su propio fichero.
+        {
+            if (!hcrBusOpen) hcrBusOpen = hcrBus.openWriter();
+            bool hcrDirty = appDiedReset;
+            if (appDiedReset) {
+                lastHcrControls = portal::hcr::HcrControlsV2{};
+            }
+            {
+                ivanna::daemon::PendingHcr pendingHcr;
+                if (ivanna::daemon::takePendingHcr(cmdState, pendingHcr)) {
+                    pendingHcr.applyTo(lastHcrControls);
+                    hcrDirty = true;
+                }
+            }
+            if (hcrDirty && hcrBusOpen) {
+                portal::hcr::HcrControlsV2 toPublish = lastHcrControls;
+                toPublish.schemaVersion = portal::hcr::kHcrSchemaVersion;
+                toPublish.transducerGuard = 1;
+                toPublish.preferenceLearning = 0;
+                toPublish.sanitize(
+                    cmdState.hcrProfileLevel.load(std::memory_order_relaxed),
+                    cmdState.hcrTrajectoryConfidence.load(std::memory_order_relaxed));
+                if (toPublish.isValid()) {
+                    portal::hcr::HcrSnapshotV2 snap{};
+                    snap.controls = toPublish;
+                    if (hcrBus.publish(snap)) {
+                        cmdState.hcrPublishedGen.store(
+                            hcrBus.lastPublishedGeneration(),
+                            std::memory_order_relaxed);
+                    } else {
+                        hcrBusOpen = false;  // reintentar apertura luego
+                    }
+                }
+            }
+            cmdState.hcrBusWriterOpen.store(hcrBusOpen, std::memory_order_relaxed);
         }
         // HALLAZGO-01 (513): espejo para GET_HEALTH — si el escritor del
         // bus está abierto. Corre cada iteración, dentro o fuera del

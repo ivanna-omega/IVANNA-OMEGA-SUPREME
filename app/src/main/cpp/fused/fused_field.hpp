@@ -34,12 +34,19 @@
 //   gamma     → HolosParams.gamma (exponente de divergencia del campo Γ).
 //   roomRt60  → HolosParams.roomRt60 (RT60 del término difuso).
 //   warmth    → HolosParams.warmth (balance par/impar del término K).
+//   distanceM → HolosParams.distanceM (v2.5.522, D4).
+//   proximityDb → HolosParams.proximityDb (v2.5.522, D4).
+//   width     → HolosParams.width (v2.5.522, D4).
+//   spread    → HolosParams.spread (0 en bocinas, puerta 518-V1-B3).
+//   diffuse   → HolosParams.diffuse (0 en bocinas, puerta Fallo 3a).
 //   coherence → SIN entrada en HolosParams: HolosOperator ESTIMA la
 //               coherencia desde la señal (HolosStateEstimator;
 //               léase con meanCoherence()). El control se conserva en
 //               la superficie fusionada y no se fuerza dentro de
 //               `diffuse` (ese es el control de la cola difusa, otra
-//               cosa); `diffuse` queda en su default 0.5.
+//               cosa); `diffuse` queda en su default 0.85 (ATREVIDA 502,
+//               unificación 2.5.509: ya no es un fijo en pushParamsToEngines,
+//               lo manda FieldControls.diffuse).
 //   dynamics  → NO se mapea directo: el control de dinámica del campo
 //               ES `pumping` (dynamics = 1 − pumping, arriba). El campo
 //               `dynamics` de FieldControls queda reservado para el

@@ -41,9 +41,14 @@
 // Aquí NO se fabrican frames de sensor: compute() corre con su contador
 // interno de bloques y, sin frames frescos, devuelve identidad
 // (fail-closed) y NeuroBandEq queda en bypass bit-exacto. En el teléfono
-// el driver real (JNI nativeNeuroLoopIngest / modo AcousticMic) alimenta
-// ingest() y el bucle aprende de verdad; en host el cableado está
-// verificado pero el bucle no actúa. No se finge telemetría de sensor.
+// el driver real alimenta ingestNeuroFrame() — JNI nativeNeuroLoopIngest /
+// nativeNeuroLoopIngestMic (micrófono del teléfono vía NeuroMicDriver,
+// kind AcousticMic) y el bucle aprende de verdad (Ruta A); en host el
+// cableado está verificado pero el bucle no actúa sin frames. En Ruta B
+// el transporte de frames al proceso audioserver sigue pendiente (no hay
+// campo en el snapshot): IvannaFusionEngine::ingestNeuroFrame() existe y
+// reenvía al cerebro, pero hoy nadie lo llama en Ruta B. No se finge
+// telemetría de sensor: loopConfidence() es 0 sin frames aprendidos.
 //
 // Memoria del super-agente: prepare() llama a
 // IvannaSuperAgentMemory::initialize() con la ruta del dispositivo
@@ -164,6 +169,28 @@ public:
     void prepare(double sampleRate) noexcept;
     void setControls(const BrainControls& c) noexcept;
     BrainControls controls() const noexcept { return controls_; }
+
+    // D16 (v2.5.522) — BUCLE CERRADO CON SENSOR REAL: alimenta el
+    // ClosedLoopController del cerebro con UN frame real de sensor
+    // (EEG/ABR/fNIRS/micrófono del teléfono, kind 2..5). Sin frames, el
+    // bucle sigue en identidad fail-closed (compute() sin frames frescos
+    // devuelve identidad); con frames reales aprende de verdad. Hilo de
+    // control (nunca el de audio): ingest() es lock-free por diseño del
+    // controlador. La alimenta el JNI (nativeNeuroLoopIngest[Mic], que
+    // recibe los frames del NeuroMicDriver / drivers de sensor) y
+    // IvannaFusionEngine::ingestNeuroFrame. En Ruta B el transporte
+    // (campo en el snapshot) sigue pendiente: ningún frame llega aún al
+    // proceso audioserver.
+    // Devuelve false si el frame se rechaza (kind/frescura/calidad).
+    bool ingestNeuroFrame(const ivanna::neuromorphic::NeuroFrame& frame) noexcept {
+        return loop_.ingest(frame);
+    }
+    // Resetea SOLO el bucle cerrado (controlador + NeuroBandEq); no toca
+    // el NPE, el clasificador ni el guardián (eso lo hace reset()).
+    void resetNeuroLoop() noexcept {
+        loop_.reset();
+        bandEq_.reset();
+    }
 
     // Camino caliente. Neutro (MANUAL o adaptation==0): solo observa
     // (análisis) y retorna sin tocar el buffer (bit-transparente).

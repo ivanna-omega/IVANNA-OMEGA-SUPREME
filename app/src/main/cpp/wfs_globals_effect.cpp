@@ -36,3 +36,7 @@ std::atomic<bool>  g_temporal_field_auto{true};
 std::atomic<float> g_temporal_arc_tension{0.0f};   // arco narrativo 4D (Ruta A; en el módulo queda en 0)
 std::atomic<float> g_temporal_arc_impact{0.0f};
 std::atomic<float> g_room_corr_db[10]{};   // corrección acústica de sala (dB por banda de octava); 0 = apagado
+// D8 (v2.5.522): notch modal 171.5 Hz — prominencia medida en dB (0 = sin
+// medir/OFF, fail-closed) y temperatura ambiente en °C (default 20 °C).
+std::atomic<float> g_modal_peak_prominence_db{0.0f};
+std::atomic<float> g_modal_peak_temp_c{20.0f};

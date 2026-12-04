@@ -274,7 +274,7 @@ TEST(SupremeFiveAxesPipelineIntegration, FullControlsAndTelemetryEndToEnd) {
 TEST(SupremeFiveAxesPipelineIntegration, CrossProcessSnapshotAndLaboratoryCalibrations) {
     // 1. Verificar ABI y transporte cross-process de los 5 Ejes en OmegaDspSnapshot
     ivanna::OmegaDspSnapshot snap = ivanna::OmegaDspSnapshot::makeDefault();
-    EXPECT_LE(sizeof(ivanna::OmegaDspSnapshot), 888u);  // v19: +hmac[32] sube el snapshot a 888 B (omega_control_bus.h: ABI v19, OMEGA_CTRL_VERSION = 19)
+    EXPECT_LE(sizeof(ivanna::OmegaDspSnapshot), 912u);  // v20: +omni_amount +4 floats comp/split sube el snapshot a 912 B (888 + 20 campos + 4 tail padding; omega_control_bus.h: ABI v20, OMEGA_CTRL_VERSION = 20)
     snap.flags |= ivanna::OMEGA_FLAG_SUPREME_LATTICE_ON
                 | ivanna::OMEGA_FLAG_SUPREME_MICROCHIRP_ON
                 | ivanna::OMEGA_FLAG_SUPREME_CVNN_ON

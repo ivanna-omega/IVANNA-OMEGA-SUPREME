@@ -46,6 +46,8 @@ void FusedChain::prepare(double sampleRate) noexcept {
     transducer_.prepare(sampleRate_);
     tonal_.prepare(sampleRate_);
     dynamics_.prepare(sampleRate_);
+    // 6b. Split estructural HPSS (v2.5.522): STFT N=512/hop=128.
+    split_.prepare(sampleRate_);
     // 8. Conservación perceptual: banco de medición por banda.
     conservation_.prepare(sampleRate_);
     scratchL_.assign(static_cast<std::size_t>(kFusedMaxBlockFrames), 0.0);
@@ -182,6 +184,9 @@ void FusedChain::distributeControls() noexcept {
     transducer_.setControls(userControls_.transducer);
     tonal_.setControls(userControls_.tonal);
     dynamics_.setControls(userControls_.dynamics);
+    // 6b. Split estructural HPSS: los controles van directos (sin
+    // modulación del guardián: el split no tiene dueño modulador).
+    split_.setControls(userControls_.split);
 }
 
 // Sala firma (slot JNI 62): solo hilo de control (ver fused_chain.hpp).
@@ -214,6 +219,13 @@ static FusedControls lerpControls(const FusedControls& from,
     out.spatial.azimuthDeg = lerpParam(from.spatial.azimuthDeg, to.spatial.azimuthDeg, t);
     out.spatial.distanceM = lerpParam(from.spatial.distanceM, to.spatial.distanceM, t);
     out.spatial.width = lerpParam(from.spatial.width, to.spatial.width, t);
+    // v2.5.522 (D1): spread/proximidad/difuso de ORBE (antes no existían
+    // en SpatialControls; sin estas líneas un cambio por rampa los
+    // dejaría en `from` hasta el snap final).
+    out.spatial.spread = lerpParam(from.spatial.spread, to.spatial.spread, t);
+    out.spatial.proximityDb =
+        lerpParam(from.spatial.proximityDb, to.spatial.proximityDb, t);
+    out.spatial.diffuse = lerpParam(from.spatial.diffuse, to.spatial.diffuse, t);
     out.spatial.wfsSpread = lerpParam(from.spatial.wfsSpread, to.spatial.wfsSpread, t);
     out.spatial.hrtfWet = lerpParam(from.spatial.hrtfWet, to.spatial.hrtfWet, t);
     out.spatial.upmixImmersivity =
@@ -231,6 +243,14 @@ static FusedControls lerpControls(const FusedControls& from,
     out.field.roomRt60 = lerpParam(from.field.roomRt60, to.field.roomRt60, t);
     out.field.omniAmount = lerpParam(from.field.omniAmount, to.field.omniAmount, t);
     out.field.diffuse = lerpParam(from.field.diffuse, to.field.diffuse, t);
+    // v2.5.522 (D4): spread (omisión preexistente: existía en
+    // FieldControls pero no se interpolaba), distancia, proximidad y
+    // ancho de HOLOS.
+    out.field.spread = lerpParam(from.field.spread, to.field.spread, t);
+    out.field.distanceM = lerpParam(from.field.distanceM, to.field.distanceM, t);
+    out.field.proximityDb =
+        lerpParam(from.field.proximityDb, to.field.proximityDb, t);
+    out.field.width = lerpParam(from.field.width, to.field.width, t);
     out.listenerRoom.rt60Sec = lerpParam(from.listenerRoom.rt60Sec, to.listenerRoom.rt60Sec, t);
     out.listenerRoom.roomSizeM =
         lerpParam(from.listenerRoom.roomSizeM, to.listenerRoom.roomSizeM, t);
@@ -259,6 +279,17 @@ static FusedControls lerpControls(const FusedControls& from,
     out.dynamics.compThresholdDb =
         lerpParam(from.dynamics.compThresholdDb, to.dynamics.compThresholdDb, t);
     out.dynamics.compRatio = lerpParam(from.dynamics.compRatio, to.dynamics.compRatio, t);
+    // v2.5.522: attack/release del compresor y split HPSS se interpolan
+    // como el resto de continuos (el fundido wet del split tapa el
+    // enganche; la rampa no tiene que hacerlo).
+    out.dynamics.compAttackMs =
+        lerpParam(from.dynamics.compAttackMs, to.dynamics.compAttackMs, t);
+    out.dynamics.compReleaseMs =
+        lerpParam(from.dynamics.compReleaseMs, to.dynamics.compReleaseMs, t);
+    out.split.transientAmount =
+        lerpParam(from.split.transientAmount, to.split.transientAmount, t);
+    out.split.tonalAmount =
+        lerpParam(from.split.tonalAmount, to.split.tonalAmount, t);
     out.dynamics.exciter = lerpParam(from.dynamics.exciter, to.dynamics.exciter, t);
     out.dynamics.voice = lerpParam(from.dynamics.voice, to.dynamics.voice, t);
     out.dynamics.upmixImmersivity =
@@ -288,6 +319,10 @@ int FusedChain::rampHopsFor(const FusedControls& from, const FusedControls& to) 
         std::fabs(to.dynamics.compThresholdDb - from.dynamics.compThresholdDb),
         std::fabs(to.listenerRoom.modalPeakProminenceDb -
                   from.listenerRoom.modalPeakProminenceDb),
+        // v2.5.522 (D1/D4): las proximidades son dB y rampan con la misma
+        // regla (≤0.5 dB por hop).
+        std::fabs(to.spatial.proximityDb - from.spatial.proximityDb),
+        std::fabs(to.field.proximityDb - from.field.proximityDb),
     };
     for (float d : dbDeltas) maxDbDelta = std::max(maxDbDelta, d);
     for (int i = 0; i < 10; ++i) {
@@ -308,6 +343,9 @@ int FusedChain::rampHopsFor(const FusedControls& from, const FusedControls& to) 
         probe.spatial.azimuthDeg != from.spatial.azimuthDeg ||
         probe.spatial.distanceM != from.spatial.distanceM ||
         probe.spatial.width != from.spatial.width ||
+        probe.spatial.spread != from.spatial.spread ||
+        probe.spatial.proximityDb != from.spatial.proximityDb ||
+        probe.spatial.diffuse != from.spatial.diffuse ||
         probe.spatial.wfsSpread != from.spatial.wfsSpread ||
         probe.spatial.hrtfWet != from.spatial.hrtfWet ||
         probe.spatial.upmixImmersivity != from.spatial.upmixImmersivity ||
@@ -323,6 +361,10 @@ int FusedChain::rampHopsFor(const FusedControls& from, const FusedControls& to) 
         probe.field.roomRt60 != from.field.roomRt60 ||
         probe.field.omniAmount != from.field.omniAmount ||
         probe.field.diffuse != from.field.diffuse ||
+        probe.field.spread != from.field.spread ||
+        probe.field.distanceM != from.field.distanceM ||
+        probe.field.proximityDb != from.field.proximityDb ||
+        probe.field.width != from.field.width ||
         probe.listenerRoom.rt60Sec != from.listenerRoom.rt60Sec ||
         probe.listenerRoom.roomSizeM != from.listenerRoom.roomSizeM ||
         probe.listenerRoom.roomWet != from.listenerRoom.roomWet ||
@@ -333,6 +375,10 @@ int FusedChain::rampHopsFor(const FusedControls& from, const FusedControls& to) 
         probe.dynamics.width != from.dynamics.width ||
         probe.dynamics.safety != from.dynamics.safety ||
         probe.dynamics.compRatio != from.dynamics.compRatio ||
+        probe.dynamics.compAttackMs != from.dynamics.compAttackMs ||
+        probe.dynamics.compReleaseMs != from.dynamics.compReleaseMs ||
+        probe.split.transientAmount != from.split.transientAmount ||
+        probe.split.tonalAmount != from.split.tonalAmount ||
         probe.dynamics.exciter != from.dynamics.exciter ||
         probe.dynamics.voice != from.dynamics.voice ||
         probe.dynamics.upmixImmersivity != from.dynamics.upmixImmersivity ||
@@ -418,6 +464,7 @@ void FusedChain::reset() noexcept {
     transducer_.reset();
     tonal_.reset();
     dynamics_.reset();
+    split_.reset();  // 6b. Split HPSS: historia STFT + wet a cero.
     conservation_.reset();  // 8. Conservación: banco + estado de campo a cero.
     // Gemelo + calibración P3: forzar el refresh en el próximo bloque
     // (la escala vuelve a calcularse desde el modo vivo).
@@ -1702,6 +1749,19 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
             d10DryL = d10DryL_.data();
             d10DryR = d10DryR_.data();
         }
+
+        // ── 6b. SPLIT ESTRUCTURAL HPSS (v2.5.522, FORMATO .ivanna) ─────
+        // Etapa de acondicionamiento a la entrada de la cadena, ANTES de
+        // NEURO·Ω y del splitter APEX: la señal COMPLETA (no solo el
+        // sostenido) pasa por la separación transitorio/tonal. No
+        // reordena los 7 operadores canónicos. En bypass (controles
+        // neutros) no toca el buffer (bit-exacto, latencia 0); con el
+        // split activo la STFT retrasa 384 muestras y el fundido wet
+        // ~20 ms tapa el enganche. Los controles se re-fijan por chunk
+        // (cubre la rampa S12: userControls_ ya es el valor interpolado
+        // vigente en este chunk).
+        split_.setControls(userControls_.split);
+        split_.process(l, r, chunk);
 
         if (apex) {
             // ── APEX 1: separar transitorio/sostenido (muestra a muestra) ──

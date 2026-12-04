@@ -194,6 +194,14 @@ public:
         double inEnergy = 0.0, outEnergy = 0.0;
         float azimuthDeg = 0.f, curvature = 0.f, safBiasDeg = 0.f;
         bool datasetLoaded = false;   // false => sintesis analitica (Rayleigh), no HRIR medidas
+        // SAF (v2.5.522): el vector latente q[7] EFECTIVAMENTE APLICADO
+        // por setSafLatentQ() (no el deseado del snapshot) + su validez.
+        // safQValid=false = nunca llegó un q válido: el HRTF corre con
+        // sus defaults (curvatura 0.15, sesgo 0). Es el read-back de
+        // aplicación que faltaba: q[0]/q[1] ya se reflejaban indirecto en
+        // curvature/safBiasDeg, pero q[2..6] y el vector completo no.
+        float safQ[7]{};              // vector latente aplicado
+        bool safQValid = false;       // true = un q válido llegó y se aplicó
     };
     Evidence evidence() const noexcept {
         Evidence e;
@@ -207,6 +215,11 @@ public:
         e.curvature = m_intrinsicCurvature.load(std::memory_order_relaxed);
         e.safBiasDeg = m_safAzimuthBias.load(std::memory_order_relaxed);
         e.datasetLoaded = m_datasetLoaded || m_sofaLoaded;
+        // SAF: copia del q aplicado (mismo hilo de audio que lo escribe
+        // en setSafLatentQ; lectura directa sin atomic por elemento: el
+        // flag de validez es el atomic que ordena la publicación).
+        e.safQValid = m_safQValid.load(std::memory_order_acquire);
+        for (int i = 0; i < 7; ++i) e.safQ[i] = m_safQ[i];
         return e;
     }
 

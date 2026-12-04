@@ -91,6 +91,10 @@ struct PendingPerceptual {
     float holosEqTiltDb{kPerceptualAbsent};
     float holosEqFreq{kPerceptualAbsent};
 
+    // OmniField (ABI v20, 2026-12-03, v2.5.522, D5): amount propio 0..1.
+    // Lo empuja la app ("omniAmount", slider OmniField de OPERADORES).
+    float omniAmount{kPerceptualAbsent};
+
     // Φ (HyperState) + Volterra (ABI v13, 0038+0040): paridad Ruta B.
     float hyperAmount{kPerceptualAbsent};
     float hyperPreset{kPerceptualAbsent};
@@ -183,6 +187,16 @@ struct PendingPerceptual {
     float fusedDynVoice{kPerceptualAbsent};
     float fusedTransducerCorrection{kPerceptualAbsent};
     float fusedHrtfWet{kPerceptualAbsent};
+
+    // FORMATO .ivanna (ABI v20, 2026-12-04, ítems 11-12): attack/release
+    // del compresor + split estructural HPSS. NaN = ausente (se conserva
+    // el vigente). El daemon los aplica al snapshot (fused_*) y el efecto
+    // los empuja a la FusedChain de Ruta B en omega_apply_snapshot.
+    // Rangos = FusedControls::clamp() (Kotlin) / fused_controls.hpp (C++).
+    float fusedCompAttackMs{kPerceptualAbsent};
+    float fusedCompReleaseMs{kPerceptualAbsent};
+    float fusedSplitTransientAmount{kPerceptualAbsent};
+    float fusedSplitTonalAmount{kPerceptualAbsent};
 
     // Comandos adicionales enviados por OmegaEngineBridge / PersistedStateRestorer / DSPState
     // (Fallo 1: el respondedor los rechazaba como "unsupported"; aquí viven
@@ -298,6 +312,7 @@ struct PendingPerceptual {
                !std::isnan(holosEqLow) || !std::isnan(holosEqMid) ||
                !std::isnan(holosEqHigh) || !std::isnan(holosEqPresence) ||
                !std::isnan(holosEqTiltDb) || !std::isnan(holosEqFreq) ||
+               !std::isnan(omniAmount) ||  // ABI v20 (D5)
                !std::isnan(hyperAmount) || !std::isnan(hyperPreset) ||
                !std::isnan(hyperXtcEnabled) || !std::isnan(volterraEnabled) ||
                !std::isnan(npAmount) || !std::isnan(npLgnMix) ||
@@ -330,6 +345,8 @@ struct PendingPerceptual {
                !std::isnan(fusedTrimDb) || !std::isnan(fusedLoudnessComp) ||
                !std::isnan(fusedDynSafety) || !std::isnan(fusedDynVoice) ||
                !std::isnan(fusedTransducerCorrection) || !std::isnan(fusedHrtfWet) ||
+               !std::isnan(fusedCompAttackMs) || !std::isnan(fusedCompReleaseMs) ||
+               !std::isnan(fusedSplitTransientAmount) || !std::isnan(fusedSplitTonalAmount) ||
                !std::isnan(intensity) || !std::isnan(targetGain) ||
                !std::isnan(compAmount) || !std::isnan(excRed) ||
                !std::isnan(roomRt60S) || !std::isnan(roomWet) || !std::isnan(roomIdx) ||
@@ -391,6 +408,8 @@ struct PendingPerceptual {
         IVANNA_PERCEPTUAL_MERGE(holosEqPresence);
         IVANNA_PERCEPTUAL_MERGE(holosEqTiltDb);
         IVANNA_PERCEPTUAL_MERGE(holosEqFreq);
+        // ABI v20 (D5): amount propio de OmniField.
+        IVANNA_PERCEPTUAL_MERGE(omniAmount);
         IVANNA_PERCEPTUAL_MERGE(hyperAmount);
         IVANNA_PERCEPTUAL_MERGE(hyperPreset);
         IVANNA_PERCEPTUAL_MERGE(hyperXtcEnabled);
@@ -457,6 +476,11 @@ struct PendingPerceptual {
         IVANNA_PERCEPTUAL_MERGE(fusedDynVoice);
         IVANNA_PERCEPTUAL_MERGE(fusedTransducerCorrection);
         IVANNA_PERCEPTUAL_MERGE(fusedHrtfWet);
+        // ABI v20 (FORMATO .ivanna, 2026-12-04): attack/release + split HPSS.
+        IVANNA_PERCEPTUAL_MERGE(fusedCompAttackMs);
+        IVANNA_PERCEPTUAL_MERGE(fusedCompReleaseMs);
+        IVANNA_PERCEPTUAL_MERGE(fusedSplitTransientAmount);
+        IVANNA_PERCEPTUAL_MERGE(fusedSplitTonalAmount);
         IVANNA_PERCEPTUAL_MERGE(intensity);
         IVANNA_PERCEPTUAL_MERGE(targetGain);
         IVANNA_PERCEPTUAL_MERGE(compAmount);
@@ -603,6 +627,13 @@ inline void applyPendingPerceptual(ivanna::OmegaDspSnapshot& s,
         s.holos_eq_tilt_db = std::clamp(p.holosEqTiltDb, -12.f, 12.f);
     if (!std::isnan(p.holosEqFreq))
         s.holos_eq_freq = std::clamp(p.holosEqFreq, 20.f, 20000.f);
+
+    // OmniField (ABI v20, D5): amount propio 0..1 (default del snapshot
+    // 1.0 = campo pleno). Sin puerta de bocinas propia: la puerta Genezi
+    // de FusedField ya lleva omniAmount a 0 en SPEAKERS/GENEZI
+    // (518-V1 F2); en audífonos manda el usuario.
+    if (!std::isnan(p.omniAmount))
+        s.omni_amount = std::clamp(p.omniAmount, 0.f, 1.f);
 
     // Φ + Volterra (ABI v13, 0038+0040): paridad Ruta B. Volterra se
     // gobierna por el bit OMEGA_FLAG_VOLTERRA_ON en flags (el efecto lo
@@ -780,6 +811,16 @@ inline void applyPendingPerceptual(ivanna::OmegaDspSnapshot& s,
         s.fused_transducer_correction = std::clamp(p.fusedTransducerCorrection, 0.f, 1.f);
     if (!std::isnan(p.fusedHrtfWet))
         s.fused_hrtf_wet = std::clamp(p.fusedHrtfWet, 0.f, 1.f);
+    // FORMATO .ivanna (ABI v20): attack/release del compresor + split HPSS.
+    // Clamps de DynamicsControls/SplitControls (fused_controls.hpp).
+    if (!std::isnan(p.fusedCompAttackMs))
+        s.fused_comp_attack_ms = std::clamp(p.fusedCompAttackMs, 0.1f, 500.f);
+    if (!std::isnan(p.fusedCompReleaseMs))
+        s.fused_comp_release_ms = std::clamp(p.fusedCompReleaseMs, 10.f, 5000.f);
+    if (!std::isnan(p.fusedSplitTransientAmount))
+        s.fused_split_transient_amount = std::clamp(p.fusedSplitTransientAmount, 0.f, 1.f);
+    if (!std::isnan(p.fusedSplitTonalAmount))
+        s.fused_split_tonal_amount = std::clamp(p.fusedSplitTonalAmount, 0.f, 1.f);
 
     // ── Fallo 1: el resto del protocolo real de la app ─────────────────
     if (!std::isnan(p.intensity)) s.intensity = std::clamp(p.intensity, 0.f, 1.f);
@@ -948,10 +989,43 @@ inline void applyPendingPerceptual(ivanna::OmegaDspSnapshot& s,
     }
 
     if (p.hasPfParams) {
+        // v2.5.522 (EQ pestaña EQ en Ruta B, auditoría 521 §3.12 ítem 2):
+        // PF[8..11] (low/mid/high/presence de la pestaña EQ, DSPState) →
+        // holos_eq_* (la EQ de 4 bandas que SÍ suena en Ruta B vía
+        // setHolosEq → sync → tonal.lowDb/midDb/highDb/presenceDb).
+        // Mismo patrón que pf[3]/pf[4] → compresor. Los valores PF son
+        // ±18 dB (DSPState) y holos_eq clampa a ±12 dB, igual que la EQ
+        // de ARMONÍA. REGLA DERIVA-SOLO-SI-CAMBIA: el array PF completo
+        // llega en CADA tick de CUALQUIER slider de DSPState
+        // (pushToNative), así que derivar incondicionalmente pisaría la
+        // EQ de ARMONÍA al mover p. ej. el drive, y en el restore de
+        // arranque impondría la curva Magistral (2.2/0.8/1.8/1.6) sobre
+        // el plano de ARMONÍA (0). Solo se deriva la banda cuyo valor PF
+        // realmente cambió respecto al snapshot acumulado; mover un
+        // slider no-EQ no toca holos_eq. Contención residual (igual que
+        // el compresor pf[3]/pf[4]): las dos UIs comparten UN slot de 4
+        // bandas y gana el último push. La puerta SPEAKERS/GENEZI de
+        // abajo pone holos_eq_* a 0 igual que con la EQ de ARMONÍA.
+        // PF[12] (maestro, volumen): SIN efecto vivo en Ruta B — no hay
+        // slot de ganancia maestra en la cadena fusionada ni en el
+        // snapshot; el único slot con forma de ganancia (fused_trim_db)
+        // es el compensador P8 (lo escriben el slider Trim y los
+        // perfiles .ivanna.json) y secuestrarlo rompería su
+        // compensación. Pendiente: campo nuevo de snapshot + ganancia
+        // post-cadena, con decisión de UI (volumen vs trim).
+        float oldPfEq[4] = {s.pf_params[8], s.pf_params[9],
+                            s.pf_params[10], s.pf_params[11]};
         for (int i = 0; i < 13; ++i) s.pf_params[i] = p.pfParams[i];
         if (s.pf_params[3] != 0.f || s.pf_params[4] != 0.f) {
             s.compressor = std::min(-0.5f, -24.f + s.pf_params[3] * 24.f);
             s.comp_amount = std::min(1.f, std::max(0.f, s.pf_params[4] * 19.f / 7.f));
+        }
+        float* holosEqOut[4] = {&s.holos_eq_low, &s.holos_eq_mid,
+                                &s.holos_eq_high, &s.holos_eq_presence};
+        for (int b = 0; b < 4; ++b) {
+            const float v = s.pf_params[8 + b];
+            if (std::isfinite(v) && v != oldPfEq[b])
+                *holosEqOut[b] = std::clamp(v, -12.f, 12.f);
         }
     }
     // PF de un solo slot (texto SET_PF_<NOMBRE>:<v>): se aplica DESPUÉS
@@ -959,9 +1033,19 @@ inline void applyPendingPerceptual(ivanna::OmegaDspSnapshot& s,
     if (p.pfSingleIdx >= 0 && p.pfSingleIdx < 13 && !std::isnan(p.pfSingleValue)) {
         static const float kPfLo[13] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 20.f, 0.1f, -18.f, -18.f, -18.f, -18.f, -18.f};
         static const float kPfHi[13] = {4.f, 1.f, 1.f, 1.f, 1.f, 1.f, 20000.f, 10.f, 18.f, 18.f, 18.f, 18.f, 18.f};
+        // Deriva-solo-si-cambia (misma regla que el array): un push de un
+        // solo slot con el mismo valor no pisa la EQ de ARMONÍA.
+        const float oldSingle = s.pf_params[p.pfSingleIdx];
         s.pf_params[p.pfSingleIdx] = std::clamp(p.pfSingleValue, kPfLo[p.pfSingleIdx], kPfHi[p.pfSingleIdx]);
         if (p.pfSingleIdx == 3) s.compressor = std::min(-0.5f, -24.f + s.pf_params[3] * 24.f);
         if (p.pfSingleIdx == 4) s.comp_amount = std::min(1.f, std::max(0.f, s.pf_params[4] * 19.f / 7.f));
+        if (p.pfSingleIdx >= 8 && p.pfSingleIdx <= 11 &&
+            s.pf_params[p.pfSingleIdx] != oldSingle) {
+            float* holosEqOut[4] = {&s.holos_eq_low, &s.holos_eq_mid,
+                                    &s.holos_eq_high, &s.holos_eq_presence};
+            *holosEqOut[p.pfSingleIdx - 8] =
+                std::clamp(s.pf_params[p.pfSingleIdx], -12.f, 12.f);
+        }
     }
 
     // ── M1 (auditoría 39, 2026-12-01): la puerta de bocinas se hace cumplir

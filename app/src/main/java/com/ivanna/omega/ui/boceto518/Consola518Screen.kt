@@ -440,7 +440,11 @@ fun Consola518Screen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             StatCard518(
-                value = if (thdDb.isFinite()) "%.1f".format(thdDb) else "-180.8",
+                // v2.5.522 (auditoría 521 §5, ítem 14): SIN fallback
+                // inventado. Antes, sin lectura, mostraba "-180.8" con
+                // pinta de medido. Ahora muestra la lectura real o "—"
+                // (neutro, sin lectura): nunca un número sin medir.
+                value = if (thdDb.isFinite()) "%.1f".format(thdDb) else "—",
                 label = "PISO THD+N · MOTOR 64-BIT",
                 modifier = Modifier.weight(1f)
             )

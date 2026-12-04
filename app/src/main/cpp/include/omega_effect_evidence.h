@@ -26,6 +26,13 @@ inline constexpr uint32_t OMEGA_EFFECT_EVIDENCE_VERSION = 3u;
 // y el precreate del daemon; 0043). El struct cabe dentro (static_assert).
 inline constexpr std::size_t OMEGA_EFFECT_EVIDENCE_SIZE = 256;
 
+// D10 (v2.5.522): códigos de volterraKernelDevice (EffectEvidence).
+// El id textual vive en el .ivk1; aquí va el código (presupuesto 256 B).
+inline constexpr uint32_t kVolterraKernelDeviceNone = 0;
+inline constexpr uint32_t kVolterraKernelDeviceMotoG85Pz1d = 1;
+inline constexpr uint32_t kVolterraKernelDeviceMotoG85Genezy = 2;
+inline constexpr uint32_t kVolterraKernelDeviceOther = 3;
+
 struct alignas(8) EffectEvidence {
     uint32_t magic;
     uint32_t version;
@@ -51,6 +58,24 @@ struct alignas(8) EffectEvidence {
     uint64_t omniProcessCalls, omniBlocksRendered, omniFramesRendered;
     float    omniAppliedAmount, omniConvergenceR, omniSceneAzimuthDeg, omniDiffuseness;
     uint32_t omniFault;  // 1 = fault latcheado (bypass), 0 = ok
+    // D10 (v2.5.522): telemetría del kernel VOLTERRA·Ω del transductor
+    // fusionado (Ruta B). 1 = un .ivk1 medido está cargado y es el
+    // kernel efectivo (0 = identidad: sin kernel o sin kernel efectivo).
+    // device: código del dispositivo del kernel activo (el id es cadena
+    // en el .ivk1, pero el presupuesto es 256 B — ver static_assert — y
+    // la cadena de 16 B no cabe junto al q SAF: se codifica. 0 = ninguno,
+    // 1 = MOTO_G85_PZ1D, 2 = MOTO_G85_GENEZY, 3 = otro id (desconocido;
+    // el id exacto queda en el log del efecto al cargar). Añadidos AL
+    // FINAL, sin tocar el orden ni los offsets anteriores, y la versión
+    // sigue 3 (mismo precedente que los campos omni de la v2.5.380).
+    // Total: 212 + 4 + 4 + 28 + 4 = 252 ≤ 256 (4 B libres).
+    uint32_t volterraKernelLoaded;  // 1 = kernel efectivo cargado, 0 = no
+    uint32_t volterraKernelDevice;  // código (ver kVolterraKernelDevice*)
+    // SAF (v2.5.522): read-back del vector latente q[7] APLICADO por el
+    // HRTF (no el deseado del snapshot) + validez. 0 = nunca llegó un q
+    // válido. Añadidos AL FINAL (misma regla que los campos omni/volterra).
+    float    safQ[7];           // vector latente aplicado por el HRTF
+    uint32_t safQValid;        // 1 = un q válido llegó y se aplicó
 };
 static_assert(sizeof(EffectEvidence) <= OMEGA_EFFECT_EVIDENCE_SIZE, "EffectEvidence excede OMEGA_EFFECT_EVIDENCE_SIZE");
 

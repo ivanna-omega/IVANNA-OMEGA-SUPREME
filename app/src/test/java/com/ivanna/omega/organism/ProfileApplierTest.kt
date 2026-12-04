@@ -552,6 +552,12 @@ class ProfileApplierTest {
         assertEquals(-4.0f, ivanna.tonal.trimDb!!)
         assertEquals(-12.0f, ivanna.dynamics.compThresholdDb!!)
         assertEquals(2.0f, ivanna.dynamics.compRatio!!)
+        // v2.5.522 (FORMATO .ivanna): attack/release y split ya se
+        // traducen (antes se validaban pero no llegaban al perfil).
+        assertEquals(10.0f, ivanna.dynamics.compAttackMs!!)
+        assertEquals(120.0f, ivanna.dynamics.compReleaseMs!!)
+        assertEquals(0.55f, ivanna.split.transientAmount!!)
+        assertEquals(1.0f, ivanna.split.tonalAmount!!)
         assertEquals(1.0f, ivanna.volterra.correction) // volterra_enabled=true → on
         // Herencia de la base: nada inventado.
         assertEquals(0.5f, ivanna.audioEngine.gain)

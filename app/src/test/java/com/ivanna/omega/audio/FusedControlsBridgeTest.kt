@@ -165,6 +165,47 @@ class FusedControlsBridgeTest {
     }
 
     @Test
+    fun `attack-release y split viajan a Ruta B en AUTO y en MANUAL`() {
+        // v2.5.522 (FORMATO .ivanna, ítems 11-12): attack/release del
+        // compresor + split estructural HPSS viajan como 4 claves propias
+        // (compAttackMs, compReleaseMs, splitTransientAmount,
+        // splitTonalAmount). NO son campos del cerebro (F3b no las quita
+        // en AUTO: el cerebro no escribe attack/release ni split), así que
+        // viajan en ambos modos — a diferencia de "compressor" /
+        // "harmonicGain", que en AUTO las quita el gate del cerebro.
+        val controls = distinctiveControls().copy(
+            dynamics = distinctiveControls().dynamics.copy(
+                compAttackMs = 10.0f,
+                compReleaseMs = 120.0f,
+            ),
+            split = SplitControls(
+                transientAmount = 0.46f,
+                tonalAmount = 1.0f,
+            ),
+        )
+        // AUTO (distinctiveControls lleva brain.mode = AUTO).
+        val autoFields = FusedControlsBridge.buildFusedPerceptualFields(controls)
+        assertEquals(10.0f, autoFields["compAttackMs"]!!, 0.0f)
+        assertEquals(120.0f, autoFields["compReleaseMs"]!!, 0.0f)
+        assertEquals(0.46f, autoFields["splitTransientAmount"]!!, 0.0f)
+        assertEquals(1.0f, autoFields["splitTonalAmount"]!!, 0.0f)
+        // MANUAL: mismo mapa para estas 4 claves.
+        val manual = controls.copy(brain = BrainControls(mode = FusedBrainMode.MANUAL))
+        val manualFields = FusedControlsBridge.buildFusedPerceptualFields(manual)
+        assertEquals(10.0f, manualFields["compAttackMs"]!!, 0.0f)
+        assertEquals(120.0f, manualFields["compReleaseMs"]!!, 0.0f)
+        assertEquals(0.46f, manualFields["splitTransientAmount"]!!, 0.0f)
+        assertEquals(1.0f, manualFields["splitTonalAmount"]!!, 0.0f)
+        // Defaults: attack 5 / release 100 (= sonido de la 521) y split
+        // en bypass (0.0, 1.0).
+        val defaults = FusedControlsBridge.buildFusedPerceptualFields(FusedControls())
+        assertEquals(5.0f, defaults["compAttackMs"]!!, 0.0f)
+        assertEquals(100.0f, defaults["compReleaseMs"]!!, 0.0f)
+        assertEquals(0.0f, defaults["splitTransientAmount"]!!, 0.0f)
+        assertEquals(1.0f, defaults["splitTonalAmount"]!!, 0.0f)
+    }
+
+    @Test
     fun `el constructor unico estampa outputMode 1-2-3 y el mapa no lo lleva`() {
         // Unificación 2.5.509 (paso 3): outputMode lo estampa
         // PerceptualStatePayload.buildSet desde el modo publicado

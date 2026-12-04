@@ -177,11 +177,20 @@ void FusedBrain::runAnalysisChunk(const float* l, const float* r, int n) noexcep
 void FusedBrain::runActuationChunk(double* l, double* r, int n) noexcept {
     if (l == nullptr || r == nullptr || n <= 0) return;
 
-    // Bucle cerrado: compute(0) usa el contador interno de bloques
-    // (reloj monotónico propio, sin depender del reloj del sistema).
-    // Sin frames de sensor frescos devuelve identidad (fail-closed) y
-    // la NeuroBandEq queda en bypass bit-exacto.
-    const ivanna::neuromorphic::NeuroAdjustments adj = loop_.compute(0);
+    // Bucle cerrado: compute() con el reloj monotónico REAL
+    // (monotonicNowUs, CLOCK_MONOTONIC en µs — el mismo dominio que
+    // usan ingest() y los bucles legacy). D16 (v2.5.522): antes era
+    // compute(0), que usa el contador interno de bloques como "ahora"
+    // (~2.7 ms por bloque desde el arranque); los frames reales traen
+    // timestamp CLOCK_MONOTONIC (~10^12 µs) y la frescura (now >= last,
+    // now-last <= 250 ms) NUNCA era cierta — el bucle era identidad
+    // siempre, incluso con sensor real alimentando ingest(). Con el reloj
+    // real, un frame fresco (< 250 ms) activa el bucle; sin frames
+    // frescos devuelve identidad (fail-closed) y la NeuroBandEq queda en
+    // bypass bit-exacto. clock_gettime por vDSO, sin syscall: mismo
+    // patrón que los bucles legacy (IvannaFusionEngine::updateNeuroLoop).
+    const ivanna::neuromorphic::NeuroAdjustments adj =
+        loop_.compute(ivanna::neuromorphic::monotonicNowUs());
     std::array<float, ivanna::neuromorphic::kNeuroBands> gains = adj.gainDb;
     // FALLO 4 (2026-11-18): en neutro (cola de fundido a neutro) la
     // ganancia de actuación se escala por el fade vigente del NPE

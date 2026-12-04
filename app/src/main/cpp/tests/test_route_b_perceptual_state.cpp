@@ -346,6 +346,129 @@ int main() {
         }
     }
 
+    // 11. v2.5.522 (EQ pestaña EQ en Ruta B, auditoría 521 §3.12 ítem 2):
+    // PF[8..11] (low/mid/high/presence de la pestaña EQ, DSPState) se
+    // derivan a holos_eq_* (la EQ que suena en Ruta B). REGLA
+    // DERIVA-SOLO-SI-CAMBIA: el array PF completo llega en cada tick de
+    // cualquier slider de DSPState, así que solo la banda que cambió
+    // toca holos_eq (mover el drive o re-emitir los defaults NO pisa la
+    // EQ de ARMONÍA). PF[12] (maestro) NO se deriva: sin slot vivo.
+    {
+        CommandPlaneState st;
+        ivanna::OmegaDspSnapshot snap = ivanna::OmegaDspSnapshot::makeDefault();
+        check(snap.holos_eq_low == 0.f, "pf-eq: makeDefault holos_eq_low 0");
+        check(snap.pf_params[8] == 2.2f, "pf-eq: makeDefault pf low 2.2 (Magistral)");
+        // 11a. Re-emitir el array idéntico a los defaults NO deriva:
+        // el restore de arranque no impone la Magistral sobre ARMONÍA.
+        {
+            const std::string r = handleCommand(
+                "{\"action\":\"SET_PF_PARAMS\",\"params\":[0.48,0.38,0.72,0.35,0.08,0.72,1000.0,0.707,2.2,0.8,1.8,1.6,0.8]}",
+                st);
+            check(contains(r, "\"ok\":true"), "pf-eq: SET_PF_PARAMS identico ok");
+            PendingPerceptual p;
+            check(takePendingPerceptual(st, p), "pf-eq: identico take");
+            applyPendingPerceptual(snap, p);
+            check(snap.holos_eq_low == 0.f, "pf-eq: array identico NO deriva low (sigue 0)");
+            check(snap.holos_eq_mid == 0.f, "pf-eq: array identico NO deriva mid (sigue 0)");
+            check(snap.holos_eq_high == 0.f, "pf-eq: array identico NO deriva high (sigue 0)");
+            check(snap.holos_eq_presence == 0.f, "pf-eq: array identico NO deriva presence (sigue 0)");
+        }
+        // 11b. Cambiar solo low (2.2 -> 5.0) deriva SOLO low.
+        {
+            const std::string r = handleCommand(
+                "{\"action\":\"SET_PF_PARAMS\",\"params\":[0.48,0.38,0.72,0.35,0.08,0.72,1000.0,0.707,5.0,0.8,1.8,1.6,0.8]}",
+                st);
+            check(contains(r, "\"ok\":true"), "pf-eq: SET_PF_PARAMS low 5.0 ok");
+            PendingPerceptual p;
+            check(takePendingPerceptual(st, p), "pf-eq: low 5.0 take");
+            applyPendingPerceptual(snap, p);
+            check(snap.holos_eq_low == 5.0f, "pf-eq: low 2.2->5.0 deriva holos_eq_low 5.0");
+            check(snap.holos_eq_mid == 0.f, "pf-eq: mid intacto tras cambiar low");
+            check(snap.holos_eq_high == 0.f, "pf-eq: high intacto tras cambiar low");
+            check(snap.pf_params[8] == 5.0f, "pf-eq: pf low guardado 5.0");
+        }
+        // 11c. Clamp ±12 dB: presence 20.0 -> 12.0.
+        {
+            const std::string r = handleCommand(
+                "{\"action\":\"SET_PF_PARAMS\",\"params\":[0.48,0.38,0.72,0.35,0.08,0.72,1000.0,0.707,5.0,0.8,1.8,20.0,0.8]}",
+                st);
+            check(contains(r, "\"ok\":true"), "pf-eq: SET_PF_PARAMS presence 20 ok");
+            PendingPerceptual p;
+            check(takePendingPerceptual(st, p), "pf-eq: presence 20 take");
+            applyPendingPerceptual(snap, p);
+            check(snap.holos_eq_presence == 12.f, "pf-eq: presence 20 clampa a 12.0");
+            check(snap.holos_eq_low == 5.0f, "pf-eq: low conserva 5.0");
+        }
+        // 11d. Mover solo el drive NO toca la EQ (regla deriva-si-cambia).
+        {
+            const std::string r = handleCommand(
+                "{\"action\":\"SET_PF_PARAMS\",\"params\":[1.0,0.38,0.72,0.35,0.08,0.72,1000.0,0.707,5.0,0.8,1.8,20.0,0.8]}",
+                st);
+            check(contains(r, "\"ok\":true"), "pf-eq: SET_PF_PARAMS drive 1.0 ok");
+            PendingPerceptual p;
+            check(takePendingPerceptual(st, p), "pf-eq: drive 1.0 take");
+            applyPendingPerceptual(snap, p);
+            check(snap.holos_eq_low == 5.0f, "pf-eq: drive no toca low (5.0)");
+            check(snap.holos_eq_presence == 12.f, "pf-eq: drive no toca presence (12.0)");
+        }
+        // 11e. Un solo slot (texto SET_PF_MID, vía handleTextCommand)
+        // deriva solo esa banda.
+        {
+            const std::string r = handleTextCommand("SET_PF_MID:4.0", st);
+            check(contains(r, "\"ok\":true"), "pf-eq: SET_PF_MID:4.0 ok");
+            PendingPerceptual p;
+            check(takePendingPerceptual(st, p), "pf-eq: single MID take");
+            applyPendingPerceptual(snap, p);
+            check(snap.holos_eq_mid == 4.0f, "pf-eq: single MID deriva holos_eq_mid 4.0");
+            check(snap.holos_eq_low == 5.0f, "pf-eq: single MID no toca low");
+        }
+        // 11f. PF[12] (maestro) NO se deriva a ningún slot de ganancia.
+        {
+            const std::string r = handleTextCommand("SET_PF_MASTER:6.0", st);
+            check(contains(r, "\"ok\":true"), "pf-eq: SET_PF_MASTER:6.0 ok");
+            PendingPerceptual p;
+            check(takePendingPerceptual(st, p), "pf-eq: single MASTER take");
+            applyPendingPerceptual(snap, p);
+            check(snap.pf_params[12] == 6.0f, "pf-eq: pf master guardado 6.0");
+            check(snap.fused_trim_db == 0.f, "pf-eq: master NO secuestra fused_trim_db (sigue 0)");
+            check(snap.holos_eq_low == 5.0f, "pf-eq: master no toca low");
+        }
+    }
+
+    // 12. v2.5.522 (D5, ABI v20): amount propio de OmniField en Ruta B.
+    {
+        CommandPlaneState st;
+        ivanna::OmegaDspSnapshot snap = ivanna::OmegaDspSnapshot::makeDefault();
+        check(snap.omni_amount == 1.0f, "omni: makeDefault omni_amount 1.0");
+        ivanna::OmegaDspSnapshot neut = ivanna::OmegaDspSnapshot::makeNeutral();
+        check(neut.omni_amount == 0.0f, "omni: makeNeutral omni_amount 0.0");
+        const std::string r = handleCommand(
+            "{\"action\":\"SET_PERCEPTUAL_STATE\",\"omniAmount\":0.5}", st);
+        check(contains(r, "\"ok\":true"), "omni: SET omniAmount 0.5 ok");
+        PendingPerceptual p;
+        check(takePendingPerceptual(st, p), "omni: take true");
+        check(!std::isnan(p.omniAmount) && p.omniAmount == 0.5f, "omni: parseado 0.5");
+        applyPendingPerceptual(snap, p);
+        check(snap.omni_amount == 0.5f, "omni: snapshot omni_amount 0.5");
+        // Clamp 0..1.
+        const std::string r2 = handleCommand(
+            "{\"action\":\"SET_PERCEPTUAL_STATE\",\"omniAmount\":5.0}", st);
+        check(contains(r2, "\"ok\":true"), "omni: clamp ok");
+        PendingPerceptual p2;
+        check(takePendingPerceptual(st, p2), "omni: clamp take");
+        applyPendingPerceptual(snap, p2);
+        check(snap.omni_amount == 1.0f, "omni: 5.0 clampa a 1.0");
+        // Ausente = se conserva (merge parcial).
+        const std::string r3 = handleCommand(
+            "{\"action\":\"SET_PERCEPTUAL_STATE\",\"orbeAmount\":0.25}", st);
+        check(contains(r3, "\"ok\":true"), "omni: merge parcial ok");
+        PendingPerceptual p3;
+        check(takePendingPerceptual(st, p3), "omni: merge parcial take");
+        applyPendingPerceptual(snap, p3);
+        check(snap.omni_amount == 1.0f, "omni: ausente conserva 1.0");
+        check(snap.orbe_amount == 0.25f, "omni: orbe 0.25 aplicado");
+    }
+
     std::printf("test_route_b_perceptual_state: %d pasan, %d fallan\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

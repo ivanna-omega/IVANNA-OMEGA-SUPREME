@@ -14,6 +14,7 @@ import com.ivanna.omega.audio.FusedSpatialMode
 import com.ivanna.omega.audio.FusedTonalCurve
 import com.ivanna.omega.audio.ListenerRoomControls
 import com.ivanna.omega.audio.SpatialControls
+import com.ivanna.omega.audio.SplitControls
 import com.ivanna.omega.audio.TonalControls
 import com.ivanna.omega.audio.TransducerControls
 
@@ -1269,9 +1270,16 @@ class ParameterStore(context: Context) {
         e.putFloat("fused_dyn_safety", cl.dynamics.safety)
         e.putFloat("fused_dyn_comp_threshold_db", cl.dynamics.compThresholdDb)
         e.putFloat("fused_dyn_comp_ratio", cl.dynamics.compRatio)
+        // v2.5.522: attack/release del compresor (sin estas claves el
+        // valor se perdía en cada reinicio).
+        e.putFloat("fused_dyn_comp_attack_ms", cl.dynamics.compAttackMs)
+        e.putFloat("fused_dyn_comp_release_ms", cl.dynamics.compReleaseMs)
         e.putFloat("fused_dyn_exciter", cl.dynamics.exciter)
         e.putFloat("fused_dyn_voice", cl.dynamics.voice)
         e.putFloat("fused_dyn_upmix_immersivity", cl.dynamics.upmixImmersivity)
+        // v2.5.522: split estructural HPSS.
+        e.putFloat("fused_split_transient_amount", cl.split.transientAmount)
+        e.putFloat("fused_split_tonal_amount", cl.split.tonalAmount)
         // NEURO·Ω (cerebro)
         e.putInt("fused_brain_mode", cl.brain.mode.jni)
         e.putFloat("fused_brain_adaptation", cl.brain.adaptation)
@@ -1371,6 +1379,10 @@ class ParameterStore(context: Context) {
                 compThresholdDb = safeGetFloat(
                     "fused_dyn_comp_threshold_db", def.dynamics.compThresholdDb),
                 compRatio = safeGetFloat("fused_dyn_comp_ratio", def.dynamics.compRatio),
+                compAttackMs = safeGetFloat(
+                    "fused_dyn_comp_attack_ms", def.dynamics.compAttackMs),
+                compReleaseMs = safeGetFloat(
+                    "fused_dyn_comp_release_ms", def.dynamics.compReleaseMs),
                 exciter = safeGetFloat("fused_dyn_exciter", def.dynamics.exciter),
                 voice = safeGetFloat("fused_dyn_voice", def.dynamics.voice),
                 upmixImmersivity = safeGetFloat(
@@ -1387,6 +1399,13 @@ class ParameterStore(context: Context) {
                 phaseCoherence = safeGetFloat(
                     "fused_consv_phase_coherence", def.conservation.phaseCoherence),
                 inertia = safeGetFloat("fused_consv_inertia", def.conservation.inertia),
+            ),
+            // v2.5.522: split estructural HPSS.
+            split = SplitControls(
+                transientAmount = safeGetFloat(
+                    "fused_split_transient_amount", def.split.transientAmount),
+                tonalAmount = safeGetFloat(
+                    "fused_split_tonal_amount", def.split.tonalAmount),
             ),
         ).clamp()
     }

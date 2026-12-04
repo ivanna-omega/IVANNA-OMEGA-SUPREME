@@ -43,14 +43,17 @@ import kotlinx.serialization.json.JsonObject
  *
  * Límites honestos (campos del archivo SIN slot en FusedControls/DSPState
  * hoy, se parsean y se guardan pero NO se aplican):
- *  - structural_split.transient_amount/tonal_amount: el operador Split
- *    estructural aún no existe en el DSP (diseño en
- *    analysis-ivanna/STRUCTURAL_SPLIT_DISENO_2026-11-19.md). Cuando se
- *    construya, leerá estos valores del archivo.
- *  - compressor.attack_ms/release_ms: DynamicsControls no tiene slot.
  *  - eq_bands_db: solo viajan las 4 bandas con slot (low/mid/high/
  *    presence); las otras 6 (sub, lowmid, highmid, air, ultra) quedan en
  *    la huella para uso futuro.
+ *
+ * Resueltos en v2.5.522 (FORMATO .ivanna, ítems 11-12 de la auditoría 521):
+ *  - structural_split.transient_amount/tonal_amount: el operador Split
+ *    estructural YA existe en el DSP (fused/fused_split.hpp, HPSS por
+ *    STFT) y viaja por FusedControls.split (Ruta A) y por el snapshot
+ *    ABI v20 (Ruta B).
+ *  - compressor.attack_ms/release_ms: DynamicsControls YA tiene slot
+ *    (compAttackMs/compReleaseMs, defaults 5/100 ms = sonido de la 521).
  */
 
 // ── Esquema del archivo ─────────────────────────────────────────────────────
@@ -65,7 +68,11 @@ data class IvannaOmegaCompressor(
 
 @Serializable
 data class IvannaOmegaStructuralSplit(
-    val transient_amount: Float = 0.55f,
+    // v2.5.522: default 0.0 = sin split (fail-closed, diseño
+    // STRUCTURAL_SPLIT_DISENO §4: default OFF; el bypass es bit-exacto).
+    // Antes era 0.55: un archivo sin sección split habría encendido el
+    // HPSS y cambiado el sonido respecto a la 521.
+    val transient_amount: Float = 0.0f,
     val tonal_amount: Float = 1.0f,
     val transient_energy_ratio: Float = 0.0f,
     val tonal_energy_ratio: Float = 1.0f,
@@ -190,7 +197,15 @@ fun IvannaOmegaFile.toFusedControls(current: FusedControls): FusedControls {
         dynamics = current.dynamics.copy(
             compThresholdDb = e.compressor.threshold_db,
             compRatio = e.compressor.ratio,
+            // v2.5.522: attack/release YA tienen slot (defaults 5/100 ms).
+            compAttackMs = e.compressor.attack_ms,
+            compReleaseMs = e.compressor.release_ms,
             exciter = e.exciter_amount,
+        ),
+        // v2.5.522: el split estructural YA existe en el DSP (HPSS).
+        split = current.split.copy(
+            transientAmount = e.structural_split.transient_amount,
+            tonalAmount = e.structural_split.tonal_amount,
         ),
         brain = current.brain,
     ).clamp()

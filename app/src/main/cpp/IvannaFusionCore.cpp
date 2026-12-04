@@ -79,6 +79,11 @@ extern std::atomic<bool>  g_temporal_field_auto;
 extern std::atomic<float> g_temporal_arc_tension;
 extern std::atomic<float> g_temporal_arc_impact;
 extern std::atomic<float> g_room_corr_db[10];
+// D8 (v2.5.522): notch modal 171.5 Hz — prominencia medida (0 = OFF) y
+// temperatura; definidos en wfs_controls_bridge.cpp (Ruta A) y
+// wfs_globals_effect.cpp (Ruta B), mismo patrón que g_room_corr_db.
+extern std::atomic<float> g_modal_peak_prominence_db;
+extern std::atomic<float> g_modal_peak_temp_c;
 
 // FIX (distorsion armonica): la aproximacion x/(1+|x|) tenia ~4.8% de error
 // maximo — un saturador al 5% de THD inyectado en la ruta caliente de Ruta B
@@ -216,6 +221,13 @@ void IvannaFusionEngine::syncFusedControlsFromAtomics() noexcept {
     // ORBE·Ω (espacial).
     c.spatial.amount = g_orbe_amount.load(std::memory_order_relaxed);
     c.spatial.distanceM = g_orbe_distance_m.load(std::memory_order_relaxed);
+    // v2.5.522 (D1): spread/proximidad/difuso (antes solo los leía el
+    // camino legacy de rollback; la cadena fusionada fijaba valores
+    // duros). Defaults de los atomics = defaults de SpatialControls
+    // (1.0 / 3.0 / 0.5): sin cambio de sonido.
+    c.spatial.spread = g_orbe_spread.load(std::memory_order_relaxed);
+    c.spatial.proximityDb = g_orbe_proximity_db.load(std::memory_order_relaxed);
+    c.spatial.diffuse = g_orbe_diffuse.load(std::memory_order_relaxed);
     c.spatial.headTracking = g_orbe_head_tracking.load(std::memory_order_relaxed);
     c.spatial.wfsSpread = g_wfs_enabled.load(std::memory_order_relaxed)
                               ? g_wfs_spread.load(std::memory_order_relaxed) : 0.0f;
@@ -225,6 +237,21 @@ void IvannaFusionEngine::syncFusedControlsFromAtomics() noexcept {
     c.field.amount = g_holos_amount.load(std::memory_order_relaxed);
     c.field.phiAmount = g_hyper_amount.load(std::memory_order_relaxed);
     c.field.phiPreset = g_hyper_preset.load(std::memory_order_relaxed);
+    // v2.5.522 (D4): spread/difuso (antes no se sincronizaban: la cadena
+    // sonaba con los defaults del struct, que coinciden con ATREVIDA, y
+    // los sliders eran decorativos) + distancia/proximidad/ancho (antes
+    // quedaban los defaults de HolosParams). Defaults de los atomics =
+    // defaults de FieldControls/HolosParams (1.2 / 0.85 / 0.35 / 6.0 /
+    // 1.0): sin cambio de sonido.
+    c.field.spread = g_holos_spread.load(std::memory_order_relaxed);
+    c.field.diffuse = g_holos_diffuse.load(std::memory_order_relaxed);
+    c.field.distanceM = g_holos_distance_m.load(std::memory_order_relaxed);
+    c.field.proximityDb = g_holos_proximity_db.load(std::memory_order_relaxed);
+    c.field.width = g_holos_width.load(std::memory_order_relaxed);
+    // v2.5.522 (D5, ABI v20): amount propio de OmniField (antes el atomic
+    // g_omni_amount solo se leía en el chequeo de apagado total y el
+    // campo quedaba fijo en su default 1.0).
+    c.field.omniAmount = g_omni_amount.load(std::memory_order_relaxed);
     c.field.harmonics = g_holos_harmonics.load(std::memory_order_relaxed);
     c.field.warmth = g_holos_warmth.load(std::memory_order_relaxed);
     c.field.dynamics = g_holos_dynamics.load(std::memory_order_relaxed);
@@ -244,6 +271,16 @@ void IvannaFusionEngine::syncFusedControlsFromAtomics() noexcept {
         c.listenerRoom.roomCorrDb[i] = g_room_corr_db[i].load(std::memory_order_relaxed);
         if (c.listenerRoom.roomCorrDb[i] != 0.0f) roomCorrZero = false;
     }
+    // D8 (v2.5.522): notch modal 171.5 Hz — la prominencia medida y la
+    // temperatura llegan por los atomics (los escribe el JNI en Ruta A y
+    // setModalNotchParams() en Ruta B cuando exista campo en el snapshot;
+    // hoy Ruta B no tiene campo: los atomics quedan en 0 = OFF). El
+    // clamp (0..12 dB, -10..45 °C) lo hace FusedControls::clamp() en
+    // setControls(); aquí solo se transporta el valor vigente.
+    c.listenerRoom.modalPeakProminenceDb =
+        g_modal_peak_prominence_db.load(std::memory_order_relaxed);
+    c.listenerRoom.modalPeakTempC =
+        g_modal_peak_temp_c.load(std::memory_order_relaxed);
     // ARMONÍA (tonal): EQ de usuario (HOLOS EQ) + trim.
     c.tonal.lowDb = g_holos_eq_low.load(std::memory_order_relaxed);
     c.tonal.midDb = g_holos_eq_mid.load(std::memory_order_relaxed);
@@ -304,12 +341,24 @@ void IvannaFusionEngine::syncFusedControlsFromAtomics() noexcept {
     // sus valores en el siguiente bloque. Los defaults de
     // fused_controls.hpp NO se tocan: son el estado de encendido
     // intencional (directivas 2026-11-08); el bug era no anularlos en OFF.
+    // v2.5.522: el split HPSS también cuenta — un perfil SOLO-split
+    // (transitorios atenuados, resto apagado) NO es "todo apagado":
+    // sin esta condición el sync lo neutralizaría a bypass cada bloque.
     const bool allOperatorsOff =
         c.spatial.amount <= 0.0f && c.field.amount <= 0.0f &&
         c.field.phiAmount <= 0.0f &&
-        g_omni_amount.load(std::memory_order_relaxed) <= 0.0f &&
+        // v2.5.522 (D5): el omni ya está sincronizado arriba en
+        // c.field.omniAmount (antes se leía el atomic directo; mismo
+        // valor). OJO: con omniAmount en su default 1.0 el neutro NO se
+        // dispara aunque orbe/holos/phi estén en 0 — correcto: OmniField
+        // es un operador con amount propio y 1.0 significa "campo
+        // encendido" (así suena hoy en Ruta B cuando algún amount está
+        // en marcha; antes el atomic rancio en 0.0 lo apagaba por la
+        // puerta trasera). Apagarlo es mover su slider a 0.
+        c.field.omniAmount <= 0.0f &&
         roomCorrZero && c.tonal.lowDb == 0.0f &&
-        c.tonal.midDb == 0.0f && c.tonal.highDb == 0.0f;
+        c.tonal.midDb == 0.0f && c.tonal.highDb == 0.0f &&
+        c.split.isNeutral();
     if (allOperatorsOff) {
         c.setNeutral();
         c.tonal.loudnessComp = false;
@@ -373,6 +422,18 @@ void IvannaFusionEngine::setRoomCorrection(const float* gainsDb10) noexcept {
                                            ivanna::room::kRoomCorrMaxDb),
                                 std::memory_order_relaxed);
     }
+}
+
+void IvannaFusionEngine::setModalNotchParams(float prominenceDb, float tempC) noexcept {
+    // D8 (v2.5.522): mismo patrón que setRoomCorrection — solo escribe los
+    // atomics; el sync por bloque los aplica a la cadena. Fail-closed: NaN
+    // o fuera de rango caen al default seguro (0 = OFF, 20 °C).
+    const float p = std::isfinite(prominenceDb)
+                        ? std::clamp(prominenceDb, 0.0f, 12.0f) : 0.0f;
+    const float t = std::isfinite(tempC)
+                        ? std::clamp(tempC, -10.0f, 45.0f) : 20.0f;
+    g_modal_peak_prominence_db.store(p, std::memory_order_relaxed);
+    g_modal_peak_temp_c.store(t, std::memory_order_relaxed);
 }
 
 void IvannaFusionEngine::setTemporalField(bool enabled, float amount, bool autoMode) noexcept {
@@ -502,6 +563,12 @@ void IvannaFusionEngine::setOmniParams(float amount, float scenePull, float dist
     if (std::isfinite(scenePull)) g_omni_scene_pull.store(std::clamp(scenePull, 0.0f, 1.0f), std::memory_order_relaxed);
     if (std::isfinite(distanceM)) g_omni_distance_m.store(std::clamp(distanceM, 0.5f, 2.0f), std::memory_order_relaxed);
     g_omni_head_tracking.store(headTracking, std::memory_order_relaxed);
+}
+// v2.5.522 (D5, ABI v20): solo el amount de OmniField desde el snapshot.
+// Ver la declaración en IvannaFusionCore.h: no se toca scenePull,
+// distanceM ni headTracking (el snapshot no los trae).
+void IvannaFusionEngine::setOmniAmount(float amount) noexcept {
+    if (std::isfinite(amount)) g_omni_amount.store(std::clamp(amount, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 void IvannaFusionEngine::setHyperEnabled(bool enable) noexcept {
     g_hyper_amount.store(enable ? 1.0f : 0.0f, std::memory_order_relaxed);
@@ -1100,6 +1167,9 @@ bool IvannaFusionEngine::hrtfEvidence(HrtfEvidenceOut& o) const noexcept {
     o.inEnergy = e.inEnergy; o.outEnergy = e.outEnergy;
     o.azimuthDeg = e.azimuthDeg; o.safBiasDeg = e.safBiasDeg; o.curvature = e.curvature;
     o.datasetLoaded = e.datasetLoaded;
+    // SAF (v2.5.522): read-back del q aplicado.
+    for (int i = 0; i < 7; ++i) o.safQ[i] = e.safQ[i];
+    o.safQValid = e.safQValid;
     return true;
 }
 

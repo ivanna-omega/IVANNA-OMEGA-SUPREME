@@ -51,7 +51,19 @@ data class DSPState(
     // Bypass
     val bypass: Boolean = false
 ) {
-    /** EQ gains array para JNI */
+    /**
+     * EQ gains array para JNI — LEGACY (v2.5.522, auditoría 521 §3.12):
+     * getter de 4 bandas (low/mid/high/presence) SIN LLAMADOR en todo
+     * el repo (solo esta declaración). NO es la EQ de 10 bandas del
+     * snapshot (eq_gains[10]): esa la alimenta el calibrador ISO 226
+     * (Iso226Calibrator.applyToOmegaBridge) y la republicación de perfil
+     * (IvannaGlobalEffectManager.republishOmegaEq) por SET_EQ_BANDS al
+     * daemon → snapshot eq_gains → efecto setEqGains — vía viva y
+     * verificada, distinta de este getter. La EQ de usuario de 4 bandas
+     * que suena en Ruta B es la de ARMONÍA (holos_eq_* → setHolosEq),
+     * no esta. Se conserva el getter (no se borra código) por si un
+     * llamador histórico lo espera; no inventar un productor para él.
+     */
     val eqGains: FloatArray
         get() = floatArrayOf(low, mid, high, presence)
 

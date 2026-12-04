@@ -150,6 +150,13 @@ public:
     void setAuxGeneziPreset(int preset) noexcept;
     void setTemporalField(bool enabled, float amount, bool autoMode = false) noexcept;
     void setRoomCorrection(const float* gainsDb10) noexcept;   // corrección acústica de sala (10 bandas de octava, dB)   // dinámica espacial temporal ("4D")
+    // D8 (v2.5.522): notch modal 171.5 Hz — escribe los atomics que el
+    // sync por bloque lee (mismo patrón que setRoomCorrection). Hilo de
+    // control. prominenceDb 0 = sin medir (OFF); tempC en °C. Punto de
+    // enganche del futuro campo del snapshot (ABI v20): cuando el daemon
+    // publique modal_peak_prominence_db/temp_c, omega_apply_snapshot lo
+    // llamará igual que llama a setRoomCorrection con room_corr_db.
+    void setModalNotchParams(float prominenceDb, float tempC) noexcept;
     void setWfsEnabled(bool enable) noexcept;
     bool isWfsEnabled() const noexcept;
     void setWfsSpread(float spread) noexcept;
@@ -201,6 +208,11 @@ public:
     void setOmniEnabled(bool enable) noexcept;
     void setOmniParams(float amount, float scenePull, float distanceM,
                        bool headTracking) noexcept;
+    // v2.5.522 (D5, ABI v20): solo el amount de OmniField, desde el
+    // snapshot (omni_amount). Sin tocar scenePull/distanceM/headTracking:
+    // el snapshot no tiene esos campos y setOmniParams() los
+    // sobrescribiría (headTracking lo guarda incondicionalmente).
+    void setOmniAmount(float amount) noexcept;
     bool isOmniEnabled() const noexcept;
     void setOmniThermalShed(bool shed) noexcept { m_omniShed_ = shed; }
     // Hiper-Operador de Estado Φ (v2.5.369). Entra tras la corrección de
@@ -271,6 +283,10 @@ public:
         double inEnergy=0, outEnergy=0;
         float azimuthDeg=0, safBiasDeg=0, curvature=0;
         bool datasetLoaded=false;
+        // SAF (v2.5.522): q[7] aplicado + validez (read-back, ver
+        // HrtfManager::Evidence).
+        float safQ[7]{};
+        bool safQValid=false;
     };
     bool hrtfEvidence(HrtfEvidenceOut& out) const noexcept;
     // Evidencia medida de IVANNA (contadores del operador m_omni en el
@@ -615,10 +631,16 @@ public:
     }
 
     // ── Bucle cerrado neuro-acústico (v2.5.365, Ruta B) ─────────────────────
-    // Apagado por defecto. Sin frames reales (EEG/ABR/fNIRS por JNI) el
-    // bucle nunca se activa: compute() falla cerrado a identidad y
+    // Apagado por defecto. Sin frames reales (EEG/ABR/fNIRS/micrófono por
+    // JNI) el bucle nunca se activa: compute() falla cerrado a identidad y
     // NeuroBandEq es bypass bit-exacto. ingestNeuroFrame() solo acepta
-    // kinds reales (2=EEG, 3=ABR, 4=fNIRS); kind 0/1 se rechaza.
+    // kinds reales (2=EEG, 3=ABR, 4=fNIRS, 5=micrófono del teléfono —
+    // D16 522: antes el 5 se rechazaba aquí aunque el controlador sí lo
+    // admite); kind 0/1 se rechaza. El mismo frame alimenta TAMBIÉN al
+    // bucle del cerebro fusionado (fusedChain_.brain()): antes ese loop_
+    // no tenía ingesta y era identidad siempre. En Ruta B el transporte
+    // de frames (campo en el snapshot) sigue pendiente: hoy nadie llama
+    // a esta función en el proceso audioserver.
     // timestampUs debe ser CLOCK_MONOTONIC en microsegundos, el mismo
     // dominio que usa compute() (ver monotonicNowUs()): en Kotlin,
     // SystemClock.uptimeMillis() * 1000. Un timestamp en otro dominio
@@ -629,6 +651,9 @@ public:
             m_neuroLoop_.reset();
             const std::array<float, 8> zero{};
             m_neuroBandEq_.setGains(zero, m_sampleRateF);
+            // D16 (v2.5.522): también se resetea el bucle del cerebro
+            // fusionado (su NeuroBandEq vuelve a bypass bit-exacto).
+            fusedChain_.brain().resetNeuroLoop();
         }
     }
     bool isNeuroLoopEnabled() const noexcept { return m_neuroLoopEnabled_; }
@@ -637,7 +662,7 @@ public:
                           float quality, float abrWaveVLatencyMs,
                           float fnirsHbO) noexcept {
         if (!m_neuroLoopEnabled_ || !response8 || !coherence8) return false;
-        if (kind != 2 && kind != 3 && kind != 4) return false;
+        if (kind != 2 && kind != 3 && kind != 4 && kind != 5) return false;
         ivanna::neuromorphic::NeuroFrame frame{};
         frame.kind = static_cast<ivanna::neuromorphic::NeuroSensorKind>(kind);
         frame.timestampUs = timestampUs;
@@ -648,7 +673,11 @@ public:
             frame.response[static_cast<std::size_t>(b)] = response8[b];
             frame.coherence[static_cast<std::size_t>(b)] = coherence8[b];
         }
-        return m_neuroLoop_.ingest(frame);
+        // D16 (v2.5.522): el frame alimenta a los DOS bucles — el legacy
+        // (m_neuroLoop_, vía updateNeuroLoop) y el del cerebro fusionado.
+        const bool okLegacy = m_neuroLoop_.ingest(frame);
+        const bool okBrain = fusedChain_.brain().ingestNeuroFrame(frame);
+        return okLegacy || okBrain;
     }
     // Telemetría del bucle (hilo de control; no toca el audio).
     void neuroLoopStatus(bool& active, float& confidence,

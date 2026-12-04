@@ -6,7 +6,7 @@
 //   - CRC32 valido tras publicar (integridad cross-process)
 //   - lectura seqlock segura (readLatest no bloquea, generation monotonica)
 //   - ON/OFF funciona y el consumidor recibe el estado
-//   - ABI: tamano <= 888 bytes (v19: fused_* + hmac[32]), trivialmente copiable, magic+version
+//   - ABI: tamano <= 904 bytes (v20: 4 campos comp/split + hmac[32]), trivialmente copiable, magic+version
 #include <gtest/gtest.h>
 #include "../include/omega_control_bus.h"
 #include <cstdio>
@@ -23,15 +23,15 @@ const char* kTestPath2 = "./omega_upmixing_ctrl_test_2";
 TEST(UpmixingControlPlane, SnapshotAbiEsPodYCompacto) {
     // Barrera ABI: el snapshot debe seguir siendo POD y caber en el limite.
     EXPECT_TRUE(std::is_trivially_copyable<OmegaDspSnapshot>::value);
-    EXPECT_LE(sizeof(OmegaDspSnapshot), 888u);  // v19: +hmac[32] sube el snapshot a 888 B (856 + 32)
-    EXPECT_EQ(sizeof(OmegaDspSnapshot), 888u);   // tamaño exacto v19 (856 + 32 B de hmac)
+    EXPECT_LE(sizeof(OmegaDspSnapshot), 912u);  // v20: +omni_amount +4 floats comp/split sube el snapshot a 912 B (888 + 20 campos + 4 tail padding)
+    EXPECT_EQ(sizeof(OmegaDspSnapshot), 912u);   // tamaño exacto v20 (888 + 20 B de campos + 4 tail padding)
     OmegaDspSnapshot d = OmegaDspSnapshot::makeDefault();
     EXPECT_TRUE(d.isMagicValid());
     EXPECT_TRUE(d.isVersionValid());
     EXPECT_TRUE(d.isCrcValid());
     EXPECT_EQ(d.upmixing_enabled, 0u);          // default OFF (cero degradacion)
     EXPECT_FLOAT_EQ(d.upmixing_immersivity, 1.0f);
-    EXPECT_EQ(ivanna::OMEGA_CTRL_VERSION, 19u);  // v19: fused_* + hmac[32] (auditoría 39 H6)
+    EXPECT_EQ(ivanna::OMEGA_CTRL_VERSION, 20u);  // v20: fused_* + omni_amount + 4 floats comp/split + hmac[32]
     // FUSIÓN (ABI v12): apagada por defecto — fail-closed (el cerebro la enciende).
     EXPECT_EQ(d.fusion_active, 0u);
     EXPECT_FLOAT_EQ(d.fusion_eta, 0.f);
@@ -54,9 +54,12 @@ TEST(UpmixingControlPlane, SnapshotAbiEsPodYCompacto) {
     // el resto son los defaults de FUSION.md §6; EQ estático plano (no-op).
     EXPECT_FLOAT_EQ(d.holos_amount, 0.f);
     EXPECT_FLOAT_EQ(d.holos_distance_m, 0.35f);
-    EXPECT_FLOAT_EQ(d.holos_spread, 1.0f);
-    EXPECT_FLOAT_EQ(d.holos_proximity_db, 3.0f);
-    EXPECT_FLOAT_EQ(d.holos_diffuse, 0.5f);
+    // v20 (522, D4): makeDefault() alinea HOLOS con BOOT_PROFILE/atomics
+    // (ATREVIDA: spread 1.2, proximidad 6.0 dB, difuso 0.85) — antes
+    // 1.0/3.0/0.5, el default viejo que el sync ignoraba.
+    EXPECT_FLOAT_EQ(d.holos_spread, 1.2f);
+    EXPECT_FLOAT_EQ(d.holos_proximity_db, 6.0f);
+    EXPECT_FLOAT_EQ(d.holos_diffuse, 0.85f);
     EXPECT_FLOAT_EQ(d.holos_harmonics, 0.32f);
     EXPECT_FLOAT_EQ(d.holos_warmth, 0.5f);
     EXPECT_FLOAT_EQ(d.holos_dynamics, 1.0f);

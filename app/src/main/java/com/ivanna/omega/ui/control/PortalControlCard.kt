@@ -27,8 +27,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ivanna.omega.dsp.DSPBridge
+import com.ivanna.omega.magisk.OmegaEngineBridge
 import com.ivanna.omega.ui.Slider
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 
 /**
  * PHA-6 V2 · PORTAL HCR — Tarjeta CONTROL (v2.5.520, EXPERIMENTAL).
@@ -238,8 +240,18 @@ private fun hcrModeToV1(mode: Int): Int = when (mode) {
 /** Empuje COMPLETO V2 por DSPBridge.setHcr* (frente 12, migración JNI):
  *  los 28 escalares de HcrControlsV2 en orden de campos; el estado V2
  *  completo ya está guardado en SharedPreferences. El puente v1.0
- *  (setPortal*) queda como LEGACY y ya no se llama aquí. */
-private fun pushHcrToNative(s: HcrUiState) {
+ *  (setPortal*) queda como LEGACY y ya no se llama aquí.
+ *  Relevo Ruta B (v2.5.522): tras el push JNI (Ruta A en proceso), el
+ *  mismo estado completo se envía al daemon por el socket autenticado
+ *  (OmegaEngineBridge.sendHcrControls -> SET_HCR_CONTROLS, con el JSON
+ *  de buildHcrControlsJson incl. profileLevel): el daemon (root) lo
+ *  publica al bus omega_hcr_snapshot y ese es el productor de Ruta B —
+ *  la app no puede publicar directo al SHM (/data/adb no escribible por
+ *  UID app). Best-effort: si el daemon no responde, la Ruta A sigue
+ *  sonando y el próximo push reintenta; nunca se bloquea la UI. Este es
+ *  el ÚNICO punto de empuje HCR (los 2 call sites pasan por aquí); un
+ *  futuro llamador directo de DSPBridge.setHcr* debe relevar igual. */
+private fun pushHcrToNative(s: HcrUiState, profileLevel: Int = 0) {
     DSPBridge.setHcrEnabled(s.enabled)
     DSPBridge.setHcrMode(s.mode)
     DSPBridge.setHcrControls(
@@ -272,7 +284,54 @@ private fun pushHcrToNative(s: HcrUiState) {
         reserveMargin = s.reserveMargin,
         bassManagement = s.bassManagement
     )
+    runCatching {
+        OmegaEngineBridge.sendHcrControls(buildHcrControlsJson(s, profileLevel))
+    }
 }
+
+/**
+ * JSON de controles HCR para SET_HCR_CONTROLS (relevo Ruta B, 522).
+ * Claves camelCase = nombres de campo de HcrControlsV2 (las parsea el
+ * daemon en daemon_command_responder.h::parseHcrControls). Los 28
+ * escalares que viajan por JNI + profileLevel (0..4, el que reporta el
+ * motor por telemetría; 0 al entrar) y trajectoryConfidence (0: la
+ * tarjeta misma la trata como desconocida, sin fuente medida — no se
+ * inventa). preferenceLearning/transducerGuard/profileGeneration NO se
+ * envían: el daemon los fija por contrato (guard=1, learning=0).
+ */
+private fun buildHcrControlsJson(s: HcrUiState, profileLevel: Int): JSONObject =
+    JSONObject().apply {
+        put("enabled", if (s.enabled) 1 else 0)
+        put("layout", s.layout)
+        put("mode", s.mode)
+        put("focus", s.focus.toDouble())
+        put("zoneWidth", s.zoneWidth.toDouble())
+        put("temporalApertureMs", s.temporalApertureMs.toDouble())
+        put("temporalMix", s.temporalMix.toDouble())
+        put("reachabilityThreshold", s.reachabilityThreshold.toDouble())
+        put("boundaryMemory", s.boundaryMemory.toDouble())
+        put("wavefrontCurvature", s.wavefrontCurvature.toDouble())
+        put("curvatureWeight", s.curvatureWeight.toDouble())
+        put("energyFlow", s.energyFlow.toDouble())
+        put("flowDirection", s.flowDirection.toDouble())
+        put("phaseTransport", s.phaseTransport.toDouble())
+        put("causalOrder", s.causalOrder.toDouble())
+        put("depth", s.depth.toDouble())
+        put("halo", s.halo.toDouble())
+        put("centerLock", s.centerLock.toDouble())
+        put("impact", s.impact.toDouble())
+        put("bassArticulation", s.bassArticulation.toDouble())
+        put("roomCorrection", s.roomCorrection.toDouble())
+        put("maxBoostDb", s.maxBoostDb.toDouble())
+        put("maxCutDb", s.maxCutDb.toDouble())
+        put("crossoverHz", s.crossoverHz.toDouble())
+        put("perceptualTransition", s.perceptualTransition.toDouble())
+        put("transitionHysteresis", s.transitionHysteresis.toDouble())
+        put("reserveMargin", s.reserveMargin.toDouble())
+        put("bassManagement", s.bassManagement)
+        put("profileLevel", profileLevel.coerceIn(0, 4))
+        put("trajectoryConfidence", TRAJECTORY_CONFIDENCE_UNKNOWN.toDouble())
+    }
 
 /** Especificación en lenguaje público de un control deslizante: PARA QUÉ es,
  *  CÓMO se usa, QUÉ NIVEL se recomienda y A QUÉ CALIBRADO aplica. */
@@ -572,7 +631,7 @@ fun PortalControlCard(modifier: Modifier = Modifier) {
         val safe = sanitizeHcrState(next, telemetry.profileLevel)
         state = safe
         saveHcrState(context, safe)
-        runCatching { pushHcrToNative(safe) }
+        runCatching { pushHcrToNative(safe, telemetry.profileLevel) }
     }
 
     val profileLevel = telemetry.profileLevel

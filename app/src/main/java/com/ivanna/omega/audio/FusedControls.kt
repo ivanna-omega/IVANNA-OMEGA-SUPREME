@@ -227,6 +227,15 @@ data class ListenerRoomControls(
     // habilitada. Sin esa fusión, cada push fusionado borraría la medida.
     // Esta pantalla no muestra controles para ellas.
     val roomCorrDb: List<Float> = List(10) { 0.0f },
+    // D8 (v2.5.522): prominencia MEDIDA del pico modal 171.5 Hz, en dB
+    // (0.0 = sin medir → notch modal OFF, fail-closed; espejo exacto del
+    // C++ ListenerRoomControls::modalPeakProminenceDb/modalPeakTempC).
+    // Viaja a Ruta A por nativeSetFusedControls[63..64]; a Ruta B sigue
+    // PENDIENTE un campo en el snapshot (ABI v20): el daemon no tiene
+    // dónde llevarla y el efecto no tiene de dónde leerla. La pone la
+    // medición M-1 (barrido ESS); ningún slider la inventa: 0 = OFF.
+    val modalPeakProminenceDb: Float = 0.0f, // [0..12] dB, 0 = sin medir (OFF).
+    val modalPeakTempC: Float = 20.0f,       // temperatura ambiente [-10..45] °C.
 ) {
     fun clamp(): ListenerRoomControls = copy(
         rt60Sec = clampf(rt60Sec, 0.05f, 1.5f),
@@ -235,11 +244,14 @@ data class ListenerRoomControls(
         signatureRoom = signatureRoom.coerceIn(0, 3),
         roomCorrDb = roomCorrDb.take(10).map { clampf(it, -12.0f, 0.0f) }
             .let { if (it.size < 10) it + List(10 - it.size) { 0.0f } else it },
+        modalPeakProminenceDb = clampf(modalPeakProminenceDb, 0.0f, 12.0f),
+        modalPeakTempC = clampf(modalPeakTempC, -10.0f, 45.0f),
     )
 
     fun isNeutral(): Boolean {
         if (roomWet > 0.0f || hearingProfile != FusedHearingProfile.FLAT) return false
         if (signatureRoom != 0) return false
+        if (modalPeakProminenceDb != 0.0f) return false
         return roomCorrDb.all { it == 0.0f }
     }
 }
@@ -304,6 +316,13 @@ data class DynamicsControls(
     val exciter: Float = 0.0f,         // exciter 0..1.
     val voice: Float = 0.0f,           // voz / prosodia 0..1.
     val upmixImmersivity: Float = 0.0f, // inmersión del upmixer espacial 0..2 (0 = off).
+    // v2.5.522 (FORMATO .ivanna, ítem 12 de la auditoría 521): attack/
+    // release del compresor multibanda. ANTES eran fijos 5/100 ms en
+    // FusedDynamics::prepare() y el .ivanna.json los declaraba sin slot
+    // (IvannaOmegaFile.kt:50). Defaults 5.0/100.0 ms = el sonido de la
+    // 521 bit a bit. Espejo exacto de DynamicsControls en C++.
+    val compAttackMs: Float = 5.0f,   // ataque del compresor 0.1..500 ms.
+    val compReleaseMs: Float = 100.0f, // release del compresor 10..5000 ms.
 ) {
     fun clamp(): DynamicsControls = copy(
         punch = clampf(punch, 0.0f, 1.0f),
@@ -314,12 +333,35 @@ data class DynamicsControls(
         exciter = clampf(exciter, 0.0f, 1.0f),
         voice = clampf(voice, 0.0f, 1.0f),
         upmixImmersivity = clampf(upmixImmersivity, 0.0f, 2.0f),
+        compAttackMs = clampf(compAttackMs, 0.1f, 500.0f),
+        compReleaseMs = clampf(compReleaseMs, 10.0f, 5000.0f),
     )
 
     fun isNeutral(): Boolean =
         punch <= 0.0f && width == 1.0f && compRatio <= 1.0f &&
             exciter <= 0.0f && voice <= 0.0f && safety <= 0.0f &&
             upmixImmersivity <= 0.0f
+}
+
+// ── 6b. SPLIT ESTRUCTURAL HPSS (v2.5.522, FORMATO .ivanna) ────────────────
+// Separación armónico/percusiva por STFT (median filtering, Fitzgerald
+// 2010) — el operador Split estructural del formato .ivanna.json, MUERTO
+// en la 521 (auditoría §3.12 / ítem 11). NO es un 8º operador canónico:
+// es una ETAPA DE ACONDICIONAMIENTO a la entrada de la cadena (antes de
+// NEURO·Ω). Espejo exacto de SplitControls en C++ (fused_controls.hpp).
+// Semántica: salida = transientAmount · T + tonalAmount · H, con
+// T + H = entrada. (0.0, 1.0) = BYPASS bit-exacto (default, apagado).
+data class SplitControls(
+    val transientAmount: Float = 0.0f, // ganancia de la vía transitoria 0..1.
+    val tonalAmount: Float = 1.0f,     // ganancia de la vía tonal 0..1.
+) {
+    fun clamp(): SplitControls = copy(
+        transientAmount = clampf(transientAmount, 0.0f, 1.0f),
+        tonalAmount = clampf(tonalAmount, 0.0f, 1.0f),
+    )
+
+    /** Neutro = bypass: la etapa no toca el buffer (bit-exacto, sin STFT). */
+    fun isNeutral(): Boolean = transientAmount <= 0.0f && tonalAmount >= 1.0f
 }
 
 // ── 7. NEURO·Ω — CEREBRO NEURAL ─────────────────────────────────────────────
@@ -376,6 +418,9 @@ data class FusedControls(
     val dynamics: DynamicsControls = DynamicsControls(),
     val brain: BrainControls = BrainControls(),
     val conservation: ConservationControls = ConservationControls(), // 8. Árbitro de campo (apagado por defecto).
+    // 6b. Split estructural HPSS (v2.5.522): etapa de acondicionamiento
+    // a la entrada de la cadena, NO un operador más. Default = bypass.
+    val split: SplitControls = SplitControls(),
 ) {
     fun clamp(): FusedControls = copy(
         spatial = spatial.clamp(),
@@ -386,6 +431,7 @@ data class FusedControls(
         dynamics = dynamics.clamp(),
         brain = brain.clamp(),
         conservation = conservation.clamp(),
+        split = split.clamp(),
     )
 
     /** Toda la cadena neutra = bit-transparente. */
@@ -393,7 +439,8 @@ data class FusedControls(
         spatial.isNeutral() && field.isNeutral() &&
             listenerRoom.isNeutral() && transducer.isNeutral() &&
             tonal.isNeutral() && dynamics.isNeutral() &&
-            brain.isNeutral() && conservation.isNeutral()
+            brain.isNeutral() && conservation.isNeutral() &&
+            split.isNeutral()
 
     /**
      * Pone toda la cadena en neutro (bypass total, ganancia 1.0 exacta).
@@ -414,6 +461,8 @@ data class FusedControls(
             roomWet = 0.0f, hearingProfile = FusedHearingProfile.FLAT,
             signatureRoom = 0, // v2.5.472: sin sala firma en neutro.
             roomCorrDb = List(10) { 0.0f },
+            modalPeakProminenceDb = 0.0f, // D8: notch modal OFF en neutro.
+            modalPeakTempC = 20.0f,
         ),
         transducer = transducer.copy(correction = 0.0f, temporalAmount = 0.0f),
         tonal = tonal.copy(
@@ -429,6 +478,8 @@ data class FusedControls(
             amount = 0.0f, energyCap = 1.0f,
             phaseCoherence = 0.5f, inertia = 0.82f,
         ),
+        // 6b. Split estructural: neutro = bypass (0.0, 1.0).
+        split = split.copy(transientAmount = 0.0f, tonalAmount = 1.0f),
     )
 }
 
@@ -540,6 +591,9 @@ object FusedRampPolicy {
         trackDb(f.tonal.highDb, t.tonal.highDb)
         trackDb(f.tonal.presenceDb, t.tonal.presenceDb)
         trackDb(f.dynamics.compThresholdDb, t.dynamics.compThresholdDb)
+        // D8 (v2.5.522): espejo exacto de FusedChain::rampHopsFor — la
+        // prominencia del notch modal es un Δ en dB y se rampea igual.
+        trackDb(f.listenerRoom.modalPeakProminenceDb, t.listenerRoom.modalPeakProminenceDb)
         for (i in 0 until 10) trackDb(f.listenerRoom.roomCorrDb[i], t.listenerRoom.roomCorrDb[i])
         if (maxDbDelta > 0.0f) {
             val hops = kotlin.math.ceil(maxDbDelta / MAX_DB_PER_HOP).toInt()
@@ -581,9 +635,13 @@ object FusedRampPolicy {
                 f.dynamics.width != t.dynamics.width ||
                 f.dynamics.safety != t.dynamics.safety ||
                 f.dynamics.compRatio != t.dynamics.compRatio ||
+                f.dynamics.compAttackMs != t.dynamics.compAttackMs ||
+                f.dynamics.compReleaseMs != t.dynamics.compReleaseMs ||
                 f.dynamics.exciter != t.dynamics.exciter ||
                 f.dynamics.voice != t.dynamics.voice ||
                 f.dynamics.upmixImmersivity != t.dynamics.upmixImmersivity ||
+                f.split.transientAmount != t.split.transientAmount ||
+                f.split.tonalAmount != t.split.tonalAmount ||
                 f.brain.adaptation != t.brain.adaptation ||
                 f.conservation.amount != t.conservation.amount ||
                 f.conservation.energyCap != t.conservation.energyCap ||
@@ -709,7 +767,7 @@ object FusedControlsBridge {
         fieldOmniAmount: Float,
         fieldDiffuse: Float,
         // S3/510: presencia 4-8 kHz + corrección de sala cut-only
-        // (62 parámetros en total; al final para no mover los 61
+        // (68 parámetros en total; al final para no mover los 62
         // existentes — el orden debe ser idéntico al del C++).
         tonalPresenceDb: Float,
         roomCorrDb0: Float,
@@ -722,13 +780,26 @@ object FusedControlsBridge {
         roomCorrDb7: Float,
         roomCorrDb8: Float,
         roomCorrDb9: Float,
-        // Slot 62 — sala firma (ListenerRoomControls::signatureRoom,
+        // Slot 61 — sala firma (ListenerRoomControls::signatureRoom,
         // 0 = ninguna, 1..3 = catálogo SOFA). Al final, como S3/510.
         roomSignatureRoom: Int,
+        // v2.5.522 (FORMATO .ivanna, ítems 11-12): attack/release del
+        // compresor + split estructural HPSS (slots 62-65, al final —
+        // el orden debe ser idéntico al del C++).
+        dynCompAttackMs: Float,
+        dynCompReleaseMs: Float,
+        splitTransientAmount: Float,
+        splitTonalAmount: Float,
+        // D8 (v2.5.522) — slots 66/67: notch modal 171.5 Hz
+        // (ListenerRoomControls::modalPeakProminenceDb/modalPeakTempC).
+        // Al final, tras attack/release + split; el orden debe ser
+        // idéntico al del C++. Default 0 = OFF (sin medir).
+        modalPeakProminenceDb: Float,
+        modalPeakTempC: Float,
     )
 
     /**
-     * Entrada con fundido por hop (S12/510): mismos 62 parámetros que
+     * Entrada con fundido por hop (S12/510): mismos 68 parámetros que
      * [nativeSetFusedControls] en el mismo orden + [rampHops].
      *
      * F3c (v2.5.512) — CABLEADA: [safeSetFusedControls] ya no llama a
@@ -813,8 +884,18 @@ object FusedControlsBridge {
         roomCorrDb7: Float,
         roomCorrDb8: Float,
         roomCorrDb9: Float,
-        // Slot 62 — sala firma (igual que la variante inmediata).
+        // Slot 61 — sala firma (igual que la variante inmediata).
         roomSignatureRoom: Int,
+        // v2.5.522 (FORMATO .ivanna): attack/release + split (slots
+        // 62-65, mismo orden que la variante inmediata; rampHops sigue
+        // al final, como antes).
+        dynCompAttackMs: Float,
+        dynCompReleaseMs: Float,
+        splitTransientAmount: Float,
+        splitTonalAmount: Float,
+        // D8 (v2.5.522) — slots 66/67: notch modal (igual que la inmediata).
+        modalPeakProminenceDb: Float,
+        modalPeakTempC: Float,
         rampHops: Int,
     )
 
@@ -899,9 +980,9 @@ object FusedControlsBridge {
         val roomCorr = effectiveRoomCorrDb(c)
         // F3c (v2.5.512) — ÚNICO camino de escritura a Ruta A: con
         // rampa (ver applyToNative). El desempaquetado inmediato de
-        // 62 parámetros que vivía aquí se movió SIN CAMBIOS a
+        // 68 parámetros que vivía aquí se movió SIN CAMBIOS a
         // routeANativeSink (rama hops <= 0, fallback); la variante
-        // rampada de 62 parámetros vive en el mismo sink.
+        // rampada de 68 parámetros vive en el mismo sink.
         applyToNative(c, roomCorr)
         // Ruta B (v2.5.469): el JNI solo escribe la Ruta A; sin este empuje
         // el efecto en audioserver nunca se entera. Independiente del JNI
@@ -924,7 +1005,7 @@ object FusedControlsBridge {
      * Sink del empuje a Ruta A. Producción: JNI real — hops <= 0 llama a
      * la variante inmediata (fallback preservado, byte a byte la llamada
      * que vivía en safeSetFusedControls) y hops > 0 a la variante
-     * rampada (mismos 62 parámetros + rampHops). El desempaquetado se
+     * rampada (mismos 68 parámetros + rampHops). El desempaquetado se
      * duplica deliberadamente entre ambas ramas (precedente C++ en
      * ivanna_omega_jni.cpp: la entrada inmediata queda intacta y la
      * rampada solo existe cuando Kotlin la declara).
@@ -1004,8 +1085,16 @@ object FusedControlsBridge {
                     roomCorrDb7 = roomCorr[7],
                     roomCorrDb8 = roomCorr[8],
                     roomCorrDb9 = roomCorr[9],
-                    // Slot 62 — sala firma.
+                    // Slot 61 — sala firma.
                     roomSignatureRoom = c.listenerRoom.signatureRoom,
+                    // v2.5.522: attack/release del compresor + split HPSS.
+                    dynCompAttackMs = c.dynamics.compAttackMs,
+                    dynCompReleaseMs = c.dynamics.compReleaseMs,
+                    splitTransientAmount = c.split.transientAmount,
+                    splitTonalAmount = c.split.tonalAmount,
+                    // D8 (v2.5.522) — slots 66/67: notch modal 171.5 Hz.
+                    modalPeakProminenceDb = c.listenerRoom.modalPeakProminenceDb,
+                    modalPeakTempC = c.listenerRoom.modalPeakTempC,
                 )
             } else {
                 nativeSetFusedControlsRamped(
@@ -1074,8 +1163,16 @@ object FusedControlsBridge {
                     roomCorrDb7 = roomCorr[7],
                     roomCorrDb8 = roomCorr[8],
                     roomCorrDb9 = roomCorr[9],
-                    // Slot 62 — sala firma.
+                    // Slot 61 — sala firma.
                     roomSignatureRoom = c.listenerRoom.signatureRoom,
+                    // v2.5.522: attack/release del compresor + split HPSS.
+                    dynCompAttackMs = c.dynamics.compAttackMs,
+                    dynCompReleaseMs = c.dynamics.compReleaseMs,
+                    splitTransientAmount = c.split.transientAmount,
+                    splitTonalAmount = c.split.tonalAmount,
+                    // D8 (v2.5.522) — slots 66/67: notch modal 171.5 Hz.
+                    modalPeakProminenceDb = c.listenerRoom.modalPeakProminenceDb,
+                    modalPeakTempC = c.listenerRoom.modalPeakTempC,
                     // F3c: hops EFECTIVOS 15–30 (40–80 ms), nunca -1.
                     rampHops = hops,
                 )
@@ -1213,6 +1310,10 @@ object FusedControlsBridge {
             // HOLOS·Ω (campo).
             "holosAmount" to clamped.field.amount,
             "holosHarmonics" to clamped.field.harmonics,
+            // v2.5.522 (D5, ABI v20): amount propio de OmniField. Antes no
+            // viajaba: en Ruta B quedaba fijo en 1.0 y el slider solo
+            // sonaba en Ruta A (JNI fieldOmniAmount).
+            "omniAmount" to clamped.field.omniAmount,
             "holosWarmth" to clamped.field.warmth,
             "holosDynamics" to clamped.field.dynamics,
             "holosGamma" to clamped.field.gamma,
@@ -1270,6 +1371,16 @@ object FusedControlsBridge {
             "dynVoice" to clamped.dynamics.voice,
             "transducerCorrection" to clamped.transducer.correction,
             "hrtfWet" to clamped.spatial.hrtfWet,
+            // v2.5.522 (FORMATO .ivanna, ítems 11-12): attack/release del
+            // compresor + split estructural HPSS (ABI v20). No son campos
+            // del cerebro (F3b no los quita en AUTO): el cerebro no
+            // escribe attack/release ni split, así que viajan en ambos
+            // modos. El daemon los publica como fused_* y el efecto los
+            // aplica a la FusedChain de Ruta B (omega_apply_snapshot).
+            "compAttackMs" to clamped.dynamics.compAttackMs,
+            "compReleaseMs" to clamped.dynamics.compReleaseMs,
+            "splitTransientAmount" to clamped.split.transientAmount,
+            "splitTonalAmount" to clamped.split.tonalAmount,
         )
         // F3b (v2.5.512) — AUTORIDAD ÚNICA: en AUTO el cerebro es el único
         // escritor de sus 7 campos y el panel NO debe solaparlos en el

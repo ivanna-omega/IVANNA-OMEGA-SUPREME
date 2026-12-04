@@ -1,4 +1,5 @@
-// test_abi_v18_fused_snapshot.cpp — ABI v19: fused_* (v18) + hmac[32] (H6).
+// test_abi_v18_fused_snapshot.cpp — ABI v20: fused_* (v18) + hmac[32] (H6)
+// + omni_amount (D5) + attack/release del compresor y split HPSS (FORMATO .ivanna).
 //
 // ABI v18 añade al FINAL del snapshot (antes de crc32) 12 campos
 // (fused_azimuth_deg, fused_field_pumping, fused_field_coherence,
@@ -18,14 +19,30 @@
 // hmac en 856. Ningún campo v18 ni anterior se mueve: v19 preserva
 // íntegro el layout v18 (fused_* 804..852) y solo añade la cola HMAC.
 //
-// Este test fija el contrato completo de ABI v19 (hereda todo el contrato
-// v18 de los fused_* — verificado aquí — y añade el hmac):
-//   1. Versión 19 y tamaño exacto 888.
-//   2. Offset exacto de cada uno de los 12 campos fused_* y de crc32 (852),
-//      más hmac en 856 (32 B, termina justo en sizeof 888).
+// ABI v20 (2026-12-03/04, v2.5.522, D5 + FORMATO .ivanna, ítems 11-12 de
+// la auditoría 521): añade al FINAL (antes de crc32) 5 campos:
+// `omni_amount` (amount propio de OmniField en Ruta B), fused_comp_attack_ms,
+// fused_comp_release_ms (attack/release del compresor, antes fijos 5/100
+// ms sin slot) y fused_split_transient_amount / fused_split_tonal_amount
+// (split estructural HPSS, antes validado pero nunca aplicado). 20 bytes:
+// sizeof 888 -> 912, crc32 852 -> 872, hmac 856..887 -> 876..907,
+// OMEGA_CTRL_VERSION 19 -> 20. Ningún campo v19 ni anterior se mueve
+// salvo crc32/hmac (que se desplazan 20 B con la cola): la compatibilidad
+// es de prefijo hasta el byte 852.
+//
+// Este test fija el contrato completo de ABI v20 (hereda todo el contrato
+// v18 de los fused_* — verificado aquí — y añade el hmac, omni_amount y
+// los 4 campos comp/split):
+//   1. Versión 20 y tamaño exacto 912.
+//   2. Offset exacto de cada uno de los 12 campos fused_* y de los 5
+//      campos v20, más crc32 (872) y hmac en 876 (32 B, termina en 908;
+//      sizeof 912 con 4 B de tail padding por alineación a 8).
 //   3. makeDefault(): los 12 campos con sus defaults (iguales que
-//      FusedControls en Kotlin); snapshot válido (magic+versión+CRC).
-//   4. makeNeutral(): espejo de FusedControls.setNeutral(); snapshot válido.
+//      FusedControls en Kotlin) + omni_amount 1.0 (campo pleno) y los 4
+//      campos comp/split con sus defaults; snapshot válido
+//      (magic+versión+CRC).
+//   4. makeNeutral(): espejo de FusedControls.setNeutral() + omni_amount 0
+//      y split en bypass; snapshot válido.
 //   5. Round-trip con CRC: valores no-default en los 12 campos sobreviven
 //      a una copia byte a byte (memcpy) y el CRC sigue válido; corromper
 //      un byte de un campo fused_* invalida el CRC (los fused_* están
@@ -33,8 +50,8 @@
 //   6. Compatibilidad de prefijo: los offsets de los campos v17 y
 //      anteriores NO se movieron.
 //
-// Sin NDK, sin red: solo el header. Escrito contra ABI v19 (OMEGA_CTRL_VERSION
-// 19, sizeof 888); el layout fused_* es el de v18, preservado íntegro.
+// Sin NDK, sin red: solo el header. Escrito contra ABI v20 (OMEGA_CTRL_VERSION
+// 20, sizeof 912); el layout fused_* es el de v18, preservado íntegro.
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -67,9 +84,9 @@ bool near(float a, float b, float eps = 1e-6f) {
 int main() {
     using namespace ivanna;
 
-    // 1. Versión y tamaño exactos de ABI v19.
-    check(OMEGA_CTRL_VERSION == 19u, "v19: OMEGA_CTRL_VERSION == 19");
-    check(sizeof(OmegaDspSnapshot) == 888u, "v19: sizeof(OmegaDspSnapshot) == 888");
+    // 1. Versión y tamaño exactos de ABI v20.
+    check(OMEGA_CTRL_VERSION == 20u, "v20: OMEGA_CTRL_VERSION == 20");
+    check(sizeof(OmegaDspSnapshot) == 912u, "v20: sizeof(OmegaDspSnapshot) == 912");
 
     // 2. Offsets exactos de los 12 campos fused_* (en el orden del struct) y crc32.
     check(offsetof(OmegaDspSnapshot, fused_azimuth_deg) == 804u, "v18: fused_azimuth_deg @804");
@@ -84,21 +101,35 @@ int main() {
     check(offsetof(OmegaDspSnapshot, fused_dyn_voice) == 840u, "v18: fused_dyn_voice @840");
     check(offsetof(OmegaDspSnapshot, fused_transducer_correction) == 844u, "v18: fused_transducer_correction @844");
     check(offsetof(OmegaDspSnapshot, fused_hrtf_wet) == 848u, "v18: fused_hrtf_wet @848");
-    check(offsetof(OmegaDspSnapshot, crc32) == 852u, "v18: crc32 @852");
+    // 5 campos v20: omni_amount (D5) + attack/release + split HPSS (.ivanna).
+    check(offsetof(OmegaDspSnapshot, omni_amount) == 852u, "v20: omni_amount @852");
+    check(offsetof(OmegaDspSnapshot, fused_comp_attack_ms) == 856u, "v20: fused_comp_attack_ms @856");
+    check(offsetof(OmegaDspSnapshot, fused_comp_release_ms) == 860u, "v20: fused_comp_release_ms @860");
+    check(offsetof(OmegaDspSnapshot, fused_split_transient_amount) == 864u, "v20: fused_split_transient_amount @864");
+    check(offsetof(OmegaDspSnapshot, fused_split_tonal_amount) == 868u, "v20: fused_split_tonal_amount @868");
+    check(offsetof(OmegaDspSnapshot, crc32) == 872u, "v20: crc32 @872");
     // Los 12 campos fused_* son contiguos y ocupan exactamente [804, 852);
-    // tras ellos va crc32, y tras crc32 el hmac[32] de v19 ([856, 888)).
+    // tras ellos va omni_amount (v20, [852, 856)), luego los 4 campos
+    // comp/split [856, 872), luego crc32, y tras crc32 el hmac[32] de
+    // v19 ([876, 908)).
     check(offsetof(OmegaDspSnapshot, consv_inertia) + sizeof(float) ==
               offsetof(OmegaDspSnapshot, fused_azimuth_deg),
           "v18: bloque consv_* contiguo, termina justo en fused_azimuth_deg");
     check(offsetof(OmegaDspSnapshot, fused_hrtf_wet) + sizeof(float) ==
+              offsetof(OmegaDspSnapshot, omni_amount),
+          "v20: bloque fused_* contiguo, termina justo en omni_amount");
+    check(offsetof(OmegaDspSnapshot, omni_amount) + sizeof(float) ==
+              offsetof(OmegaDspSnapshot, fused_comp_attack_ms),
+          "v20: omni_amount contiguo, termina justo en fused_comp_attack_ms");
+    check(offsetof(OmegaDspSnapshot, fused_split_tonal_amount) + sizeof(float) ==
               offsetof(OmegaDspSnapshot, crc32),
-          "v18: bloque fused_* contiguo, termina justo en crc32");
-    check(offsetof(OmegaDspSnapshot, hmac) == 856u, "v19: hmac @856");
+          "v20: bloque v20 contiguo, termina justo en crc32");
+    check(offsetof(OmegaDspSnapshot, hmac) == 876u, "v20: hmac @876");
     check(offsetof(OmegaDspSnapshot, crc32) + sizeof(uint32_t) ==
               offsetof(OmegaDspSnapshot, hmac),
-          "v19: crc32 contiguo, termina justo en hmac");
-    check(offsetof(OmegaDspSnapshot, hmac) + 32u == sizeof(OmegaDspSnapshot),
-          "v19: hmac[32] contiguo, termina justo en sizeof");
+          "v20: crc32 contiguo, termina justo en hmac");
+    check(offsetof(OmegaDspSnapshot, hmac) + 32u == 908u,
+          "v20: hmac[32] contiguo, termina en 908 (sizeof 912: 4 B tail padding por alineacion a 8)");
 
     // 3. makeDefault(): los 12 campos con sus defaults (iguales que
     // FusedControls en Kotlin); snapshot válido.
@@ -116,6 +147,19 @@ int main() {
     check(near(d.fused_dyn_voice, 0.0f), "default: fused_dyn_voice 0.0");
     check(near(d.fused_transducer_correction, 1.0f), "default: fused_transducer_correction 1.0");
     check(near(d.fused_hrtf_wet, 1.0f), "default: fused_hrtf_wet 1.0");
+    // v20 (D5): OmniField a campo pleno por defecto.
+    check(near(d.omni_amount, 1.0f), "default: omni_amount 1.0 (campo pleno)");
+    // v2.5.522 (D4): defaults HOLOS en ATREVIDA (antes 1.0/3.0/0.5, que
+    // no importaban porque el sync no los leía; ahora son el sonido vivo
+    // pre-push y deben ser los del preset).
+    check(near(d.holos_spread, 1.2f), "default: holos_spread 1.2 (ATREVIDA)");
+    check(near(d.holos_proximity_db, 6.0f), "default: holos_proximity_db 6.0 (ATREVIDA)");
+    check(near(d.holos_diffuse, 0.85f), "default: holos_diffuse 0.85 (ATREVIDA)");
+    // v20: attack/release con los fijos de la 521; split en bypass.
+    check(near(d.fused_comp_attack_ms, 5.0f), "default: fused_comp_attack_ms 5.0");
+    check(near(d.fused_comp_release_ms, 100.0f), "default: fused_comp_release_ms 100.0");
+    check(near(d.fused_split_transient_amount, 0.0f), "default: fused_split_transient_amount 0.0");
+    check(near(d.fused_split_tonal_amount, 1.0f), "default: fused_split_tonal_amount 1.0");
 
     // 4. makeNeutral(): espejo de FusedControls.setNeutral().
     const OmegaDspSnapshot n = OmegaDspSnapshot::makeNeutral();
@@ -132,6 +176,13 @@ int main() {
     check(near(n.fused_dyn_voice, 0.0f), "neutral: fused_dyn_voice 0.0");
     check(near(n.fused_transducer_correction, 0.0f), "neutral: fused_transducer_correction 0.0");
     check(near(n.fused_hrtf_wet, 0.0f), "neutral: fused_hrtf_wet 0.0");
+    // v20 (D5): neutro = OmniField apagado (espejo de setNeutral()).
+    check(near(n.omni_amount, 0.0f), "neutral: omni_amount 0.0");
+    // v20: neutro = split en bypass; attack/release en sus defaults.
+    check(near(n.fused_comp_attack_ms, 5.0f), "neutral: fused_comp_attack_ms 5.0");
+    check(near(n.fused_comp_release_ms, 100.0f), "neutral: fused_comp_release_ms 100.0");
+    check(near(n.fused_split_transient_amount, 0.0f), "neutral: fused_split_transient_amount 0.0");
+    check(near(n.fused_split_tonal_amount, 1.0f), "neutral: fused_split_tonal_amount 1.0");
 
     // 5. Round-trip con CRC: valores no-default en los 12 campos sobreviven
     // a una copia byte a byte y el CRC sigue válido; corromper un byte de un
@@ -150,6 +201,10 @@ int main() {
         s.fused_dyn_voice = 0.75f;
         s.fused_transducer_correction = 0.4f;
         s.fused_hrtf_wet = 0.3f;
+        s.fused_comp_attack_ms = 10.0f;   // voodoo_child.ivanna.json
+        s.fused_comp_release_ms = 120.0f;
+        s.fused_split_transient_amount = 0.46f;
+        s.fused_split_tonal_amount = 1.0f;
         s.stampCrc();
         check(s.isValid(), "round-trip: snapshot con fused_* no-default valido tras stampCrc()");
 
@@ -168,6 +223,10 @@ int main() {
         check(near(copy.fused_dyn_voice, 0.75f), "round-trip: fused_dyn_voice 0.75 sobrevive");
         check(near(copy.fused_transducer_correction, 0.4f), "round-trip: fused_transducer_correction 0.4 sobrevive");
         check(near(copy.fused_hrtf_wet, 0.3f), "round-trip: fused_hrtf_wet 0.3 sobrevive");
+        check(near(copy.fused_comp_attack_ms, 10.0f), "round-trip: fused_comp_attack_ms 10.0 sobrevive");
+        check(near(copy.fused_comp_release_ms, 120.0f), "round-trip: fused_comp_release_ms 120.0 sobrevive");
+        check(near(copy.fused_split_transient_amount, 0.46f), "round-trip: fused_split_transient_amount 0.46 sobrevive");
+        check(near(copy.fused_split_tonal_amount, 1.0f), "round-trip: fused_split_tonal_amount 1.0 sobrevive");
 
         // Corromper UN byte dentro de un campo fused_* (sin re-estampar) debe
         // invalidar el CRC: prueba que los fused_* están dentro del área CRC.
@@ -181,6 +240,12 @@ int main() {
         std::memcpy(&corrupted, &s, sizeof(OmegaDspSnapshot));
         reinterpret_cast<char*>(&corrupted)[offsetof(OmegaDspSnapshot, fused_hrtf_wet)] ^= 0x01;
         check(!corrupted.isValid(), "crc: corromper 1 byte de fused_hrtf_wet invalida el CRC");
+        std::memcpy(&corrupted, &s, sizeof(OmegaDspSnapshot));
+        reinterpret_cast<char*>(&corrupted)[offsetof(OmegaDspSnapshot, fused_comp_attack_ms)] ^= 0x01;
+        check(!corrupted.isValid(), "crc: corromper 1 byte de fused_comp_attack_ms invalida el CRC");
+        std::memcpy(&corrupted, &s, sizeof(OmegaDspSnapshot));
+        reinterpret_cast<char*>(&corrupted)[offsetof(OmegaDspSnapshot, fused_split_transient_amount)] ^= 0x01;
+        check(!corrupted.isValid(), "crc: corromper 1 byte de fused_split_transient_amount invalida el CRC");
         // Re-estampar tras la corrupción vuelve a validar.
         corrupted.stampCrc();
         check(corrupted.isValid(), "crc: re-estampar tras corrupcion vuelve a validar");
@@ -188,7 +253,8 @@ int main() {
 
     // 6. Compatibilidad de prefijo: los offsets v17 y anteriores NO se
     // movieron — ABI v18 solo añadió al final (antes de crc32); v19 solo
-    // añade hmac[32] tras crc32 (sin mover nada).
+    // añade hmac[32] tras crc32 (sin mover nada); v20 solo añade 5 campos
+    // al final (antes de crc32: crc32/hmac se desplazan 20 B).
     check(offsetof(OmegaDspSnapshot, consumer_generation) == 32u,
           "prefijo: consumer_generation @32 (sin mover)");
     check(offsetof(OmegaDspSnapshot, raw_rms) == 412u,

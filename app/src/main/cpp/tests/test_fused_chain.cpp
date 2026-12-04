@@ -1509,3 +1509,112 @@ TEST(FusedChain, SignatureRoomAppliesToHrtf) {
     // en fondo antes de usarse en la app.
     EXPECT_LT(ms, 2000) << "parseo TU-Berlin en hilo de control: " << ms << " ms";
 }
+
+// ── v2.5.522 (FORMATO .ivanna, ítems 11-12 de la auditoría 521) ──────────
+// Integración en cadena: el split HPSS y el attack/release del compresor
+// llegan a la señal a través de FusedChain::setControls (el mismo camino
+// que usan el JNI de Ruta A y el snapshot de Ruta B).
+namespace {
+
+double energyRangeChain(const std::vector<double>& x, std::size_t from, std::size_t to) {
+    double p = 0.0;
+    for (std::size_t i = from; i < to; ++i) p += x[i] * x[i];
+    return p;
+}
+
+double rmsRangeChain(const std::vector<double>& x, std::size_t from, std::size_t to) {
+    return std::sqrt(energyRangeChain(x, from, to) / static_cast<double>(to - from));
+}
+
+}  // namespace
+
+TEST(FusedChain, SplitDefaultsKeepChainNeutral) {
+    // Split por defecto (0.0, 1.0) = bypass: la cadena con todo lo demás
+    // en neutro sigue bit-exacta (el sonido de la 521 no cambia).
+    FusedControls c;
+    c.setNeutral();
+    EXPECT_FLOAT_EQ(c.split.transientAmount, 0.0f);
+    EXPECT_FLOAT_EQ(c.split.tonalAmount, 1.0f);
+    FusedChain chain;
+    chain.prepare(kFs);
+    chain.setControls(c);
+    EXPECT_TRUE(chain.isNeutral());
+    const std::size_t n = 48000;
+    std::vector<double> l = tone(n), r = tone(n);
+    const std::vector<double> lIn = l, rIn = r;
+    chain.process(l.data(), r.data(), static_cast<int>(n));
+    const NullResult nl = nullTest(lIn.data(), l.data(), n);
+    const NullResult nr = nullTest(rIn.data(), r.data(), n);
+    EXPECT_TRUE(nl.bitExact) << "residual L " << nl.residualDb << " dB";
+    EXPECT_TRUE(nr.bitExact) << "residual R " << nr.residualDb << " dB";
+}
+
+TEST(FusedChain, SplitOnlyIsNotNeutralAndAttenuatesClick) {
+    // Solo el split activo (0.46, 1.0 — voodoo_child.ivanna.json): la
+    // cadena deja de ser neutra y el click se atenúa a ~0.46 en amplitud
+    // (~0.21 en energía). La comparación es entre dos pasadas por la
+    // MISMA cadena (split apagado vs encendido), así cualquier coloración
+    // común de la cadena se cancela y solo se mide el split.
+    const std::size_t n = 48000;
+    std::vector<double> click(n, 0.0);
+    click[24000] = 1.0;
+    auto run = [&](float transientAmount) {
+        FusedControls c;
+        c.setNeutral();
+        c.split.transientAmount = transientAmount;
+        c.split.tonalAmount = 1.0f;
+        FusedChain chain;
+        chain.prepare(kFs);
+        chain.setControls(c);
+        std::vector<double> l = click, r = click;
+        chain.process(l.data(), r.data(), static_cast<int>(n));
+        return std::make_pair(chain.isNeutral(),
+                              energyRangeChain(l, 24000, 26000));
+    };
+    const auto off = run(0.0f);
+    const auto on = run(0.46f);
+    EXPECT_TRUE(off.first) << "split apagado: la cadena debe ser neutra";
+    EXPECT_FALSE(on.first) << "split encendido: la cadena NO es neutra";
+    ASSERT_GT(off.second, 0.0);
+    const double ratio = on.second / off.second;
+    EXPECT_NEAR(ratio, 0.46 * 0.46, 0.08)
+        << "energia click con split (0.46,1.0) / sin split = " << ratio
+        << " (esperado ~0.21)";
+}
+
+TEST(FusedChain, AttackMsReachesChainCompressor) {
+    // Attack 1 ms vs 100 ms a través de la cadena completa (solo el
+    // compresor enganchado: umbral -20 dB, ratio 2). Misma señal que el
+    // test de FusedDynamics: pre-roll bajo + burst fuerte + cola baja.
+    // Ventana 105..115 ms: con attack corto el detector ya redujo.
+    const std::size_t n = 48000;
+    auto run = [&](float attackMs) {
+        std::vector<double> l(n), r(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const double t = static_cast<double>(i) / kFs;
+            double amp = 0.05;
+            if (t >= 0.1 && t < 0.5) amp = 0.9;
+            const double v = amp * std::sin(2.0 * 3.14159265358979323846 * 1000.0 * t);
+            l[i] = v;
+            r[i] = v;
+        }
+        FusedControls c;
+        c.setNeutral();
+        c.dynamics.compThresholdDb = -20.0f;
+        c.dynamics.compRatio = 2.0f;
+        c.dynamics.compAttackMs = attackMs;
+        c.dynamics.compReleaseMs = 100.0f;
+        c.dynamics.safety = 0.0f;
+        FusedChain chain;
+        chain.prepare(kFs);
+        chain.setControls(c);
+        EXPECT_FALSE(chain.isNeutral());
+        chain.process(l.data(), r.data(), static_cast<int>(n));
+        return rmsRangeChain(l, 5040, 5520);
+    };
+    const double rFast = run(1.0f);
+    const double rSlow = run(100.0f);
+    ASSERT_GT(rSlow, 0.0);
+    EXPECT_LT(rFast / rSlow, 0.8)
+        << "rms attack 1ms=" << rFast << " rms attack 100ms=" << rSlow;
+}

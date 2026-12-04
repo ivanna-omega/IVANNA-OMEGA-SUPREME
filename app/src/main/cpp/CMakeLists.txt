@@ -159,6 +159,7 @@ add_library(ivanna_omega SHARED
     fused/fused_transducer.cpp
     fused/fused_tonal.cpp
     fused/fused_dynamics.cpp
+    fused/fused_split.cpp  # 6b. Split estructural HPSS (v2.5.522, FORMATO .ivanna)
     fused/fused_brain.cpp
     fused/perceptual_conservation.cpp  # 8. Árbitro de campo (2026-11-21)
     fused/acoustic_twin/acoustic_twin.cpp  # gemelo + calibración P3 (call site, 2026-11-21)
@@ -636,6 +637,7 @@ add_library(omega_effect SHARED
     fused/fused_transducer.cpp
     fused/fused_tonal.cpp
     fused/fused_dynamics.cpp
+    fused/fused_split.cpp  # 6b. Split estructural HPSS (v2.5.522, FORMATO .ivanna)
     fused/fused_brain.cpp
     fused/perceptual_conservation.cpp  # 8. Árbitro de campo (2026-11-21)
     fused/acoustic_twin/acoustic_twin.cpp  # gemelo + calibración P3 (call site, 2026-11-21)

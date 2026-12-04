@@ -29,7 +29,11 @@
 //     (limitado a la reducción real instantánea, nunca más de lo que
 //     se quitó). El GainStage queda en unidad (mix 0.5 → 0 dB,
 //     master 0 → 0 dB) como etapa de trim de la cadena.
-//     Ataque 5 ms, release 100 ms (fijos, musicales, sin bombeo).
+//     Ataque/release (v2.5.522, FORMATO .ivanna ítem 12): slots
+//     DynamicsControls::compAttackMs/compReleaseMs (defaults 5/100 ms,
+//     los valores fijos de antes). applyControls() los empuja al
+//     MultibandCompressor en cada cambio de controles; prepare() usa
+//     los defaults de controls_ (mismo sonido que la 521).
 //   - compThresholdDb / compRatio: umbral y ratio base del compresor
 //     multibanda (antes del mapeo de punch de arriba).
 //   - exciter (0..1): wet del HarmonicExciter (drive fijo 0.45, el

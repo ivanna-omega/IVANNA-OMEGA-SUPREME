@@ -99,13 +99,15 @@ int main() {
               (OMEGA_OUTPUT_MODE_MASK & OMEGA_TEMPORAL_FIELD_XTC_BIT) == 0u,
           "mascaras: modo no solapa temporal/XTC");
 
-    // 3. Cero cambio de ABI salvo el bump intencionado (pin v19, fused_* +
-    //    hmac[32]: 12 campos fused_* al final + hmac tras crc32; offsets
-    //    viejos intactos).
-    check(sizeof(OmegaDspSnapshot) == 888, "abi: sizeof sigue 888 (v19)");
-    check(OMEGA_CTRL_VERSION == 19u, "abi: VERSION sigue 19 (v19)");
-    check(offsetof(OmegaDspSnapshot, crc32) == 852, "abi: crc32 sigue en 852 (v19)");
-    check(offsetof(OmegaDspSnapshot, hmac) == 856, "abi: hmac sigue en 856 (v19)");
+    // 3. Cero cambio de ABI salvo el bump intencionado (pin v20, fused_* +
+    //    hmac[32] + omni_amount + 4 floats comp/split: 12 campos fused_* +
+    //    omni_amount + attack/release/split al final + hmac tras crc32;
+    //    offsets viejos intactos salvo crc32/hmac, que se desplazan 20 B
+    //    con la cola).
+    check(sizeof(OmegaDspSnapshot) == 912, "abi: sizeof sigue 912 (v20)");
+    check(OMEGA_CTRL_VERSION == 20u, "abi: VERSION sigue 20 (v20)");
+    check(offsetof(OmegaDspSnapshot, crc32) == 872, "abi: crc32 sigue en 872 (v20)");
+    check(offsetof(OmegaDspSnapshot, hmac) == 876, "abi: hmac sigue en 876 (v20)");
     check(omega_output_mode_decode(OmegaDspSnapshot::makeDefault().temporal_field) ==
               OmegaOutputMode::UNKNOWN,
           "abi: makeDefault decodifica UNKNOWN");
