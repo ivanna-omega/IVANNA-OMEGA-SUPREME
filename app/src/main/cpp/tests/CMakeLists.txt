@@ -4527,10 +4527,14 @@ gtest_discover_tests(test_525_rate_384_phase2_3 PROPERTIES LABELS fused)
 # cierta y hay que re-medir, no "arreglar" el exciter.
 add_executable(test_526_exciter_isolated
   test_526_exciter_isolated.cpp
+  ${FUSED_CHAIN_SOURCES}
 )
 target_include_directories(test_526_exciter_isolated PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_526_exciter_isolated PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
 target_compile_options(test_526_exciter_isolated PRIVATE -Wall -Wextra)
-target_link_libraries(test_526_exciter_isolated PRIVATE GTest::gtest_main ivanna_dsp_under_test)
+target_link_libraries(test_526_exciter_isolated PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
 if(IVANNA_SAN_FLAGS)
   target_compile_options(test_526_exciter_isolated PRIVATE ${IVANNA_SAN_FLAGS})
   target_link_options(test_526_exciter_isolated PRIVATE ${IVANNA_SAN_FLAGS})
@@ -4543,10 +4547,14 @@ gtest_discover_tests(test_526_exciter_isolated PROPERTIES LABELS fused)
 # en el dominio del tiempo, no solo por la fórmula del polo).
 add_executable(test_526_rate_master
   test_526_rate_master.cpp
+  ${FUSED_CHAIN_SOURCES}
 )
 target_include_directories(test_526_rate_master PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_526_rate_master PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
 target_compile_options(test_526_rate_master PRIVATE -Wall -Wextra)
-target_link_libraries(test_526_rate_master PRIVATE GTest::gtest_main ivanna_dsp_under_test)
+target_link_libraries(test_526_rate_master PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
 if(IVANNA_SAN_FLAGS)
   target_compile_options(test_526_rate_master PRIVATE ${IVANNA_SAN_FLAGS})
   target_link_options(test_526_rate_master PRIVATE ${IVANNA_SAN_FLAGS})
