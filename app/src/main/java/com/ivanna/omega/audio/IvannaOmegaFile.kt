@@ -240,9 +240,9 @@ object IvannaOmegaFileParser {
             }
             az is JsonArray -> {
                 require(az.size == 2) { "$path azimut rango debe tener exactamente [min, max]" }
-                val lo: Double? = (az[0] as? JsonPrimitive)?.content?.toDoubleOrNull()
+                val lo = (az[0] as? JsonPrimitive)?.content?.toDoubleOrNull()
                     ?: throw IllegalArgumentException("$path azimut rango no numérico")
-                val hi: Double? = (az[1] as? JsonPrimitive)?.content?.toDoubleOrNull()
+                val hi = (az[1] as? JsonPrimitive)?.content?.toDoubleOrNull()
                     ?: throw IllegalArgumentException("$path azimut rango no numérico")
                 require(lo.isFinite() && hi.isFinite()) {
                     "$path azimut rango no finito"
@@ -269,7 +269,9 @@ object IvannaOmegaFileParser {
         // cubrió :221 y :263; el mismo `doubleOrNull` inexistente seguía
         // en az/lo/hi/el/d/spread y la línea de gain llevaba `?.content.`
         // sin `?` (String? no admite llamada directa). Mismo patrón en
-        // todos los sitios: `?.content?.toDoubleOrNull()` + Double? explícito.
+        // todos los sitios: `?.content?.toDoubleOrNull()`; lo/hi SIN
+        // `Double?` explicito (el Elvis lanza y el tipo se infiere
+        // `Double` no-nulo; con `Double?` :247/:250 no compilaban).
         // v2.5.525 (fix CI 525, job 145191019102): el compilador 2.4.21
         // resolvía `gain` como Any en esta línea (`isFinite` sin
         // resolver, `contains` con mismatch Any vs Double) aunque el
