@@ -142,8 +142,15 @@ void FusedChain::setControls(const FusedControls& c) noexcept {
     // reinicia a 1.0 (eso sería un escalón hacia arriba).
     const bool oldTOmega = tOmegaActive();
     const OmegaOutputMode oldMode = userControls_.spatial.mode;
-    // TΩ: trayecto de altavoz = bocina plana o Genezi (evol-holos).
-    const bool newTOmega = volumetricEnabled_.load(std::memory_order_relaxed) &&
+    // v2.5.523 (slot TΩ): newTOmega se calcula del STRUCT OBJETIVO
+    // (nc.tOmegaEnabled), NO del flag almacenado. El flag NO se escribe
+    // aquí cuando hay fundido: durante el fundido de salida la cadena
+    // sigue con los controles VIEJOS y process() debe ver el flag VIEJO
+    // (si se escribiera ya, tOmegaActive() caería a false en mitad del
+    // fundido y la etapa TΩ se cortaría de golpe, no con fundido). El
+    // flag se escribe al aplicar: abajo (sin fundido) o en
+    // applyModeFadePending() (con fundido, en ganancia 0).
+    const bool newTOmega = nc.tOmegaEnabled &&
                            !nc.isNeutral() &&
                            ivanna::omega_output_is_speakers_like(nc.spatial.mode);
     // EXCEPCIÓN (bit-exactitud en neutro): si AMBOS estados son neutros,
@@ -160,6 +167,8 @@ void FusedChain::setControls(const FusedControls& c) noexcept {
         if (!std::isfinite(modeFadeGain_)) modeFadeGain_ = 1.0;
         return;
     }
+    // Sin fundido: el flag del struct gobierna volumetricEnabled_ AHORA.
+    volumetricEnabled_.store(nc.tOmegaEnabled, std::memory_order_relaxed);
     userControls_ = nc;
     distributeControls();
 }
@@ -406,7 +415,12 @@ void FusedChain::setControlsRamped(const FusedControls& target, int hops) noexce
     // fundido de modo existente (misma condición que setControls).
     const bool oldTOmega = tOmegaActive();
     const OmegaOutputMode oldMode = userControls_.spatial.mode;
-    const bool newTOmega = volumetricEnabled_.load(std::memory_order_relaxed) &&
+    // v2.5.523 (slot TΩ): newTOmega se calcula del STRUCT OBJETIVO
+    // (nc.tOmegaEnabled), NO del flag almacenado — setControlsRamped NO
+    // escribe volumetricEnabled_ (lo hace setControls, tras su propio
+    // oldTOmega). Si se almacenara aquí, el setControls() de abajo
+    // leería oldTOmega con el flag nuevo y el fundido nunca se dispararía.
+    const bool newTOmega = nc.tOmegaEnabled &&
                            !nc.isNeutral() &&
                            ivanna::omega_output_is_speakers_like(nc.spatial.mode);
     const bool eitherEngaged = !nc.isNeutral() || !userControls_.isNeutral();
@@ -794,6 +808,11 @@ void FusedChain::applyModeFadePending() noexcept {
     // el motor termina en el pendiente, no en un intermedio de rampa).
     cancelParamRamp();
     userControls_ = modeFadePending_;
+    // v2.5.523 (slot TΩ): el flag del pendiente se aplica AQUÍ, en
+    // ganancia 0 (no en setControls, que lo dejó pendiente). Así la
+    // etapa TΩ corre con el flag viejo durante el fundido de salida y
+    // con el nuevo desde el fundido de entrada, sin escalón.
+    volumetricEnabled_.store(modeFadePending_.tOmegaEnabled, std::memory_order_relaxed);
     modeFadePendingValid_ = false;
     distributeControls();
     // TΩ se engancha con historia caliente: forzar un frame en la

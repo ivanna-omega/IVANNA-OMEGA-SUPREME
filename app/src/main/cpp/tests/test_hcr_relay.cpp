@@ -14,6 +14,9 @@
 //   6. Bus HCR: writer publica el snapshot del stash y el reader lo ve
 //      con readLatest, generación creciente (1, 2), valores intactos.
 //   7. Un valor no finito (NaN) no se stashea (ausente = no tocar).
+//   8. (2.5.523 C9) Nivel 2 conserva roomCorrection/maxBoostDb; nivel 0
+//      los ceroa (gate sanitize < 2); GET_HCR_STATUS expone profileLevel;
+//      hcrLevelForProfileId mapea id -> nivel (pura); maxBoostDb 9 -> 3.0.
 //
 // El fichero del bus vive en argv[1] si se pasa, o en
 // test_hcr_relay_snapshot.bin en el CWD (ctest corre desde el build dir
@@ -123,6 +126,80 @@ int main(int argc, char** argv) {
     const std::string r7 = ivanna::daemon::handleCommand(
         "{\"action\":\"SET_HCR_CONTROLS\",\"temporalMix\":NaN}", st, 0, 1);
     check(contains(r7, "\"status\":\"no_fields\""), "temporalMix:NaN -> no_fields (ausente)");
+
+    // ── 2.5.523 C9: HCR prendido sí o sí (nivel 2 APROX) ─────────────────
+    // C9.1: nivel 2 conserva corrección y boost (el gate < 2 los ceroa).
+    ivanna::daemon::CommandPlaneState stN2;
+    const std::string rN2 = ivanna::daemon::handleCommand(
+        "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1,\"mode\":1,"
+        "\"roomCorrection\":50,\"maxBoostDb\":2,"
+        "\"profileLevel\":2,\"trajectoryConfidence\":0}", stN2, 0, 1);
+    check(contains(rN2, "\"ok\":true"), "C9.1: SET_HCR_CONTROLS nivel 2 -> ok:true");
+    check(stN2.hcrGen.load() == 1, "C9.1: hcrGen == 1 tras el envío nivel 2");
+    ivanna::daemon::PendingHcr desiredN2;
+    check(ivanna::daemon::copyDesiredHcr(stN2, desiredN2),
+          "C9.1: copyDesiredHcr ve el deseado nivel 2");
+    check(std::fabs(desiredN2.controls.roomCorrection - 50.0f) < 1e-6f,
+          "C9.1: nivel 2 conserva roomCorrection == 50");
+    check(std::fabs(desiredN2.controls.maxBoostDb - 2.0f) < 1e-6f,
+          "C9.1: nivel 2 conserva maxBoostDb == 2");
+    check(desiredN2.profileLevel == 2, "C9.1: stash guarda profileLevel == 2");
+
+    // C9.2: nivel 0 los ceroa (mismo JSON, solo cambia el nivel).
+    ivanna::daemon::CommandPlaneState stN0;
+    const std::string rN0 = ivanna::daemon::handleCommand(
+        "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1,\"mode\":1,"
+        "\"roomCorrection\":50,\"maxBoostDb\":3,"
+        "\"profileLevel\":0,\"trajectoryConfidence\":0}", stN0, 0, 1);
+    check(contains(rN0, "\"ok\":true"), "C9.2: SET_HCR_CONTROLS nivel 0 -> ok:true");
+    ivanna::daemon::PendingHcr desiredN0;
+    check(ivanna::daemon::copyDesiredHcr(stN0, desiredN0),
+          "C9.2: copyDesiredHcr ve el deseado nivel 0");
+    check(std::fabs(desiredN0.controls.roomCorrection - 0.0f) < 1e-6f,
+          "C9.2: nivel 0 ceroa roomCorrection == 0 (gate < 2)");
+    check(std::fabs(desiredN0.controls.maxBoostDb - 0.0f) < 1e-6f,
+          "C9.2: nivel 0 ceroa maxBoostDb == 0 (gate < 2)");
+
+    // C9.3: GET_HCR_STATUS expone el nivel (verificación de Esse).
+    const std::string rN2s = ivanna::daemon::handleCommand(
+        "{\"action\":\"GET_HCR_STATUS\"}", stN2, 0, 1);
+    check(contains(rN2s, "\"profileLevel\":2"),
+          "C9.3: GET_HCR_STATUS -> profileLevel:2 tras envío nivel 2");
+    check(contains(rN2s, "\"generation\":1"),
+          "C9.3: GET_HCR_STATUS -> generation:1");
+    const std::string rN0s = ivanna::daemon::handleCommand(
+        "{\"action\":\"GET_HCR_STATUS\"}", stN0, 0, 1);
+    check(contains(rN0s, "\"profileLevel\":0"),
+          "C9.3: GET_HCR_STATUS -> profileLevel:0 tras envío nivel 0");
+
+    // C9.5: mapeo id -> nivel (función pura, sin JNI).
+    check(portal::hcr::hcrLevelForProfileId("genezi-aprox-n2") == 2,
+          "C9.5: hcrLevelForProfileId(\"genezi-aprox-n2\") == 2");
+    check(portal::hcr::hcrLevelForProfileId("genezi-n1") == 1,
+          "C9.5: hcrLevelForProfileId(\"genezi-n1\") == 1");
+    check(portal::hcr::hcrLevelForProfileId("n0") == 0,
+          "C9.5: hcrLevelForProfileId(\"n0\") == 0");
+    check(portal::hcr::hcrLevelForProfileId("none") == 0,
+          "C9.5: hcrLevelForProfileId(\"none\") == 0");
+    check(portal::hcr::hcrLevelForProfileId("genezi-aprox-n3") == -1,
+          "C9.5: hcrLevelForProfileId(\"genezi-aprox-n3\") == -1 (aún no justificado)");
+    check(portal::hcr::hcrLevelForProfileId("foo") == -1,
+          "C9.5: hcrLevelForProfileId(\"foo\") == -1 (desconocido)");
+    check(portal::hcr::hcrLevelForProfileId(nullptr) == -1,
+          "C9.5: hcrLevelForProfileId(nullptr) == -1");
+
+    // C9.6: cut-only / clamp de boost: maxBoostDb 9 -> 3.0 (tope del clamp).
+    ivanna::daemon::CommandPlaneState stBoost;
+    const std::string rBoost = ivanna::daemon::handleCommand(
+        "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1,\"mode\":1,"
+        "\"maxBoostDb\":9,\"profileLevel\":2,\"trajectoryConfidence\":0}",
+        stBoost, 0, 1);
+    check(contains(rBoost, "\"ok\":true"), "C9.6: SET_HCR_CONTROLS maxBoostDb 9 -> ok:true");
+    ivanna::daemon::PendingHcr desiredBoost;
+    check(ivanna::daemon::copyDesiredHcr(stBoost, desiredBoost),
+          "C9.6: copyDesiredHcr ve el deseado con boost 9");
+    check(std::fabs(desiredBoost.controls.maxBoostDb - 3.0f) < 1e-6f,
+          "C9.6: maxBoostDb 9 -> clamp a 3.0 (nunca más de +3 dB)");
 
     // 4. H4b: con secreto configurado, el peer no autenticado se rechaza
     // y tras HELLO+HMAC válido el mismo PID acepta.

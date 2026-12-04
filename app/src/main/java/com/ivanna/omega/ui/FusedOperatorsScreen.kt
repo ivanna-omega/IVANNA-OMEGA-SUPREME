@@ -651,6 +651,15 @@ fun FusedOperatorsScreen(
                         label = "Cancelación de diafonía (altavoces)", checked = s.xtcEnabled,
                         spec = FusedControlSpecs.orbeXtc,
                     ) { update(controls.copy(spatial = s.copy(xtcEnabled = it))) }
+                    // v2.5.523 (slot TΩ, orden de Esse 2026-12-04): interruptor
+                    // de la matriz XTC 2×2. Default ON (sonido 522). OFF solo
+                    // para renders de archivo (la matriz cuesta ~4 dB de aire
+                    // medida, Fase A). En audífonos es no-op (la puerta exige
+                    // modo altavoz); el cambio pasa por el fundido de modo.
+                    FusedSwitchRow(
+                        label = "TΩ · matriz XTC 2×2", checked = controls.tOmegaEnabled,
+                        spec = FusedControlSpecs.tOmega,
+                    ) { update(controls.copy(tOmegaEnabled = it)) }
                 }
             }
             // REORG 524: SALA VIVA sale de la fila de bocinas y baja a
@@ -994,21 +1003,19 @@ fun FusedOperatorsScreen(
                         hint = "Ratio 1..20 (1 = sin compresión)",
                         spec = FusedControlSpecs.dynComp,
                     ) { update(controls.copy(dynamics = d.copy(compRatio = it))) }
-                    if (isBrainAuto) {
-                        FusedReadOnlyRow(
-                            label = "Exciter · harmonicGain",
-                            valueText = brainApplied?.get("harmonicGain")
-                                ?.let { "%.2f".format(it) } ?: "—",
-                            hint = "AUTO · lo manda el cerebro (ganancia armónica)"
-                        )
-                    } else {
-                        FusedSliderRow(
-                            label = "Exciter", value = d.exciter, range = 0f..1f,
-                            format = { "%.2f".format(it) },
-                            hint = "Exciter 0..1",
-                            spec = FusedControlSpecs.dynExciter,
-                        ) { update(controls.copy(dynamics = d.copy(exciter = it))) }
-                    }
+                    // v2.5.523 (EXCITER MUERTO, orden de Esse 2026-12-04):
+                    // el slider "Exciter" y la fila AUTO "Exciter ·
+                    // harmonicGain" se RETIRARON de la superficie. Medido
+                    // (sonda Fase A): exciter 0.0 ≡ 0.3 bit-exacto — el
+                    // objeto SÍ cambia la señal (−54 dB a wet 0.3) pero
+                    // es inaudible por diseño; arreglarlo para +0.5 dB de
+                    // aire exigiría ×24.7 en amplitud (~3% THD, no viable).
+                    // El campo dynamics.exciter se conserva en el modelo,
+                    // el formato (.ivanna) y el JNI (slot 40) como LEGACY
+                    // (sin UI) para no romper perfiles guardados; el
+                    // sonido es idéntico con o sin el slider. El cerebro
+                    // (AUTO) ya no lo muestra: harmonicGain sigue vivo en
+                    // la telemetría del cerebro, no en esta tarjeta.
                     FusedSliderRow(
                         label = "Voz / prosodia", value = d.voice, range = 0f..1f,
                         format = { "%.2f".format(it) },

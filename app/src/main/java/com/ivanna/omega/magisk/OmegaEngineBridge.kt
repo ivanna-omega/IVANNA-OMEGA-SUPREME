@@ -1066,6 +1066,16 @@ object OmegaEngineBridge {
         return parseControlPlaneEvidence(json)
     }
 
+    /** Read-back real del estado HCR del daemon (2.5.523 C8): generación
+     *  (nº de SET_HCR_CONTROLS aceptados; 0 = reiniciado sin empujes) y
+     *  profileLevel (0..4). null = daemon sin responder. La tarjeta lo usa
+     *  para detectar reinicios del daemon y re-empujar el perfil. */
+    fun getHcrStatus(): JSONObject? {
+        val raw = queryDaemonEphemeral(JSONObject().apply { put("action", "GET_HCR_STATUS") })
+            ?: return null
+        return runCatching { JSONObject(raw) }.getOrNull()
+    }
+
     /**
      * Parseo puro de la respuesta GET_STATUS a ControlPlaneEvidence (sin I/O).
      * Extraído de requestControlPlaneEvidence para poder probarlo en host con

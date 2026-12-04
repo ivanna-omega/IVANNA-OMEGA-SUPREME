@@ -1,0 +1,60 @@
+{
+  "schema": "ivanna.sonic.analysis.v1",
+  "measurement_status": "measured",
+  "source": {
+    "container": "FLAC",
+    "subtype": "PCM_24",
+    "sample_rate_hz": 48000,
+    "channels": 2,
+    "frames": 2912768,
+    "duration_seconds": 60.68266666666667,
+    "high_resolution_source": false,
+    "source_unchanged": true
+  },
+  "sha256": null,
+  "metrics": {
+    "sample_peak_dbfs": -8.281084814347604,
+    "rms_dbfs": -25.25516974289986,
+    "crest_factor_db": 16.974084928552255,
+    "block_rms_p10_dbfs": -27.24272914503112,
+    "block_rms_median_dbfs": -24.907657602943875,
+    "block_rms_p95_dbfs": -24.068333238490798,
+    "block_rms_spread_p95_p10_db": 3.1743959065403224,
+    "spectral_centroid_hz": 1037.0262816436248,
+    "spectral_bandwidth_hz": 1559.7125664361547,
+    "band_energy_relative_db": {
+      "sub_20_60": -12.560632876613605,
+      "low_60_120": -5.599314644824764,
+      "lowmid_120_500": -7.9620062294879705,
+      "mid_500_1k": -6.239615570677089,
+      "uppermid_1k_2k": -10.395083117636208,
+      "presence_2k_4k": -8.69424066959011,
+      "high_4k_8k": -14.17115025698598,
+      "air_8k_20k": -21.659135275199624,
+      "ultrasonic_20k_nyquist": -48.124862753988786
+    },
+    "stereo_correlation": 0.8241524387611076,
+    "side_to_mid_energy_db": -10.144928699515436,
+    "fft_frames": 133,
+    "integrated_loudness": {
+      "status": "measured",
+      "integrated_lufs": -22.0,
+      "true_peak_dbtp": -8.2
+    }
+  },
+  "analysis_notes": [
+    "El archivo original no se modifica.",
+    "Los niveles por banda son proporciones espectrales, no una curva de correcci\u00f3n EQ.",
+    "block_rms_spread_p95_p10_db no es EBU Loudness Range (LRA).",
+    "La relaci\u00f3n tonal/transitoria HPSS no se infiere con RMS ni con el espectro global.",
+    "La separaci\u00f3n HPSS del DSP IVANNA es una etapa de reproducci\u00f3n distinta del an\u00e1lisis offline."
+  ],
+  "profile_proposal": {
+    "status": "measurement_only",
+    "auto_apply": false,
+    "requires_target_curve": true,
+    "requires_output_calibration": true,
+    "engine_patch": {},
+    "reason": "No existe una curva objetivo validada para esta mezcla y salida. No se fabrican boosts/cuts a partir del espectro propio de la canci\u00f3n."
+  }
+}

@@ -6,7 +6,9 @@ import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.dsp.DSPState
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * IvannaOmegaFile.kt — Cargador del formato IVANNA OMEGA (v2.5.473, feature).
@@ -20,7 +22,7 @@ import kotlinx.serialization.json.JsonObject
  * Ejemplo real: `voodoo_child.ivanna.json` (Jimi Hendrix, Voodoo Child).
  *
  * Estructura:
- *   format: "IVANNA OMEGA" (exacto), format_version: "1.0"
+ *   format: "IVANNA OMEGA" (exacto), format_version: "1.0" | "2.0"
  *   track, artist, source, duration_s
  *   fingerprint: huella medida (loudness/spectrum/transient_tonal/stereo)
  *     — informativa, no se aplica al DSP.
@@ -29,7 +31,7 @@ import kotlinx.serialization.json.JsonObject
  *   derivation: por qué cada ajuste (informativa).
  *
  * Reglas duras:
- *  - Fail-closed: si format != "IVANNA OMEGA" o format_version != "1.0",
+ *  - Fail-closed: si format != "IVANNA OMEGA" o format_version ∉ {"1.0", "2.0"},
  *    el parseo FALLA y no se aplica nada parcial. Lo mismo si el JSON
  *    está roto o si net_gain_db viola la Regla de Oro Matched-LUFS
  *    (|net| > 0.5 dB).
@@ -46,6 +48,11 @@ import kotlinx.serialization.json.JsonObject
  *  - eq_bands_db: solo viajan las 4 bandas con slot (low/mid/high/
  *    presence); las otras 6 (sub, lowmid, highmid, air, ultra) quedan en
  *    la huella para uso futuro.
+ *  - bed + objects[] (v2.0, 523): diseño espacial descriptivo, se valida
+ *    la forma y se ignora en el DSP; el motor 2.5.523 no tiene slot por
+ *    objeto; la cama y los objetos suenan a través del campo global
+ *    ORBE/HOLOS (los montos orbe_amount/holos_amount del engine son lo
+ *    que realmente suena). Un 1.0 también puede traerlos (2112).
  *
  * Resueltos en v2.5.522 (FORMATO .ivanna, ítems 11-12 de la auditoría 521):
  *  - structural_split.transient_amount/tonal_amount: el operador Split
@@ -92,6 +99,17 @@ data class IvannaOmegaEngine(
     val trim_db: Float = 0.0f,
     val net_gain_db: Float = 0.0f,
     val structural_split: IvannaOmegaStructuralSplit = IvannaOmegaStructuralSplit(),
+    // v2.5.523 (orden de Esse 2026-12-04, re-afinación 2112): los tres
+    // valores que el perfil re-afinado necesita y que NO tenían camino
+    // en formato 1.0 ni en la app 522. Defaults = sonido 522 (un archivo
+    // viejo sin estos campos suena EXACTO como antes).
+    // room_wet: wet de sala (0.22 = v1; 0.08 = re-afinado Fase A).
+    val room_wet: Float = 0.22f,
+    // brain_adaptation: adaptación NEURO·Ω (1.0 = v1; 0.3 = re-afinado).
+    val brain_adaptation: Float = 1.0f,
+    // tomega_enabled: interruptor TΩ (true = sonido 522; false = renders
+    // de archivo casi transparentes, floor Fase A).
+    val tomega_enabled: Boolean = true,
 )
 
 @Serializable
@@ -105,6 +123,12 @@ data class IvannaOmegaFile(
     val fingerprint: JsonObject? = null,
     val engine: IvannaOmegaEngine = IvannaOmegaEngine(),
     val derivation: JsonObject? = null,
+    // v2.0 (523): cama + objetos espaciales. SOLO diseño descriptivo:
+    // el motor no tiene slot DSP por objeto; se validan y se ignoran
+    // (ver validateSpatialItem). Un 1.0 también puede traerlos
+    // (2112 reemitido): se validan igual si están presentes.
+    val bed: JsonObject? = null,
+    val objects: List<JsonObject>? = null,
 ) {
     /** Etiqueta para la UI: "Voodoo Child (Slight Return) — Jimi Hendrix". */
     val displayLabel: String
@@ -116,7 +140,14 @@ data class IvannaOmegaFile(
 object IvannaOmegaFileParser {
     private const val TAG = "IvannaOmegaFile"
     const val EXPECTED_FORMAT = "IVANNA OMEGA"
+    // Versión que emiten los perfiles derivados (SONIC): esquema 1.0
+    // (engine sin objetos). Se conserva porque SonicProfileApplier la
+    // usa al construir el perfil derivado.
     const val EXPECTED_VERSION = "1.0"
+    /** Versiones aceptadas al cargar: 1.0 (engine) y 2.0 (engine + diseño espacial descriptivo). */
+    val SUPPORTED_VERSIONS = setOf("1.0", "2.0")
+    /** Tope de objetos espaciales por archivo (anti-GC/memoria): los reales usan 5. */
+    const val MAX_SPATIAL_OBJECTS = 32
 
     /** Regla de Oro Matched-LUFS: ningún procesador entra con ganancia neta ≠ 0.0 dB. */
     const val MAX_NET_GAIN_DB = 0.5f
@@ -137,8 +168,8 @@ object IvannaOmegaFileParser {
         require(file.format == EXPECTED_FORMAT) {
             "Formato no es IVANNA OMEGA (viene '${file.format}')"
         }
-        require(file.format_version == EXPECTED_VERSION) {
-            "Versión no soportada: '${file.format_version}' (se esperaba '$EXPECTED_VERSION')"
+        require(file.format_version in SUPPORTED_VERSIONS) {
+            "Versión no soportada: '${file.format_version}' (se esperaban ${SUPPORTED_VERSIONS.sorted()})"
         }
         require(file.track.isNotBlank()) { "El archivo no trae rola (track vacío)" }
         val net = file.engine.net_gain_db
@@ -154,11 +185,89 @@ object IvannaOmegaFileParser {
             e.compressor.threshold_db, e.compressor.ratio,
             e.compressor.attack_ms, e.compressor.release_ms,
             e.structural_split.transient_amount, e.structural_split.tonal_amount,
+            e.room_wet, e.brain_adaptation, // v2.5.523: nuevos campos finitos.
         ) + e.eq_bands_db.values
         require(nums.all { it.isFinite() }) { "El engine trae valores no finitos (NaN/Infinity)" }
+        // v2.0 (523): la cama y los objetos son diseño descriptivo — se
+        // validan si están presentes (también en 1.0: el 2112 los trae)
+        // y NUNCA se asignan a DSP. Un objeto malformado rechaza el
+        // archivo entero (fail-closed), igual que un engine malformado.
+        file.bed?.let { validateSpatialItem(it, "bed") }
+        file.objects?.let { objs ->
+            require(objs.size <= MAX_SPATIAL_OBJECTS) {
+                "objects[] trae ${objs.size} objetos (tope $MAX_SPATIAL_OBJECTS)"
+            }
+            objs.forEachIndexed { i, obj -> validateSpatialItem(obj, "objects[$i]") }
+        }
+        if (file.format_version == "2.0" || file.objects != null || file.bed != null) {
+            Log.w(TAG, "Perfil ${file.format_version} cargado: ${file.displayLabel} — " +
+                "${file.objects?.size ?: 0} objetos + cama son SOLO diseño descriptivo; " +
+                "el motor 2.5.523 no tiene slot DSP por objeto " +
+                "(suenan por el campo global ORBE/HOLOS)")
+        }
         Log.i(TAG, "Parse OK: ${file.displayLabel}")
         file
     }.onFailure { Log.e(TAG, "Parse fallido: ${it.message}") }
+
+    /**
+     * Valida UN ítem espacial (cama u objeto): forma y rangos, sin asignar
+     * nada a DSP. Reglas fijadas por los 31 archivos reales (155 objetos +
+     * 31 camas, verificados 2026-12-04 contra estas reglas, 0 errores):
+     * el azimut es número o rango [min, max] (las guitarras y los sintes
+     * usan rango en TODOS los archivos); el resto son números finitos en
+     * rango. Cualquier violación rechaza el archivo.
+     */
+    private fun validateSpatialItem(item: JsonObject, path: String) {
+        val id = (item["id"] as? JsonPrimitive)?.contentOrNull
+        require(!id.isNullOrBlank()) { "$path.id debe ser string no vacío" }
+        val pos = item["position_3d"] as? JsonObject
+            ?: throw IllegalArgumentException("$path.position_3d debe ser un objeto")
+        val az = pos["azimuth_deg"]
+            ?: throw IllegalArgumentException("$path.position_3d.azimuth_deg falta")
+        when {
+            az is JsonPrimitive && !az.isString -> {
+                val v = az.doubleOrNull
+                    ?: throw IllegalArgumentException("$path azimut no numérico")
+                require(v.isFinite() && v in -180.0..180.0) {
+                    "$path azimut $v fuera de [-180, 180]"
+                }
+            }
+            az is JsonArray -> {
+                require(az.size == 2) { "$path azimut rango debe tener exactamente [min, max]" }
+                val lo = (az[0] as? JsonPrimitive)?.doubleOrNull
+                    ?: throw IllegalArgumentException("$path azimut rango no numérico")
+                val hi = (az[1] as? JsonPrimitive)?.doubleOrNull
+                    ?: throw IllegalArgumentException("$path azimut rango no numérico")
+                require(lo.isFinite() && hi.isFinite()) {
+                    "$path azimut rango no finito"
+                }
+                require(lo in -180.0..180.0 && hi in -180.0..180.0 && lo <= hi) {
+                    "$path azimut rango [$lo, $hi] inválido"
+                }
+            }
+            else -> throw IllegalArgumentException("$path azimut debe ser número o [min, max]")
+        }
+        val el = (pos["elevation_deg"] as? JsonPrimitive)?.doubleOrNull
+        require(el != null && el.isFinite() && el in -90.0..90.0) {
+            "$path elevación fuera de [-90, 90]"
+        }
+        val d = (pos["distance_m"] as? JsonPrimitive)?.doubleOrNull
+        require(d != null && d.isFinite() && d > 0.0 && d <= 2.0) {
+            "$path distancia fuera de (0, 2.0] m"
+        }
+        val spread = (item["spread_deg"] as? JsonPrimitive)?.doubleOrNull
+        require(spread != null && spread.isFinite() && spread in 0.0..360.0) {
+            "$path spread fuera de [0, 360]"
+        }
+        val gain = (item["gain_db"] as? JsonPrimitive)?.doubleOrNull
+        require(gain != null && gain.isFinite() && gain in -12.0..12.0) {
+            "$path gain_db fuera de [-12, 12]"
+        }
+        // gain_status / position_status / name / derived_from / render:
+        // texto libre informativo; no se valida su contenido (valores
+        // futuros no deben romper el parseo). La ganancia y la posición
+        // NO se aplican: gain_status es "unsupported" en los 31 reales.
+    }
 }
 
 // ── Mapeo engine → FusedControls / DSPState (puro) ──────────────────────────
@@ -183,7 +292,11 @@ fun IvannaOmegaFile.toFusedControls(current: FusedControls): FusedControls {
             amount = e.holos_amount,
             phiAmount = e.phi_amount,
         ),
-        listenerRoom = current.listenerRoom,
+        listenerRoom = current.listenerRoom.copy(
+            // v2.5.523: room_wet YA tiene slot (slot 23 JNI) y slider
+            // "Wet RIR" en la app; el archivo ahora lo define.
+            roomWet = e.room_wet,
+        ),
         transducer = current.transducer.copy(
             correction = if (e.volterra_enabled) e.volterra_mix else 0.0f,
         ),
@@ -207,7 +320,13 @@ fun IvannaOmegaFile.toFusedControls(current: FusedControls): FusedControls {
             transientAmount = e.structural_split.transient_amount,
             tonalAmount = e.structural_split.tonal_amount,
         ),
-        brain = current.brain,
+        brain = current.brain.copy(
+            // v2.5.523: brain_adaptation YA tiene slot (slot 43 JNI) y
+            // slider "Adaptación" en la app; el archivo ahora lo define.
+            adaptation = e.brain_adaptation,
+        ),
+        // v2.5.523: interruptor TΩ (slot 68 JNI).
+        tOmegaEnabled = e.tomega_enabled,
     ).clamp()
 }
 

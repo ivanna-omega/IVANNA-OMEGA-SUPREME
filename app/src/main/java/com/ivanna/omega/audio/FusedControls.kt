@@ -427,6 +427,14 @@ data class FusedControls(
     // 6b. Split estructural HPSS (v2.5.522): etapa de acondicionamiento
     // a la entrada de la cadena, NO un operador más. Default = bypass.
     val split: SplitControls = SplitControls(),
+    // v2.5.523 (slot TΩ, orden de Esse 2026-12-04): interruptor de la
+    // matriz XTC 2×2 para renders de archivo. Default true = sonido 522
+    // (TΩ siempre ON en GENEZI); false = cadena casi transparente
+    // (floor medido Fase A: aire +1.08, dCorr -0.006). Solo en
+    // SPEAKERS/GENEZI; en HEADPHONES es no-op. No es un operador:
+    // clamp()/isNeutral()/setNeutral() NO lo tocan — el neutro ya apaga
+    // TΩ vía !isNeutral() y al re-enganchar vuelve el valor del usuario.
+    val tOmegaEnabled: Boolean = true,
 ) {
     fun clamp(): FusedControls = copy(
         spatial = spatial.clamp(),
@@ -773,7 +781,7 @@ object FusedControlsBridge {
         fieldOmniAmount: Float,
         fieldDiffuse: Float,
         // S3/510: presencia 4-8 kHz + corrección de sala cut-only
-        // (68 parámetros en total; al final para no mover los 62
+        // (69 parámetros en total; al final para no mover los 62
         // existentes — el orden debe ser idéntico al del C++).
         tonalPresenceDb: Float,
         roomCorrDb0: Float,
@@ -802,10 +810,14 @@ object FusedControlsBridge {
         // idéntico al del C++. Default 0 = OFF (sin medir).
         modalPeakProminenceDb: Float,
         modalPeakTempC: Float,
+        // v2.5.523 — slot 68: interruptor TΩ (matriz XTC 2×2) para
+        // renders de archivo. Al final, tras el notch modal; el orden
+        // debe ser idéntico al del C++. Default true = sonido 522.
+        tOmegaEnabled: Boolean,
     )
 
     /**
-     * Entrada con fundido por hop (S12/510): mismos 68 parámetros que
+     * Entrada con fundido por hop (S12/510): mismos 69 parámetros que
      * [nativeSetFusedControls] en el mismo orden + [rampHops].
      *
      * F3c (v2.5.512) — CABLEADA: [safeSetFusedControls] ya no llama a
@@ -902,6 +914,8 @@ object FusedControlsBridge {
         // D8 (v2.5.522) — slots 66/67: notch modal (igual que la inmediata).
         modalPeakProminenceDb: Float,
         modalPeakTempC: Float,
+        // v2.5.523 — slot 68: interruptor TΩ (igual que la inmediata).
+        tOmegaEnabled: Boolean,
         rampHops: Int,
     )
 
@@ -986,9 +1000,9 @@ object FusedControlsBridge {
         val roomCorr = effectiveRoomCorrDb(c)
         // F3c (v2.5.512) — ÚNICO camino de escritura a Ruta A: con
         // rampa (ver applyToNative). El desempaquetado inmediato de
-        // 68 parámetros que vivía aquí se movió SIN CAMBIOS a
+        // 69 parámetros que vivía aquí se movió SIN CAMBIOS a
         // routeANativeSink (rama hops <= 0, fallback); la variante
-        // rampada de 68 parámetros vive en el mismo sink.
+        // rampada de 69 parámetros vive en el mismo sink.
         applyToNative(c, roomCorr)
         // Ruta B (v2.5.469): el JNI solo escribe la Ruta A; sin este empuje
         // el efecto en audioserver nunca se entera. Independiente del JNI
@@ -1011,7 +1025,7 @@ object FusedControlsBridge {
      * Sink del empuje a Ruta A. Producción: JNI real — hops <= 0 llama a
      * la variante inmediata (fallback preservado, byte a byte la llamada
      * que vivía en safeSetFusedControls) y hops > 0 a la variante
-     * rampada (mismos 68 parámetros + rampHops). El desempaquetado se
+     * rampada (mismos 69 parámetros + rampHops). El desempaquetado se
      * duplica deliberadamente entre ambas ramas (precedente C++ en
      * ivanna_omega_jni.cpp: la entrada inmediata queda intacta y la
      * rampada solo existe cuando Kotlin la declara).
@@ -1101,6 +1115,8 @@ object FusedControlsBridge {
                     // D8 (v2.5.522) — slots 66/67: notch modal 171.5 Hz.
                     modalPeakProminenceDb = c.listenerRoom.modalPeakProminenceDb,
                     modalPeakTempC = c.listenerRoom.modalPeakTempC,
+                    // v2.5.523 — slot 68: interruptor TΩ.
+                    tOmegaEnabled = c.tOmegaEnabled,
                 )
             } else {
                 nativeSetFusedControlsRamped(
@@ -1179,6 +1195,8 @@ object FusedControlsBridge {
                     // D8 (v2.5.522) — slots 66/67: notch modal 171.5 Hz.
                     modalPeakProminenceDb = c.listenerRoom.modalPeakProminenceDb,
                     modalPeakTempC = c.listenerRoom.modalPeakTempC,
+                    // v2.5.523 — slot 68: interruptor TΩ.
+                    tOmegaEnabled = c.tOmegaEnabled,
                     // F3c: hops EFECTIVOS 15–30 (40–80 ms), nunca -1.
                     rampHops = hops,
                 )

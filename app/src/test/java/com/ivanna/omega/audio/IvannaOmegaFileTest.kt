@@ -10,6 +10,7 @@
 package com.ivanna.omega.audio
 
 import com.ivanna.omega.dsp.DSPState
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -137,11 +138,94 @@ class IvannaOmegaFileTest {
         assertTrue(result.isFailure)
     }
 
-    @Test fun wrongVersionIsRejected() {
+    @Test fun version21IsRejected() {
         val result = IvannaOmegaFileParser.parse(
-            validJson.replace("\"1.0\"", "\"2.0\"")
+            validJson.replace("\"1.0\"", "\"2.1\"")
         )
         assertTrue(result.isFailure)
+    }
+
+    @Test fun version20IsAccepted() {
+        val file = IvannaOmegaFileParser.parse(
+            validJson.replace("\"1.0\"", "\"2.0\"")
+        ).getOrThrow()
+        assertEquals("2.0", file.format_version)
+        // Mismo engine que el 1.0: el mapeo es byte-idéntico (sin regresión 1.0).
+        val mapped20 = file.toFusedControls(FusedControls())
+        val mapped10 = parseValid().toFusedControls(FusedControls())
+        assertEquals(mapped10, mapped20)
+    }
+
+    // ── v2.5.523: parser v2.0 (cama + objetos espaciales) ────────────────
+    // Los 30 archivos objeto con format_version 2.0 cargan por CARGAR
+    // ARCHIVO y suenan con el mismo engine que hoy (el engine 2.0 ES el
+    // 1.0); los objetos son SOLO diseño descriptivo: se validan y se
+    // ignoran, nunca se asignan a DSP.
+
+    @Test fun v2WithObjectsAcceptedAndIgnored() {
+        val v2 = """{"format": "IVANNA OMEGA", "format_version": "2.0",
+          "track": "Prueba", "artist": "Nadie",
+          "engine": {"orbe_amount": 1.0, "holos_amount": 0.5},
+          "bed": {"id": "bed-x", "position_3d": {"azimuth_deg": 0, "elevation_deg": 0, "distance_m": 0.35}, "spread_deg": 120, "gain_db": 0.0},
+          "objects": [
+            {"id": "obj-voz", "position_3d": {"azimuth_deg": 0, "elevation_deg": 0, "distance_m": 0.3}, "spread_deg": 30, "gain_db": 0.0},
+            {"id": "obj-guitarras", "position_3d": {"azimuth_deg": [-35, 35], "elevation_deg": 0, "distance_m": 0.4}, "spread_deg": 50, "gain_db": 0.0}
+          ]}"""
+        val file = IvannaOmegaFileParser.parse(v2).getOrThrow()
+        assertEquals(2, file.objects?.size)
+        // Los objetos no tocan el mapeo: mismo FusedControls que sin ellos.
+        assertEquals(parseValid().toFusedControls(FusedControls()).spatial.amount,
+            file.toFusedControls(FusedControls()).spatial.amount)
+    }
+
+    @Test fun v2MalformedObjectsRejected() {
+        val base = """{"format": "IVANNA OMEGA", "format_version": "2.0", "track": "P", "artist": "N",
+          "objects": [%s]}"""
+        // Azimut fuera de rango.
+        assertTrue(IvannaOmegaFileParser.parse(base.format(
+            """{"id": "o", "position_3d": {"azimuth_deg": 200, "elevation_deg": 0, "distance_m": 0.3}, "spread_deg": 30, "gain_db": 0.0}"""
+        )).isFailure)
+        // Rango invertido.
+        assertTrue(IvannaOmegaFileParser.parse(base.format(
+            """{"id": "o", "position_3d": {"azimuth_deg": [35, -35], "elevation_deg": 0, "distance_m": 0.3}, "spread_deg": 30, "gain_db": 0.0}"""
+        )).isFailure)
+        // Sin id.
+        assertTrue(IvannaOmegaFileParser.parse(base.format(
+            """{"position_3d": {"azimuth_deg": 0, "elevation_deg": 0, "distance_m": 0.3}, "spread_deg": 30, "gain_db": 0.0}"""
+        )).isFailure)
+    }
+
+    @Test fun objectsCapIsEnforced() {
+        val many = (1..33).joinToString(",") {
+            """{"id": "o$it", "position_3d": {"azimuth_deg": 0, "elevation_deg": 0, "distance_m": 0.3}, "spread_deg": 30, "gain_db": 0.0}"""
+        }
+        val v2 = """{"format": "IVANNA OMEGA", "format_version": "2.0", "track": "P", "artist": "N", "objects": [$many]}"""
+        assertTrue(IvannaOmegaFileParser.parse(v2).isFailure)
+    }
+
+    @Test fun v1WithObjectsStillLoads() {
+        // El 2112 reemitido es 1.0 CON objetos: debe seguir cargando (regresión).
+        val v1 = """{"format": "IVANNA OMEGA", "format_version": "1.0", "track": "2112", "artist": "Rush",
+          "objects": [{"id": "obj-voz", "position_3d": {"azimuth_deg": 0, "elevation_deg": 0, "distance_m": 0.3}, "spread_deg": 30, "gain_db": 0.0}]}"""
+        assertTrue(IvannaOmegaFileParser.parse(v1).isSuccess)
+    }
+
+    @Test fun realTomSawyerFileLoads() {
+        // Archivo real (copia byte-idéntica, md5 1ac014671d12522e610ce028744fa7ec):
+        // prueba que los 30 archivos 2.0 cargan, no solo un fixture.
+        val text = javaClass.classLoader
+            ?.getResource("ivanna-omega/tom-sawyer-2.0.json")
+            ?.readText() ?: error("recurso de prueba no encontrado")
+        val file = IvannaOmegaFileParser.parse(text).getOrThrow()
+        assertEquals("2.0", file.format_version)
+        assertEquals("Tom Sawyer", file.track)
+        assertEquals("Rush", file.artist)
+        assertEquals(5, file.objects?.size)
+        assertEquals("bed-tom-sawyer", (file.bed?.get("id") as? JsonPrimitive)?.content)
+        assertEquals(1.0f, file.engine.orbe_amount)
+        assertEquals(0.5f, file.engine.holos_amount)
+        // El azimut rango de las guitarras ([-35, 35]) pasa la validación.
+        assertEquals("obj-guitarras", (file.objects?.get(2)?.get("id") as? JsonPrimitive)?.content)
     }
 
     @Test fun brokenJsonIsRejected() {
@@ -182,5 +266,47 @@ class IvannaOmegaFileTest {
         assertEquals(1.0f, mapped.spatial.amount)
         // Default del engine sin sección engine: HOLOS 1.0 (ATREVIDA 502).
         assertEquals(1.0f, mapped.field.amount)
+    }
+
+    // ── v2.5.523: room_wet / brain_adaptation / tomega_enabled ────────────
+    // Un archivo viejo SIN estos campos suena EXACTO como antes (defaults
+    // = sonido 522); un archivo nuevo CON ellos los mapea al motor.
+
+    @Test fun newFieldsDefaultTo522Sound() {
+        val file = parseValid() // validJson no trae los 3 campos nuevos.
+        assertEquals(0.22f, file.engine.room_wet)
+        assertEquals(1.0f, file.engine.brain_adaptation)
+        assertTrue(file.engine.tomega_enabled)
+        val mapped = file.toFusedControls(FusedControls())
+        assertEquals(0.22f, mapped.listenerRoom.roomWet)
+        assertEquals(1.0f, mapped.brain.adaptation)
+        assertTrue(mapped.tOmegaEnabled)
+    }
+
+    @Test fun newFieldsMapToMotor() {
+        val json = validJson.replace(
+            "\"structural_split\": { \"transient_amount\": 0.55, \"tonal_amount\": 1.0 }",
+            "\"structural_split\": { \"transient_amount\": 0.55, \"tonal_amount\": 1.0 }," +
+                " \"room_wet\": 0.08, \"brain_adaptation\": 0.3, \"tomega_enabled\": false"
+        )
+        val file = IvannaOmegaFileParser.parse(json).getOrThrow()
+        assertEquals(0.08f, file.engine.room_wet)
+        assertEquals(0.3f, file.engine.brain_adaptation)
+        assertFalse(file.engine.tomega_enabled)
+        val mapped = file.toFusedControls(FusedControls())
+        assertEquals(0.08f, mapped.listenerRoom.roomWet)
+        assertEquals(0.3f, mapped.brain.adaptation)
+        assertFalse(mapped.tOmegaEnabled)
+    }
+
+    @Test fun newFieldsNonFiniteRejected() {
+        val result = IvannaOmegaFileParser.parse(
+            validJson.replace(
+                "\"structural_split\": { \"transient_amount\": 0.55, \"tonal_amount\": 1.0 }",
+                "\"structural_split\": { \"transient_amount\": 0.55, \"tonal_amount\": 1.0 }," +
+                    " \"room_wet\": NaN"
+            )
+        )
+        assertTrue(result.isFailure)
     }
 }

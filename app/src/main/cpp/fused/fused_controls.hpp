@@ -461,6 +461,17 @@ struct FusedControls {
     BrainControls brain;
     ConservationControls conservation;  // 8. Árbitro de campo (apagado por defecto).
     SplitControls split;  // 6b. Split estructural HPSS (v2.5.522; bypass por defecto).
+    // v2.5.523 (slot TΩ, orden de Esse 2026-12-04): interruptor de la
+    // matriz XTC 2×2 (APEX volumétrica) para renders de archivo.
+    // Default true = sonido 522 bit a bit (TΩ siempre ON en GENEZI).
+    // false = la cadena es casi transparente (floor medido Fase A:
+    // aire +1.08, dCorr -0.006). Solo tiene efecto en SPEAKERS/GENEZI
+    // (tOmegaActive() exige modo altavoz); en HEADPHONES es no-op.
+    // No es un operador: su apagado NO vuelve neutra la cadena
+    // (isNeutral() no lo toca) y setNeutral() lo PRESERVA (como el
+    // modo/azimut): el neutro ya apaga TΩ vía !isNeutral(), y al
+    // re-enganchar debe volver el valor del usuario.
+    bool tOmegaEnabled = true;
 
     void clamp() noexcept {
         spatial.clamp();

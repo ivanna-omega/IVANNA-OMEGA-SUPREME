@@ -213,6 +213,12 @@ class MainActivity : ComponentActivity() {
         // jank/ANR en el primer frame. El sample rate sigue siendo el del HAL.
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { DSPBridge.init(sr) }
+            // 2.5.523 C5 (HCR prendido sí o sí): auto-carga del perfil HCR
+            // instalado al arrancar (N2 APROX si está, fallback N1 si no).
+            // Sin esto el perfil solo cargaba si el usuario abría la
+            // tarjeta Portal. Best-effort: si el nativo no cargó, no hace
+            // nada; el HCR sigue en los defaults N1 (prendido).
+            runCatching { DSPBridge.autoLoadHcrProfile() }
             // Seguridad anti-piratería (v2.5.369): si la integridad falló
             // (IntegrityGate.isLocked), no inicializar el DSP ni crear el
             // motor adaptativo. Fail-closed: audio en passthrough.

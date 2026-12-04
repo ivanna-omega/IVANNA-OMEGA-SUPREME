@@ -52,6 +52,13 @@
 
 namespace portal::hcr {
 
+// Ruta instalada del perfil HCR (Magisk; la app solo LEE: el fichero es
+// ivanna_data_file 0644 y untrusted_app tiene read — verificado en vivo
+// 2026-12-04; la app NUNCA escribe aquí). La auto-carga (C4, 2.5.523)
+// lee este archivo al arrancar; si no existe o no valida, fallback N1.
+inline constexpr const char* kHcrProfilePath =
+    "/data/adb/ivanna_omega/portal_hcr_profile.json";
+
 // FNV-1a incremental (para el checksum por campos de HcrProfile).
 [[nodiscard]] inline uint32_t hcrFnv1aUpdate(uint32_t h, const void* p,
                                              size_t n) noexcept {

@@ -1,0 +1,351 @@
+{
+  "format": "IVANNA OMEGA",
+  "format_version": "2.0",
+  "kind": "ivanna-omega-object",
+  "label": "IVANNA OMEGA",
+  "track": "Tom Sawyer",
+  "artist": "Rush",
+  "album": "Moving Pictures",
+  "duration_s": 276.75,
+  "based_on": {
+    "profile_v1": "Tom Sawyer.ivanna.json (format 1.0, 2026-12-04)",
+    "note": "Todos los valores del motor de v1 se conservan intactos. Esta v2 a\u00f1ade la capa de dise\u00f1o objeto (cama + pseudo-objetos 3D con posiciones justificadas por medici\u00f3n) y el mapa de render a la 522. Nada de v1 cambia de valor."
+  },
+  "fingerprint": {
+    "sample_rate_hz": 192000,
+    "bits_per_sample": 24,
+    "channels": 2,
+    "loudness_lufs_integrated": -15.66,
+    "loudness_rms_dbfs": -19.0,
+    "peak_dbfs": -0.0,
+    "crest_db": 19.0,
+    "spectrum_db_rel": {
+      "sub": -10.57,
+      "low_60_120": -7.78,
+      "lowmid": -5.3,
+      "mid_500_1k": -7.87,
+      "highmid": -8.59,
+      "high_2k_4k": -10.13,
+      "presence_4k_8k": -13.64,
+      "air": -20.71,
+      "ultra": -38.15
+    },
+    "transient_energy_ratio": 0.336,
+    "tonal_energy_ratio": 0.664,
+    "stereo_correlation": 0.627,
+    "stereo_width_side_mid": 0.5,
+    "measured": true,
+    "note": "Fingerprint MEDIDO del FLAC de Qobuz (8 excertos de 15 s, HPSS STFT 2048), no estimado."
+  },
+  "engine": {
+    "orbe_amount": 1.0,
+    "orbe_distance_m": 0.35,
+    "holos_amount": 0.5,
+    "phi_amount": 0.5,
+    "volterra_enabled": true,
+    "volterra_mix": 0.55,
+    "exciter_amount": 0.34,
+    "trim_db": 0.0,
+    "net_gain_db": 0.0,
+    "eq_bands_db": {
+      "low_60_120": -0.73,
+      "mid_500_1k": -0.69,
+      "high_2k_4k": 0.1,
+      "presence_4k_8k": 1.32
+    },
+    "compressor": {
+      "threshold_db": -13.0,
+      "ratio": 2.0,
+      "attack_ms": 5.0,
+      "release_ms": 100.0
+    },
+    "structural_split": {
+      "transient_amount": 0.0,
+      "tonal_amount": 1.0,
+      "transient_energy_ratio": 0.336,
+      "tonal_energy_ratio": 0.664,
+      "note": "Split en bypass (0.0, 1.0) = bit-exacto. El ratio 0.336 es HUELLA medida, no ganancia: salida = transient_amount*T + tonal_amount*H con T+H = entrada, as\u00ed que poner 0.336 como transient_amount atenuar\u00eda los transitorios al 34%. No hay objetivo medido que justifique re-ganancia; el split queda en bypass hasta afinar de o\u00eddo. El slot existe y llega vivo en la 522 (JNI 65/66, ABI v20 @864/@868)."
+    }
+  },
+  "derivation": {
+    "eq": "Correccion suave hacia plano sobre las 4 bandas con slot (-0.35 x desviacion de la media -9.86 dB, clamp +-2 dB). Net 0.0 dB por construccion RESPETANDO el clamp: el residuo se distribuye en pasos de 0.01 entre bandas con holgura (fix 2026-12-04 del bug que dejaba -2.50 dB en Low Rider). Via viva verificada: ARMONIA (holos_eq_* -> setHolosEq).",
+    "objects": "Cada objeto se deriva SOLO de componentes medidos: corriente HPSS (transitorio 0.336 / tonal 0.664) y bandas del espectro. Las posiciones usan el ancho medido (0.500) y la correlaci\u00f3n (0.627): centro anclado, apertura moderada, halo lejos. Ninguna posici\u00f3n es un valor copiado de Dolby ni inventado sin medida.",
+    "split_note": "El ratio transitorio 0.336 es huella, no ganancia del stream. MEDIDO 2026-12-04 sobre el motor 522: (1.0, 1.0) NO es reconstruccion transparente \u2014 espectro identico pero dif/rms 136%, la resintesis destruye la fase; solo (0.0, 1.0) es el bypass bit-exacto del codigo y es lo aplicado. El slot existe y llega vivo en la 522 (JNI 65/66, ABI v20 @864/@868)."
+  },
+  "position_convention": {
+    "azimuth_deg": "0 = frente centro, negativo = izquierda, positivo = derecha, +/-180 = atr\u00e1s",
+    "elevation_deg": "0 = nivel del o\u00eddo, positivo = arriba, negativo = abajo",
+    "distance_m": "metros desde el oyente",
+    "note": "Convenci\u00f3n de dise\u00f1o IVANNA (ORBE: azimut y distancia continuos). La 522 no tiene slot por objeto para azimut/elevaci\u00f3n/distancia: las posiciones son dise\u00f1o (estimated) y se renderizan a trav\u00e9s del campo global ORBE/HOLOS."
+  },
+  "bed": {
+    "id": "bed-tom-sawyer",
+    "name": "Cama tonal Tom Sawyer",
+    "derived_from": {
+      "component": "HPSS tonal stream",
+      "strongest_band": "lowmid_120_500",
+      "strongest_band_db_rel": -5.3,
+      "tonal_energy_ratio": 0.664
+    },
+    "position_3d": {
+      "azimuth_deg": 0,
+      "elevation_deg": 0,
+      "distance_m": 0.35
+    },
+    "position_status": "estimated",
+    "spread_deg": 120,
+    "gain_db": 0.0,
+    "gain_status": "unsupported",
+    "gain_note": "Sin slot de ganancia por objeto en el motor; la ganancia real viaja por las 4 bandas EQ con slot y por los montos globales.",
+    "note": "La cama es el cuerpo tonal de la mezcla (66.4% de la energ\u00eda). Su posici\u00f3n es dise\u00f1o (centro, a la distancia ORBE de v1); el motor no tiene slot de posici\u00f3n por objeto: la cama suena a trav\u00e9s del campo global ORBE/HOLOS.",
+    "render": {
+      "orbe_amount": {
+        "route": "A+B",
+        "status": "verified",
+        "value": 1.0
+      },
+      "orbe_distance_m": {
+        "route": "A+B",
+        "status": "verified",
+        "value": 0.35
+      },
+      "holos_amount": {
+        "route": "A+B",
+        "status": "verified",
+        "value": 0.5
+      },
+      "phi_amount": {
+        "route": "A+B",
+        "status": "verified",
+        "value": 0.5
+      },
+      "volterra": {
+        "enabled": true,
+        "mix": 0.55,
+        "status": "verified_route_a_only",
+        "note": "El monto 0.55 solo llega por Ruta A; en Ruta B el snapshot solo lleva el flag on/off (sin slot de monto en ABI v20)."
+      }
+    }
+  },
+  "objects": [
+    {
+      "id": "obj-bateria",
+      "name": "Bater\u00eda / transitorios",
+      "derived_from": {
+        "component": "HPSS transient stream",
+        "transient_energy_ratio": 0.336,
+        "note": "Cuota transitoria medida 0.336 (tonal 0.664)."
+      },
+      "position_3d": {
+        "azimuth_deg": 0,
+        "elevation_deg": 0,
+        "distance_m": 0.3
+      },
+      "position_status": "estimated",
+      "position_justification": "Correlaci\u00f3n 0.627 (mezcla centrada) + los transitorios anclan el groove al centro. Distancia 0.30 m (cerca, pegada) por la cresta 19.0 dB y el car\u00e1cter percusivo del tema.",
+      "spread_deg": 30,
+      "gain_db": 0.0,
+      "gain_status": "unsupported",
+      "render": {
+        "compressor_attack_ms": {
+          "slot_jni": 63,
+          "slot_abi": "fused_comp_attack_ms @856 (ABI v20)",
+          "status": "verified",
+          "value": 5.0,
+          "note": "NUEVO en 522 (antes fijo 5 ms). El ataque lleva el golpe transitorio."
+        },
+        "compressor_release_ms": {
+          "slot_jni": 64,
+          "slot_abi": "fused_comp_release_ms @860 (ABI v20)",
+          "status": "verified",
+          "value": 100.0,
+          "note": "NUEVO en 522 (antes fijo 100 ms)."
+        },
+        "split_transient_stream": {
+          "slot": "verified",
+          "slot_jni": 65,
+          "slot_abi": "fused_split_transient_amount @864 (ABI v20)",
+          "applied_transient_amount": 0.0,
+          "note": "El slot existe y llega vivo en la 522 (NUEVO; en la 521 el HPSS estaba muerto). El valor aplicado queda en bypass 0.0: el stream transitorio est\u00e1 identificado por medici\u00f3n, no re-ganado."
+        }
+      }
+    },
+    {
+      "id": "obj-bajo",
+      "name": "Bajo",
+      "derived_from": {
+        "bands_db_rel": {
+          "sub_20_60": -10.57,
+          "low_60_120": -7.78
+        }
+      },
+      "position_3d": {
+        "azimuth_deg": 0,
+        "elevation_deg": -12,
+        "distance_m": 0.35
+      },
+      "position_status": "estimated",
+      "position_justification": "Graves al centro y abajo por convenci\u00f3n de mezcla y por la correlaci\u00f3n 0.627 (el grave no se abre en est\u00e9reo). Distancia 0.35 m = distancia ORBE global de v1.",
+      "spread_deg": 40,
+      "gain_db": 0.0,
+      "gain_status": "unsupported",
+      "render": {
+        "compressor_threshold_db": {
+          "route": "Ruta A siempre; Ruta B solo en MANUAL (en AUTO el cerebro es el \u00fanico escritor de esa key, F3b/512)",
+          "status": "verified_with_route_limit",
+          "value": -13.0
+        },
+        "eq_low_60_120_db": {
+          "path": "ARMONIA holos_eq_low",
+          "route": "A+B",
+          "status": "verified",
+          "value": -0.73
+        }
+      }
+    },
+    {
+      "id": "obj-guitarras",
+      "name": "Guitarras",
+      "derived_from": {
+        "component": "HPSS tonal stream",
+        "bands_db_rel": {
+          "mid_500_1k": -7.87,
+          "highmid_1k_2k": -8.59,
+          "high_2k_4k": -10.13
+        }
+      },
+      "position_3d": {
+        "azimuth_deg": [
+          -35,
+          35
+        ],
+        "elevation_deg": 5,
+        "distance_m": 0.45
+      },
+      "position_status": "estimated",
+      "position_justification": "Par est\u00e9reo abierto a \u00b135\u00b0: el ancho medido side/mid es 0.500 y la correlaci\u00f3n 0.627 mantiene el centro; abrir m\u00e1s inventar\u00eda una amplitud que la mezcla no tiene. Distancia 0.45 m (un paso atr\u00e1s del centro).",
+      "spread_deg": 70,
+      "gain_db": 0.0,
+      "gain_status": "unsupported",
+      "render": {
+        "eq_mid_500_1k_db": {
+          "path": "ARMONIA holos_eq_mid",
+          "route": "A+B",
+          "status": "verified",
+          "value": -0.69
+        },
+        "eq_high_2k_4k_db": {
+          "path": "ARMONIA holos_eq_high",
+          "route": "A+B",
+          "status": "verified",
+          "value": 0.1
+        }
+      }
+    },
+    {
+      "id": "obj-voz",
+      "name": "Voz",
+      "derived_from": {
+        "bands_db_rel": {
+          "mid_500_1k": -7.87,
+          "presence_4k_8k": -13.64
+        }
+      },
+      "position_3d": {
+        "azimuth_deg": 0,
+        "elevation_deg": 10,
+        "distance_m": 0.3
+      },
+      "position_status": "estimated",
+      "position_justification": "Voz al frente, centrada y ligeramente arriba: la presencia 4k-8k es la banda que le da inteligibilidad y la correlaci\u00f3n 0.627 la mantiene anclada al centro. Distancia 0.30 m (al frente, presente).",
+      "spread_deg": 25,
+      "gain_db": 0.0,
+      "gain_status": "unsupported",
+      "render": {
+        "eq_presence_4k_8k_db": {
+          "path": "ARMONIA holos_eq_presence",
+          "route": "A+B",
+          "status": "verified",
+          "value": 1.32
+        },
+        "exciter_amount": {
+          "route": "Ruta A siempre; Ruta B solo en MANUAL (F3b/512)",
+          "status": "verified_with_route_limit",
+          "value": 0.34
+        }
+      }
+    },
+    {
+      "id": "obj-sintes-ambiente",
+      "name": "Teclados / ambiente",
+      "derived_from": {
+        "bands_db_rel": {
+          "air_8k_16k": -20.71,
+          "ultra_16k_24k": -38.15
+        }
+      },
+      "position_3d": {
+        "azimuth_deg": [
+          -60,
+          60
+        ],
+        "elevation_deg": 25,
+        "distance_m": 0.6
+      },
+      "position_status": "estimated",
+      "position_justification": "Las dos bandas m\u00e1s d\u00e9biles del espectro (-20.71 y -38.15 dB rel) son la cola a\u00e9rea y difusa de la mezcla: van lejos, arriba y abiertas, como halo. Apertura \u00b160\u00b0 por el ancho medido 0.500 (regla: >0.60 \u2192 \u00b170\u00b0, <0.30 \u2192 \u00b150\u00b0, resto \u00b160\u00b0). La distancia 0.60 m es dise\u00f1o: el motor solo tiene UNA distancia ORBE global (0.35 m), as\u00ed que la lejan\u00eda se realiza v\u00eda HOLOS, no por slot propio.",
+      "spread_deg": 120,
+      "gain_db": 0.0,
+      "gain_status": "unsupported",
+      "render": {
+        "holos_amount": {
+          "route": "A+B",
+          "status": "verified",
+          "value": 0.5,
+          "note": "El campo HOLOS es lo que abre el halo ambiental."
+        },
+        "eq_air_ultra": {
+          "status": "unsupported",
+          "reason": "Las bandas air y ultra NO tienen slot en FusedControls ni en DSPState. Quedan solo en la huella."
+        },
+        "orbe_distance_note": "La distancia de dise\u00f1o 0.60 m NO se aplica por objeto: la distancia ORBE global es 0.35 m para toda la mezcla."
+      }
+    }
+  ],
+  "render_summary": {
+    "really_renders_in_522": [
+      "EQ 4 bandas con slot (low -0.73, mid -0.69, high 0.10, presence 1.32) \u2014 Ruta A+B, verificado",
+      "Compresor threshold -13.0 / ratio 2.0 \u2014 Ruta A siempre; threshold en Ruta B solo MANUAL",
+      "Attack 5.0 ms / release 100.0 ms \u2014 NUEVO en 522, slots JNI 63/64, ABI v20 @856/@860, Ruta A+B",
+      "Split HPSS \u2014 NUEVO en 522, slots JNI 65/66, ABI v20 @864/@868; aplicado en bypass (0.0, 1.0) bit-exacto",
+      "ORBE 1.0 / 0.35 m, HOLOS 0.5, Phi 0.5 \u2014 global, Ruta A+B, verificado",
+      "Volterra on / mix 0.55 \u2014 mix solo Ruta A; en Ruta B on/off",
+      "Exciter 0.34 \u2014 Ruta A siempre; Ruta B solo MANUAL"
+    ],
+    "design_only_descriptive": [
+      "Posiciones 3D por objeto (azimut, elevaci\u00f3n, distancia): dise\u00f1o estimado, sin slot por objeto en la 522; se realizan a trav\u00e9s del campo global ORBE/HOLOS, no por objeto",
+      "Ganancia por objeto (gain_db 0.0 en todos): sin slot; la ganancia real viaja por las 4 bandas EQ",
+      "Spread por objeto: dise\u00f1o; sin slot ORBE spread/proximidad/difuso verificado",
+      "EQ air/ultra: sin slot (unsupported)"
+    ]
+  },
+  "caveats": [
+    "NECESITA LA 522 INSTALADA. En la 521 el HPSS est\u00e1 muerto y attack/release son fijos (5/100 ms): con la 521 instalada este archivo suena como v1 (el render de objetos colapsa al perfil base).",
+    "Las posiciones 3D por objeto son dise\u00f1o (estimated), no par\u00e1metros DSP: la 522 no tiene slot por objeto. Un renderer por objeto (como el de Dolby) no existe en IVANNA; es trabajo futuro, no se anuncia como activo.",
+    "Ganancia por objeto sin slot: gain_db 0.0 en todos los objetos.",
+    "EQ air/ultra sin slot (unsupported); Volterra mix solo Ruta A; ratio del compresor solo Ruta A; threshold/exciter en Ruta B solo MANUAL.",
+    "Esto NO es Dolby Atmos: sin stems ni encoder licenciado de Dolby no existe Atmos real desde el m\u00e1ster est\u00e9reo. Son pseudo-objetos derivados del m\u00e1ster est\u00e9reo MEDIDO, renderizados por ORBE/HOLOS/HPSS de IVANNA. La etiqueta del archivo es IVANNA OMEGA, no Dolby Atmos.",
+    "El FLAC original no se modifica, normaliza ni convierte."
+  ],
+  "honest_note": "Equivalente IVANNA del proceso Dolby (cama + objetos 3D + metadatos), especializado para IVANNA: en vez de cama 7.1.2 + objetos con encoder E-AC-3 JOC/TrueHD, cama tonal + 5 pseudo-objetos derivados del m\u00e1ster est\u00e9reo medido, renderizados por el campo ORBE/HOLOS y el split HPSS real de la 522. Lo que suena de verdad es el motor 522 con los valores de engine; lo que es dise\u00f1o es la partitura espacial. Nada se presenta como lo que no es.",
+  "source": {
+    "provider": "Qobuz",
+    "file": "Rush - Tom Sawyer.flac",
+    "track_id": "25796540",
+    "sample_rate_hz": 192000,
+    "bits_per_sample": 24,
+    "channels": 2,
+    "location_phone": "/sdcard/Music/Rush - Tom Sawyer.flac",
+    "original_unmodified": true
+  }
+}

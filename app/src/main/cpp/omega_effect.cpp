@@ -1953,12 +1953,21 @@ static int32_t omega_process(effect_handle_t self,
     // (el ratio se iría al riel ±500 ppm). Antes era seguro solo porque el
     // camino int16 estaba muerto en producción.
     bool asrcHandled = false;
+    // 2.5.523 Fase 1 (384 kHz): la tasa del ASRC es la del contexto, no el
+    // literal 48000. Si el efecto recibe 384k (o 96k/192k), el servo con
+    // literal 48000 mediría 8× (o 2×/4×) la tasa real y el ASRC entraría
+    // fuera de su riel. lastConfiguredSr es la convención del archivo
+    // (validado [8000, 384000]; 48000 si SET_CONFIG jamás llegó, que es
+    // el caso del G85 a 48k — sin cambio de sonido ahí).
+    const uint32_t asrcSr = (ctx->lastConfiguredSr >= 8000u &&
+                             ctx->lastConfiguredSr <= 384000u)
+                                ? ctx->lastConfiguredSr : 48000u;
     if (inFmt == AUDIO_FORMAT_PCM_16_BIT) {
         const uint32_t asrcChMask = ctx->config.inputCfg.channels & 0x3FFFFu;
         const int asrcChCount = asrcChMask ? __builtin_popcount(asrcChMask) : 2;
         if (asrcChCount == 2) {
             (void)ivanna_asrc_bridge::process(
-                reinterpret_cast<int16_t*>(inBuf->raw), (size_t)frames, 2, 48000);
+                reinterpret_cast<int16_t*>(inBuf->raw), (size_t)frames, 2, asrcSr);
             asrcHandled = true;
         }
     } else if (inFmt == AUDIO_FORMAT_PCM_FLOAT) {
@@ -1966,7 +1975,7 @@ static int32_t omega_process(effect_handle_t self,
         const int asrcChCount = asrcChMask ? __builtin_popcount(asrcChMask) : 2;
         if (asrcChCount == 2) {
             (void)ivanna_asrc_bridge::processF32(
-                reinterpret_cast<float*>(inBuf->raw), (size_t)frames, 2, 48000);
+                reinterpret_cast<float*>(inBuf->raw), (size_t)frames, 2, asrcSr);
             asrcHandled = true;
         }
     }

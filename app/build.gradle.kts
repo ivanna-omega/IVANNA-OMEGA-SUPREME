@@ -25,6 +25,15 @@ android {
 
         // No incrustar API keys en BuildConfig: cualquier secreto empaquetado en un APK
         // puede extraerse. La clave de Gemini se obtiene en runtime de SecureConfigurationManager.
+        // SONIC (v2.5.523): URL base del servidor de análisis. Vacía = no
+        // configurado (el cliente SONIC no se usa). Se inyecta con la
+        // propiedad Gradle `sonicBaseUrl` (local.properties o -PsonicBaseUrl);
+        // NUNCA lleva el token: SONIC_API_TOKEN no va en el APK ni en
+        // BuildConfig (se obtiene de provisioning seguro en runtime).
+        buildConfigField(
+            "String", "SONIC_BASE_URL",
+            "\"${(project.findProperty("sonicBaseUrl") as String?) ?: ""}\""
+        )
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

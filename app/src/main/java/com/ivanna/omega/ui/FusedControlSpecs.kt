@@ -117,6 +117,13 @@ object FusedControlSpecs {
         whenUse = "En audífonos no hace nada (se fuerza OFF); en Genezi se enciende sola.",
         whenAvoid = "No la fuerces con audífonos: no hay diafonía que cancelar."
     )
+    val tOmega = SpecInfo(
+        title = "TΩ · Matriz XTC 2×2",
+        what = "La matriz transaural 2×2 de TΩ (APEX volumétrica) para altavoces.",
+        purpose = "Cancela la diafonía con kernel 2×2 64-bit; es la etapa que da el sonido IVANNA en bocinas.",
+        whenUse = "Encendida (default) para escucha en vivo en Genezi. Apágala solo para renders de archivo: la matriz cuesta ~4 dB de aire medida (Fase A) y con ella prendida los criterios de render son inalcanzables.",
+        whenAvoid = "No la apagues para escucha en vivo: sin ella la escena en bocinas pierde la cancelación de diafonía. En audífonos no hace nada."
+    )
     val orbeUpmix = SpecInfo(
         title = "ORBE · Upmixer HOA / Inmersividad",
         what = "Reparte el estéreo en un campo espacial de orden superior.",
@@ -327,6 +334,10 @@ object FusedControlSpecs {
         whenUse = "Para música dinámica usa compresión suave (−16 dB / 2.0:1); si suena aplastado, reduce.",
         whenAvoid = "No comprimas fuerte 'por si acaso': una mezcla aplastada no se deshace."
     )
+    // v2.5.523 LEGACY: el slider Exciter se retiró de la superficie
+    // (FusedOperatorsScreen) — el objeto es inaudible por diseño
+    // (−54 dB a wet 0.3; 0.0 ≡ 0.3 bit-exacto). La ficha se conserva
+    // para el catálogo de ayuda; el campo sigue en el modelo/formato/JNI.
     val dynExciter = SpecInfo(
         title = "PULSO · Exciter",
         what = "Realce de armónicos (0–1).",

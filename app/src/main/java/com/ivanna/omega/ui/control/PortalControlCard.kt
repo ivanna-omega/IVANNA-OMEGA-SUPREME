@@ -29,7 +29,9 @@ import androidx.compose.ui.unit.dp
 import com.ivanna.omega.dsp.DSPBridge
 import com.ivanna.omega.magisk.OmegaEngineBridge
 import com.ivanna.omega.ui.Slider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
@@ -114,6 +116,7 @@ data class HcrTelemetryUi(
     val latencyMs: Float = 0f, // callback media (ms) — HCR V2 [14]
     val cpu: Float = Float.NaN, // sin fuente en HCR V2: se muestra "—"
     val profileLevel: Int = 0, // N0..N4 reportado por el motor
+    val profileId: String = "", // id del perfil cargado ("hcr-aprox-..." = APROX, no medido)
     val thermalTier: Int = 0,
     val xruns: Float = 0f,
     val p95Ms: Float = 0f, // HCR V2 [15]
@@ -211,7 +214,7 @@ private fun saveHcrState(context: Context, s: HcrUiState) {
  *  Nunca sube un límite: fuerza lo bloqueado a su valor seguro según el
  *  perfil reportado por el motor, ORBIT sin gate cae a FOCUS, la transición
  *  perceptual queda en 0, el aprendizaje en OFF y la protección en ON. */
-private fun sanitizeHcrState(s: HcrUiState, profileLevel: Int): HcrUiState {
+private fun sanitizeHcrState(s: HcrUiState, profileLevel: Int, isAprox: Boolean = false): HcrUiState {
     var out = s.copy(
         perceptualTransition = 0f, // 26 — BLOQUEADO en la 520 hasta A/B
         preferenceLearning = false, // 28 — BLOQUEADO OFF en la 520
@@ -220,6 +223,7 @@ private fun sanitizeHcrState(s: HcrUiState, profileLevel: Int): HcrUiState {
     if (profileLevel == 0) out = out.copy(temporalApertureMs = 60f) // 06 N0
     if (profileLevel < 3) out = out.copy(wavefrontCurvature = 0f, energyFlow = 0f) // 10/12
     if (profileLevel < 2) out = out.copy(roomCorrection = 0f, maxBoostDb = 0f) // 21/22
+    if (isAprox) out = out.copy(maxBoostDb = 0f) // 22 APROX (2.5.523): solo corte, nunca refuerzo
     if (profileLevel < 1) out = out.copy(halo = 0f) // 17 N1+
     if (out.mode == 3 && !orbitAllowed(profileLevel)) out = out.copy(mode = 1) // ORBIT → FOCUS
     return out
@@ -611,42 +615,98 @@ fun PortalControlCard(
     val context = LocalContext.current
     var state by remember { mutableStateOf(loadHcrState(context)) }
     var telemetry by remember { mutableStateOf(HcrTelemetryUi()) }
+    // 2.5.523 C8: detector de reinicio del daemon (generación HCR). No es
+    // estado de UI: solo lo lee el bucle de telemetría.
+    var lastHcrGen by remember { mutableStateOf(-1L) }
+    var hcrStatusTick by remember { mutableStateOf(0) }
     var showCalibrationInfo by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
+    // Lee telemetría HCR + id del perfil cargado (una sola lectura).
+    fun readTelemetry(): HcrTelemetryUi = runCatching {
+        val a = DSPBridge.getHcrTelemetry() // 23 floats, orden HcrTelemetryV2
+        HcrTelemetryUi(
+            xiMean = a.getOrElse(0) { 0f },
+            xiMin = a.getOrElse(1) { 0f },
+            reserveDbMin = a.getOrElse(11) { 0f },
+            distortion = a.getOrElse(12) { 0f },
+            latencyMs = a.getOrElse(14) { 0f },
+            cpu = Float.NaN, // sin fuente en HCR V2
+            profileLevel = a.getOrElse(18) { 0f }.toInt().coerceIn(0, 4),
+            profileId = DSPBridge.getHcrProfileId(),
+            thermalTier = a.getOrElse(19) { 0f }.toInt(),
+            xruns = a.getOrElse(20) { 0f },
+            p95Ms = a.getOrElse(15) { 0f },
+            p99Ms = a.getOrElse(16) { 0f },
+            hcrActive = (a.getOrElse(22) { 0f } != 0f)
+        )
+    }.getOrDefault(HcrTelemetryUi())
+
     // Re-empuja el estado guardado al entrar + telemetría cada 500 ms.
+    // 2.5.523 C5: al entrar, auto-carga del perfil instalado (N2 APROX si
+    // está, fallback N1 si no; idempotente en JNI). Sin esa carga la UI
+    // seguiría en N1 y los sliders N2 seguirían bloqueados. El empuje
+    // inicial usa el nivel real tras la carga, nunca 0 (el 0 degradaba
+    // al daemon a nivel 0 cada vez que se abría la tarjeta).
     LaunchedEffect(Unit) {
-        runCatching { pushHcrToNative(sanitizeHcrState(state, 0)) }
+        val loadedLevel = DSPBridge.autoLoadHcrProfile().coerceIn(0, 4)
+        telemetry = readTelemetry()
+        val entryLevel = if (loadedLevel >= 0) loadedLevel else telemetry.profileLevel
+        runCatching {
+            pushHcrToNative(
+                sanitizeHcrState(
+                    state, entryLevel,
+                    telemetry.profileId.startsWith("hcr-aprox-")
+                ),
+                entryLevel
+            )
+        }
         while (true) {
             delay(500)
-            telemetry = runCatching {
-                val a = DSPBridge.getHcrTelemetry() // 23 floats, orden HcrTelemetryV2
-                HcrTelemetryUi(
-                    xiMean = a.getOrElse(0) { 0f },
-                    xiMin = a.getOrElse(1) { 0f },
-                    reserveDbMin = a.getOrElse(11) { 0f },
-                    distortion = a.getOrElse(12) { 0f },
-                    latencyMs = a.getOrElse(14) { 0f },
-                    cpu = Float.NaN, // sin fuente en HCR V2
-                    profileLevel = a.getOrElse(18) { 0f }.toInt().coerceIn(0, 4),
-                    thermalTier = a.getOrElse(19) { 0f }.toInt(),
-                    xruns = a.getOrElse(20) { 0f },
-                    p95Ms = a.getOrElse(15) { 0f },
-                    p99Ms = a.getOrElse(16) { 0f },
-                    hcrActive = (a.getOrElse(22) { 0f } != 0f)
-                )
-            }.getOrDefault(HcrTelemetryUi())
+            telemetry = readTelemetry()
+            // 2.5.523 C8 (HCR prendido sí o sí): el daemon guarda su estado
+            // HCR solo en memoria; tras reiniciar, hcrGen vuelve a 0 y el
+            // bus publica neutro OFF. Detectarlo por la generación (cada
+            // ~5 s, en IO para no bloquear la UI) y re-empujar el perfil
+            // cargado sin tocar la UI. Throttle: solo en la transición
+            // (gen cae o es 0 con perfil cargado); si el daemon no
+            // responde, nada (la próxima comprobación reintenta).
+            if (++hcrStatusTick % 10 == 0) {
+                val hcrStatus = withContext(Dispatchers.IO) {
+                    runCatching { OmegaEngineBridge.getHcrStatus() }.getOrNull()
+                }
+                val gen = hcrStatus?.optLong("generation", -1L) ?: -1L
+                if (gen >= 0L && (gen == 0L || (lastHcrGen > 0L && gen < lastHcrGen))) {
+                    val lvl = DSPBridge.autoLoadHcrProfile().coerceIn(0, 4)
+                    if (lvl >= 0) {
+                        runCatching {
+                            pushHcrToNative(
+                                sanitizeHcrState(
+                                    state, lvl,
+                                    telemetry.profileId.startsWith("hcr-aprox-")
+                                ),
+                                lvl
+                            )
+                        }
+                    }
+                }
+                if (gen >= 0L) lastHcrGen = gen
+            }
         }
     }
 
     fun apply(next: HcrUiState) {
-        val safe = sanitizeHcrState(next, telemetry.profileLevel)
+        val safe = sanitizeHcrState(
+            next, telemetry.profileLevel,
+            telemetry.profileId.startsWith("hcr-aprox-")
+        )
         state = safe
         saveHcrState(context, safe)
         runCatching { pushHcrToNative(safe, telemetry.profileLevel) }
     }
 
     val profileLevel = telemetry.profileLevel
+    val isAprox = telemetry.profileId.startsWith("hcr-aprox-")
     val orbitBlockedReason =
         "ORBIT bloqueado: exige perfil N2 (ahora N$profileLevel) y confianza de trayectoria ≥ 0.65 (aún sin medir)."
 
@@ -686,6 +746,18 @@ fun PortalControlCard(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary
             )
+            // 2.5.523 C6: etiqueta del perfil cargado. El APROX es sintético
+            // (modelo de sala + datasheets), NO medido — que el usuario lo
+            // vea sin ambigüedad; el Barrido real sigue pendiente.
+            Text(
+                text = if (telemetry.profileId.startsWith("hcr-aprox-"))
+                    "Perfil: APROX N2 — calibración sintética, NO medida (Barrido pendiente)"
+                else
+                    "Perfil: ${telemetry.profileId.ifBlank { "genezi-n1" }}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
             Spacer(modifier = Modifier.height(8.dp))
 
             // ── 01 · Interruptor maestro (spec en UI) ──────────────────────
@@ -701,7 +773,7 @@ fun PortalControlCard(
             Text(
                 text = "ξ medio ${"%.2f".format(telemetry.xiMean)} · " +
                     "ξ mín ${"%.2f".format(telemetry.xiMin)} · " +
-                    "Perfil N$profileLevel · " +
+                    "Perfil N$profileLevel" + (if (isAprox) " (APROX)" else "") + " · " +
                     "Reserva mín ${"%.1f".format(telemetry.reserveDbMin)} dB · " +
                     "Distorsión ${"%.3f".format(telemetry.distortion)}",
                 style = MaterialTheme.typography.bodySmall
@@ -821,7 +893,7 @@ fun PortalControlCard(
 
             // ── 04–30 · Controles deslizantes (spec completa cada uno) ─────
             for (spec in HCR_SLIDERS) {
-                HcrSlider(spec, state, profileLevel) { apply(spec.set(state, it)) }
+                HcrSlider(spec, state, profileLevel, isAprox) { apply(spec.set(state, it)) }
                 Spacer(modifier = Modifier.height(4.dp))
             }
             Spacer(modifier = Modifier.height(4.dp))
@@ -890,7 +962,8 @@ fun PortalControlCard(
                 what = "Mide tu sala y tus altavoces para subir de nivel de perfil (N0 → N2+).",
                 how = "Necesita que estés presente y 5–9 puntos de medición con barridos moderados.",
                 recommended = "Cuando tengas 15 minutos tranquilos.",
-                calibration = "N0+; N2+ exige barridos."
+                // 2.5.523: con perfil APROX la línea dice APROX, nunca "medido".
+                calibration = if (isAprox) "APROX (sintético, no medido): perfil N2 por modelo de sala + datasheets; el Barrido real sigue pendiente." else "N0+; N2+ exige barridos."
             )
             if (!showCalibrationInfo) {
                 Button(onClick = { showCalibrationInfo = true }) {
@@ -985,11 +1058,17 @@ private fun HcrSlider(
     spec: HcrSliderSpec,
     state: HcrUiState,
     profileLevel: Int,
+    isAprox: Boolean = false,
     onChange: (Float) -> Unit
 ) {
     val value = spec.get(state)
-    val enabled = spec.enabled(profileLevel)
-    val lockedReason = if (enabled) null else spec.lockedReason(profileLevel)
+    // 2.5.523: con perfil APROX el 22 (refuerzo máximo) queda bloqueado en
+    // 0 dB — corrección solo de corte; el resto de sliders N2 sí se liberan.
+    val aproxLocked = isAprox && spec.id == "22"
+    val enabled = spec.enabled(profileLevel) && !aproxLocked
+    val lockedReason = if (aproxLocked) {
+        "Bloqueado en 0 dB: perfil APROX (sintético, sin medición) — corrección solo de corte."
+    } else if (enabled) null else spec.lockedReason(profileLevel)
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = "${spec.id} · ${spec.title} (${spec.format.format(value)}${spec.unit})",

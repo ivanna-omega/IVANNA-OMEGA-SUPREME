@@ -257,7 +257,14 @@ public:
         // con lo que el kernel medido corría con otro banco (pico 0.059 en
         // vez de 0.099, verificado contra modelo Python). 0.9995 lo admite
         // y sigue siendo estable (< 1.0).
-        lagPole_ = std::clamp(pole, 0.2f, 0.9995f);
+        // [2.5.523 Fase 1, 384 kHz] El polo se deriva de sampleRate_
+        // (exp(-1/(0.0125·fs))): a 384k es 0.99979, POR ENCIMA del tope
+        // 0.9995 — el clamp lo caparía igual que el 0.92 capaba el 0.9983
+        // (mismo patrón, bug de la 482). Tope 0.9999: admite el polo 384k
+        // y sigue estable (< 1.0). Regla: cualquier clamp sobre un
+        // parámetro calibrado debe admitir el valor calibrado a la tasa
+        // máxima aceptada (384000, ver prepare()).
+        lagPole_ = std::clamp(pole, 0.2f, 0.9999f);
         lagSqrt1mp2_ = std::sqrt(1.0f - lagPole_ * lagPole_);
         klippelLoaded_ = true;
         geneziKernel_ = false; // carga genérica: el polo Genezi no aplica
@@ -350,6 +357,12 @@ public:
     }
 
     const NewPhysicsTelemetry& telemetry() const noexcept { return telemetry_; }
+
+    // Polo Laguerre vigente (2.5.523 Fase 1, 384 kHz): exp(-1/(0.0125·fs)).
+    // Accesor de diagnóstico/test: verifica que el clamp de
+    // loadKlippelH2H3 no cape el polo calibrado a la tasa vigente
+    // (0.9983 @48k, 0.99979 @384k). Sin kernel cargado es el default.
+    [[nodiscard]] float lagPole() const noexcept { return lagPole_; }
 
     // Telemetría P1+P4 (2026-11-26): γ del lazo F por banda ERB (dB).
     // Es la salida observable del lazo (además de feGain_ interno).

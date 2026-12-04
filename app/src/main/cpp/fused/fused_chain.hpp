@@ -291,10 +291,20 @@ public:
     // F1/472: la implementación de esta etapa es la TΩ (compileTOmega +
     // applyTOmega, kernel 2×2 64-bit, hop 128 empaquetado); el WOLA
     // volumétrico (applyVolumetric) queda LEGACY — se conserva el código,
-    // no se llama. Este flag SIGUE siendo el interruptor de la etapa: no
-    // hay toggle propio de TΩ (sin physics.tOmegaEnabled — contrato
-    // eliminado en la reconciliación Física Nueva — ni bool nuevo).
-    void setVolumetricEnabled(bool on) noexcept { volumetricEnabled_.store(on, std::memory_order_relaxed); }
+    // no se llama. v2.5.523: el interruptor de la etapa ES el slot
+    // FusedControls::tOmegaEnabled (default true = sonido 522); este
+    // setter directo sigue existiendo para tests y diagnóstico, y
+    // setControls/setControlsRamped lo gobiernan desde el struct.
+    // v2.5.523: si hay un fundido de modo en curso, el setter directo
+    // también reescribe el flag del PENDIENTE (es la instrucción más
+    // reciente y debe ganar: sin esto, applyModeFadePending()
+    // restauraría el valor del struct y el setter directo quedaría
+    // sin efecto — los tests de crosstalk que alternan la matriz con
+    // setVolumetricEnabled tras setControls verían on ≡ off).
+    void setVolumetricEnabled(bool on) noexcept {
+        volumetricEnabled_.store(on, std::memory_order_relaxed);
+        if (modeFadePendingValid_) modeFadePending_.tOmegaEnabled = on;
+    }
     bool volumetricEnabled() const noexcept { return volumetricEnabled_.load(std::memory_order_relaxed); }
 
     // ── TΩ (F1/472): telemetría de la etapa espectral ────────────────────

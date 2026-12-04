@@ -1288,6 +1288,9 @@ class ParameterStore(context: Context) {
         e.putFloat("fused_consv_energy_cap", cl.conservation.energyCap)
         e.putFloat("fused_consv_phase_coherence", cl.conservation.phaseCoherence)
         e.putFloat("fused_consv_inertia", cl.conservation.inertia)
+        // v2.5.523: interruptor TΩ (slot 68; sin él el valor se perdería
+        // en cada reinicio y la app 522 lo dejaría en true siempre).
+        e.putBoolean("fused_tomega_enabled", cl.tOmegaEnabled)
         e.apply()
     }
 
@@ -1407,6 +1410,8 @@ class ParameterStore(context: Context) {
                 tonalAmount = safeGetFloat(
                     "fused_split_tonal_amount", def.split.tonalAmount),
             ),
+            // v2.5.523: interruptor TΩ (slot 68; default true = sonido 522).
+            tOmegaEnabled = safeGetBoolean("fused_tomega_enabled", def.tOmegaEnabled),
         ).clamp()
     }
 }

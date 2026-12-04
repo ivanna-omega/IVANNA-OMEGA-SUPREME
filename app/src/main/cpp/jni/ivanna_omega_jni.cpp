@@ -56,6 +56,7 @@
 #include "fused/np483_defaults.hpp"  // v2.5.483: valores por defecto de los órganos v3 (sub-graves, Klippel H2+H3, cola rir_0101)
 #include "../portal/PortalBridge.hpp"  // PHA-6 Fase 1 (v2.5.520): snapshot + puente JNI/cadena
 #include "../portal/hcr/PortalHcrTypes.hpp"  // PHA-6 V2 HCR (v2.5.520): HcrControlsV2/Telemetry/SnapshotV2
+#include "../portal/hcr/PortalProfileStore.hpp"  // 2.5.523: carga validada del perfil APROX N2 instalado
 #include "../portal/hcr/HcrTelemetryBus.hpp"  // PHA-6 V2 HCR (2.5.522): lector telemetría Ruta B (SHM omega_hcr_telemetry)
 #include "../include/GainStage.h"
 #include "../include/SafetyLimiter.h"
@@ -1906,6 +1907,15 @@ uint32_t g_hcrProfileLevel = 1;   // N1 Genezi precargado (M4)
 uint32_t g_hcrProfileGeneration = 1;
 float g_hcrTrajectoryConfidence = 0.0f;  // sin trayectoria medida
 std::string g_hcrProfileId = "genezi-n1";
+// 2.5.523 — perfil APROX N2 (sintético, NO medido: modelo de sala +
+// datasheets; instalado por el coordinador APROX 2026-12-04). El nivel
+// nunca se inventa: se lee del archivo instalado, validado por
+// PortalProfileStore::load() (checksum FNV-1a). Archivo ausente o
+// corrupto ⇒ loadProfile rechaza y el estado queda intacto (fail-closed).
+// g_hcrProfileAprox distingue el N2 APROX del N2 medido (futuro Barrido):
+// con APROX la corrección es solo de corte (maxBoostDb = 0 en sanitize()).
+// Ruta del archivo: portal::hcr::kHcrProfilePath (PortalProfileStore.hpp).
+bool g_hcrProfileAprox = false;
 bool g_hcrCalibrating = false;
 uint32_t g_hcrCalLayout = 0;
 uint32_t g_hcrCalPoints = 0;
@@ -1918,7 +1928,8 @@ void hcrEnsureInitLocked() noexcept {
     if (g_hcrStateInit) return;
     g_hcrSnapshot.controls = portal::hcr::HcrControlsV2::defaultsActive20();
     g_hcrSnapshot.controls.profileGeneration = g_hcrProfileGeneration;
-    g_hcrSnapshot.controls.sanitize(g_hcrProfileLevel, g_hcrTrajectoryConfidence);
+    g_hcrSnapshot.controls.sanitize(g_hcrProfileLevel, g_hcrTrajectoryConfidence,
+                                    g_hcrProfileAprox);
     g_hcrSnapshot.generation = 1;
     g_hcrSnapshot.seal();
     g_hcrStateInit = true;
@@ -1927,7 +1938,7 @@ void hcrEnsureInitLocked() noexcept {
 // Con el mutex tomado. sanitize() + isValid() + sello + generación++.
 // Devuelve false si el control no pasa isValid() (no se publica nada).
 bool hcrPublishLocked(portal::hcr::HcrControlsV2 c) noexcept {
-    c.sanitize(g_hcrProfileLevel, g_hcrTrajectoryConfidence);
+    c.sanitize(g_hcrProfileLevel, g_hcrTrajectoryConfidence, g_hcrProfileAprox);
     c.profileGeneration = g_hcrProfileGeneration;
     if (!c.isValid()) return false;
     g_hcrSnapshot.controls = c;
@@ -1953,6 +1964,77 @@ void hcrPushRouteA(const portal::hcr::HcrSnapshotV2& snap) noexcept {
     g_fusedChainRouteA.setHcrControls(snap.controls);
 }
 
+// ── Envío HCR al daemon (2.5.523, orden de Esse: HCR prendido sí o sí) ───
+// Cargar un perfil (nativeLoadHcrProfile) solo empujaba Ruta A; el daemon
+// nunca recibía SET_HCR_CONTROLS (hcrGen=0 → Ruta B HCR OFF entero, aunque
+// la app tuviera N1/N2 cargado). Esta función cierra el canal: envía los
+// 28 escalares + profileLevel + trajectoryConfidence por el socket
+// abstracto @omega_daemon_socket, mismo patrón best-effort que
+// omegaSendUpmixingToDaemon (timeout 200 ms, sin bloquear la UI, sin
+// reintentar). El daemon (root) publica el bus omega_hcr_snapshot y ese
+// es el productor de Ruta B. Si el daemon no responde, la Ruta A sigue
+// sonando y el próximo push (slider o carga de perfil) reintenta.
+// Claves camelCase = nombres de campo de HcrControlsV2 (las parsea el
+// daemon en parseHcrControls; preferenceLearning/transducerGuard NO
+// viajan: el daemon los fija por contrato, igual que buildHcrControlsJson).
+void omegaSendHcrToDaemon(const portal::hcr::HcrControlsV2& c,
+                          uint32_t profileLevel,
+                          float trajectoryConfidence) noexcept {
+    int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return;
+    struct timeval tv{0, 200000};  // 200 ms
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    struct sockaddr_un addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    const char* name = "omega_daemon_socket";  // '@' abstract -> sun_path[0]='\0'
+    addr.sun_path[0] = '\0';
+    std::memcpy(addr.sun_path + 1, name, std::strlen(name));
+    socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + std::strlen(name);
+    if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), len) == 0) {
+        char json[2048];
+        const int n = std::snprintf(json, sizeof(json),
+            "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":%u,\"layout\":%u,\"mode\":%u,"
+            "\"focus\":%.4f,\"zoneWidth\":%.4f,\"temporalApertureMs\":%.4f,"
+            "\"temporalMix\":%.4f,\"reachabilityThreshold\":%.4f,\"boundaryMemory\":%.4f,"
+            "\"wavefrontCurvature\":%.4f,\"curvatureWeight\":%.4f,\"energyFlow\":%.4f,"
+            "\"flowDirection\":%.4f,\"phaseTransport\":%.4f,\"causalOrder\":%.4f,"
+            "\"depth\":%.4f,\"halo\":%.4f,\"centerLock\":%.4f,\"impact\":%.4f,"
+            "\"bassArticulation\":%.4f,\"roomCorrection\":%.4f,\"maxBoostDb\":%.4f,"
+            "\"maxCutDb\":%.4f,\"crossoverHz\":%.4f,\"perceptualTransition\":%.4f,"
+            "\"transitionHysteresis\":%.4f,\"reserveMargin\":%.4f,\"bassManagement\":%u,"
+            "\"profileLevel\":%u,\"trajectoryConfidence\":%.4f}",
+            c.enabled, c.layout, c.mode,
+            static_cast<double>(c.focus), static_cast<double>(c.zoneWidth),
+            static_cast<double>(c.temporalApertureMs),
+            static_cast<double>(c.temporalMix),
+            static_cast<double>(c.reachabilityThreshold),
+            static_cast<double>(c.boundaryMemory),
+            static_cast<double>(c.wavefrontCurvature),
+            static_cast<double>(c.curvatureWeight),
+            static_cast<double>(c.energyFlow), static_cast<double>(c.flowDirection),
+            static_cast<double>(c.phaseTransport), static_cast<double>(c.causalOrder),
+            static_cast<double>(c.depth), static_cast<double>(c.halo),
+            static_cast<double>(c.centerLock), static_cast<double>(c.impact),
+            static_cast<double>(c.bassArticulation),
+            static_cast<double>(c.roomCorrection), static_cast<double>(c.maxBoostDb),
+            static_cast<double>(c.maxCutDb), static_cast<double>(c.crossoverHz),
+            static_cast<double>(c.perceptualTransition),
+            static_cast<double>(c.transitionHysteresis),
+            static_cast<double>(c.reserveMargin), c.bassManagement,
+            profileLevel, static_cast<double>(trajectoryConfidence));
+        if (n > 0 && n < static_cast<int>(sizeof(json))) {
+            (void)::write(fd, json, static_cast<size_t>(n));  // mejor esfuerzo
+        } else {
+            // Fail-closed: si el JSON no cabe, NO se envía truncado (la
+            // Ruta A ya recibió el cambio; el próximo push reintenta).
+            LOGE("HCR: SET_HCR_CONTROLS no cabe en el buffer, no enviado");
+        }
+    }
+    ::close(fd);
+}
+
 // Lee el snapshot vigente bajo el mutex y lo empuja a la cadena Ruta A.
 // Para nativeInit/nativeInitDSP: la cadena se acaba de preparar (tag
 // RutaA) y los controles que la UI ya empujó antes del init (o los
@@ -1965,6 +2047,10 @@ void hcrSyncProducersFromSnapshot() noexcept {
         snap = g_hcrSnapshot;
     }
     hcrPushRouteA(snap);
+    // 2.5.523 C3 (adaptación: 6º sitio, no en la propuesta): re-prime del
+    // daemon en init — si el daemon reinició, la app le devuelve el estado
+    // vigente al arrancar, antes incluso de la auto-carga (C4).
+    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence);
 }
 
 bool hcrInRange(float v, float lo, float hi) noexcept {
@@ -2042,6 +2128,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrEnabled(
         return;
     }
     hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
+    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence);  // 2.5.523 C3: Ruta B
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -2069,6 +2156,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrMode(
         return;
     }
     hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
+    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence);  // 2.5.523 C3: Ruta B
 }
 
 // 28 escalares en orden de campos de HcrControlsV2 (ver diseño arriba).
@@ -2185,6 +2273,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrControls(
         return;
     }
     hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
+    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence);  // 2.5.523 C3: Ruta B
 }
 
 // Arma la máquina de estados de calibración (NO mide: sin mic/sweep aquí).
@@ -2244,7 +2333,17 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeCancelHcrCalibration(
 }
 
 // Perfiles conocidos en la 520: "genezi-n1" (N1 precargado, M4) y
-// "n0"/"none" (sin perfil). Cualquier otro id ⇒ false, estado intacto.
+// "n0"/"none" (sin perfil). 2.5.523 añade "genezi-aprox-n2" (N2 APROX,
+// sintético, no medido): el nivel NO se fija a mano — se carga el archivo
+// instalado en /data/adb/ivanna_omega/portal_hcr_profile.json con
+// PortalProfileStore::load() (checksum FNV-1a + validación completa) y el
+// nivel es el del archivo (debe ser 2 y el id debe empezar por
+// "hcr-aprox-"). Archivo ausente, corrupto o con otro nivel/id ⇒ false
+// con el estado intacto (fail-closed: nunca se finge una calibración).
+// Idempotente: si el perfil pedido ya es el cargado (mismo id, o el alias
+// APROX con el perfil APROX ya cargado) devuelve true sin tocar la
+// generación — la UI lo reintenta al entrar al Portal.
+// Cualquier otro id ⇒ false, estado intacto.
 // Al cargar se re-sanitizan los controles con el nuevo nivel (p. ej. bajar
 // a N0 apaga roomCorrection/boost) y la generación del perfil crece.
 extern "C" JNIEXPORT jboolean JNICALL
@@ -2255,24 +2354,58 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeLoadHcrProfile(
     if (utf == nullptr) return JNI_FALSE;
     const std::string id(utf);
     env->ReleaseStringUTFChars(profileId, utf);
-    uint32_t level = 0;
-    if (id == "genezi-n1") {
-        level = static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1);
-    } else if (id == "n0" || id == "none") {
-        level = static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN0);
-    } else {
-        LOGE("HCR: perfil desconocido, rechazado");
-        return JNI_FALSE;
-    }
-    portal::hcr::HcrSnapshotV2 snap{};
-    bool ok = false;
+    // Idempotencia (bajo el mutex): re-entrar al Portal no crece la
+    // generación. El id guardado del APROX es el real del archivo
+    // ("hcr-aprox-20261204-genezi-n2"), no el alias.
     {
         const std::lock_guard<std::mutex> lock(g_hcrMutex);
         hcrEnsureInitLocked();
-        g_hcrProfileId = id;
+        if (id == g_hcrProfileId) return JNI_TRUE;
+        if (id == "genezi-aprox-n2" && g_hcrProfileAprox) return JNI_TRUE;
+    }
+    uint32_t level = 0;
+    bool aprox = false;
+    std::string realId;
+    // Mapeo id → nivel en portal::hcr::hcrLevelForProfileId (fuente única,
+    // testeable en host, C9.5). El APROX además valida el archivo instalado
+    // (PortalProfileStore::load): el nivel nunca se inventa del id solo.
+    const int claimedLevel = portal::hcr::hcrLevelForProfileId(id.c_str());
+    if (claimedLevel < 0) {
+        LOGE("HCR: perfil desconocido, rechazado");
+        return JNI_FALSE;
+    }
+    if (id == "genezi-aprox-n2") {
+        portal::hcr::PortalProfileStore store;
+        if (!store.load(portal::hcr::kHcrProfilePath)) {
+            LOGE("HCR: perfil APROX no cargable (ausente/corrupto), rechazado");
+            return JNI_FALSE;
+        }
+        const portal::hcr::HcrProfile& p = store.current();
+        const std::string pid(p.profileId);
+        if (store.currentLevel() !=
+                static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN2) ||
+            pid.rfind("hcr-aprox-", 0) != 0) {
+            LOGE("HCR: perfil APROX inválido (nivel/id), rechazado");
+            return JNI_FALSE;
+        }
+        level = store.currentLevel();
+        aprox = true;
+        realId = pid;
+    } else {
+        level = static_cast<uint32_t>(claimedLevel);
+    }
+    portal::hcr::HcrSnapshotV2 snap{};
+    bool ok = false;
+    float trajectoryConfidence = 0.0f;
+    {
+        const std::lock_guard<std::mutex> lock(g_hcrMutex);
+        hcrEnsureInitLocked();
+        g_hcrProfileId = aprox ? realId : id;
         g_hcrProfileLevel = level;
+        g_hcrProfileAprox = aprox;
         g_hcrProfileGeneration += 1;
         g_hcrTrajectoryConfidence = 0.0f;
+        trajectoryConfidence = g_hcrTrajectoryConfidence;
         portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
         ok = hcrPublishLocked(c);
         if (ok) snap = g_hcrSnapshot;
@@ -2282,7 +2415,73 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeLoadHcrProfile(
         return JNI_FALSE;
     }
     hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
+    // 2.5.523 (orden de Esse: HCR prendido sí o sí): el mismo estado al
+    // daemon (SET_HCR_CONTROLS) para que Ruta B prenda con el nivel del
+    // perfil (hcrGen >= 1, level 2 para APROX). Sin esto, cargar el perfil
+    // solo sonaba en Ruta A y el daemon seguía en HCR OFF (hcrGen=0).
+    omegaSendHcrToDaemon(snap.controls, level, trajectoryConfidence);
     return JNI_TRUE;
+}
+
+// Auto-carga del perfil HCR instalado (2.5.523 C4, HCR prendido sí o sí).
+// PortalProfileStore::load() valida: checksum FNV-1a, rangos, nivel
+// (N2+ exige modalCount > 0 — el APROX trae 13). Si el archivo no existe
+// o no valida: fallback a "genezi-n1" (N1), sin tocar el estado vigente
+// (fail-closed: HCR sigue prendido en N1; los sliders N2 se re-bloquean,
+// no se apaga nada). Devuelve el nivel cargado (0/1/2) o -1 si ni el
+// fallback pudo publicarse (no debería pasar: N1 es precargado).
+// El perfil APROX trae output_device_id vacío (sin ligar): load() →
+// loadForDevice(path, nullptr) → validate(p, nullptr) no exige ligadura.
+// Correcto: usar load(), NO loadForDevice().
+// trajectoryConfidence se deja en 0.0f a propósito: el boundaryConfidence
+// 0.5 del perfil NO es confianza de trayectoria; ORBIT sigue bloqueado
+// (correcto: sin medición no hay ORBIT).
+extern "C" JNIEXPORT jint JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeAutoLoadHcrProfile(JNIEnv*, jobject) {
+    portal::hcr::PortalProfileStore store;
+    portal::hcr::HcrSnapshotV2 snap{};
+    bool ok = false;
+    uint32_t level = 0;
+    float trajectoryConfidence = 0.0f;
+    std::string id;
+    {
+        const std::lock_guard<std::mutex> lock(g_hcrMutex);
+        hcrEnsureInitLocked();
+        if (store.load(portal::hcr::kHcrProfilePath) &&
+            store.currentLevel() > 0) {
+            level = store.currentLevel();
+            id = store.current().profileId;
+            g_hcrProfileId = id;
+            g_hcrProfileLevel = level;
+            g_hcrProfileAprox = (id.rfind("hcr-aprox-", 0) == 0);
+            g_hcrProfileGeneration = store.current().generation;
+            g_hcrTrajectoryConfidence = 0.0f;  // APROX: sin trayectoria medida
+        } else {
+            // Fallback N1: el perfil instalado no está o no valida.
+            id = "genezi-n1";
+            level = static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1);
+            g_hcrProfileId = id;
+            g_hcrProfileLevel = level;
+            g_hcrProfileAprox = false;
+            g_hcrProfileGeneration += 1;
+            g_hcrTrajectoryConfidence = 0.0f;
+            LOGE("HCR: autoLoad sin perfil válido, fallback N1");
+        }
+        trajectoryConfidence = g_hcrTrajectoryConfidence;
+        portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
+        ok = hcrPublishLocked(c);
+        if (ok) snap = g_hcrSnapshot;
+    }
+    if (!ok) {
+        LOGE("HCR: autoLoad rechazado por isValid() tras sanitize()");
+        return -1;
+    }
+    hcrPushRouteA(snap);
+    omegaSendHcrToDaemon(snap.controls, level, trajectoryConfidence);
+    LOGI("HCR: perfil cargado %s level=%u generation=%u",
+         id.c_str(), static_cast<unsigned>(level),
+         static_cast<unsigned>(g_hcrProfileGeneration));
+    return static_cast<jint>(level);
 }
 
 // Resetea el perfil CARGADO a N0 (generación++ para invalidar la anterior).
@@ -2306,6 +2505,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeResetHcrProfile(
         }
         g_hcrProfileId = "n0";
         g_hcrProfileLevel = static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN0);
+        g_hcrProfileAprox = false;  // 2.5.523: el reset olvida el APROX
         g_hcrProfileGeneration += 1;
         g_hcrTrajectoryConfidence = 0.0f;
         portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
@@ -2317,6 +2517,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeResetHcrProfile(
         return JNI_FALSE;
     }
     hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
+    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence);  // 2.5.523 C3: Ruta B
     return JNI_TRUE;
 }
 
@@ -2389,6 +2590,21 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeGetHcrTelemetry(JNIEnv* env, jobject) 
     jfloatArray arr = env->NewFloatArray(23);
     if (arr) env->SetFloatArrayRegion(arr, 0, 23, vals);
     return arr;
+}
+
+// Id del perfil HCR cargado ("genezi-n1", "n0" o "hcr-aprox-...").
+// 2.5.523: la UI lo usa para mostrar APROX (sintético, no medido) cuando
+// el id empieza por "hcr-aprox-". "" si el nativo no cargó.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeGetHcrProfileId(JNIEnv* env, jobject) {
+    if (env == nullptr) return nullptr;
+    std::string id;
+    {
+        const std::lock_guard<std::mutex> lock(g_hcrMutex);
+        hcrEnsureInitLocked();
+        id = g_hcrProfileId;
+    }
+    return env->NewStringUTF(id.c_str());
 }
 
 JNIEXPORT void JNICALL
@@ -4075,11 +4291,12 @@ JNIEXPORT void JNICALL Java_com_ivanna_omega_dsp_DSPBridge_nativeSetBypass(
 
 // ── FUSIÓN MAGISTRAL (2026-11-18) — puente JNI de controles fusionados ────
 // Corresponde a FusedControlsBridge (com.ivanna.omega.audio). La firma de
-// nativeSetFusedControls es la del Kotlin (68 parámetros, mismo orden;
+// nativeSetFusedControls es la del Kotlin (69 parámetros, mismo orden;
 // 50 + tonalPresenceDb + roomCorrDb[10] + roomSignatureRoom (slot 61)
 // + dynCompAttackMs/dynCompReleaseMs (slots 62/63)
 // + splitTransientAmount/splitTonalAmount (slots 64/65, FORMATO .ivanna)
-// + modalPeakProminenceDb/modalPeakTempC (slots 66/67, D8 522),
+// + modalPeakProminenceDb/modalPeakTempC (slots 66/67, D8 522)
+// + tOmegaEnabled (slot 68, v2.5.523: interruptor TΩ para renders),
 // S3/510 + sala firma — antes la presencia no tenía slot y la corrección
 // de sala solo vivía en el espejo Kotlin y en nativeSetRoomCorrection,
 // así que el push fusionado no la empujaba).
@@ -4129,7 +4346,11 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     // D8 (v2.5.522) — slots 66/67: notch modal 171.5 Hz
     // (modalPeakProminenceDb 0..12 dB, 0 = sin medir/OFF; modalPeakTempC
     // -10..45 °C). Al final, tras attack/release + split.
-    jfloat modalPeakProminenceDb, jfloat modalPeakTempC) {
+    jfloat modalPeakProminenceDb, jfloat modalPeakTempC,
+    // v2.5.523 — slot 68: interruptor TΩ (matriz XTC 2×2) para renders
+    // de archivo. Al final, tras el notch modal. Default true (sonido
+    // 522); false = cadena casi transparente en GENEZI (floor Fase A).
+    jboolean tOmegaEnabled) {
     using ivanna::fused::FusedControls;
     FusedControls c = g_fusedChainRouteA.controls();
     c.spatial.amount = spatialAmount;
@@ -4215,6 +4436,10 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
     c.conservation.energyCap = consvEnergyCap;
     c.conservation.phaseCoherence = consvPhaseCoherence;
     c.conservation.inertia = consvInertia;
+    // v2.5.523 — slot 68: interruptor TΩ. Sin atomic (como la
+    // conservación): vive solo en la FusedChain y el sync por bloque
+    // parte de los controles actuales, así que se preserva.
+    c.tOmegaEnabled = (tOmegaEnabled == JNI_TRUE);
     c.clamp();
     g_fusedChainRouteA.setControls(c);
     // Slot 61 — sala firma: el id ya está en userControls_ (arriba) y
@@ -4277,7 +4502,7 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControls(
 }
 
 // ── S12/510 — FUNDIDO DE APLICACIÓN POR HOP (SLEW) ───────────────────────
-// nativeSetFusedControlsRamped: MISMA firma que nativeSetFusedControls (68
+// nativeSetFusedControlsRamped: MISMA firma que nativeSetFusedControls (69
 // parámetros, mismo orden) + `rampHops` al final. F3c (v2.5.512): es el
 // ÚNICO camino de escritura de controles a Ruta A — TODOS los pushes
 // (sliders del panel, perfiles, restore) llegan aquí vía
@@ -4333,6 +4558,8 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
     jfloat splitTransientAmount, jfloat splitTonalAmount,
     // D8 (v2.5.522) — slots 66/67: notch modal (igual que la inmediata).
     jfloat modalPeakProminenceDb, jfloat modalPeakTempC,
+    // v2.5.523 — slot 68: interruptor TΩ (igual que la inmediata).
+    jboolean tOmegaEnabled,
     jint rampHops) {
     using ivanna::fused::FusedControls;
     FusedControls c = g_fusedChainRouteA.controls();
@@ -4415,6 +4642,8 @@ Java_com_ivanna_omega_audio_FusedControlsBridge_nativeSetFusedControlsRamped(
     c.conservation.energyCap = consvEnergyCap;
     c.conservation.phaseCoherence = consvPhaseCoherence;
     c.conservation.inertia = consvInertia;
+    // v2.5.523 — slot 68: interruptor TΩ (igual que la inmediata).
+    c.tOmegaEnabled = (tOmegaEnabled == JNI_TRUE);
     c.clamp();
     // S12/510: AUTO (rampHops < 0) = regla ≤0.5 dB/hop desde el valor
     // vigente; 0 = inmediato (setControlsRamped delega en setControls).

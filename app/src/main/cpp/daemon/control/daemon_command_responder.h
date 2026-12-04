@@ -1084,11 +1084,19 @@ inline std::string buildHcrStatusReply(const CommandPlaneState& st) noexcept {
     const bool enabled = published && desired.controls.enabled != 0;
     const uint32_t mode = published ? desired.controls.mode : 0u;
     const float mix = published ? desired.controls.temporalMix : 0.0f;
-    char buf[384];
+    // 2.5.523 (orden de Esse: HCR prendido sí o sí): el nivel del perfil
+    // (0..4; 2 = APROX N2) y la confianza de trayectoria para que
+    // GET_HCR_STATUS verifique el criterio completo (hcrGen >= 1, level 2).
+    // 0 = la app nunca envió HCR.
+    const uint32_t profileLevel = published ? desired.profileLevel : 0u;
+    const float trajectoryConfidence =
+        published ? desired.trajectoryConfidence : 0.0f;
+    char buf[448];
     std::snprintf(buf, sizeof(buf),
         "{\"ok\":true,\"command\":\"GET_HCR_STATUS\",\"generation\":%llu,"
         "\"received_generation\":%llu,\"published_generation\":%llu,"
         "\"published\":%s,\"enabled\":%s,\"mode\":%u,\"temporalMix\":%.4f,"
+        "\"profileLevel\":%u,\"trajectoryConfidence\":%.4f,"
         "\"bus_writer_open\":%s,\"pending\":%s}",
         (unsigned long long)st.hcrGen.load(std::memory_order_relaxed),
         (unsigned long long)st.hcrGen.load(std::memory_order_relaxed),
@@ -1097,6 +1105,8 @@ inline std::string buildHcrStatusReply(const CommandPlaneState& st) noexcept {
         enabled ? "true" : "false",
         mode,
         static_cast<double>(mix),
+        profileLevel,
+        static_cast<double>(trajectoryConfidence),
         st.hcrBusWriterOpen.load(std::memory_order_relaxed) ? "true" : "false",
         hcrHasPending(st) ? "true" : "false");
     return std::string(buf);

@@ -651,10 +651,24 @@ object DSPBridge {
         if (loaded) runCatching { nativeCancelHcrCalibration() }
     }
 
-    /** Carga un perfil conocido: "genezi-n1" (N1 precargado, M4) o "n0"/"none" (sin perfil). false = id desconocido, estado intacto. */
+    /** Carga un perfil conocido: "genezi-n1" (N1 precargado, M4), "genezi-aprox-n2" (N2 APROX sintético instalado, validado por checksum; el nivel lo lee del archivo, nunca se inventa) o "n0"/"none" (sin perfil). false = id desconocido o perfil APROX no cargable, estado intacto. Idempotente: cargar el perfil ya cargado no hace nada. */
     fun loadHcrProfile(profileId: String): Boolean =
         if (loaded) runCatching { nativeLoadHcrProfile(profileId) }.getOrDefault(false)
         else false
+
+    /** Id del perfil HCR cargado ("genezi-n1", "n0" o "hcr-aprox-..."). "" si el nativo no cargó. La UI lo usa para mostrar APROX (sintético, no medido). */
+    fun getHcrProfileId(): String =
+        if (loaded) runCatching { nativeGetHcrProfileId() ?: "" }.getOrDefault("")
+        else ""
+
+    /** Auto-carga del perfil HCR instalado (2.5.523 C4, HCR prendido sí o
+     *  sí): lee /data/adb/ivanna_omega/portal_hcr_profile.json, valida
+     *  (checksum FNV-1a) y publica en ambas rutas; fallback N1 si el
+     *  archivo falta o no valida. Devuelve el nivel cargado (0/1/2) o -1
+     *  si ni el fallback pudo publicarse. */
+    fun autoLoadHcrProfile(): Int =
+        if (loaded) runCatching { nativeAutoLoadHcrProfile() }.getOrDefault(-1)
+        else -1
 
     /** Resetea el perfil cargado a N0. false = el id no es el perfil cargado, nada cambia. */
     fun resetHcrProfile(profileId: String): Boolean =
@@ -682,6 +696,8 @@ object DSPBridge {
     private external fun nativeStartHcrCalibration(layout: Int, points: Int, levelPolicy: Int): Boolean
     private external fun nativeCancelHcrCalibration()
     private external fun nativeLoadHcrProfile(profileId: String): Boolean
+    private external fun nativeGetHcrProfileId(): String
+    private external fun nativeAutoLoadHcrProfile(): Int
     private external fun nativeResetHcrProfile(profileId: String): Boolean
     private external fun nativeGetHcrTelemetry(): FloatArray
 }

@@ -4429,4 +4429,78 @@ ivanna_add_test(test_hcr_reserve LABELS portal)
 ivanna_add_test(test_hcr_planner LABELS portal)
 ivanna_add_test(test_hcr_renderer LABELS portal)
 ivanna_add_test(test_portal_hcr LABELS portal)
+# 2.5.523 — cableado APROX N2: el fixture es la copia byte a byte del
+# perfil instalado en el teléfono (/data/adb/ivanna_omega/portal_hcr_profile.json).
+ivanna_add_test(test_hcr_aprox LABELS portal)
+target_compile_definitions(test_hcr_aprox PRIVATE
+  IVANNA_HCR_APROX_PROFILE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/portal_hcr_profile_aprox.json"
+)
+# 2.5.523 — slot TΩ (orden de Esse 2026-12-04): interruptor de la matriz
+# XTC 2×2 para renders de archivo (default true = sonido 522).
+# NO usa ivanna_add_test: FusedChain exige ${FUSED_CHAIN_SOURCES} +
+# los includes/links de test_fused_chain (el macro solo enlaza
+# ivanna_dsp_under_test y dejaría símbolos sin resolver).
+add_executable(test_523_tomega_slot
+  test_523_tomega_slot.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_523_tomega_slot PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_523_tomega_slot PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_523_tomega_slot PRIVATE -Wall -Wextra)
+target_link_libraries(test_523_tomega_slot PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_523_tomega_slot PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_523_tomega_slot PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_523_tomega_slot PROPERTIES LABELS fused)
 ivanna_add_test(test_hcr_bus_roundtrip LABELS portal)
+
+# ── test_523_rate_384_phase1: Fase 1 384 kHz (2.5.523) ────────────────────
+# Criterio de aceptación (auditoría Gemini, ítem 4): la cadena se
+# inicializa a 44.1k/48k/96k/192k (+384k) sin asserts ni desbordes, y el
+# polo Laguerre a 384k no se capa (0.99979, no 0.9995). El ASRC
+# (omega_effect.cpp, Android-only) no entra en este test: su verificación
+# es el build APK de CI.
+add_executable(test_523_rate_384_phase1
+  test_523_rate_384_phase1.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_523_rate_384_phase1 PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_523_rate_384_phase1 PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_523_rate_384_phase1 PRIVATE -Wall -Wextra)
+target_link_libraries(test_523_rate_384_phase1 PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_523_rate_384_phase1 PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_523_rate_384_phase1 PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_523_rate_384_phase1 PROPERTIES LABELS fused)
+
+# ── render_2112: renderer offline por la FusedChain real (SONIC 523) ───────
+# Driver con su propio main() (sin gtest): alimenta un WAV 48 kHz por la
+# cadena completa con controles de perfil y escribe un WAV 48 kHz/24-bit.
+# Copiado del driver del render 2112 (autorizado por Esse 2026-12-04 02:01)
+# con dos cambios SONIC: (1) CLI extendido con volterra y orbe (el perfil
+# correctivo derivado de la medición puede bajar Volterra); (2) fix del
+# bug de pre-roll (el erase() original borraba el primer segundo del
+# audio real; la salida del pre-roll ya se descarta por separado).
+# Solo este target se compila (no la suite): cmake --build ... --target
+# render_2112. NO se registra en CTest (no es un test).
+add_executable(render_2112
+  render_2112.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(render_2112 PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(render_2112 PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+  IVANNA_IVK1_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../assets/kernels/moto_g85_pz1d.ivk1"
+)
+target_compile_options(render_2112 PRIVATE -Wall -Wextra)
+target_link_libraries(render_2112 PRIVATE ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(render_2112 PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(render_2112 PRIVATE ${IVANNA_SAN_FLAGS})
+endif()

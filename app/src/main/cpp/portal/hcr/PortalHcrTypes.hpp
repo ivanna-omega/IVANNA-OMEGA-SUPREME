@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <type_traits>
 
 #include "../PortalTypes.hpp"  // portal::PortalLayout / SpeakerPosition (reuso v1.0)
@@ -72,6 +73,23 @@ enum class HcrProfileLevel : uint32_t {
     kN3 = 3,  // modelo modal observable; curvatura/flujo con sensores
     kN4 = 4,  // firma de transductor medida
 };
+
+// Mapeo id de perfil → nivel (2.5.523 C9.5). Función pura (sin JNIEnv,
+// sin I/O, sin std::string): la carga del archivo APROX la valida
+// nativeLoadHcrProfile por separado (PortalProfileStore::load); este
+// mapeo solo dice qué nivel RECLAMA el id. Devuelve -1 si el id es
+// desconocido (fail-closed). Allowlist explícita: un futuro N3 solo entra
+// con su propia rama justificada.
+[[nodiscard]] inline int hcrLevelForProfileId(const char* id) noexcept {
+    if (id == nullptr) return -1;
+    if (std::strcmp(id, "genezi-aprox-n2") == 0)
+        return static_cast<int>(HcrProfileLevel::kN2);
+    if (std::strcmp(id, "genezi-n1") == 0)
+        return static_cast<int>(HcrProfileLevel::kN1);
+    if (std::strcmp(id, "n0") == 0 || std::strcmp(id, "none") == 0)
+        return static_cast<int>(HcrProfileLevel::kN0);
+    return -1;
+}
 
 enum class HcrBassManagement : uint32_t { kAuto = 0, kOff = 1, kManual = 2 };
 
@@ -159,7 +177,13 @@ struct HcrControlsV2 {
     // gate de ORBIT (M7) y apaga lo que exige medición que no existe:
     // curvatura/flujo sin N3, roomCorrection sin N2, boost sin N2, y
     // temporalAperture bloqueado en 60 ms en N0. Nunca sube un límite.
-    void sanitize(uint32_t profileLevel, float trajectoryConfidence) noexcept {
+    // 2.5.523 — aproxProfile: un perfil APROX (sintético, sin medición)
+    // solo puede CORREGIR POR CORTE: maxBoostDb se fuerza a 0 (ninguna
+    // ganancia positiva, por pequeña que sea); los cortes siguen
+    // permitidos hasta maxCutDb. El tope global ≤ +3 dB sigue vigente
+    // para los perfiles medidos (clamp de abajo).
+    void sanitize(uint32_t profileLevel, float trajectoryConfidence,
+                  bool aproxProfile = false) noexcept {
         auto clamp = [](float v, float lo, float hi) {
             if (!std::isfinite(v)) return lo;
             return v < lo ? lo : (v > hi ? hi : v);
@@ -204,6 +228,9 @@ struct HcrControlsV2 {
         }
         if (profileLevel < 2) {  // sin H medida: sin corrección ni boost
             roomCorrection = 0.0f;
+            maxBoostDb = 0.0f;
+        }
+        if (aproxProfile) {  // 2.5.523: APROX = solo corte, nunca refuerzo
             maxBoostDb = 0.0f;
         }
         // ORBIT gated (M7): sin N2 o sin confianza de trayectoria → FOCUS.
