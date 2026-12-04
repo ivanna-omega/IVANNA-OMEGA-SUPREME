@@ -7,6 +7,7 @@ import com.ivanna.omega.dsp.DSPState
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -218,7 +219,12 @@ object IvannaOmegaFileParser {
      * rango. Cualquier violación rechaza el archivo.
      */
     private fun validateSpatialItem(item: JsonObject, path: String) {
-        val id = (item["id"] as? JsonPrimitive)?.contentOrNull
+        // v2.5.525 (fix CI 525, job 145191019102): `contentOrNull` NO
+        // existe en kotlinx-serialization-json 1.11.0 (la versión fijada
+        // por resolutionStrategy en app/build.gradle.kts) — sin subir la
+        // librería. El equivalente exacto de su semántica (null solo para
+        // JsonNull, content en lo demás) es takeIf + content.
+        val id = (item["id"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
         require(!id.isNullOrBlank()) { "$path.id debe ser string no vacío" }
         val pos = item["position_3d"] as? JsonObject
             ?: throw IllegalArgumentException("$path.position_3d debe ser un objeto")
@@ -259,8 +265,16 @@ object IvannaOmegaFileParser {
         require(spread != null && spread.isFinite() && spread in 0.0..360.0) {
             "$path spread fuera de [0, 360]"
         }
-        val gain = (item["gain_db"] as? JsonPrimitive)?.doubleOrNull
-        require(gain != null && gain.isFinite() && gain in -12.0..12.0) {
+        // v2.5.525 (fix CI 525, job 145191019102): el compilador 2.4.21
+        // resolvía `gain` como Any en esta línea (`isFinite` sin
+        // resolver, `contains` con mismatch Any vs Double) aunque el
+        // patrón es idéntico al de elevation/distance/spread, que sí
+        // compilan. Tipo explícito Double? + comparaciones explícitas
+        // en vez de `in` sobre el rango, y `content.toDoubleOrNull()`
+        // en vez de `doubleOrNull` (ese accesor lo implementa así:
+        // mismo parseo, mismos archivos aceptados/rechazados).
+        val gainDb: Double? = (item["gain_db"] as? JsonPrimitive)?.content.toDoubleOrNull()
+        require(gainDb != null && gainDb.isFinite() && gainDb >= -12.0 && gainDb <= 12.0) {
             "$path gain_db fuera de [-12, 12]"
         }
         // gain_status / position_status / name / derived_from / render:
