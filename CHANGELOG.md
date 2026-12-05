@@ -1,3 +1,12 @@
+# v2.5.526 (816) - 2026-12-04 — RENDER A TASA MASTER + FIXES CI 526
+
+- **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.525 (815) a **2.5.526 (816)**. Push directo a main por orden de Esse (sin ramas).
+- **RENDER A TASA MASTER.** El render corre a la tasa master (`--rate`) con pins de exciter y tasa; tests 526 a nivel cadena enlazan `FUSED_CHAIN_SOURCES`; pre-calentado del motor antes del impulso (rampa wet 15 ms); decaimiento temporal en ms idéntico a 48k vs 192k (ráfaga, dif mix1-mix0).
+- **FIX LECTOR WAV 16-BIT DEL DRIVER.** Leía 256x (48 dB) por debajo; corregido.
+- **FIX CI 526 (1/2): TELEMETRÍA HCR SIN MUTEX EN RUTA RT.** El Ledger C13 marcaba `ivanna_omega_jni.cpp:2085` (`hcrJniPublishTelemetry` con `lock_guard` en `nativeProcess`). Ahora la publicación es por seqlock de escritor único (patrón `ShmHeader::epoch`): el hilo de audio ya no toma `g_hcrMutex` ni llama `hcrEnsureInitLocked`; `nativeGetHcrTelemetry` copia por seqlock. Ledger local: 36/36 funciones RT, 0 violaciones.
+- **FIX CI 526 (2/2): PIPELINE DEL RESPONDER.** `test_daemon_command_responder` fallaba 3 veces seguidas en CI (shard-1-light 751/752) en «2 comandos en un solo write»: el lector de respuestas del test (`readOneReply`) tiraba el sobrante cuando las dos respuestas llegaban coalescidas en un solo `recv()`. Reproducido en host 6/20; el nuevo `ReplyReader` conserva el sobrante (espejo de `extractOneCommand` del servidor). Tras el fix: 20/20 en host, binario 161/161.
+- **PENDIENTE DE VERIFICACIÓN.** CI completa tras el push (CTest + Ledger + Kotlin); escucha de Esse en el G85 con Qobuz; verificación en vivo HCR (`GET_HCR_STATUS`).
+
 # v2.5.525 (815) - 2026-12-04 — SONIC VÍA REAL + HCR PRENDIDO SÍ O SÍ + 384 kHz FASE 1 + REORGANIZACIÓN DE CONTROLES
 
 - **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.522 (812) a **2.5.525 (815)**. (La 523 se pusheó a main y se renumeró a 525 por orden de Esse antes de publicarse; 523/524 no son releases.) Push directo a main por orden de Esse (sin ramas).
