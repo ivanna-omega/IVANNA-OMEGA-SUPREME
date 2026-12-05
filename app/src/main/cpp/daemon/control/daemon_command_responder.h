@@ -193,8 +193,14 @@ struct PendingHcr {
     // trajectoryConfidence (0..1) recibidos con un SET_HCR_CONTROLS.
     // No son controles (no tienen bit): viajan con el stash para que el
     // bucle sanitice al publicar con el perfil vigente.
+    // 2.5.528 ítem 1: aproxProfile + aproxCurvatureAllowed — el flag
+    // APROX debe viajar con el stash, o el bucle re-bloquearía 10/12 a
+    // 0 aunque la app los hubiera dejado pasar (el daemon no conoce el
+    // perfil cargado por la app: solo sabe lo que trae el JSON).
     uint32_t profileLevel = 0;
     float trajectoryConfidence = 0.0f;
+    bool aproxProfile = false;
+    bool aproxCurvatureAllowed = false;
     bool any() const noexcept { return presentMask != 0; }
     // Copia solo los campos presentes sobre `dst` (merge parcial).
     void applyTo(portal::hcr::HcrControlsV2& dst) const noexcept {
@@ -238,6 +244,12 @@ struct PendingHcr {
         if (o.any()) {
             profileLevel = o.profileLevel;
             trajectoryConfidence = o.trajectoryConfidence;
+            // 2.5.528 ítem 1: el flag APROX viaja con el perfil (la app
+            // siempre empuja el estado completo con sus flags; un empuje
+            // parcial sin flags caería a no-APROX, igual que el nivel
+            // cae a 0 sin profileLevel en el JSON).
+            aproxProfile = o.aproxProfile;
+            aproxCurvatureAllowed = o.aproxCurvatureAllowed;
         }
     }
 };
@@ -310,6 +322,10 @@ struct CommandPlaneState {
     std::atomic<bool> hcrBusWriterOpen{false};
     mutable std::atomic<uint32_t> hcrProfileLevel{0};
     mutable std::atomic<float> hcrTrajectoryConfidence{0.0f};
+    // 2.5.528 ítem 1: espejos APROX del último SET_HCR_CONTROLS (para
+    // sanitize() al publicar: sin ellos el bucle re-bloquearía 10/12).
+    mutable std::atomic<bool> hcrProfileAprox{false};
+    mutable std::atomic<bool> hcrAproxCurvatureAllowed{false};
 
     // H5 (auditoría 39): uid/pid del peer que envió el último comando que
     // stasheó estado perceptual (cualquier SET_* que pase por
@@ -573,6 +589,10 @@ inline uint64_t stashPendingHcr(const CommandPlaneState& st,
     st.hcrProfileLevel.store(p.profileLevel, std::memory_order_relaxed);
     st.hcrTrajectoryConfidence.store(p.trajectoryConfidence,
                                      std::memory_order_relaxed);
+    // 2.5.528 ítem 1: espejar los flags APROX para el sanitize al publicar.
+    st.hcrProfileAprox.store(p.aproxProfile, std::memory_order_relaxed);
+    st.hcrAproxCurvatureAllowed.store(p.aproxCurvatureAllowed,
+                                      std::memory_order_relaxed);
     if (peerPid > 0) {
         st.lastWriterUid.store(peerUid, std::memory_order_relaxed);
         st.lastWriterPid.store(peerPid, std::memory_order_relaxed);
@@ -775,11 +795,18 @@ inline bool jsonFloatArray(const std::string& req, const char* key, float* out,
 // trata la confianza como 0 (sin fuente medida), así que ORBIT nunca
 // llega vivo por este canal. El clamp fino lo hace sanitize(), no aquí;
 // aquí solo se rechaza lo no finito (ausente = default).
+// 2.5.528 ítem 1: aproxProfile (0/1, opcional, default 0) y
+// aproxCurvatureAllowed (0/1, opcional, default = aproxProfile: si la
+// app dice APROX sin pronunciarse sobre la autorización, se entiende
+// autorizada — la app/JNI solo mandan aprox=true con el perfil APROX
+// cargado, y el flag existe para que el daemon no tenga que inferir).
 inline void parseHcrControls(const std::string& req,
                              portal::hcr::HcrControlsV2& out,
                              uint32_t& profileLevelOut,
                              float& trajectoryConfidenceOut,
-                             uint32_t& presentMaskOut) noexcept {
+                             uint32_t& presentMaskOut,
+                             bool& aproxProfileOut,
+                             bool& aproxCurvatureAllowedOut) noexcept {
     namespace hcr = portal::hcr;
     out = hcr::HcrControlsV2{};  // defaults del spec (OFF)
     presentMaskOut = 0;
@@ -847,6 +874,13 @@ inline void parseHcrControls(const std::string& req,
         : (pl < 0.0f ? 0u : (pl > 4.0f ? 4u : static_cast<uint32_t>(pl)));
     const float tc = num("trajectoryConfidence");
     trajectoryConfidenceOut = std::isnan(tc) ? 0.0f : std::clamp(tc, 0.0f, 1.0f);
+    // 2.5.528 ítem 1: flags APROX (0/1; ausente = 0, salvo la
+    // autorización, que por defecto sigue a aproxProfile).
+    const float ap = num("aproxProfile");
+    aproxProfileOut = !std::isnan(ap) && ap >= 0.5f;
+    const float ac = num("aproxCurvatureAllowed");
+    aproxCurvatureAllowedOut =
+        std::isnan(ac) ? aproxProfileOut : (ac >= 0.5f);
 }
 
 // Respuesta HELLO. Misma forma que el servidor viejo (command, proto,
@@ -1088,15 +1122,21 @@ inline std::string buildHcrStatusReply(const CommandPlaneState& st) noexcept {
     // (0..4; 2 = APROX N2) y la confianza de trayectoria para que
     // GET_HCR_STATUS verifique el criterio completo (hcrGen >= 1, level 2).
     // 0 = la app nunca envió HCR.
+    // 2.5.528 ítem 1: además aproxProfile/aproxCurvatureAllowed, para
+    // verificar que el flag APROX viajó hasta el daemon.
     const uint32_t profileLevel = published ? desired.profileLevel : 0u;
     const float trajectoryConfidence =
         published ? desired.trajectoryConfidence : 0.0f;
-    char buf[448];
+    const bool aproxProfile = published && desired.aproxProfile;
+    const bool aproxCurvatureAllowed =
+        published && desired.aproxCurvatureAllowed;
+    char buf[560];
     std::snprintf(buf, sizeof(buf),
         "{\"ok\":true,\"command\":\"GET_HCR_STATUS\",\"generation\":%llu,"
         "\"received_generation\":%llu,\"published_generation\":%llu,"
         "\"published\":%s,\"enabled\":%s,\"mode\":%u,\"temporalMix\":%.4f,"
         "\"profileLevel\":%u,\"trajectoryConfidence\":%.4f,"
+        "\"aproxProfile\":%s,\"aproxCurvatureAllowed\":%s,"
         "\"bus_writer_open\":%s,\"pending\":%s}",
         (unsigned long long)st.hcrGen.load(std::memory_order_relaxed),
         (unsigned long long)st.hcrGen.load(std::memory_order_relaxed),
@@ -1107,6 +1147,8 @@ inline std::string buildHcrStatusReply(const CommandPlaneState& st) noexcept {
         static_cast<double>(mix),
         profileLevel,
         static_cast<double>(trajectoryConfidence),
+        aproxProfile ? "true" : "false",
+        aproxCurvatureAllowed ? "true" : "false",
         st.hcrBusWriterOpen.load(std::memory_order_relaxed) ? "true" : "false",
         hcrHasPending(st) ? "true" : "false");
     return std::string(buf);
@@ -1830,7 +1872,10 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         uint32_t profileLevel = 0;
         float trajectoryConfidence = 0.0f;
         uint32_t presentMask = 0;
-        parseHcrControls(req, c, profileLevel, trajectoryConfidence, presentMask);
+        bool aproxProfile = false;
+        bool aproxCurvatureAllowed = false;
+        parseHcrControls(req, c, profileLevel, trajectoryConfidence, presentMask,
+                         aproxProfile, aproxCurvatureAllowed);
         if (presentMask == 0) {
             char buf[192];
             std::snprintf(buf, sizeof(buf),
@@ -1842,6 +1887,9 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         // Sanitize del merge (deseado acumulado + campos presentes) con
         // el perfil del envío; el PendingHcr lleva solo los presentes
         // (ya sanitizados) para que el bucle no resucite valores viejos.
+        // 2.5.528 ítem 1: el sanitize lleva los flags APROX del envío —
+        // sin ellos, un slider 10/12 desbloqueado en la app se
+        // re-bloquearía aquí mismo (nivel 2 < 3).
         PendingHcr desired;
         portal::hcr::HcrControlsV2 merged =
             copyDesiredHcr(st, desired) ? desired.controls
@@ -1850,12 +1898,15 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         incoming.controls = c;
         incoming.presentMask = presentMask;
         incoming.applyTo(merged);
-        merged.sanitize(profileLevel, trajectoryConfidence);
+        merged.sanitize(profileLevel, trajectoryConfidence, aproxProfile,
+                        aproxCurvatureAllowed);
         PendingHcr p;
         p.controls = merged;
         p.presentMask = presentMask;
         p.profileLevel = profileLevel;
         p.trajectoryConfidence = trajectoryConfidence;
+        p.aproxProfile = aproxProfile;
+        p.aproxCurvatureAllowed = aproxCurvatureAllowed;
         const uint64_t g = stashPendingHcr(st, p, peerUid, peerPid);
         char buf[256];
         std::snprintf(buf, sizeof(buf),

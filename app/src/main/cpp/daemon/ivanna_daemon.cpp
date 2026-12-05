@@ -1053,9 +1053,15 @@ int main() {
                 toPublish.schemaVersion = portal::hcr::kHcrSchemaVersion;
                 toPublish.transducerGuard = 1;
                 toPublish.preferenceLearning = 0;
+                // 2.5.528 ítem 1: el sanitize al publicar lleva los flags
+                // APROX espejados del último SET_HCR_CONTROLS — sin
+                // ellos, el bucle re-bloquearía 10/12 a 0 (nivel 2 < 3)
+                // aunque el handler los hubiera dejado pasar.
                 toPublish.sanitize(
                     cmdState.hcrProfileLevel.load(std::memory_order_relaxed),
-                    cmdState.hcrTrajectoryConfidence.load(std::memory_order_relaxed));
+                    cmdState.hcrTrajectoryConfidence.load(std::memory_order_relaxed),
+                    cmdState.hcrProfileAprox.load(std::memory_order_relaxed),
+                    cmdState.hcrAproxCurvatureAllowed.load(std::memory_order_relaxed));
                 if (toPublish.isValid()) {
                     portal::hcr::HcrSnapshotV2 snap{};
                     snap.controls = toPublish;

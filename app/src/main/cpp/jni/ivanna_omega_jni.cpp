@@ -1938,8 +1938,10 @@ void hcrEnsureInitLocked() noexcept {
     if (g_hcrStateInit) return;
     g_hcrSnapshot.controls = portal::hcr::HcrControlsV2::defaultsActive20();
     g_hcrSnapshot.controls.profileGeneration = g_hcrProfileGeneration;
+    // 2.5.528 ítem 1: 4º argumento = autorización APROX (el perfil
+    // APROX cargado autoriza curvatura/flujo ESTIMADOS con tope 50).
     g_hcrSnapshot.controls.sanitize(g_hcrProfileLevel, g_hcrTrajectoryConfidence,
-                                    g_hcrProfileAprox);
+                                    g_hcrProfileAprox, g_hcrProfileAprox);
     g_hcrSnapshot.generation = 1;
     g_hcrSnapshot.seal();
     g_hcrStateInit = true;
@@ -1948,7 +1950,9 @@ void hcrEnsureInitLocked() noexcept {
 // Con el mutex tomado. sanitize() + isValid() + sello + generación++.
 // Devuelve false si el control no pasa isValid() (no se publica nada).
 bool hcrPublishLocked(portal::hcr::HcrControlsV2 c) noexcept {
-    c.sanitize(g_hcrProfileLevel, g_hcrTrajectoryConfidence, g_hcrProfileAprox);
+    // 2.5.528 ítem 1: 4º argumento = autorización APROX (ver arriba).
+    c.sanitize(g_hcrProfileLevel, g_hcrTrajectoryConfidence, g_hcrProfileAprox,
+               g_hcrProfileAprox);
     c.profileGeneration = g_hcrProfileGeneration;
     if (!c.isValid()) return false;
     g_hcrSnapshot.controls = c;
@@ -1995,9 +1999,14 @@ void hcrPushRouteA(const portal::hcr::HcrSnapshotV2& snap) noexcept {
 // Claves camelCase = nombres de campo de HcrControlsV2 (las parsea el
 // daemon en parseHcrControls; preferenceLearning/transducerGuard NO
 // viajan: el daemon los fija por contrato, igual que buildHcrControlsJson).
+// 2.5.528 ítem 1: viajan además aproxProfile + aproxCurvatureAllowed
+// (el daemon no conoce el perfil cargado: sin estos flags su sanitize
+// re-bloquearía 10/12 a 0 aunque la app los hubiera dejado pasar).
 void omegaSendHcrToDaemon(const portal::hcr::HcrControlsV2& c,
                           uint32_t profileLevel,
-                          float trajectoryConfidence) noexcept {
+                          float trajectoryConfidence,
+                          bool aproxProfile,
+                          bool aproxCurvatureAllowed) noexcept {
     int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return;
     struct timeval tv{0, 200000};  // 200 ms
@@ -2022,7 +2031,8 @@ void omegaSendHcrToDaemon(const portal::hcr::HcrControlsV2& c,
             "\"bassArticulation\":%.4f,\"roomCorrection\":%.4f,\"maxBoostDb\":%.4f,"
             "\"maxCutDb\":%.4f,\"crossoverHz\":%.4f,\"perceptualTransition\":%.4f,"
             "\"transitionHysteresis\":%.4f,\"reserveMargin\":%.4f,\"bassManagement\":%u,"
-            "\"profileLevel\":%u,\"trajectoryConfidence\":%.4f}",
+            "\"profileLevel\":%u,\"trajectoryConfidence\":%.4f,"
+            "\"aproxProfile\":%u,\"aproxCurvatureAllowed\":%u}",
             c.enabled, c.layout, c.mode,
             static_cast<double>(c.focus), static_cast<double>(c.zoneWidth),
             static_cast<double>(c.temporalApertureMs),
@@ -2041,7 +2051,8 @@ void omegaSendHcrToDaemon(const portal::hcr::HcrControlsV2& c,
             static_cast<double>(c.perceptualTransition),
             static_cast<double>(c.transitionHysteresis),
             static_cast<double>(c.reserveMargin), c.bassManagement,
-            profileLevel, static_cast<double>(trajectoryConfidence));
+            profileLevel, static_cast<double>(trajectoryConfidence),
+            aproxProfile ? 1u : 0u, aproxCurvatureAllowed ? 1u : 0u);
         if (n > 0 && n < static_cast<int>(sizeof(json))) {
             (void)::write(fd, json, static_cast<size_t>(n));  // mejor esfuerzo
         } else {
@@ -2068,7 +2079,7 @@ void hcrSyncProducersFromSnapshot() noexcept {
     // 2.5.523 C3 (adaptación: 6º sitio, no en la propuesta): re-prime del
     // daemon en init — si el daemon reinició, la app le devuelve el estado
     // vigente al arrancar, antes incluso de la auto-carga (C4).
-    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence);
+    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence, g_hcrProfileAprox, g_hcrProfileAprox);
 }
 
 bool hcrInRange(float v, float lo, float hi) noexcept {
@@ -2153,7 +2164,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrEnabled(
         return;
     }
     hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
-    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence);  // 2.5.523 C3: Ruta B
+    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence, g_hcrProfileAprox, g_hcrProfileAprox);  // 2.5.523 C3: Ruta B
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -2181,7 +2192,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrMode(
         return;
     }
     hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
-    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence);  // 2.5.523 C3: Ruta B
+    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence, g_hcrProfileAprox, g_hcrProfileAprox);  // 2.5.523 C3: Ruta B
 }
 
 // 28 escalares en orden de campos de HcrControlsV2 (ver diseño arriba).
@@ -2298,7 +2309,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrControls(
         return;
     }
     hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
-    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence);  // 2.5.523 C3: Ruta B
+    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence, g_hcrProfileAprox, g_hcrProfileAprox);  // 2.5.523 C3: Ruta B
 }
 
 // Arma la máquina de estados de calibración (NO mide: sin mic/sweep aquí).
@@ -2444,7 +2455,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeLoadHcrProfile(
     // daemon (SET_HCR_CONTROLS) para que Ruta B prenda con el nivel del
     // perfil (hcrGen >= 1, level 2 para APROX). Sin esto, cargar el perfil
     // solo sonaba en Ruta A y el daemon seguía en HCR OFF (hcrGen=0).
-    omegaSendHcrToDaemon(snap.controls, level, trajectoryConfidence);
+    omegaSendHcrToDaemon(snap.controls, level, trajectoryConfidence, g_hcrProfileAprox, g_hcrProfileAprox);
     return JNI_TRUE;
 }
 
@@ -2502,7 +2513,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeAutoLoadHcrProfile(JNIEnv*, jobject) {
         return -1;
     }
     hcrPushRouteA(snap);
-    omegaSendHcrToDaemon(snap.controls, level, trajectoryConfidence);
+    omegaSendHcrToDaemon(snap.controls, level, trajectoryConfidence, g_hcrProfileAprox, g_hcrProfileAprox);
     LOGI("HCR: perfil cargado %s level=%u generation=%u",
          id.c_str(), static_cast<unsigned>(level),
          static_cast<unsigned>(g_hcrProfileGeneration));
@@ -2542,7 +2553,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeResetHcrProfile(
         return JNI_FALSE;
     }
     hcrPushRouteA(snap);  // 2.5.522: UI -> cadena Ruta A (Ruta B va por socket al daemon)
-    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence);  // 2.5.523 C3: Ruta B
+    omegaSendHcrToDaemon(snap.controls, g_hcrProfileLevel, g_hcrTrajectoryConfidence, g_hcrProfileAprox, g_hcrProfileAprox);  // 2.5.523 C3: Ruta B
     return JNI_TRUE;
 }
 

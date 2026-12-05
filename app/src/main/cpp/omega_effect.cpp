@@ -764,17 +764,38 @@ static void omega_hcr_request_refresh(omega_effect_context_t* ctx) noexcept {
 // sola fuente de geometría. La v1.0 duplicaba una geometría manual 2.0
 // aquí y otra en FusedChain; la V2 no duplica nada. El efecto no incluye
 // fused_chain.cpp y no debe depender de su instancia.
+// Ruta B — sanitize de confianza en el daemon (2.5.528 ítem 1, 5º sitio).
+// El snapshot HCR (HcrSnapshotV2) NO lleva nivel de perfil ni flag APROX
+// (ABI congelado en 144 B, sin campo libre), así que el efecto no puede
+// saber a qué nivel sanitizar: sanitizar aquí a N1 fijo re-bloquearía la
+// curvatura/flujo APROX que el daemon dejó pasar (y de paso la
+// roomCorrection N2). El daemon — único escritor del bus — ya sanitizó
+// con el nivel y los flags APROX reales del SET_HCR_CONTROLS (la puerta
+// de confianza del relevo: el nivel por socket ya era de confianza, mapa
+// 528 §1.7). Aquí solo se re-aplican clamps y guardas duras: nivel 3 +
+// APROX autorizado significa "sin gate de nivel", NO "N3 medido" — el
+// plan que se compila lleva aproxEstimated=1 cuando la modulación es
+// APROX (compile()). Si el daemon es viejo (527, sin flags APROX),
+// publica curvatura 0 y este sanitize no resucita nada. NO se sube el
+// snapshot a ABI v2 en este ítem (eso lo decide el coordinador).
+static void omega_hcr_sanitize_trusting_daemon(
+    portal::hcr::HcrControlsV2& c) noexcept {
+    c.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN3), 0.0f,
+               /*aproxProfile=*/true, /*aproxCurvatureAllowed=*/true);
+}
+
 //
 // Controles efectivos en Ruta B: los adoptados del snapshot HCR si hay
 // uno válido; si no, el plan activo N0 (defaultsActive20, M2). En ambos
-// casos se sanitizan (N1 Genezi, ORBIT gated, confianza 0).
+// casos se sanitizan (clamps + guardas duras; el gate de nivel lo aplicó
+// ya el daemon, ver arriba).
 static portal::hcr::HcrControlsV2 omega_hcr_effective_controls(
     const omega_effect_context_t* ctx) noexcept {
     portal::hcr::HcrControlsV2 c =
         ctx->hcrSnapshotValid
             ? ctx->hcrControls
             : portal::hcr::HcrControlsV2::defaultsActive20();
-    c.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1), 0.0f);
+    omega_hcr_sanitize_trusting_daemon(c);
     return c;
 }
 
@@ -786,7 +807,7 @@ static bool omega_hcr_controls_are_n0(
     const portal::hcr::HcrControlsV2& c) noexcept {
     portal::hcr::HcrControlsV2 n0 =
         portal::hcr::HcrControlsV2::defaultsActive20();
-    n0.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1), 0.0f);
+    omega_hcr_sanitize_trusting_daemon(n0);
     return ::memcmp(&c, &n0, sizeof(c)) == 0;
 }
 
@@ -969,7 +990,9 @@ static void omega_hcr_adopt_snapshot(omega_effect_context_t* ctx,
         return;
     }
     portal::hcr::HcrControlsV2 c = snap.controls;
-    c.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1), 0.0f);
+    // 2.5.528 ítem 1: el gate de nivel lo aplicó el daemon (ver
+    // omega_hcr_sanitize_trusting_daemon); aquí solo clamps/guardas.
+    omega_hcr_sanitize_trusting_daemon(c);
     ctx->hcrControls = c;
     ctx->hcrSnapshotValid = true;
     if (::memcmp(&c, &ctx->hcrPlanControls, sizeof(c)) != 0) {

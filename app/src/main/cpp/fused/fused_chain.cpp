@@ -560,7 +560,11 @@ void FusedChain::setHcrControls(const portal::hcr::HcrControlsV2& c) noexcept {
     // el APROX N2, roomCorrection sobrevive (maxBoostDb a 0 por APROX);
     // en N0/N1 el comportamiento es el previo. El nivel lo fija el JNI
     // (setHcrProfile) antes de cada push; sin push rige N1 (M4).
-    nc.sanitize(hcrProfileLevel_, hcrTrajectoryConfidence_, hcrProfileAprox_);
+    // 2.5.528 ítem 1: el 4º argumento es la autorización APROX — con el
+    // perfil APROX cargado, curvatura/flujo sobreviven como ESTIMADOS
+    // con tope 50; sin APROX el gate N3 sigue intacto.
+    nc.sanitize(hcrProfileLevel_, hcrTrajectoryConfidence_, hcrProfileAprox_,
+                hcrProfileAprox_);
     hcrControls_ = nc;
     hcrHasExplicitControls_ = true;
     (void)refreshHcrPlan();
@@ -610,8 +614,9 @@ bool FusedChain::refreshHcrPlan() noexcept {
     // 2.5.527 — sanitizar al nivel del perfil CARGADO (no a N1 fijo):
     // en N2, roomCorrection y el resto N2 sobreviven; en N0/N1 el
     // comportamiento es el previo (ORBIT gated, curvatura/flujo en 0).
+    // 2.5.528 ítem 1: 4º argumento = autorización APROX (ver arriba).
     controls.sanitize(hcrProfileLevel_, hcrTrajectoryConfidence_,
-                      hcrProfileAprox_);
+                      hcrProfileAprox_, hcrProfileAprox_);
     if (controls.enabled == 0 || !controls.isValid()) {
         hcrDisarm(hcrRenderer_, hcrArmed_, hcrHasCompiledControls_);
         return false;
@@ -652,7 +657,8 @@ bool FusedChain::refreshHcrPlan() noexcept {
     // HcrActionPlanner::plan).
     portal::hcr::HcrControlsV2 n0 =
         portal::hcr::HcrControlsV2::defaultsActive20();
-    n0.sanitize(hcrProfileLevel_, hcrTrajectoryConfidence_, hcrProfileAprox_);
+    n0.sanitize(hcrProfileLevel_, hcrTrajectoryConfidence_, hcrProfileAprox_,
+                hcrProfileAprox_);
     portal::hcr::HcrPlan plan{};
     if (hcrControlsEqual(controls, n0)) {
         plan = portal::hcr::compileN0Plan(static_cast<float>(sampleRate_));

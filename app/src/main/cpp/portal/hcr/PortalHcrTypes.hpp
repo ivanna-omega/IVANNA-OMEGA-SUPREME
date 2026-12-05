@@ -40,6 +40,20 @@ inline constexpr float kHcrN0Mix = 0.35f;           // mezcla HCR inicial N0 (M2
 inline constexpr float kHcrOrbitMinTrajectoryConfidence = 0.65f;  // M7
 inline constexpr uint32_t kHcrOrbitMinProfileLevel = 2;           // M7: N2
 
+// ── Tope APROX para curvatura/flujo (2.5.528 ítem 1, orden de Esse
+// 2026-12-05) ─────────────────────────────────────────────────────────────
+// Con perfil APROX N2 la curvatura/flujo son ESTIMADOS (modelo
+// image-source, sin malla medida ni sensor de intensidad), así que no
+// viajan en 0..100 libres: el tope es 50. Justificación: (1) acota la
+// modulación del plan a un rango sutil — tap retardado ≤ 0.5·0.10·0.83
+// ≈ 0.042 (con peso 100; 0.0083 con el peso neutro 20), crossfeed ≤
+// 0.5·0.20·0.47·1.5 ≈ 0.070, ganancia de mezcla ≤ 1+0.5·0.5·1·0.83 ≈
+// 1.21 —, nunca dominante; (2) deja el 50..100 para un futuro N3 MEDIDO; (3) el slider sigue siendo útil en todo su
+// rango efectivo. El tope vive aquí (fuente única) y lo aplican el
+// sanitize nativo y su espejo Kotlin (PortalControlCard.kt).
+inline constexpr float kAproxWavefrontCurvatureCap = 50.0f;
+inline constexpr float kAproxEnergyFlowCap = 50.0f;
+
 // Magic "HCR2" como bytes: 'H' 'C' 'R' '2' en orden de memoria.
 inline constexpr uint32_t kHcrSnapshotMagic =
     (static_cast<uint32_t>('2') << 24) | (static_cast<uint32_t>('R') << 16) |
@@ -182,8 +196,20 @@ struct HcrControlsV2 {
     // ganancia positiva, por pequeña que sea); los cortes siguen
     // permitidos hasta maxCutDb. El tope global ≤ +3 dB sigue vigente
     // para los perfiles medidos (clamp de abajo).
+    // 2.5.528 ítem 1 — aproxCurvatureAllowed: con perfil APROX N2 Y
+    // autorización explícita (orden de Esse 2026-12-05), la curvatura y
+    // el flujo SOBREVIVEN como ESTIMADOS (modelo image-source del APROX,
+    // sin malla medida ni sensor) con el TOPE APROX (50, no 0..100
+    // libres). Sin autorización, el gate N3 sigue intacto: nivel < 3
+    // sin APROX autorizado ⇒ curvatura/flujo a 0. El 4º parámetro es la
+    // autorización y su default es false (fail-closed): cada llamador
+    // que deja pasar curvatura APROX lo dice explícito en su call site.
+    // Los huérfanos 11/13 (curvatureWeight default 20, flowDirection
+    // default 50) NUNCA se fuerzan a 0: son moduladores neutros del
+    // efecto una vez cableado el consumo (compile() los lee), no drivers.
     void sanitize(uint32_t profileLevel, float trajectoryConfidence,
-                  bool aproxProfile = false) noexcept {
+                  bool aproxProfile = false,
+                  bool aproxCurvatureAllowed = false) noexcept {
         auto clamp = [](float v, float lo, float hi) {
             if (!std::isfinite(v)) return lo;
             return v < lo ? lo : (v > hi ? hi : v);
@@ -223,8 +249,20 @@ struct HcrControlsV2 {
         transducerGuard = 1;
         preferenceLearning = 0;
         if (profileLevel < 3) {  // sin malla/sensor: no se finge curvatura/flujo
-            wavefrontCurvature = 0.0f;
-            energyFlow = 0.0f;
+            if (aproxProfile && aproxCurvatureAllowed) {
+                // 2.5.528 ítem 1: APROX N2 autorizado — sobreviven como
+                // ESTIMADOS con el tope de seguridad (no 0..100 libres).
+                // Nunca se presentan como N3/medidos: el nivel sigue
+                // siendo 2 y el plan estampa aproxEstimated=1 (ver
+                // HcrPlanCompiler). Sin autorización, el gate no cambia.
+                wavefrontCurvature =
+                    clamp(wavefrontCurvature, 0.0f, kAproxWavefrontCurvatureCap);
+                energyFlow =
+                    clamp(energyFlow, 0.0f, kAproxEnergyFlowCap);
+            } else {
+                wavefrontCurvature = 0.0f;
+                energyFlow = 0.0f;
+            }
         }
         if (profileLevel < 2) {  // sin H medida: sin corrección ni boost
             roomCorrection = 0.0f;
@@ -332,7 +370,18 @@ struct HcrPlan {
     float xi = 0.0f;   // apertura temporal dual del plan (0..1)
     float fir[2][2][kHcrMaxFirTaps] = {};  // [out][in][tap], causal
 
-    uint32_t checksum = 0;  // FNV-1a sobre [generation .. fir]
+    // 2.5.528 ítem 1: 1 = la curvatura/flujo de este plan son ESTIMADOS
+    // APROX (modelo image-source, sin malla medida ni sensor), nunca
+    // medidos/N3. Lo pone compile() cuando la modulación de curvatura/
+    // flujo se aplicó con estimaciones APROX; 0 en N0, en planes sin
+    // curvatura/flujo y con estimaciones medidas (futuro N3). El nivel
+    // del plan sigue siendo el del perfil (2 con APROX N2): el 2 + este
+    // flag es el registro de "estimado, no medido". Cubre el checksum
+    // (está antes de él) y no cambia el layout ABI del snapshot HCR
+    // (HcrPlan no cruza proceso: vive en el doble slot interno).
+    uint32_t aproxEstimated = 0;
+
+    uint32_t checksum = 0;  // FNV-1a sobre [generation .. aproxEstimated]
 
     void setIdentity(float mixValue = 0.0f, float xiValue = 0.0f) noexcept {
         for (uint32_t o = 0; o < 2; ++o)

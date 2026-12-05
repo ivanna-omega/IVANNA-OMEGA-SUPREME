@@ -213,15 +213,36 @@ private fun saveHcrState(context: Context, s: HcrUiState) {
 /** Espejo en UI del sanitize() nativo (PortalHcrTypes.hpp): fail-closed.
  *  Nunca sube un límite: fuerza lo bloqueado a su valor seguro según el
  *  perfil reportado por el motor, ORBIT sin gate cae a FOCUS, la transición
- *  perceptual queda en 0, el aprendizaje en OFF y la protección en ON. */
-private fun sanitizeHcrState(s: HcrUiState, profileLevel: Int, isAprox: Boolean = false): HcrUiState {
+ *  perceptual queda en 0, el aprendizaje en OFF y la protección en ON.
+ *  2.5.528 ítem 1: con perfil APROX N2 y autorización (aproxCurvatureAllowed,
+ *  que por defecto sigue a isAprox: la orden de Esse 2026-12-05 autoriza la
+ *  curvatura/flujo ESTIMADOS), 10/12 sobreviven con el TOPE APROX (50, no
+ *  0..100 libres — mismo tope que el sanitize nativo). Sin autorización,
+ *  el gate N3 sigue intacto (nivel < 3 ⇒ 0). Los huérfanos 11/13
+ *  (curvatureWeight 20, flowDirection 50) nunca se fuerzan a 0: son
+ *  moduladores neutros del efecto una vez cableado el consumo. */
+private const val APROX_CURVATURE_CAP = 50f
+private const val APROX_ENERGY_FLOW_CAP = 50f
+
+private fun sanitizeHcrState(s: HcrUiState, profileLevel: Int, isAprox: Boolean = false, aproxCurvatureAllowed: Boolean = isAprox): HcrUiState {
     var out = s.copy(
         perceptualTransition = 0f, // 26 — BLOQUEADO en la 520 hasta A/B
         preferenceLearning = false, // 28 — BLOQUEADO OFF en la 520
         transducerGuard = true // 29 — SIEMPRE ON, no desactivable
     )
     if (profileLevel == 0) out = out.copy(temporalApertureMs = 60f) // 06 N0
-    if (profileLevel < 3) out = out.copy(wavefrontCurvature = 0f, energyFlow = 0f) // 10/12
+    if (profileLevel < 3) {
+        // 10/12 — 2.5.528 ítem 1: APROX N2 autorizado ⇒ sobreviven como
+        // ESTIMADOS con tope 50; sin autorización ⇒ 0 (gate N3 intacto).
+        if (isAprox && aproxCurvatureAllowed) {
+            out = out.copy(
+                wavefrontCurvature = out.wavefrontCurvature.coerceIn(0f, APROX_CURVATURE_CAP),
+                energyFlow = out.energyFlow.coerceIn(0f, APROX_ENERGY_FLOW_CAP)
+            )
+        } else {
+            out = out.copy(wavefrontCurvature = 0f, energyFlow = 0f)
+        }
+    }
     if (profileLevel < 2) out = out.copy(roomCorrection = 0f, maxBoostDb = 0f) // 21/22
     if (isAprox) out = out.copy(maxBoostDb = 0f) // 22 APROX (2.5.523): solo corte, nunca refuerzo
     if (profileLevel < 1) out = out.copy(halo = 0f) // 17 N1+
@@ -254,8 +275,10 @@ private fun hcrModeToV1(mode: Int): Int = when (mode) {
  *  UID app). Best-effort: si el daemon no responde, la Ruta A sigue
  *  sonando y el próximo push reintenta; nunca se bloquea la UI. Este es
  *  el ÚNICO punto de empuje HCR (los 2 call sites pasan por aquí); un
- *  futuro llamador directo de DSPBridge.setHcr* debe relevar igual. */
-private fun pushHcrToNative(s: HcrUiState, profileLevel: Int = 0) {
+ *  futuro llamador directo de DSPBridge.setHcr* debe relevar igual.
+ *  2.5.528 ítem 1: el JSON lleva además aproxProfile +
+ *  aproxCurvatureAllowed (el daemon no conoce el perfil cargado). */
+private fun pushHcrToNative(s: HcrUiState, profileLevel: Int = 0, isAprox: Boolean = false) {
     DSPBridge.setHcrEnabled(s.enabled)
     DSPBridge.setHcrMode(s.mode)
     DSPBridge.setHcrControls(
@@ -289,7 +312,7 @@ private fun pushHcrToNative(s: HcrUiState, profileLevel: Int = 0) {
         bassManagement = s.bassManagement
     )
     runCatching {
-        OmegaEngineBridge.sendHcrControls(buildHcrControlsJson(s, profileLevel))
+        OmegaEngineBridge.sendHcrControls(buildHcrControlsJson(s, profileLevel, isAprox))
     }
 }
 
@@ -302,8 +325,11 @@ private fun pushHcrToNative(s: HcrUiState, profileLevel: Int = 0) {
  * tarjeta misma la trata como desconocida, sin fuente medida — no se
  * inventa). preferenceLearning/transducerGuard/profileGeneration NO se
  * envían: el daemon los fija por contrato (guard=1, learning=0).
+ * 2.5.528 ítem 1: además aproxProfile + aproxCurvatureAllowed (1/0):
+ * sin ellos el daemon re-bloquearía 10/12 a 0 aunque la app los hubiera
+ * dejado pasar (el daemon no conoce el perfil cargado por la app).
  */
-private fun buildHcrControlsJson(s: HcrUiState, profileLevel: Int): JSONObject =
+private fun buildHcrControlsJson(s: HcrUiState, profileLevel: Int, isAprox: Boolean = false): JSONObject =
     JSONObject().apply {
         put("enabled", if (s.enabled) 1 else 0)
         put("layout", s.layout)
@@ -335,6 +361,8 @@ private fun buildHcrControlsJson(s: HcrUiState, profileLevel: Int): JSONObject =
         put("bassManagement", s.bassManagement)
         put("profileLevel", profileLevel.coerceIn(0, 4))
         put("trajectoryConfidence", TRAJECTORY_CONFIDENCE_UNKNOWN.toDouble())
+        put("aproxProfile", if (isAprox) 1 else 0)
+        put("aproxCurvatureAllowed", if (isAprox) 1 else 0)
     }
 
 /** Especificación en lenguaje público de un control deslizante: PARA QUÉ es,
@@ -419,9 +447,9 @@ private val HCR_SLIDERS: List<HcrSliderSpec> = listOf(
         get = { it.wavefrontCurvature }, set = { s, v -> s.copy(wavefrontCurvature = v) },
         range = 0f..100f, format = "%.0f", unit = "",
         what = "Ajusta la forma (curvatura) del frente de sonido para la profundidad. No es volumen ni ecualización.",
-        how = "En 0 está apagado.",
-        recommended = "0 hasta N3.",
-        calibration = "N3+: bloqueado en 0; exige malla espacial medida.",
+        how = "En 0 está apagado. Con APROX, el efecto es estimado (modelo de sala, sin malla medida) y con tope 50.",
+        recommended = "0 hasta N3; con APROX, tope 50.",
+        calibration = "APROX (estimado, sin malla/sensor medidos): curvatura estimada del modelo image-source, con tope 50. N3 real exige Barrido.",
         enabled = { profileLevel -> profileLevel >= 3 },
         lockedReason = { "Bloqueado en 0: exige malla espacial medida (N3+)." }
     ),
@@ -430,9 +458,9 @@ private val HCR_SLIDERS: List<HcrSliderSpec> = listOf(
         get = { it.curvatureWeight }, set = { s, v -> s.copy(curvatureWeight = v) },
         range = 0f..100f, format = "%.0f", unit = "",
         what = "Cuánto pesa el objetivo de curvatura dentro del cálculo, cuando la curvatura está disponible.",
-        how = "Solo tiene efecto con la curvatura activa (N3+).",
-        recommended = "20 tras N3.",
-        calibration = "N3+: sin efecto antes de N3.",
+        how = "Solo tiene efecto con la curvatura activa. Con APROX modula la curvatura estimada; 20 es neutro.",
+        recommended = "20 (neutro) con APROX.",
+        calibration = "APROX (estimado, sin malla/sensor medidos): pesa la curvatura estimada; sin efecto si la curvatura está en 0.",
         enabled = { profileLevel -> profileLevel >= 3 },
         lockedReason = { "Sin efecto antes de N3: la curvatura aún no está medida." }
     ),
@@ -441,9 +469,9 @@ private val HCR_SLIDERS: List<HcrSliderSpec> = listOf(
         get = { it.energyFlow }, set = { s, v -> s.copy(energyFlow = v) },
         range = 0f..100f, format = "%.0f", unit = "",
         what = "Controla hacia dónde fluye la energía del sonido, no solo cuánta presión llega.",
-        how = "En 0 está apagado.",
-        recommended = "0 sin sensor.",
-        calibration = "N3+ con sensor de intensidad: sin sensor no se mide la velocidad del sonido y el control queda en 0.",
+        how = "En 0 está apagado. Con APROX, el flujo es estimado (sin sensor de intensidad) y con tope 50.",
+        recommended = "0 sin sensor; con APROX, tope 50.",
+        calibration = "APROX (estimado, sin malla/sensor medidos): flujo estimado del modelo image-source, con tope 50. N3 real exige sensor de intensidad.",
         enabled = { profileLevel -> profileLevel >= 3 },
         lockedReason = { "Bloqueado en 0: sin sensor de intensidad no se mide el flujo (N3+)." }
     ),
@@ -452,9 +480,9 @@ private val HCR_SLIDERS: List<HcrSliderSpec> = listOf(
         get = { it.flowDirection }, set = { s, v -> s.copy(flowDirection = v) },
         range = 0f..100f, format = "%.0f", unit = "",
         what = "El peso de la dirección del flujo de energía cuando ese flujo se mide con fiabilidad.",
-        how = "50 es neutro: no tira el flujo hacia ningún lado.",
-        recommended = "50.",
-        calibration = "N3+: solo con flujo medido fiable.",
+        how = "50 es neutro: no tira el flujo hacia ningún lado. Con APROX modula el flujo estimado.",
+        recommended = "50 (neutro).",
+        calibration = "APROX (estimado, sin malla/sensor medidos): dirección del flujo estimado; sin efecto si el flujo está en 0.",
         enabled = { profileLevel -> profileLevel >= 3 },
         lockedReason = { "Sin efecto antes de N3: no hay flujo medido fiable." }
     ),
@@ -658,7 +686,8 @@ fun PortalControlCard(
                     state, entryLevel,
                     telemetry.profileId.startsWith("hcr-aprox-")
                 ),
-                entryLevel
+                entryLevel,
+                telemetry.profileId.startsWith("hcr-aprox-")
             )
         }
         while (true) {
@@ -685,7 +714,8 @@ fun PortalControlCard(
                                     state, lvl,
                                     telemetry.profileId.startsWith("hcr-aprox-")
                                 ),
-                                lvl
+                                lvl,
+                                telemetry.profileId.startsWith("hcr-aprox-")
                             )
                         }
                     }
@@ -702,7 +732,7 @@ fun PortalControlCard(
         )
         state = safe
         saveHcrState(context, safe)
-        runCatching { pushHcrToNative(safe, telemetry.profileLevel) }
+        runCatching { pushHcrToNative(safe, telemetry.profileLevel, telemetry.profileId.startsWith("hcr-aprox-")) }
     }
 
     val profileLevel = telemetry.profileLevel
@@ -749,9 +779,11 @@ fun PortalControlCard(
             // 2.5.523 C6: etiqueta del perfil cargado. El APROX es sintético
             // (modelo de sala + datasheets), NO medido — que el usuario lo
             // vea sin ambigüedad; el Barrido real sigue pendiente.
+            // 2.5.528 ítem 1: con APROX N2 la curvatura/flujo son estimados,
+            // NO medidos — la etiqueta lo dice explícito.
             Text(
                 text = if (telemetry.profileId.startsWith("hcr-aprox-"))
-                    "Perfil: APROX N2 — calibración sintética, NO medida (Barrido pendiente)"
+                    "Perfil: APROX N2 — curvatura/flujo estimados, NO medidos (Barrido pendiente)"
                 else
                     "Perfil: ${telemetry.profileId.ifBlank { "genezi-n1" }}",
                 style = MaterialTheme.typography.labelMedium,
@@ -1064,8 +1096,15 @@ private fun HcrSlider(
     val value = spec.get(state)
     // 2.5.523: con perfil APROX el 22 (refuerzo máximo) queda bloqueado en
     // 0 dB — corrección solo de corte; el resto de sliders N2 sí se liberan.
+    // 2.5.528 ítem 1: con perfil APROX los 10–13 se DESBLOQUEAN como
+    // ESTIMADOS (sin malla medida ni sensor; tope 50 por sanitize). El
+    // `enabled` del spec solo conoce el nivel, así que el desbloqueo APROX
+    // vive aquí, con el mismo patrón que aproxLocked. Sin APROX, el gate
+    // N3 del spec sigue intacto.
     val aproxLocked = isAprox && spec.id == "22"
-    val enabled = spec.enabled(profileLevel) && !aproxLocked
+    val aproxCurvatureUnlocked =
+        isAprox && (spec.id == "10" || spec.id == "11" || spec.id == "12" || spec.id == "13")
+    val enabled = (spec.enabled(profileLevel) || aproxCurvatureUnlocked) && !aproxLocked
     val lockedReason = if (aproxLocked) {
         "Bloqueado en 0 dB: perfil APROX (sintético, sin medición) — corrección solo de corte."
     } else if (enabled) null else spec.lockedReason(profileLevel)

@@ -191,6 +191,18 @@ HcrPlan compileN0Plan(float sampleRate) {
 
 bool compile(const HcrControlsV2& controls, const RoomModalStateSpace& model,
              float sampleRate, HcrPlan& out) {
+    // Sin estimaciones explícitas rigen las del modelo APROX (struct por
+    // defecto): hoy la única curvatura/flujo que llega aquí es APROX por
+    // construcción (el gate solo la deja pasar con APROX autorizado o
+    // con N3, y no existe perfil N3). Un futuro N3 medido llama a
+    // compileWithEstimates() con sus medias y aproxEstimated=false.
+    return compileWithEstimates(controls, model, sampleRate,
+                                HcrAproxEstimates{}, out);
+}
+
+bool compileWithEstimates(const HcrControlsV2& controls,
+                          const RoomModalStateSpace& model, float sampleRate,
+                          const HcrAproxEstimates& estimates, HcrPlan& out) {
     out = makeIdentityPlan(0.0f, 0.0f, 0);  // fail-closed por defecto
     if (!controls.isValid()) return false;
     if (!model.isValid()) return false;
@@ -200,30 +212,91 @@ bool compile(const HcrControlsV2& controls, const RoomModalStateSpace& model,
     const bool active =
         controls.enabled != 0 &&
         controls.mode != static_cast<uint32_t>(HcrMode::kReference);
-    const double xi =
+    const double xiModel =
         active ? computePlanXi(model, static_cast<double>(
                                            controls.temporalApertureMs) /
                                            1000.0)
                : 0.0;
+
+    // ── 2.5.528 ítem 1: CONSUMO de curvatura/flujo ──────────────────────
+    // Antes: compile() no leía los controles 10–13 y el plan era
+    // identidad — mover los sliders no sonaba. Ahora, con plan activo:
+    //   · flujo → ξ (la energía que fluye y llega sube la apertura útil)
+    //   · curvatura → mezcla (un frente curvo exige más mezcla temporal)
+    //   · FIR → tap retardado (curvatura) + crossfeed (flujo): sin FIR
+    //     no-identidad la mezcla es inaudible (fir == in con identidad).
+    // Todo en 0 ⇒ plan BIT-IDÉNTICO al anterior: los factores son
+    // exactamente 1.0/0.0 en ese caso y el FIR no se toca (taps=1).
+    // Monótono en c/e, acotado por validatePlan (Σ|fir| = 1.0 por fila,
+    // mono DC = 1.0, side DC ≥ 0.5, tap directo ≥ 0.5).
+    const double curv = clamp01(static_cast<double>(controls.wavefrontCurvature) / 100.0);
+    const double weight = clamp01(static_cast<double>(controls.curvatureWeight) / 100.0);
+    const double flow = clamp01(static_cast<double>(controls.energyFlow) / 100.0);
+    const double direction = clamp01(static_cast<double>(controls.flowDirection) / 100.0);
+    const double kappaHat = clamp01(static_cast<double>(estimates.curvatureMean));
+    const double phi = clamp01(static_cast<double>(estimates.fluxMean));
+    double xi = xiModel;
+    if (active && flow > 0.0) {
+        // ξ' = ξ + e·φ·(1−ξ): el flujo solo puede acercar ξ a 1, nunca
+        // bajarlo ni pasarlo; con e = 0, ξ' = ξ exacto.
+        xi = clamp01(xi + flow * phi * (1.0 - xi));
+    }
     double mix = 0.0;
     if (active) {
         mix = clamp01(static_cast<double>(controls.temporalMix) / 100.0);
         // Degradación M2: ξ por debajo del umbral → la mezcla baja hacia
         // referencia en proporción ξ/umbral. Con ξ = 0 la mezcla es 0.
+        // Usa ξ' (con flujo): el flujo sostiene la mezcla.
         const double threshold =
             static_cast<double>(controls.reachabilityThreshold);
         if (mix > 0.0 && threshold > 0.0 && xi < threshold)
             mix *= xi / threshold;
+        if (curv > 0.0) {
+            // mix' = mix·(1+0.5·c·w·κ̂): con c = 0, factor exactamente 1.0.
+            mix = clamp01(mix * (1.0 + kAproxCurvatureMixGain * curv * weight * kappaHat));
+        }
     }
 
-    // Candidato FIR de la 520: identidad. Sin H medida no existe ajuste
-    // FIR válido (lección v1.0 medida: el ajuste cae en validación y el
-    // camino honesto es identidad, taps=1). El transporte de fase vive en
-    // la causalidad del plan (tap 0 = directo, sin pre-ringing) y en el
-    // crossfade del renderer (frente 9), no en coeficientes inventados.
+    // Candidato FIR: identidad de base (sin H medida no hay ajuste
+    // válido, lección v1.0), modulado SOLO por curvatura/flujo activos.
+    // El transporte de fase vive en la causalidad del plan (tap 0 =
+    // directo, sin pre-ringing) y en el crossfade del renderer
+    // (frente 9), no en coeficientes inventados.
     HcrPlan plan{};
     plan.profileLevel = 0;  // compile() no recibe nivel; lo estampa el planificador
     plan.setIdentity(static_cast<float>(mix), static_cast<float>(xi));
+    if (active && (curv > 0.0 || flow > 0.0)) {
+        // Tap retardado de curvatura: dispersión temporal del frente
+        // curvo. Retardo 1.0 ms (escala de la 1ª reflexión del modelo
+        // APROX: frontal +0.8 ms, piso +1.7 ms), acotado a los 64 taps
+        // del plan (a 192 kHz el retardo efectivo es 63/192000 ≈ 0.33 ms).
+        const double delayS = kAproxCurvatureTapDelayMs / 1000.0;
+        long tapIdx = std::lround(delayS * static_cast<double>(sampleRate));
+        if (tapIdx < 1) tapIdx = 1;
+        if (tapIdx > static_cast<long>(kHcrMaxFirTaps) - 1)
+            tapIdx = static_cast<long>(kHcrMaxFirTaps) - 1;
+        const uint32_t k = static_cast<uint32_t>(tapIdx);
+        const double a = kAproxCurvatureTapAmp * curv * weight * kappaHat;
+        // Crossfeed de flujo: transferencia de energía L<->R. Dirección
+        // 50 = simétrico; < 50 tira hacia L (b_RL mayor), > 50 hacia R.
+        // La dirección es convención documentada, no medición.
+        const double bBase = kAproxFlowCrossfeedGain * flow * phi;
+        const double bRl = bBase * (1.0 + (0.5 - direction));  // R -> L
+        const double bLr = bBase * (1.0 + (direction - 0.5));  // L -> R
+        // Fila o: directo (1−a−b) + retardado a + cruce b ⇒ Σ|fir| = 1.0,
+        // mono DC = 1.0, side DC = 1−2b ≥ 0.5, tap directo ≥ 0.5.
+        for (uint32_t o = 0; o < 2; ++o) {
+            const double b = (o == 0) ? bRl : bLr;
+            plan.fir[o][o][0] = static_cast<float>(1.0 - a - b);
+            plan.fir[o][1 - o][0] = static_cast<float>(b);
+            if (a > 0.0) plan.fir[o][o][k] = static_cast<float>(a);
+        }
+        plan.taps = (a > 0.0) ? (k + 1) : 1;
+        // Registro de procedencia: la modulación se aplicó con
+        // estimaciones APROX (nunca presentarla como N3/medida).
+        plan.aproxEstimated =
+            (estimates.aproxEstimated && (curv > 0.0 || flow > 0.0)) ? 1u : 0u;
+    }
     plan.generation = sNextGeneration.fetch_add(1, std::memory_order_relaxed);
     plan.seal();
     if (!validatePlan(plan, sampleRate)) {

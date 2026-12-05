@@ -201,6 +201,117 @@ int main(int argc, char** argv) {
     check(std::fabs(desiredBoost.controls.maxBoostDb - 3.0f) < 1e-6f,
           "C9.6: maxBoostDb 9 -> clamp a 3.0 (nunca más de +3 dB)");
 
+    // ── 2.5.528 ítem 1: relevo APROX de curvatura/flujo (Ruta B) ─────────
+    // C10.1: con aproxProfile + aproxCurvatureAllowed, 10/12 sobreviven.
+    ivanna::daemon::CommandPlaneState stAprox;
+    const std::string rAprox = ivanna::daemon::handleCommand(
+        "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1,\"mode\":1,"
+        "\"wavefrontCurvature\":40,\"energyFlow\":30,"
+        "\"profileLevel\":2,\"trajectoryConfidence\":0,"
+        "\"aproxProfile\":1,\"aproxCurvatureAllowed\":1}", stAprox, 0, 1);
+    check(contains(rAprox, "\"ok\":true"), "C10.1: SET_HCR_CONTROLS APROX -> ok:true");
+    ivanna::daemon::PendingHcr desiredAprox;
+    check(ivanna::daemon::copyDesiredHcr(stAprox, desiredAprox),
+          "C10.1: copyDesiredHcr ve el deseado APROX");
+    check(std::fabs(desiredAprox.controls.wavefrontCurvature - 40.0f) < 1e-6f,
+          "C10.1: APROX autorizado conserva wavefrontCurvature == 40");
+    check(std::fabs(desiredAprox.controls.energyFlow - 30.0f) < 1e-6f,
+          "C10.1: APROX autorizado conserva energyFlow == 30");
+    check(desiredAprox.aproxProfile && desiredAprox.aproxCurvatureAllowed,
+          "C10.1: el stash guarda los flags APROX");
+    const std::string rAproxStatus = ivanna::daemon::handleCommand(
+        "{\"action\":\"GET_HCR_STATUS\"}", stAprox, 0, 1);
+    check(contains(rAproxStatus, "\"aproxProfile\":true"),
+          "C10.1: GET_HCR_STATUS -> aproxProfile:true");
+    check(contains(rAproxStatus, "\"aproxCurvatureAllowed\":true"),
+          "C10.1: GET_HCR_STATUS -> aproxCurvatureAllowed:true");
+
+    // C10.2: sin flags APROX, el daemon re-bloquea 10/12 a 0 (regresión:
+    // un slider desbloqueado en la app no pasa si el JSON no trae APROX).
+    ivanna::daemon::CommandPlaneState stNoAprox;
+    const std::string rNoAprox = ivanna::daemon::handleCommand(
+        "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1,\"mode\":1,"
+        "\"wavefrontCurvature\":40,\"energyFlow\":30,"
+        "\"profileLevel\":2,\"trajectoryConfidence\":0}", stNoAprox, 0, 1);
+    check(contains(rNoAprox, "\"ok\":true"), "C10.2: SET_HCR_CONTROLS sin APROX -> ok:true");
+    ivanna::daemon::PendingHcr desiredNoAprox;
+    check(ivanna::daemon::copyDesiredHcr(stNoAprox, desiredNoAprox),
+          "C10.2: copyDesiredHcr ve el deseado sin APROX");
+    check(std::fabs(desiredNoAprox.controls.wavefrontCurvature - 0.0f) < 1e-6f,
+          "C10.2: sin APROX el daemon ceroa wavefrontCurvature == 0");
+    check(std::fabs(desiredNoAprox.controls.energyFlow - 0.0f) < 1e-6f,
+          "C10.2: sin APROX el daemon ceroa energyFlow == 0");
+    check(!desiredNoAprox.aproxProfile && !desiredNoAprox.aproxCurvatureAllowed,
+          "C10.2: sin flags el stash no marca APROX");
+
+    // C10.3: aproxProfile SIN allowed NO autoriza (el 4º flag manda).
+    ivanna::daemon::CommandPlaneState stNoAllow;
+    const std::string rNoAllow = ivanna::daemon::handleCommand(
+        "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1,\"mode\":1,"
+        "\"wavefrontCurvature\":40,\"energyFlow\":30,"
+        "\"profileLevel\":2,\"trajectoryConfidence\":0,"
+        "\"aproxProfile\":1,\"aproxCurvatureAllowed\":0}", stNoAllow, 0, 1);
+    check(contains(rNoAllow, "\"ok\":true"), "C10.3: SET_HCR_CONTROLS APROX sin allowed -> ok:true");
+    ivanna::daemon::PendingHcr desiredNoAllow;
+    check(ivanna::daemon::copyDesiredHcr(stNoAllow, desiredNoAllow),
+          "C10.3: copyDesiredHcr ve el deseado APROX sin allowed");
+    check(std::fabs(desiredNoAllow.controls.wavefrontCurvature - 0.0f) < 1e-6f,
+          "C10.3: aprox sin allowed ceroa wavefrontCurvature == 0");
+    check(std::fabs(desiredNoAllow.controls.energyFlow - 0.0f) < 1e-6f,
+          "C10.3: aprox sin allowed ceroa energyFlow == 0");
+
+    // C10.4: tope APROX 50 también en el daemon (curvatura 90 -> 50).
+    ivanna::daemon::CommandPlaneState stCap;
+    const std::string rCap = ivanna::daemon::handleCommand(
+        "{\"action\":\"SET_HCR_CONTROLS\",\"enabled\":1,\"mode\":1,"
+        "\"wavefrontCurvature\":90,\"energyFlow\":80,"
+        "\"profileLevel\":2,\"trajectoryConfidence\":0,"
+        "\"aproxProfile\":1,\"aproxCurvatureAllowed\":1}", stCap, 0, 1);
+    check(contains(rCap, "\"ok\":true"), "C10.4: SET_HCR_CONTROLS APROX tope -> ok:true");
+    ivanna::daemon::PendingHcr desiredCap;
+    check(ivanna::daemon::copyDesiredHcr(stCap, desiredCap),
+          "C10.4: copyDesiredHcr ve el deseado con tope");
+    check(std::fabs(desiredCap.controls.wavefrontCurvature - 50.0f) < 1e-6f,
+          "C10.4: APROX capa wavefrontCurvature 90 -> 50");
+    check(std::fabs(desiredCap.controls.energyFlow - 50.0f) < 1e-6f,
+          "C10.4: APROX capa energyFlow 80 -> 50");
+
+    // C10.5: el bucle publica 10/12 al bus (simula ivanna_daemon.cpp:
+    // take + sanitize con los flags espejados + publish + readLatest).
+    {
+        portal::hcr::HcrSnapshotBus writer2;
+        const std::string busPath2 = std::string(busPath) + ".aprox";
+        ::unlink(busPath2.c_str());
+        check(writer2.openWriter(busPath2.c_str()), "C10.5: bus APROX openWriter");
+        portal::hcr::HcrControlsV2 lastAprox{};
+        ivanna::daemon::PendingHcr takenAprox;
+        check(ivanna::daemon::takePendingHcr(stAprox, takenAprox),
+              "C10.5: takePendingHcr drena el pendiente APROX");
+        takenAprox.applyTo(lastAprox);
+        portal::hcr::HcrControlsV2 toPublish = lastAprox;
+        toPublish.sanitize(takenAprox.profileLevel,
+                           takenAprox.trajectoryConfidence,
+                           takenAprox.aproxProfile,
+                           takenAprox.aproxCurvatureAllowed);
+        portal::hcr::HcrSnapshotV2 snapAprox{};
+        snapAprox.controls = toPublish;
+        check(writer2.publish(snapAprox), "C10.5: bus APROX publish");
+        portal::hcr::HcrSnapshotBus reader2;
+        check(reader2.openReader(busPath2.c_str()), "C10.5: bus APROX openReader");
+        portal::hcr::HcrSnapshotV2 outAprox{};
+        uint64_t lastSeenAprox = 0;
+        check(reader2.readLatest(outAprox, lastSeenAprox),
+              "C10.5: bus APROX readLatest ve el snapshot");
+        check(outAprox.isValid(), "C10.5: snapshot APROX válido");
+        check(std::fabs(outAprox.controls.wavefrontCurvature - 40.0f) < 1e-6f,
+              "C10.5: el snapshot publicado lleva wavefrontCurvature == 40");
+        check(std::fabs(outAprox.controls.energyFlow - 30.0f) < 1e-6f,
+              "C10.5: el snapshot publicado lleva energyFlow == 30");
+        writer2.close();
+        reader2.close();
+        ::unlink(busPath2.c_str());
+    }
+
     // 4. H4b: con secreto configurado, el peer no autenticado se rechaza
     // y tras HELLO+HMAC válido el mismo PID acepta.
     ivanna::daemon::CommandPlaneState stAuth;

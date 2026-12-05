@@ -22,9 +22,11 @@
 
 #include <gtest/gtest.h>
 
+#include "../portal/hcr/HcrPlanCompiler.hpp"
 #include "../portal/hcr/HcrRenderer.hpp"
 #include "../portal/hcr/PortalHcrTypes.hpp"
 #include "../portal/hcr/PortalProfileStore.hpp"
+#include "../portal/hcr/RoomModalStateSpace.hpp"
 
 using namespace portal;
 using namespace portal::hcr;
@@ -556,6 +558,125 @@ TEST(HcrTelemetry, FieldsForPanel) {
     EXPECT_FLOAT_EQ(t.minReserveDb, 0.0f);  // FIR identidad: 0 dB
     EXPECT_EQ(t.thermalTier, 0u);
     EXPECT_GE(t.callbackMeanMs, 0.0f);
+}
+
+// ── 2.5.528 ítem 1: render offline, prueba nula (control 0 vs en X) ─────
+// La skill offline_render_verification exige aislar el operador con
+// ablación: mismo material, misma cadena, solo cambia 10–13. El plan
+// con curvatura/flujo en 0 es identidad: la salida debe ser la entrada
+// (salvo redondeo float, < 1e-6). Con curvatura 50 + flujo 50 (topes
+// APROX), la salida DEBE diferir de forma medible: si no difiriera, los
+// sliders seguirían siendo solo números (el fallo del mapa 528 §1.6).
+// Material: L seno 440 Hz, R seno 660 Hz (decorrelados: el crossfeed del
+// flujo se ve; el tap retardado de la curvatura se ve en ambos canales).
+// Se mide solo tras 50 ms (fuera del crossfade de 20 ms del cambio de
+// plan y del slew de mezcla de 5 ms).
+namespace {
+
+HcrPlan compileAproxPlan(float curvature, float flow, float direction) {
+    HcrControlsV2 c = HcrControlsV2::defaultsActive20();
+    c.wavefrontCurvature = curvature;
+    c.energyFlow = flow;
+    c.flowDirection = direction;
+    const RoomModalStateSpace model = RoomModalStateSpace::syntheticPrior();
+    HcrPlan plan{};
+    if (!compile(c, model, kSr, plan)) return HcrPlan{};
+    plan.profileLevel = 2;  // estampado APROX N2, como refreshHcrPlan
+    plan.seal();
+    return plan;
+}
+
+void fillTwoTone(StereoBuffers& b, uint32_t frames) {
+    for (uint32_t n = 0; n < frames; ++n) {
+        const float t = static_cast<float>(n) / kSr;
+        b.inL[n] = 0.5f * std::sin(2.0f * 3.14159265358979f * 440.0f * t);
+        b.inR[n] = 0.5f * std::sin(2.0f * 3.14159265358979f * 660.0f * t);
+    }
+}
+
+double rmsDiff(const std::vector<float>& out, const std::vector<float>& in,
+               uint32_t from, uint32_t n) {
+    double s = 0.0;
+    for (uint32_t i = from; i < n; ++i) {
+        const double d = static_cast<double>(out[i]) - static_cast<double>(in[i]);
+        s += d * d;
+    }
+    return std::sqrt(s / static_cast<double>(n - from));
+}
+
+float maxDiff(const std::vector<float>& out, const std::vector<float>& in,
+              uint32_t from, uint32_t n) {
+    float m = 0.0f;
+    for (uint32_t i = from; i < n; ++i)
+        m = std::max(m, std::fabs(out[i] - in[i]));
+    return m;
+}
+
+}  // namespace
+
+TEST(HcrRendererAprox528, NullTestCurvatureZeroIsBitExact) {
+    HcrPlan plan = compileAproxPlan(0.0f, 0.0f, 50.0f);
+    ASSERT_TRUE(plan.isValid());
+    ASSERT_EQ(plan.taps, 1u);
+    HcrRenderer r; prepareReady(r);
+    ASSERT_TRUE(r.publishPlan(plan));
+    r.setBypass(false);
+    constexpr uint32_t kFrames = 48000;  // 1 s @48k
+    StereoBuffers b(kFrames);
+    fillTwoTone(b, kFrames);
+    // En bloques de 128 como el HAL; la medida salta los primeros 50 ms.
+    for (uint32_t off = 0; off < kFrames; off += kBlock) {
+        const float* in[2] = {b.inL.data() + off, b.inR.data() + off};
+        float* out[2] = {b.outL.data() + off, b.outR.data() + off};
+        r.process(in, out, 2, 2, kBlock);
+    }
+    constexpr uint32_t kSkip = 2400;  // 50 ms
+    EXPECT_LT(maxDiff(b.outL, b.inL, kSkip, kFrames), 1e-6f)
+        << "plan identidad: la salida es la entrada (redondeo float)";
+    EXPECT_LT(maxDiff(b.outR, b.inR, kSkip, kFrames), 1e-6f);
+    EXPECT_TRUE(allFinite(b.outL, kFrames));
+    EXPECT_TRUE(allFinite(b.outR, kFrames));
+    std::printf("[528-null] curvatura 0 / flujo 0: max|out-in| L=%.3g R=%.3g\n",
+                static_cast<double>(maxDiff(b.outL, b.inL, kSkip, kFrames)),
+                static_cast<double>(maxDiff(b.outR, b.inR, kSkip, kFrames)));
+}
+
+TEST(HcrRendererAprox528, CurvatureAndFlowChangeTheRender) {
+    HcrPlan plan = compileAproxPlan(50.0f, 50.0f, 50.0f);
+    ASSERT_TRUE(plan.isValid());
+    ASSERT_GT(plan.taps, 1u);
+    HcrRenderer r; prepareReady(r);
+    ASSERT_TRUE(r.publishPlan(plan));
+    r.setBypass(false);
+    constexpr uint32_t kFrames = 48000;  // 1 s @48k
+    StereoBuffers b(kFrames);
+    fillTwoTone(b, kFrames);
+    for (uint32_t off = 0; off < kFrames; off += kBlock) {
+        const float* in[2] = {b.inL.data() + off, b.inR.data() + off};
+        float* out[2] = {b.outL.data() + off, b.outR.data() + off};
+        r.process(in, out, 2, 2, kBlock);
+    }
+    constexpr uint32_t kSkip = 2400;  // 50 ms
+    const double rmsL = rmsDiff(b.outL, b.inL, kSkip, kFrames);
+    const double rmsR = rmsDiff(b.outR, b.inR, kSkip, kFrames);
+    const float maxL = maxDiff(b.outL, b.inL, kSkip, kFrames);
+    const float maxR = maxDiff(b.outR, b.inR, kSkip, kFrames);
+    EXPECT_TRUE(allFinite(b.outL, kFrames));
+    EXPECT_TRUE(allFinite(b.outR, kFrames));
+    EXPECT_LE(maxAbs(b.outL, kFrames), 1.0f) << "salida acotada";
+    EXPECT_LE(maxAbs(b.outR, kFrames), 1.0f);
+    // El efecto es sutil por diseño (mezcla ~0.16, tap 0.042, crossfeed
+    // 0.047), pero debe ser MEDIBLE: umbrales con un orden de magnitud
+    // de margen bajo los valores medidos en la corrida de referencia.
+    EXPECT_GT(rmsL, 1e-3) << "la curvatura/flujo debe sonar (canal L)";
+    EXPECT_GT(rmsR, 1e-3) << "la curvatura/flujo debe sonar (canal R)";
+    EXPECT_GT(maxL, 2e-3);
+    EXPECT_GT(maxR, 2e-3);
+    std::printf("[528-render] curvatura 50 + flujo 50: mix=%.4f xi=%.4f "
+                "RMSdiff L=%.6f R=%.6f maxdiff L=%.6f R=%.6f\n",
+                static_cast<double>(plan.mix), static_cast<double>(plan.xi),
+                rmsL, rmsR, static_cast<double>(maxL),
+                static_cast<double>(maxR));
 }
 
 }  // namespace

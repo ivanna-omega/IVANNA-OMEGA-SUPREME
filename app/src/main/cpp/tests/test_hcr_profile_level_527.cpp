@@ -87,3 +87,60 @@ TEST(HcrProfileLevel527, NoCompileWithoutRutaA) {
     EXPECT_FALSE(chain.hcrArmed());
     EXPECT_EQ(chain.hcrTelemetry().profileLevel, 0u);
 }
+
+// 2.5.528 ítem 1: con APROX N2 la curvatura/flujo sobreviven al sanitize
+// de la cadena (tope 50) y el plan se recompila con la modulación: ξ
+// sube con el flujo (telemetría) y el nivel sigue siendo 2 (APROX,
+// nunca N3). Sin APROX, la cadena los sigue poniendo a 0.
+TEST(HcrProfileLevel527, AproxN2CurvatureFlowSurviveChain) {
+    ivanna::fused::FusedChain chain;
+    chain.prepare(48000.0);
+    chain.setRouteTag("RutaA");
+    chain.setHcrProfile(2, 0.0f, true);  // APROX N2, como hcrPushRouteA
+    portal::hcr::HcrControlsV2 c = controlsN2Aprox();
+    c.wavefrontCurvature = 40.0f;
+    c.energyFlow = 30.0f;
+    chain.setHcrControls(c);
+    ASSERT_TRUE(chain.hcrArmed());
+    EXPECT_EQ(chain.hcrTelemetry().profileLevel, 2u);
+    EXPECT_FLOAT_EQ(chain.hcrControls().wavefrontCurvature, 40.0f)
+        << "la cadena conserva la curvatura APROX";
+    EXPECT_FLOAT_EQ(chain.hcrControls().energyFlow, 30.0f)
+        << "la cadena conserva el flujo APROX";
+    EXPECT_FLOAT_EQ(chain.hcrControls().curvatureWeight, 20.0f)
+        << "11 neutro sobrevive";
+    EXPECT_FLOAT_EQ(chain.hcrControls().flowDirection, 50.0f)
+        << "13 neutro sobrevive";
+    // El flujo sube ξ en el plan (telemetría): sin flujo, ξ ≈ 0.06.
+    const float xiWithFlow = chain.hcrTelemetry().xiMean;
+    EXPECT_GT(xiWithFlow, 0.10f) << "el flujo APROX sube ξ en el plan";
+    std::printf("[528] cadena APROX: xi con flujo 30 = %.4f\n",
+                static_cast<double>(xiWithFlow));
+
+    // Tope APROX también en la cadena: 90 -> 50.
+    portal::hcr::HcrControlsV2 d = controlsN2Aprox();
+    d.wavefrontCurvature = 90.0f;
+    d.energyFlow = 80.0f;
+    chain.setHcrControls(d);
+    ASSERT_TRUE(chain.hcrArmed());
+    EXPECT_FLOAT_EQ(chain.hcrControls().wavefrontCurvature, 50.0f);
+    EXPECT_FLOAT_EQ(chain.hcrControls().energyFlow, 50.0f);
+    EXPECT_EQ(chain.hcrTelemetry().profileLevel, 2u)
+        << "el tope no sube el nivel a N3";
+}
+
+TEST(HcrProfileLevel527, NonAproxChainStillZeroesCurvatureFlow) {
+    ivanna::fused::FusedChain chain;
+    chain.prepare(48000.0);
+    chain.setRouteTag("RutaA");
+    chain.setHcrProfile(2, 0.0f, false);  // N2 medido (sin APROX)
+    portal::hcr::HcrControlsV2 c = controlsN2Aprox();
+    c.wavefrontCurvature = 40.0f;
+    c.energyFlow = 30.0f;
+    chain.setHcrControls(c);
+    ASSERT_TRUE(chain.hcrArmed());
+    // Sin APROX, nivel 2 < 3: el gate N3 sigue intacto.
+    EXPECT_FLOAT_EQ(chain.hcrControls().wavefrontCurvature, 0.0f);
+    EXPECT_FLOAT_EQ(chain.hcrControls().energyFlow, 0.0f);
+    EXPECT_EQ(chain.hcrTelemetry().profileLevel, 2u);
+}
