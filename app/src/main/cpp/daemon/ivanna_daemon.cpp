@@ -55,6 +55,9 @@
 #include <sys/un.h>
 
 #include "control/daemon_command_responder.h"
+#include "control/daemon_reengage_watchdog.h"  // 528 ítem 2: vigilante de
+// re-enganche del efecto (máquina pura ReengageWatchdog; el tick vive en el
+// bucle principal, junto a la lectura del beacon).
 #include "control/effect_telemetry_mirror.h"  // P2 (2026-11-26): reflejar RMS/pico/frames medidos por el efecto en el snapshot de control
 #include "daemon_paths.h"
 #include "daemon/session_discovery.hpp"
@@ -551,6 +554,15 @@ int main() {
     uint32_t lastBusPsiActive = 0xFFFFFFFFu;
     // 0044 (Fallo 6, reconciliado con 0043): último chequeo de beacon.
     uint64_t lastBeaconCheckMs = 0;
+    // 528 (ítem 2, re-enganche durable): vigilante del efecto. Vive en el
+    // bucle (no en el hilo de comandos): su tick corre junto a la lectura
+    // del beacon en cada publicación (~1/s) y sus acciones se aplican a
+    // lastSnap ANTES de bus.publish(). Umbrales y porqués en
+    // control/daemon_reengage_watchdog.h (15 s sostenido, histéresis 5 min,
+    // tope 6 pulsos/hora, timeout fail-closed ~3 s). Delimitado para el
+    // merge con el Ítem 1 (que toca el HCR de este mismo archivo): este
+    // bloque es solo el vigilante, nada HCR.
+    ivanna::daemon::ReengageWatchdog reengageWatchdog;
 
     while (g_running.load()) {
         const uint64_t nowMs = monotonicMs();
@@ -913,7 +925,12 @@ int main() {
                 (verdict != lastBusVerdict) ||
                 (psiActive != lastBusPsiActive);
             const bool keepaliveDue = (nowMs - lastBusPubMs) >= 1000ULL;
-            if (dirtySnap || metaChanged || keepaliveDue) {
+            // 528 (ítem 2): durante un pulso de re-enganche el bloque corre
+            // en cada iteración (~20 Hz) en vez de ~1/s: el timeout
+            // fail-closed de ~3 s queda ajustado y la confirmación por
+            // frames se ve en cuanto llega (sin esto, la cadencia de 1 s
+            // del keepalive estiraría el pulso a ~4 s en el peor caso).
+            if (dirtySnap || metaChanged || keepaliveDue || reengageWatchdog.isPulsing()) {
                 applyFusionToSnapshot(lastSnap, sessionId, sessionGen, ++snapGeneration,
                                       verdict, drift, ratio,
                                       static_cast<int32_t>(st.clock_source),
@@ -951,6 +968,54 @@ int main() {
                     if (beaconState != ivanna::EffectBeaconState::Unavailable) {
                         telemetryMirror.noteBeaconAppliedGeneration(beaconAppliedGen);
                     }
+                    // 528 (ítem 2, re-enganche durable): tick del vigilante
+                    // junto a la lectura del beacon. El pulso NO pasa por
+                    // stashPendingPerceptual: ese camino mergea también en
+                    // desiredPerceptual y el bypass=1 sobreviviría al
+                    // cambio de sesión (re-seed) hasta reiniciar el daemon.
+                    // Aquí el bypass del pulso se aplica DIRECTO a lastSnap
+                    // (después del drenaje y de applyFusionToSnapshot, que
+                    // no toca flags) y al terminar se restaura el bypass
+                    // DESEADO por la app/usuario. Si el usuario ya tiene
+                    // bypass=1, el vigilante no pulsa (lo decide el tick).
+                    ivanna::daemon::PendingPerceptual desiredBypass;
+                    const bool haveDesiredBypass =
+                        ivanna::daemon::copyDesiredPerceptual(cmdState, desiredBypass);
+                    const bool userBypass = haveDesiredBypass &&
+                        !std::isnan(desiredBypass.masterBypass) &&
+                        desiredBypass.masterBypass >= 0.5f;
+                    const auto reengAction = reengageWatchdog.tick(
+                        nowMs, beaconState, beaconFrames, sessionId > 0, userBypass);
+                    if (reengAction == ivanna::daemon::ReengageAction::kStartPulse) {
+                        ivanna::daemon::PendingPerceptual pulse;
+                        pulse.masterBypass = 1.0f;
+                        ivanna::daemon::applyPendingPerceptual(lastSnap, pulse);
+                        logLine("reengage: pulso bypass=1 (parada sostenida, sesion viva)");
+                    } else if (reengAction == ivanna::daemon::ReengageAction::kEndPulse) {
+                        ivanna::daemon::PendingPerceptual restore;
+                        restore.masterBypass = userBypass ? 1.0f : 0.0f;
+                        ivanna::daemon::applyPendingPerceptual(lastSnap, restore);
+                        logLine("reengage: fin de pulso, bypass restaurado");
+                    }
+                    // Espejo para GET_STATUS / GET_TELEMETRY /
+                    // GET_REENGAGE_STATUS (el pulso es visible, no
+                    // silencioso). Corre en cada tick (~1/s; en pulso, en
+                    // cada iteración del bucle).
+                    cmdState.reengagePulses.store(
+                        reengageWatchdog.pulsesTotal, std::memory_order_relaxed);
+                    cmdState.reengageLastPulseMs.store(
+                        reengageWatchdog.lastPulseStartMs, std::memory_order_relaxed);
+                    cmdState.reengageState.store(
+                        static_cast<int>(reengageWatchdog.state),
+                        std::memory_order_relaxed);
+                    cmdState.reengageNoEffectMs.store(
+                        reengageWatchdog.noEffectMs(nowMs), std::memory_order_relaxed);
+                    cmdState.reengageBackoff.store(
+                        reengageWatchdog.backoffActive(nowMs),
+                        std::memory_order_relaxed);
+                    cmdState.reengagePulsesLastHour.store(
+                        reengageWatchdog.pulsesInWindow(nowMs),
+                        std::memory_order_relaxed);
                 }
                 telemetryMirror.applyTo(lastSnap, telFresh);
                 if (!bus.publish(lastSnap)) {

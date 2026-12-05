@@ -651,6 +651,23 @@ target_link_libraries(test_no_effect_rearm PRIVATE Threads::Threads)
 add_test(NAME test_no_effect_rearm COMMAND test_no_effect_rearm)
 set_tests_properties(test_no_effect_rearm PROPERTIES LABELS daemon)
 
+# -- test_daemon_reengage_watchdog: vigilante de re-enganche del efecto (528, ítem 2) --
+# El re-arme NO_EFFECT solo corre dentro de omega_process(); si AudioFlinger
+# deja de llamar a process(), el efecto queda parado aunque el daemon
+# publique valores sanos (REPORTE 527). El vigilante dispara un pulso de
+# bypass=1 por snapshot tras 15 s de parada sostenida con sesión viva y lo
+# cierra por frames avanzando >= kNoEffectRearmFrames o por timeout
+# fail-closed de ~3 s; histéresis 5 min y tope 6 pulsos/hora. La máquina es
+# pura (daemon/control/daemon_reengage_watchdog.h), testeable en host como
+# classifyEffectBeacon; el cableado en el bucle del daemon se verifica en el
+# teléfono. NO toca test_no_effect_rearm ni test_effect_beacon.
+add_executable(test_daemon_reengage_watchdog test_daemon_reengage_watchdog.cpp)
+target_include_directories(test_daemon_reengage_watchdog PRIVATE .. ../include)
+target_compile_options(test_daemon_reengage_watchdog PRIVATE -Wall -Wextra)
+target_link_libraries(test_daemon_reengage_watchdog PRIVATE Threads::Threads)
+add_test(NAME test_daemon_reengage_watchdog COMMAND test_daemon_reengage_watchdog)
+set_tests_properties(test_daemon_reengage_watchdog PROPERTIES LABELS daemon)
+
 # -- test_omega_pcm_format: regresion v2.5.382 (sin audio + tronidos) ---------
 # La 382 puso el default de creación del efecto en PCM_16_BIT, pero
 # AudioFlinger entrega el buffer en FLOAT (el mixer mezcla en float). Con

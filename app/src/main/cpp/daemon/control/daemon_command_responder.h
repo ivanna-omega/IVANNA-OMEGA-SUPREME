@@ -105,6 +105,9 @@
 #include "ivanna_hires_config.hpp"
 #include "peer_auth.hpp"
 #include "perceptual_state.h"
+#include "daemon_reengage_watchdog.h"  // 528 ítem 2: vigilante de re-enganche
+// (ReengageWatchdog + ReengageState + reengageStateName). Header puro, sin
+// I/O: el responder solo lee el espejo en CommandPlaneState, no la máquina.
 #include "portal/hcr/PortalHcrTypes.hpp"  // HCR 522 (relevo Ruta B): HcrControlsV2 + sanitize/isValid.
 // La ruta "portal/hcr/..." resuelve por el include dir cpp/ del build del
 // daemon (daemon/CMakeLists.txt) y de los tests host (tests/CMakeLists.txt).
@@ -379,6 +382,25 @@ struct CommandPlaneState {
     std::atomic<float> snapshotUpmixingImmersivity{0.f};
     std::atomic<float> snapshotWfsEnabled{0.f};
     std::atomic<float> snapshotWfsSpread{0.f};
+    // 528 (ítem 2, re-enganche durable): espejo del vigilante de re-enganche
+    // (daemon_reengage_watchdog.h). Lo escribe el bucle principal del daemon
+    // en cada tick (~1/s) y lo leen GET_STATUS / GET_TELEMETRY /
+    // GET_REENGAGE_STATUS. El pulso es VISIBLE, no silencioso:
+    //   pulses = pulsos de bypass disparados en la vida del daemon;
+    //   lastPulseMs = CLOCK_MONOTONIC (ms) del inicio del último pulso
+    //     (0 = nunca; misma base que uptime_ms: edad = startMs+uptime-lastPulseMs);
+    //   state: 0 idle, 1 arming, 2 pulsing (ReengageState);
+    //   noEffectMs = ms continuos con beacon != Processing (0 si procesa);
+    //   backoff = tope de 6 pulsos/hora alcanzado (el vigilante deja de
+    //     pulsar); pulsesLastHour = pulsos dentro de la ventana de 1 h.
+    // Delimitado para el merge con el Ítem 1 (que toca el HCR de este
+    // mismo archivo): este bloque no toca nada HCR.
+    std::atomic<uint64_t> reengagePulses{0};
+    std::atomic<uint64_t> reengageLastPulseMs{0};
+    std::atomic<int> reengageState{0};
+    std::atomic<uint64_t> reengageNoEffectMs{0};
+    std::atomic<bool> reengageBackoff{false};
+    std::atomic<uint32_t> reengagePulsesLastHour{0};
     // 522: conexiones persistentes vivas (hilo por conexión). Tope de
     // concurrencia del plano de comandos (ver kMaxCommandConnections):
     // superarlo cierra la conexión nueva sin responder; el cliente cae
@@ -955,6 +977,14 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
     // H5: último escritor del estado perceptual (-1 = nadie escribió aún).
     const int32_t lwUid = st.lastWriterUid.load(std::memory_order_relaxed);
     const int32_t lwPid = st.lastWriterPid.load(std::memory_order_relaxed);
+    // 528 (ítem 2): espejo del vigilante de re-enganche (lo escribe el
+    // bucle principal; 0/false = nunca pulsó / sin parada). Campos aditivos:
+    // ningún campo existente cambia y el parse Kotlin los ignora si no los
+    // conoce (parseControlPlaneEvidence lee por clave).
+    const uint64_t reengPulses = st.reengagePulses.load(std::memory_order_relaxed);
+    const uint64_t reengLastMs = st.reengageLastPulseMs.load(std::memory_order_relaxed);
+    const int reengState = st.reengageState.load(std::memory_order_relaxed);
+    const uint64_t reengNoEffectMs = st.reengageNoEffectMs.load(std::memory_order_relaxed);
     uint64_t dspFrames = 0, dspAppliedGen = 0;
     const EffectBeaconState beacon =
         readEffectBeacon(2000ull, beaconPath, &dspFrames, &dspAppliedGen);
@@ -974,6 +1004,8 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
         "\"discovered_session_package\":\"%s\",\"foreground_package\":\"%s\","
         "\"snapshot_generation\":%llu,\"perceptual_generation\":%llu,"
         "\"orbe_amount\":%.3f,\"holos_amount\":%.3f,"
+        "\"reengage_pulses\":%llu,\"last_reengage_ms\":%llu,"
+        "\"reengage_state\":\"%s\",\"reengage_no_effect_ms\":%llu,"
         "\"uptime_ms\":%llu,\"clients_served\":%llu}",
         view.status,
         (unsigned long long)snapGen,
@@ -987,6 +1019,9 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
         sessionPkg.c_str(), foregroundPkg.c_str(),
         (unsigned long long)snapGen, (unsigned long long)percGen,
         static_cast<double>(orbeAmt), static_cast<double>(holosAmt),
+        (unsigned long long)reengPulses, (unsigned long long)reengLastMs,
+        reengageStateName(static_cast<ReengageState>(reengState)),
+        (unsigned long long)reengNoEffectMs,
         (unsigned long long)uptime, (unsigned long long)clients);
     std::string reply(buf);
     // H5: emitir last_writer_uid/pid SOLO cuando hay un escritor registrado
@@ -1022,6 +1057,11 @@ inline std::string buildTelemetryReply(const CommandPlaneState& st) noexcept {
     const uint32_t verdict = st.verdict.load(std::memory_order_relaxed);
     const int32_t sid = st.sessionId.load(std::memory_order_relaxed);
     const uint64_t clients = st.clientsServed.load(std::memory_order_relaxed);
+    // 528 (ítem 2): espejo del vigilante (mismos campos que GET_STATUS).
+    const uint64_t reengPulses = st.reengagePulses.load(std::memory_order_relaxed);
+    const uint64_t reengLastMs = st.reengageLastPulseMs.load(std::memory_order_relaxed);
+    const int reengState = st.reengageState.load(std::memory_order_relaxed);
+    const uint64_t reengNoEffectMs = st.reengageNoEffectMs.load(std::memory_order_relaxed);
     PendingPerceptual desired;
     const bool haveDesired = copyDesiredPerceptual(st, desired);
     const int bypass = (haveDesired && !std::isnan(desired.masterBypass) &&
@@ -1048,16 +1088,49 @@ inline std::string buildTelemetryReply(const CommandPlaneState& st) noexcept {
             }
         }
     }
-    char buf[512];
+    char buf[768];
     std::snprintf(buf, sizeof(buf),
         "{\"ok\":true,\"command\":\"GET_TELEMETRY\",\"temp\":-1.0,\"latency\":-1.0,"
         "\"frames\":%lld,\"bypass\":%d,\"samplerate\":%lld,\"version\":\"unknown\","
         "\"generation\":%llu,\"status\":\"%s\",\"discovered_session_id\":%d,"
+        "\"reengage_pulses\":%llu,\"last_reengage_ms\":%llu,"
+        "\"reengage_state\":\"%s\",\"reengage_no_effect_ms\":%llu,"
         "\"clients_served\":%llu}",
         static_cast<long long>(frames), bypass,
         static_cast<long long>(samplerate),
         (unsigned long long)snapGen, verdictStatus(verdict),
-        static_cast<int>(sid), (unsigned long long)clients);
+        static_cast<int>(sid),
+        (unsigned long long)reengPulses, (unsigned long long)reengLastMs,
+        reengageStateName(static_cast<ReengageState>(reengState)),
+        (unsigned long long)reengNoEffectMs,
+        (unsigned long long)clients);
+    return std::string(buf);
+}
+
+// GET_REENGAGE_STATUS (528, ítem 2, SOLO LECTURA): estado completo del
+// vigilante de re-enganche. Sin él, GET_STATUS/GET_TELEMETRY solo muestran
+// el resumen (pulsos + estado); aquí van también el backoff y los pulsos
+// de la última hora, que es lo que distingue "vigilante esperando" de
+// "vigilante agotado por tope". NO existe SET_REENGAGE/ENABLE por socket:
+// el daemon no tiene handle sobre el efecto y una respuesta ok:true a un
+// re-enganche por socket sería mentira (MAPA-CODIGO §2.6).
+inline std::string buildReengageStatusReply(const CommandPlaneState& st) noexcept {
+    const uint64_t pulses = st.reengagePulses.load(std::memory_order_relaxed);
+    const uint64_t lastMs = st.reengageLastPulseMs.load(std::memory_order_relaxed);
+    const int state = st.reengageState.load(std::memory_order_relaxed);
+    const uint64_t noEffectMs = st.reengageNoEffectMs.load(std::memory_order_relaxed);
+    const bool backoff = st.reengageBackoff.load(std::memory_order_relaxed);
+    const uint32_t lastHour = st.reengagePulsesLastHour.load(std::memory_order_relaxed);
+    char buf[512];
+    std::snprintf(buf, sizeof(buf),
+        "{\"ok\":true,\"command\":\"GET_REENGAGE_STATUS\",\"state\":\"%s\","
+        "\"pulses\":%llu,\"pulses_last_hour\":%u,\"last_pulse_ms\":%llu,"
+        "\"no_effect_ms\":%llu,\"backoff\":%s,\"pulse_active\":%s}",
+        reengageStateName(static_cast<ReengageState>(state)),
+        (unsigned long long)pulses, static_cast<unsigned>(lastHour),
+        (unsigned long long)lastMs, (unsigned long long)noEffectMs,
+        backoff ? "true" : "false",
+        (state == static_cast<int>(ReengageState::kPulsing)) ? "true" : "false");
     return std::string(buf);
 }
 
@@ -1264,6 +1337,10 @@ inline std::string handleTextCommand(const std::string& req, const CommandPlaneS
     }
     if (upper == "GET_TELEMETRY" || upper == "TELEMETRY") {
         return buildTelemetryReply(st);
+    }
+    if (upper == "GET_REENGAGE_STATUS") {
+        // 528 (ítem 2, SOLO LECTURA, texto legacy como GET_TELEMETRY).
+        return buildReengageStatusReply(st);
     }
     if (upper == "GET_FOTOHOLO_STATUS") {
         return buildFotoHoloStatusReply(st);
@@ -1527,6 +1604,11 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
             busOpen ? "true" : "false",
             healthy ? "true" : "false");
         return std::string(buf);
+    }
+    if (action == "GET_REENGAGE_STATUS") {
+        // 528 (ítem 2, SOLO LECTURA): estado del vigilante de re-enganche.
+        // No exige auth (como el resto de GET_*): solo lee el espejo.
+        return buildReengageStatusReply(st);
     }
     if (action == "GET_ROOM_STATUS") {
         // v2.5.486 (ABI v16): relevo del servidor viejo (command_server.cpp:996).
