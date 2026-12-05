@@ -82,28 +82,6 @@ object RoomMeasurement {
 
     private fun db(x: Float): Float = 20f * log10(max(x, 1e-9f))
 
-    /** Fuerza el micrófono integrado como entrada preferida del AudioRecord.
-     * Portado de GeneziSweepRecorder (FIX 2.5.492): sin esto, con el DAC USB
-     * conectado Android rutea la entrada al mic del audífono USB (vacío) y
-     * la grabación sale en silencio. Devuelve true si el mic integrado quedó
-     * como preferido; false si no se pudo (entonces el ruteo por defecto
-     * sigue vigente, sin romper nada). */
-    private fun forceBuiltinMic(context: Context, recorder: AudioRecord): Boolean {
-        return try {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                ?: return false
-            val builtin = am.getDevices(AudioManager.GET_DEVICES_INPUTS)
-                .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
-                ?: return false
-            val ok = recorder.setPreferredDevice(builtin)
-            Log.i(TAG, "mic integrado forzado: $ok (${builtin.productName})")
-            ok
-        } catch (t: Throwable) {
-            Log.w(TAG, "no se pudo forzar el mic integrado: ${t.message}")
-            false
-        }
-    }
-
     /** Ejecuta la medición completa. El llamador debe tener RECORD_AUDIO concedido. */
     suspend fun run(context: Context, onProgress: (Float) -> Unit): Outcome = withContext(Dispatchers.IO) {
         if (!IvannaNativeLib.isLoaded) return@withContext Outcome.Failure("El motor nativo no está cargado")
@@ -127,13 +105,34 @@ object RoomMeasurement {
             }
             val rcd: AudioRecord = recorder ?: return@withContext Outcome.Failure("No se pudo abrir el micrófono")
             if (rcd.state != AudioRecord.STATE_INITIALIZED) return@withContext Outcome.Failure("No se pudo abrir el micrófono")
-            // Bug #6 (513) — paridad con GeneziSweepRecorder (FIX 2.5.492):
-            // con el DAC JieLi conectado, Android rutea la entrada al mic
-            // del audífono USB (vacío: el aux no trae mic) y la grabación
-            // sale en silencio -> "No se oyó la señal de prueba" aunque la
-            // ráfaga sonó por las bocinas. El barrido ya lo forzaba; la
-            // medición de sala no. Sin esto, el mic integrado no se usa.
-            forceBuiltinMic(context, rcd)
+            // FIX 2.5.527 — Ancla del mic integrado con VERIFICACIÓN y
+            // RE-ANCLAJE durante la medición (MicRouteAnchor, mismo patrón
+            // que Ruta A y que GeneziSweepRecorder). El forzado de una sola
+            // vez de la 2.5.492 no aguantaba en el G85 con el DAC JieLi
+            // puesto: Android re-rutea la entrada al mic del audífono USB
+            // (vacío) y la medición sale en silencio. El ancla se verifica
+            // cada ~1 s y si la ruta se fue al USB se re-ancla en caliente.
+            // El ancla nunca bloquea la captura: si falla, se sigue con el
+            // ruteo por defecto y el análisis decide (como antes).
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val micPort = am?.let { MicRouteAnchor.AndroidMicDevicePort(rcd, it) }
+            var micStatus = MicRouteAnchor.RouteStatus()
+            if (micPort != null) {
+                when (val outcome = MicRouteAnchor.anchor(micPort)) {
+                    is MicRouteAnchor.AnchorOutcome.Anchored -> {
+                        micStatus = micStatus.copy(
+                            anchored = true,
+                            routedType = outcome.device.type,
+                            routedTypeName = MicRouteAnchor.deviceTypeName(outcome.device.type)
+                        )
+                        Log.i(TAG, "mic anclado al interno: ${outcome.device.name}")
+                    }
+                    is MicRouteAnchor.AnchorOutcome.NoBuiltinMic ->
+                        Log.w(TAG, "sin mic interno: se sigue con el ruteo por defecto")
+                    is MicRouteAnchor.AnchorOutcome.AnchorFailed ->
+                        Log.w(TAG, "ancla del mic falló (${outcome.reason}): se sigue con el ruteo por defecto")
+                }
+            }
 
             val trk: AudioTrack = AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder()
@@ -148,6 +147,17 @@ object RoomMeasurement {
                 .build()
             track = trk
             rcd.startRecording()
+            // Verificación inicial tras arrancar: el ruteo puede cambiar
+            // al empezar la captura con el DAC puesto (2.5.527).
+            if (micPort != null) {
+                when (val v = MicRouteAnchor.verify(micPort)) {
+                    is MicRouteAnchor.VerifyOutcome.Drifted -> {
+                        Log.w(TAG, "ruta del mic se fue a ${MicRouteAnchor.deviceTypeName(v.device?.type ?: AudioDeviceInfo.TYPE_UNKNOWN)} al arrancar; re-anclando")
+                        micStatus = MicRouteAnchor.reanchor(micPort, micStatus, System.currentTimeMillis())
+                    }
+                    else -> Unit
+                }
+            }
             trk.play()
             val writer = launch {
                 var off = 0
@@ -158,12 +168,26 @@ object RoomMeasurement {
                 }
             }
             var got = 0
+            var readsSinceCheck = 0
             while (got < rec.size && isActive) {
                 val n = rcd.read(rec, got, min(4800, rec.size - got), AudioRecord.READ_BLOCKING)
                 if (n <= 0) break
                 got += n
                 onProgress(got.toFloat() / rec.size)
+                // Re-anclaje ~1 s (Ruta A): si Android movió la entrada al
+                // USB en mitad de la medición, se corrige en caliente (2.5.527).
+                if (micPort != null && ++readsSinceCheck >= 10) {
+                    readsSinceCheck = 0
+                    when (val v = MicRouteAnchor.verify(micPort)) {
+                        is MicRouteAnchor.VerifyOutcome.Drifted -> {
+                            Log.w(TAG, "ruta del mic derivó a ${MicRouteAnchor.deviceTypeName(v.device?.type ?: AudioDeviceInfo.TYPE_UNKNOWN)}; re-anclando (${micStatus.reanchorCount + 1})")
+                            micStatus = MicRouteAnchor.reanchor(micPort, micStatus, System.currentTimeMillis())
+                        }
+                        else -> Unit
+                    }
+                }
             }
+            if (micStatus.reanchorCount > 0) Log.i(TAG, "medición: mic re-anclado ${micStatus.reanchorCount} veces")
             writer.join()
             if (got < rec.size) return@withContext Outcome.Failure("La grabación se interrumpió")
         } catch (t: Throwable) {
