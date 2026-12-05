@@ -4478,6 +4478,25 @@ if(IVANNA_SAN_FLAGS)
   target_link_options(test_523_tomega_slot PRIVATE ${IVANNA_SAN_FLAGS})
 endif()
 gtest_discover_tests(test_523_tomega_slot PROPERTIES LABELS fused)
+# 2.5.527 — el plan HCR lleva el nivel real del perfil (N2 APROX) y la
+# telemetría lo reporta (regresión: la 526 mostraba N0 con el APROX N2
+# cargado). NO usa ivanna_add_test: FusedChain exige ${FUSED_CHAIN_SOURCES}
+# + los includes/links de test_fused_chain.
+add_executable(test_hcr_profile_level_527
+  test_hcr_profile_level_527.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_hcr_profile_level_527 PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_hcr_profile_level_527 PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_hcr_profile_level_527 PRIVATE -Wall -Wextra)
+target_link_libraries(test_hcr_profile_level_527 PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_hcr_profile_level_527 PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_hcr_profile_level_527 PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_hcr_profile_level_527 PROPERTIES LABELS fused)
 ivanna_add_test(test_hcr_bus_roundtrip LABELS portal)
 
 # ── test_523_rate_384_phase1: Fase 1 384 kHz (2.5.523) ────────────────────

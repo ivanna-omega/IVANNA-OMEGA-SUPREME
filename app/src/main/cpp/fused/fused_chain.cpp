@@ -556,12 +556,32 @@ void FusedChain::resetStats() noexcept { stats_ = FusedChainStats{}; }
 // cae a FOCUS. LIVE_ARRAY exige N3/N4: en la 520 cae a FOCUS por sanitize.
 void FusedChain::setHcrControls(const portal::hcr::HcrControlsV2& c) noexcept {
     portal::hcr::HcrControlsV2 nc = c;
-    // Perfil N1 Genezi (M4): topología conocida, sin H medida. Confianza
-    // de trayectoria 0: ORBIT no se puede desbloquear desde aquí.
-    nc.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1), 0.0f);
+    // 2.5.527 — sanitizar al nivel del perfil CARGADO (no a N1 fijo): con
+    // el APROX N2, roomCorrection sobrevive (maxBoostDb a 0 por APROX);
+    // en N0/N1 el comportamiento es el previo. El nivel lo fija el JNI
+    // (setHcrProfile) antes de cada push; sin push rige N1 (M4).
+    nc.sanitize(hcrProfileLevel_, hcrTrajectoryConfidence_, hcrProfileAprox_);
     hcrControls_ = nc;
     hcrHasExplicitControls_ = true;
     (void)refreshHcrPlan();
+}
+
+// 2.5.527 — fija el perfil vigente para sanitize/estampado (ver
+// fused_chain.hpp). Solo hilo de control (JNI, off-RT); nunca lo lee el
+// hilo de audio (el plan publicado lleva el nivel estampado). Un cambio
+// de nivel recompila el plan aunque los controles no cambien.
+void FusedChain::setHcrProfile(uint32_t profileLevel,
+                               float trajectoryConfidence,
+                               bool aproxProfile) noexcept {
+    if (profileLevel >
+        static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN4))
+        profileLevel = static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN4);
+    if (!std::isfinite(trajectoryConfidence)) trajectoryConfidence = 0.0f;
+    if (trajectoryConfidence < 0.0f) trajectoryConfidence = 0.0f;
+    if (trajectoryConfidence > 1.0f) trajectoryConfidence = 1.0f;
+    hcrProfileLevel_ = profileLevel;
+    hcrTrajectoryConfidence_ = trajectoryConfidence;
+    hcrProfileAprox_ = aproxProfile;
 }
 
 bool FusedChain::refreshHcrPlan() noexcept {
@@ -587,8 +607,11 @@ bool FusedChain::refreshHcrPlan() noexcept {
     } else {
         controls = portal::hcr::HcrControlsV2::defaults();
     }
-    controls.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1),
-                      0.0f);
+    // 2.5.527 — sanitizar al nivel del perfil CARGADO (no a N1 fijo):
+    // en N2, roomCorrection y el resto N2 sobreviven; en N0/N1 el
+    // comportamiento es el previo (ORBIT gated, curvatura/flujo en 0).
+    controls.sanitize(hcrProfileLevel_, hcrTrajectoryConfidence_,
+                      hcrProfileAprox_);
     if (controls.enabled == 0 || !controls.isValid()) {
         hcrDisarm(hcrRenderer_, hcrArmed_, hcrHasCompiledControls_);
         return false;
@@ -601,9 +624,13 @@ bool FusedChain::refreshHcrPlan() noexcept {
         hcrDisarm(hcrRenderer_, hcrArmed_, hcrHasCompiledControls_);
         return false;
     }
-    // Sin cambio de controles ni de fs, el plan vigente sigue siendo válido.
+    // Sin cambio de controles, de fs ni de NIVEL, el plan vigente sigue
+    // siendo válido. 2.5.527: el nivel entra en la comparación — cargar el
+    // APROX N2 con los mismos controles debe recompilar (el plan N0
+    // publicado no vale para N2).
     if (hcrHasCompiledControls_ &&
         hcrCompiledSampleRate_ == static_cast<float>(sampleRate_) &&
+        hcrCompiledProfileLevel_ == hcrProfileLevel_ &&
         hcrControlsEqual(controls, hcrCompiledControls_)) {
         return true;
     }
@@ -619,11 +646,13 @@ bool FusedChain::refreshHcrPlan() noexcept {
     // la construcción aloca vectores y NUNCA corre en RT). compile()
     // aplica la degradación ξ < umbral internamente (M2), fuerza mezcla
     // 0 en REFERENCE/deshabilitado, y devuelve false con identidad en
-    // `out` si la entrada o la validación fallan. Ambos caminos estampan
-    // profileLevel 0 (520: sin H medida) y generación > 0.
+    // `out` si la entrada o la validación fallan. Ambos caminos dejan
+    // generación > 0; el nivel se estampa abajo (2.5.527), no en el
+    // compilador (su API exacta no recibe nivel, igual que en
+    // HcrActionPlanner::plan).
     portal::hcr::HcrControlsV2 n0 =
         portal::hcr::HcrControlsV2::defaultsActive20();
-    n0.sanitize(static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1), 0.0f);
+    n0.sanitize(hcrProfileLevel_, hcrTrajectoryConfidence_, hcrProfileAprox_);
     portal::hcr::HcrPlan plan{};
     if (hcrControlsEqual(controls, n0)) {
         plan = portal::hcr::compileN0Plan(static_cast<float>(sampleRate_));
@@ -642,6 +671,17 @@ bool FusedChain::refreshHcrPlan() noexcept {
         return false;
 #endif
     }
+    // 2.5.527 — estampar el nivel REAL del perfil en el plan (misma
+    // operación que HcrActionPlanner::plan: el compilador no recibe nivel
+    // en su API exacta). Sin esto, compileN0Plan()/compile() dejaban
+    // profileLevel 0 y la telemetría reportaba N0 aunque el perfil N2
+    // APROX estuviera cargado: la UI bloqueaba los sliders N1/N2. El
+    // sonido no cambia: el plan N0 sigue siendo el N0 especificado y el
+    // genérico el mismo; solo el nivel estampado (y con él la telemetría
+    // y el gate de la UI) es el real. validatePlan no depende del nivel
+    // (el re-sellado no reabre el cerrojo).
+    plan.profileLevel = hcrProfileLevel_;
+    plan.seal();
     // Cerrojo del cableado (API exacta): validatePlan antes de publicar.
     if (!portal::hcr::validatePlan(plan, static_cast<float>(sampleRate_))) {
         hcrDisarm(hcrRenderer_, hcrArmed_, hcrHasCompiledControls_);
@@ -654,6 +694,7 @@ bool FusedChain::refreshHcrPlan() noexcept {
     hcrRenderer_.setBypass(false);
     hcrCompiledControls_ = controls;
     hcrCompiledSampleRate_ = static_cast<float>(sampleRate_);
+    hcrCompiledProfileLevel_ = hcrProfileLevel_;
     hcrHasCompiledControls_ = true;
     hcrArmed_.store(true, std::memory_order_release);
     return true;

@@ -1960,9 +1960,9 @@ bool hcrPublishLocked(portal::hcr::HcrControlsV2 c) noexcept {
 // ── Push HCR 2.5.522: solo Ruta A ────────────────────────────────────────
 // Cada cambio de controles publicado por el JNI (setEnabled/setMode/
 // setControls/loadProfile/resetProfile) se empuja a la cadena in-process
-// (g_fusedChainRouteA): sanitiza (N1 Genezi, ORBIT gated) y recompila el
-// plan off-RT si los controles cambiaron; sin preparar aún, guarda los
-// controles y el plan se compila en nativeInit/nativeInitDSP. Un OFF
+// (g_fusedChainRouteA): sanitiza (nivel del perfil cargado, ORBIT gated)
+// y recompila el plan off-RT si los controles cambiaron; sin preparar
+// aún, guarda los controles y el plan se compila en nativeInit/nativeInitDSP. Un OFF
 // explícito viaja igual que cualquier control: enabled=0 apaga el HCR
 // (el plan se desarma / el gate lo exige). La Ruta B viaja por socket
 // (SET_HCR_CONTROLS → daemon → bus propio); este JNI NUNCA escribe el SHM
@@ -1971,6 +1971,14 @@ portal::hcr::HcrTelemetryBus g_hcrTelemetryBus;  // reader telemetría Ruta B
 bool g_hcrTelemetryBusOpen = false;
 
 void hcrPushRouteA(const portal::hcr::HcrSnapshotV2& snap) noexcept {
+    // 2.5.527 — el nivel viaja CON los controles y ANTES que ellos: sin
+    // esto, la cadena sanitizaba a N1 fijo y estampaba el plan en 0
+    // (telemetría N0, UI bloqueada) aunque el perfil N2 APROX estuviera
+    // cargado por autoLoad/loadProfile. La cadena guarda el nivel y lo
+    // usa en sanitize + estampado del plan (setHcrProfile).
+    g_fusedChainRouteA.setHcrProfile(g_hcrProfileLevel,
+                                     g_hcrTrajectoryConfidence,
+                                     g_hcrProfileAprox);
     g_fusedChainRouteA.setHcrControls(snap.controls);
 }
 

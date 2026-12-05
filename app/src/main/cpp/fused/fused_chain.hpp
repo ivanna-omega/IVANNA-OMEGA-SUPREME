@@ -320,9 +320,16 @@ public:
 
     // ── PHA-6 V2 HCR — RUTA A (spec §9.4, V2.1 M2/M7, v2.5.520) ──────────
     // setHcrControls(): entrada de controles HCR (la llama el JNI, frente
-    // 10). Off-RT: sanitiza (perfil N1 Genezi, ORBIT gated) y recompila el
-    // plan N0. Sin controles explícitos, refreshHcrPlan() usa
+    // 10). Off-RT: sanitiza (nivel del perfil cargado, ORBIT gated) y
+    // recompila el plan. Sin controles explícitos, refreshHcrPlan() usa
     // defaultsActive20() cuando la salida es altavoces 2.0 (M2: ACTIVO).
+    // setHcrProfile(): el JNI fija el nivel del perfil cargado (N0–N4) +
+    // confianza de trayectoria + APROX en cada push (hcrPushRouteA) ANTES
+    // de setHcrControls; sin push rige N1 Genezi (M4), el comportamiento
+    // previo. 2.5.527: antes el nivel no viajaba — la cadena sanitizaba a
+    // N1 fijo y el plan se estampaba en 0, así que la telemetría reportaba
+    // N0 y la UI bloqueaba los sliders N1/N2 aunque el perfil N2 APROX
+    // estuviera cargado (526: APK + módulo 526 + archivo instalado).
     // refreshHcrPlan(): compila el plan OFF-RT (plan N0 vía compileN0Plan
     // si los controles efectivos son el N0 activo; plan genérico vía
     // compile() + modelo sintético §10 en cualquier otro caso) +
@@ -342,6 +349,12 @@ public:
     // DENTRO de compile() para planes genéricos; el cableado NO la
     // re-aplica (doble degradación) ni la aplica al N0.
     void setHcrControls(const portal::hcr::HcrControlsV2& c) noexcept;
+    // 2.5.527 — fija el perfil vigente para sanitize/estampado (ver
+    // setHcrProfile en fused_chain.cpp). Solo hilo de control (JNI,
+    // off-RT); el hilo de audio nunca lee estos miembros (el plan
+    // publicado lleva el nivel estampado).
+    void setHcrProfile(uint32_t profileLevel, float trajectoryConfidence,
+                       bool aproxProfile) noexcept;
     portal::hcr::HcrControlsV2 hcrControls() const noexcept { return hcrControls_; }
     bool refreshHcrPlan() noexcept;
     portal::hcr::HcrTelemetryV2 hcrTelemetry() const noexcept;
@@ -934,9 +947,15 @@ private:
     // con bypass, process() copia bit-exacto.
     // hcrIn/Out*: scratch float planar por chunk (máx
     // kFusedMaxBlockFrames); la cadena es double y el renderer es float.
-    // hcrControls_: vigentes sanitizados (N1 Genezi, ORBIT gated); sin
-    // controles explícitos (hcrHasExplicitControls_ == false) rige el
-    // plan activo N0 (defaultsActive20) en altavoces 2.0 (V2.1 M2).
+    // hcrControls_: vigentes sanitizados (nivel del perfil cargado, ORBIT
+    // gated); sin controles explícitos (hcrHasExplicitControls_ == false)
+    // rige el plan activo N0 (defaultsActive20) en altavoces 2.0 (V2.1 M2).
+    // hcrProfileLevel_/hcrTrajectoryConfidence_/hcrProfileAprox_ (2.5.527):
+    // perfil vigente para sanitize y estampado del plan; los fija el JNI
+    // en cada push (setHcrProfile). hcrCompiledProfileLevel_: nivel con el
+    // que se compiló el plan vigente; un cambio de nivel recompila aunque
+    // los controles no cambien (el cambio de N0 a N2 APROX no debe dejar
+    // el plan N0 publicado).
     // Layout: el canónico es portal::hcr::geneziN1Layout() (M4); NO se
     // duplica geometría aquí ni en omega_effect.cpp.
 #if defined(IVANNA_HCR_RENDERER_AVAILABLE)
@@ -950,6 +969,12 @@ private:
     portal::hcr::HcrControlsV2 hcrCompiledControls_{};
     bool hcrHasCompiledControls_ = false;
     float hcrCompiledSampleRate_ = 0.0f;
+    uint32_t hcrProfileLevel_ =
+        static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1);
+    float hcrTrajectoryConfidence_ = 0.0f;
+    bool hcrProfileAprox_ = false;
+    uint32_t hcrCompiledProfileLevel_ =
+        static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN1);
 };
 
 }  // namespace ivanna::fused
