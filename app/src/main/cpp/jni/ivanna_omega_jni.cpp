@@ -1898,11 +1898,21 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeGetPortalTelemetry(JNIEnv* env, jobjec
 // aquí NO hay código de micrófono ni de sweep.
 namespace {
 
-// ── Estado HCR del proceso app (off-RT; nunca lo toca el hilo de audio) ──
+// ── Estado HCR del proceso app ────────────────────────────────────────────
+// Snapshot/perfil: off-RT, solo bajo g_hcrMutex; nunca los toca el hilo de
+// audio. Excepción (2.5.526): la telemetría Ruta A (g_hcrTelemetry,
+// g_hcrTelemetryLive, g_hcrTelemetrySeq) SÍ la escribe el hilo de audio
+// vía hcrJniPublishTelemetry, por seqlock lock-free, sin mutex (Ledger C13).
 std::mutex g_hcrMutex;
 portal::hcr::HcrSnapshotV2 g_hcrSnapshot{};
 portal::hcr::HcrTelemetryV2 g_hcrTelemetry{};
 bool g_hcrTelemetryLive = false;  // true cuando el renderer publica telemetría
+// Seqlock de la telemetría Ruta A (escritor único: hilo de audio;
+// lector: nativeGetHcrTelemetry). Par = estable, impar = escribiendo.
+// Mismo patrón que ShmHeader::epoch (daemon/core/shm_manager.h).
+std::atomic<uint64_t> g_hcrTelemetrySeq{0};
+static_assert(std::atomic<uint64_t>::is_always_lock_free,
+              "g_hcrTelemetrySeq (u64) debe ser lock-free: el seqlock RT depende de ello");
 uint32_t g_hcrProfileLevel = 1;   // N1 Genezi precargado (M4)
 uint32_t g_hcrProfileGeneration = 1;
 float g_hcrTrajectoryConfidence = 0.0f;  // sin trayectoria medida
@@ -2082,10 +2092,17 @@ bool hcrJniPublishTelemetry(const HcrTelemetryV2& t) noexcept {
                        t.callbackMeanMs, t.callbackP95Ms, t.callbackP99Ms};
     for (float v : f)
         if (!std::isfinite(v)) return false;
-    const std::lock_guard<std::mutex> lock(g_hcrMutex);
-    hcrEnsureInitLocked();
+    // 2.5.526 — RT-safe: el escritor (hilo de audio, hook en nativeProcess)
+    // ya NO toma g_hcrMutex (Ledger C13: blocking_mutex_lock en ruta RT) ni
+    // llama hcrEnsureInitLocked (exige el mutex: lo inicializa el lector).
+    // Publicación por seqlock de escritor único, patrón ShmHeader::epoch:
+    // par = estable, impar = escribiendo. El escritor solo toca telemetría
+    // + live; el snapshot lo inicializa el lector bajo el mutex, como siempre.
+    const uint64_t seq = g_hcrTelemetrySeq.load(std::memory_order_relaxed);
+    g_hcrTelemetrySeq.store(seq | 1ULL, std::memory_order_release);
     g_hcrTelemetry = t;
     g_hcrTelemetryLive = true;
+    g_hcrTelemetrySeq.store(seq + 2ULL, std::memory_order_release);
     return true;
 }
 
@@ -2536,10 +2553,17 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeGetHcrTelemetry(JNIEnv* env, jobject) 
     {
         const std::lock_guard<std::mutex> lock(g_hcrMutex);
         hcrEnsureInitLocked();
-        t = g_hcrTelemetry;
         level = g_hcrProfileLevel;
         enabled = g_hcrSnapshot.controls.enabled;
-        live = g_hcrTelemetryLive;
+        // Telemetría Ruta A por seqlock (2.5.526): el escritor RT ya no toma
+        // el mutex; se copia solo si la secuencia no cambió y es par.
+        for (;;) {
+            const uint64_t s0 = g_hcrTelemetrySeq.load(std::memory_order_acquire);
+            t = g_hcrTelemetry;
+            live = g_hcrTelemetryLive;
+            const uint64_t s1 = g_hcrTelemetrySeq.load(std::memory_order_acquire);
+            if (s0 == s1 && (s0 & 1ULL) == 0) break;
+        }
     }
     // Ruta B (2.5.522): telemetría del renderer del efecto por SHM propio
     // `omega_hcr_telemetry`. Si es fresca (<= 3000 ms), manda sobre la
@@ -3302,8 +3326,8 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeProcess(
         // PHA-6 V2 HCR (2.5.522, telemetría Ruta A): el renderer de la
         // cadena publica su telemetría para nativeGetHcrTelemetry, con
         // throttle (1 de cada 32 bloques, ~85 ms a 128 fr/48 kHz): la
-        // tarjeta necesita ~1 Hz, no cadencia de bloque, y el publish
-        // toma g_hcrMutex (no se hace en cada bloque del hilo de audio).
+        // tarjeta necesita ~1 Hz, no cadencia de bloque. El publish es
+        // lock-free por seqlock (2.5.526, Ledger C13: sin mutex en ruta RT).
         // hcrActive lo calcula el renderer (plan + bypass OFF + mezcla
         // > 0); si la cadena no lo renderiza, la telemetría lleva
         // hcrActive=0 y la tarjeta vuelve a "EN ESPERA".
