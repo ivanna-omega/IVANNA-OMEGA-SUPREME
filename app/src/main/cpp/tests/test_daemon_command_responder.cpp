@@ -214,21 +214,76 @@ std::string readOneReply(int fd) {
     return out;
 }
 
+// Lector de respuestas con sobrante persistente (2.5.526): si dos
+// respuestas llegan coalescidas en un solo recv(), la segunda NO se tira —
+// queda en `leftover` para la siguiente lectura. Sin esto, el modo pipeline
+// (2 comandos en un solo write) pierde la 2.ª respuesta cuando el servidor
+// responde antes de que el cliente lea la 1.ª: FALLA intermitente en CI
+// bajo carga (test_daemon_command_responder #2132, tercera vez seguida;
+// reproducido en host 6/20). Espejo del lado cliente de extractOneCommand
+// del servidor (balanceo de llaves consciente de strings/escapes).
+struct ReplyReader {
+    int fd = -1;
+    std::string leftover;
+
+    bool takeBalanced(std::string& out) {
+        std::size_t i = 0;
+        while (i < leftover.size() && (leftover[i] == ' ' || leftover[i] == '\t' ||
+                                       leftover[i] == '\r' || leftover[i] == '\n')) ++i;
+        if (i >= leftover.size() || leftover[i] != '{') return false;
+        int depth = 0;
+        bool inStr = false, esc = false, started = false;
+        for (std::size_t j = i; j < leftover.size(); ++j) {
+            const char c = leftover[j];
+            if (inStr) {
+                if (esc) esc = false;
+                else if (c == '\\') esc = true;
+                else if (c == '"') inStr = false;
+                continue;
+            }
+            if (c == '"') inStr = true;
+            else if (c == '{') { ++depth; started = true; }
+            else if (c == '}' && started && --depth == 0) {
+                out = leftover.substr(i, j - i + 1);
+                leftover.erase(0, j + 1);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::string readOne() {
+        std::string out;
+        if (takeBalanced(out)) return out;
+        char buf[1024];
+        while (true) {
+            const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            leftover.append(buf, static_cast<std::size_t>(n));
+            if (takeBalanced(out)) return out;
+            if (leftover.size() > 65536) break;
+        }
+        return out;
+    }
+};
+
 std::vector<std::string> exchangeMulti(const std::string& sockName,
                                        const std::vector<std::string>& reqs,
                                        bool pipeline) {
     std::vector<std::string> replies;
     const int fd = connectAbstract(sockName);
     if (fd < 0) return replies;
+    ReplyReader reader;
+    reader.fd = fd;
     if (pipeline) {
         std::string all;
         for (const auto& r : reqs) all += r;
         (void)::send(fd, all.data(), all.size(), MSG_NOSIGNAL);
-        for (std::size_t i = 0; i < reqs.size(); ++i) replies.push_back(readOneReply(fd));
+        for (std::size_t i = 0; i < reqs.size(); ++i) replies.push_back(reader.readOne());
     } else {
         for (const auto& r : reqs) {
             (void)::send(fd, r.data(), r.size(), MSG_NOSIGNAL);
-            replies.push_back(readOneReply(fd));
+            replies.push_back(reader.readOne());
         }
     }
     ::close(fd);
