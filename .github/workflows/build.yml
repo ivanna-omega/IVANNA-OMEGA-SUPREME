@@ -528,8 +528,8 @@ jobs:
           echo "DEMO_APK_ARTIFACT_NAME=$DEMO_APK_NAME" >> "$GITHUB_ENV"
 
       # ── Seguridad anti-piratería fase 2: el APK debe llevar el asset ────
-      # generateSoHashes (Gradle) escribe app/src/main/assets/ivanna_so_hashes.txt
-      # con el SHA-256 de libivanna_omega.so. IntegrityGate.kt (paso 4) lo
+      # generateSoHashes (Gradle) escribe app/src/<variante>/assets/ivanna_so_hashes.txt
+      # (un asset por variante desde la 529) con el SHA-256 de libivanna_omega.so. IntegrityGate.kt (paso 4) lo
       # compara en runtime con la .so instalada. Si el asset falta, el build
       # release queda bloqueado fail-closed -> el job muere aquí, no en el
       # teléfono del usuario.

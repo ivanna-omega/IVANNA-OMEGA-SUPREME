@@ -11,7 +11,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+// FIX (v2.5.529, CI run 47680306539): androidx.lifecycle.compose.LocalLifecycleOwner
+// NO existe en lifecycle-runtime-compose:2.7.0 (la versión fijada en este
+// proyecto): esa clase llegó en lifecycle 2.8.0. Verificado en el AAR real
+// 2.7.0 de Google Maven: su classes.jar solo trae FlowExtKt,
+// LifecycleEffectKt y LifecycleExtKt, ningún LocalLifecycleOwner. Por eso
+// compileFullReleaseKotlin fallaba con "Unresolved reference" aunque la
+// dependencia estaba declarada. Se usa androidx.compose.ui.platform.
+// LocalLifecycleOwner (de compose-ui 1.6.0, ya fijada): el mismo dueño de
+// ciclo de vida de la Activity dentro de setContent, y es el símbolo que
+// ya usan WifiSensingAutoStart, IvannaControlPanel y SpatialAudioPanel
+// (verdes en la 528). El comportamiento no cambia: en cada ON_RESUME se
+// vuelve a mirar el estado de la demo.
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.ivanna.omega.demo.DemoGate
 import com.ivanna.omega.demo.DemoSilencer

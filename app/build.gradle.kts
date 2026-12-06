@@ -361,7 +361,9 @@ tasks.named("preBuild") { dependsOn("generateSecurityPins") }
 
 // ── Seguridad anti-piratería fase 2: hash de la .so en runtime ────────────
 // Tras externalNativeBuild, hashea libivanna_omega.so y escribe el asset
-// app/src/main/assets/ivanna_so_hashes.txt ("libivanna_omega.so <sha256>").
+// ivanna_so_hashes.txt ("libivanna_omega.so <sha256>") en el source set DE
+// LA VARIANTE (app/src/<variante>/assets/): cada variante lleva SU hash y
+// AGP lo empaqueta solo en su APK como assets/ivanna_so_hashes.txt.
 // IntegrityGate.kt (paso 4) compara en runtime el hash de la .so instalada
 // contra este asset (detecta sustitución de la .so por una copia modificada).
 // La tarea FALLA si la .so no existe (el script sale con error): un APK
@@ -394,7 +396,23 @@ androidComponents {
             val cmakeSoPath = layout.buildDirectory.file(
                 "intermediates/cmake/${variantName}/obj/arm64-v8a/libivanna_omega.so"
             )
-            val outFile = file("${projectDir}/src/main/assets/ivanna_so_hashes.txt")
+            // FIX (v2.5.529, CI run 47680306539): UN asset por VARIANTE.
+            // Antes todas las variantes escribían el MISMO archivo
+            // src/main/assets/ivanna_so_hashes.txt: con un solo sabor
+            // (<=528) no se notaba, pero al construir demoRelease +
+            // fullRelease juntos Gradle tumba el build
+            // (WorkValidationException: mergeFullReleaseAssets usa la
+            // salida de generateSoHashesDemoRelease sin depender de
+            // ella) y, peor, la última variante en correr imponía SU
+            // hash a los DOS APKs (si las .so strippeadas difieren,
+            // IntegrityGate bloquearía una variante en el teléfono).
+            // Cada variante escribe su asset en SU source set
+            // (src/<variante>/assets), que AGP empaqueta solo en esa
+            // variante y con el mismo nombre dentro del APK
+            // (assets/ivanna_so_hashes.txt) que lee IntegrityGate.
+            // El archivo es generado: va en .gitignore, nunca se
+            // commitea (como antes el de src/main/assets).
+            val outFile = file("${projectDir}/src/${variantName}/assets/ivanna_so_hashes.txt")
             // FIX (2026-11-09, CI run 42583087688): NO declarar la .so
             // strippeada como inputs.file(): Gradle valida que los inputs
             // existan y la .so strippeada no existe hasta que
@@ -425,7 +443,13 @@ androidComponents {
                 val candidates = buildDir.walkTopDown()
                     .filter { it.isFile && it.name == "libivanna_omega.so" }
                     .toList()
-                val stripped = candidates.firstOrNull { "stripped_native_libs" in it.path }
+                // FIX (v2.5.529, CI run 47680306539): buscar SOLO la .so
+                // strippeada DE ESTA variante. Sin el filtro, con
+                // demo+full en el mismo build firstOrNull podía
+                // devolver la .so de la OTRA variante y el asset
+                // llevaría el hash equivocado (IntegrityGate bloquearía
+                // esa variante en el teléfono, ver 2026-11-09).
+                val stripped = candidates.firstOrNull { "stripped_native_libs/$variantName/" in it.path }
                 val so = when {
                     stripped != null -> stripped
                     // (v2.5.529, sabores): "release" ahora es

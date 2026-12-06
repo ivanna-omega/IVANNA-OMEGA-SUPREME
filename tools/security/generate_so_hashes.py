@@ -5,7 +5,8 @@ Uso (invocado por la tarea Gradle `generateSoHashes` tras externalNativeBuild):
     python3 generate_so_hashes.py --so <ruta/libivanna_omega.so> [--so ...] --out <ruta/ivanna_so_hashes.txt>
 
 Escribe una línea por .so: "<nombre> <sha256-hex>\\n". El asset va en
-app/src/main/assets/ivanna_so_hashes.txt y se empaqueta en el APK.
+app/src/<variante>/assets/ivanna_so_hashes.txt (un asset por variante
+desde la v2.5.529) y se empaqueta en el APK como assets/ivanna_so_hashes.txt.
 IntegrityGate.kt (paso 4) compara el hash de la .so instalada con este
 asset en runtime (detecta sustitución de la .so por una copia modificada).
 

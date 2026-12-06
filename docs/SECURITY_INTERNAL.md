@@ -150,8 +150,8 @@ parámetros (el efecto no está activo de todos modos).
 - `generateSoHashes<Variant>` corre tras `externalNativeBuild<Variant>` y
   antes de `merge<Variant>Assets` (cableado por variante con
   `androidComponents.onVariants`). Hashea `libivanna_omega.so` (una por ABI;
-  solo `arm64-v8a` hoy) y escribe `app/src/main/assets/ivanna_so_hashes.txt`
-  (gitignored). La tarea FALLA si la `.so` no existe (el script sale con
+  solo `arm64-v8a` hoy) y escribe `app/src/<variante>/assets/ivanna_so_hashes.txt`
+  (un asset por variante desde la v2.5.529, gitignored). La tarea FALLA si la `.so` no existe (el script sale con
   error): un APK release sin asset quedaría bloqueado fail-closed por
   `IntegrityGate`, así que es mejor fallar el build. La CI verifica que el
   APK contenga `assets/ivanna_so_hashes.txt` (paso en `build.yml`).

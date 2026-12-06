@@ -12,6 +12,10 @@ build-tests/
 .vscode/
 *.iml
 *.log
+# Asset generado por variante (generateSoHashes, v2.5.529): cada variante
+# escribe su app/src/<variante>/assets/ivanna_so_hashes.txt al compilar;
+# nunca se commitea (el hash depende de la .so strippeada de ese build).
+app/src/*/assets/ivanna_so_hashes.txt
 *.apk
 *.aab
 *.aar
