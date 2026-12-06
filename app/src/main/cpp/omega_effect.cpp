@@ -45,6 +45,7 @@
 #include "ivanna_asrc_bridge.h"  // ASRC del daemon (v2.5.439, magistral): puente al efecto, init lazy + fail-closed. Include dir en CMakeLists (magisk_module/engine/effect/).
 #include "include/omega_control_bus.h"
 #include "include/omega_snapshot_telemetry.h"  // P2 (2026-11-26): conservar RMS/pico/frames medidos al adoptar un snapshot nuevo
+#include "include/omega_local_telemetry_gate.h"  // v2.5.530: puerta de señal + sello de sesión del bus local (huérfana en silencio no publica)
 #include "include/omega_snapshot_freshness.h"  // P2 (2026-11-26): watchdog de frescura del snapshot con caída a defaults con rampa
 #include "fused/new_physics_engine.hpp"  // FÍSICA NUEVA (Fase 2, v2.5.472): mismo motor que Ruta A
 #include "fused/np483_defaults.hpp"  // v2.5.483: órganos v3 despiertos con los mismos defaults que Ruta A
@@ -493,6 +494,11 @@ struct omega_effect_context_t {
     // dispositivos sin daemon. Solo se abre si el reader del daemon falló.
     // Snapshot que se publica al recibir SET_PARAM: se conserva entre
     // llamadas para no perder los valores ya recibidos.
+    // v2.5.530 — sesión de AudioFlinger de ESTA instancia (la recibe
+    // omega_create_effect). Se estampa como sello (telemetry_session_id)
+    // en cada publicación al bus local y alimenta la puerta de señal:
+    // sin él no se distingue la instancia viva de la huérfana.
+    int32_t sessionId = 0;
     std::atomic<bool>        localWriterOpen{false}; // writer de telemetría local, separado del reader de control
     ivanna::OmegaDspSnapshot pendingSnap;
     ivanna::PunchEngine punch;    // v2.5.41: impacto predictivo (amount desde snapshot.ext_flags)
@@ -560,10 +566,21 @@ static bool omega_ensure_local_telemetry_bus() noexcept {
 
 // RT-safe: escritor lógico único. Si dos sesiones coinciden, la segunda
 // descarta ese frame (no espera ni bloquea el callback).
-static bool omega_publish_local_telemetry(const ivanna::OmegaDspSnapshot& snap) noexcept {
+// v2.5.530 — PUERTA DE SEÑAL + SELLO DE SESIÓN (único punto de paso de
+// las DOS publicaciones al bus local: bloque por bloque en
+// omega_process() y SET_PARAM en omega_local_publish_or_apply()).
+// omega_local_telemetry_prepare_publish() estampa ctx->sessionId en
+// pendingSnap.reserved_v16 (int32_t telemetry_session_id, ABI v22) y
+// devuelve false si el bloque no trae señal real (rms y peak <= 1e-6f):
+// una instancia en silencio NO publica y NO pisa los valores vivos de
+// la otra. Cuando la música para, el bus se congela en los últimos
+// niveles vivos y el resolver los marca STALE a los 5 s.
+static bool omega_publish_local_telemetry(omega_effect_context_t* ctx) noexcept {
+    if (!ctx) return false;
     if (!g_omegaLocalTelemetryReady.load(std::memory_order_acquire)) return false;
+    if (!ivanna::omega_local_telemetry_prepare_publish(ctx->pendingSnap, ctx->sessionId)) return false;
     if (g_omegaLocalTelemetryPublishBusy.test_and_set(std::memory_order_acquire)) return false;
-    const bool ok = omegaLocalTelemetryBus().publish(snap);
+    const bool ok = omegaLocalTelemetryBus().publish(ctx->pendingSnap);
     g_omegaLocalTelemetryPublishBusy.clear(std::memory_order_release);
     return ok;
 }
@@ -3302,8 +3319,13 @@ if (ctx->adaptive && ctx->adaptiveEnabled) {
         }
 
         // Publicación best-effort al SHM local de telemetría, separado del control plane.
+        // v2.5.530: la puerta de señal vive dentro de
+        // omega_publish_local_telemetry(): con rms/peak en 0 (bloque en
+        // silencio) NO se publica — la instancia huérfana no pisa los
+        // niveles vivos de la sesión con música. El beacon de abajo NO
+        // se toca: el vigilante de re-enganche depende de sus frames.
         if (ctx->localWriterOpen.load(std::memory_order_acquire)) {
-            (void)omega_publish_local_telemetry(ctx->pendingSnap);
+            (void)omega_publish_local_telemetry(ctx);
         }
     }
     // Beacon (RT-safe): un bloque paso por TODO el DSP. Es la unica senal que la app puede
@@ -4141,6 +4163,10 @@ static int32_t omega_create_effect(const effect_uuid_t *uuid, int32_t sessionId,
         new (contextStorage) omega_effect_context_t{};
     ctx->itfe = &OMEGA_INTERFACE;
     ctx->enabled = false;
+    // v2.5.530: guardar la sesión que AudioFlinger pasó a la creación.
+    // Sin ella el sello de telemetría sería 0 (sin atribuir) y la puerta
+    // de señal no podría distinguir esta instancia de la huérfana.
+    ctx->sessionId = sessionId;
     ctx->bandMeter.prepare(48000.0f);
     ctx->fotoHoloBarkMeter.prepare(48000.0f);
     ctx->fotoHoloDelta = 0.0f;
@@ -4321,8 +4347,13 @@ static void omega_local_publish_or_apply(omega_effect_context_t* ctx) noexcept {
     if (!ctx->localWriterOpen.load(std::memory_order_acquire)) {
         ctx->localWriterOpen.store(omega_ensure_local_telemetry_bus(), std::memory_order_release);
     }
+    // v2.5.530: mismo punto de paso que el bloque por bloque — la puerta
+    // de señal vive en omega_publish_local_telemetry() y usa los niveles
+    // medidos que trae pendingSnap (en 0 hasta el primer bloque con
+    // señal: un SET_PARAM antes de eso no publica nada). El sello de
+    // sesión se estampa ahí, desde ctx->sessionId.
     if (ctx->localWriterOpen.load(std::memory_order_acquire)) {
-        (void)omega_publish_local_telemetry(ctx->pendingSnap);
+        (void)omega_publish_local_telemetry(ctx);
     }
 }
 

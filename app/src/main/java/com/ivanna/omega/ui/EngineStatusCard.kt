@@ -145,14 +145,33 @@ fun EngineStatusCard(
                 color = TextSecondary
             )
         }
+        // v2.5.530: latencia y carga DSP SOLO con fuente real; sin fuente,
+        // "no disponible", nunca 0.0ms / 0% fingidos. La latencia real la
+        // publica PlaybackCaptureService (updateRefinedTelemetry) y la
+        // bandera latencyAvailable lo confirma; la carga DSP real viene
+        // del mismo sitio (AudioThreadBudgetGuard). cpuPercent nunca se
+        // publica en el flujo compartido, así que no es fuente válida.
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(if (metrics.jitterMs > 0.05f) "Latency: %.1fms (±%.1fms)".format(metrics.latencyMs, metrics.jitterMs) else "Latency: %.1fms".format(metrics.latencyMs), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-            Text("DSP Load: %.0f%%".format(if (metrics.dspLoadPercent > 0f) metrics.dspLoadPercent else metrics.cpuPercent), style = MaterialTheme.typography.labelMedium, color = AmberSignal)
+            Text(
+                if (!metrics.latencyAvailable) "Latency: no disponible"
+                else if (metrics.jitterMs > 0.05f) "Latency: %.1fms (±%.1fms)".format(metrics.latencyMs, metrics.jitterMs)
+                else "Latency: %.1fms".format(metrics.latencyMs),
+                style = MaterialTheme.typography.labelMedium, color = TextSecondary
+            )
+            Text(
+                if (!metrics.dspLoadAvailable) "DSP Load: no disponible"
+                else "DSP Load: %.0f%%".format(if (metrics.dspLoadPercent > 0f) metrics.dspLoadPercent else metrics.cpuPercent),
+                style = MaterialTheme.typography.labelMedium, color = AmberSignal
+            )
         }
         DividerGlow()
         Text("AI ANALYSIS", style = MaterialTheme.typography.labelMedium, color = NeonMagenta, fontWeight = FontWeight.Bold)
+        // v2.5.530: el género NPE viene de Ruta A (IvannaNpeEngine /
+        // AudioPipeline); sin fuente de niveles viva (levelsSource NONE)
+        // un género guardado sería rancio de otra sesión (p. ej. en
+        // Ruta B con YouTube Music), así que no se muestra.
         Text(
-            if (metrics.yamnetCategory.isBlank() || metrics.yamnetCategory == "—") "Sin clasificación todavía"
+            if (metrics.levelsSource == LevelsSource.NONE || metrics.yamnetCategory.isBlank() || metrics.yamnetCategory == "—") "Sin clasificación todavía"
             else "${metrics.yamnetCategory}  ·  %.0f%% confidence".format(metrics.yamnetConfidence * 100f),
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary

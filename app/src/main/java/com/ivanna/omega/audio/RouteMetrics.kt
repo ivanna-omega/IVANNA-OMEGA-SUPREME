@@ -72,10 +72,11 @@ package com.ivanna.omega.audio
  * `IvannaUnifiedPipeline.kt` (NONE/ROUTE_A/ROUTE_B + UNKNOWN/BOTH
  * añadidos por F4a). El pipeline nativo nunca emite BOTH ni UNKNOWN;
  * solo el resolver de este archivo los produce (beacon + captura +
- * motor). La píldora "RUTA A/B" del encabezado (IvannaOmniComponents,
- * alimentada por IvannaUnifiedPipeline @20 Hz, solo nativo y sin
- * gating por beacon) NO se toca: el panel ENGINE es la superficie que
- * F4a corrige, con atribución validada por beacon y frescura.
+ * motor). v2.5.530: la píldora "RUTA A/B" del encabezado
+ * (IvannaOmniComponents.OmniHeroHeader) YA se alimenta de la salida de
+ * este resolver (`OmegaMetrics.shared.activeRoute`), no del
+ * PipelineState crudo: con la app abierta + YouTube Music en Ruta B el
+ * encabezado dice RUTA B, no "A + B (solapadas)" ni "SIN AUDIO".
  */
 /** De qué ruta salen los RMS/peak que muestra el panel. */
 enum class LevelsSource {
@@ -92,6 +93,14 @@ enum class MetricFreshness {
 
 /** Señales de entrada de un tick de refresco (todo ya leído fuera). */
 data class RouteMetricsInput(
+    /**
+     * Motor adaptativo (worker ADE) corriendo. v2.5.530: YA NO cuenta
+     * solo como evidencia de Ruta A — el motor puede estar encendido
+     * con la app abierta mientras suena YouTube Music por Ruta B, y
+     * antes eso fabricaba un "A + B (solapadas)" fantasma. Se conserva
+     * como entrada informativa (diagnóstico); la evidencia de Ruta A
+     * es [capturing] o [unifiedActiveRoute] == 1.
+     */
     val engineRunning: Boolean,
     val capturing: Boolean,
     /** Beacon PROCESSING (efecto insertado y procesando bloques). */
@@ -180,7 +189,15 @@ object RouteMetricsResolver {
 
     fun resolve(prev: RouteMetricsState, input: RouteMetricsInput): RouteMetricsState {
         val routeBConfirmed = input.routeBProcessing || input.routeBEnabledIdle
-        val routeAActive = input.engineRunning || input.capturing
+        // v2.5.530 (regla de huérfanas): Ruta A exige EVIDENCIA DE
+        // PROCESAMIENTO, no solo motor encendido. `engineRunning` es el
+        // worker ADE corriendo, NO bloques reales de Ruta A: con la app
+        // abierta + YouTube Music en Ruta B, el motor está encendido y
+        // antes eso fabricaba BOTH. Evidencia válida: captura activa, o
+        // unified==1 (fresco por construcción: effectiveActiveRoute solo
+        // devuelve 1 si `nativeProcess` corrió hace ≤2 s). Así app
+        // abierta + YTM en B → ROUTE_B (no BOTH); A real + B real → BOTH.
+        val routeAActive = input.capturing || input.unifiedActiveRoute == 1
         val dspActive = routeAActive || routeBConfirmed
         val activeRoute = when {
             routeAActive && routeBConfirmed -> ActiveRoute.BOTH
@@ -194,7 +211,8 @@ object RouteMetricsResolver {
         // El nativo es "último escritor gana" y g_activeRoute nunca se
         // resetea a 0: un unified==2 rancio de una sesión anterior NO
         // debe atribuir niveles a una Ruta B muerta. El beacon es la
-        // autoridad de vida de B; motor/captura, de A.
+        // autoridad de vida de B; captura o unified==1 fresco, de A
+        // (v2.5.530: el motor encendido solo ya no es evidencia de A).
         val levelsSource = when (input.unifiedActiveRoute) {
             2 -> if (routeBConfirmed) LevelsSource.ROUTE_B else LevelsSource.NONE
             1 -> if (routeAActive) LevelsSource.ROUTE_A else LevelsSource.NONE

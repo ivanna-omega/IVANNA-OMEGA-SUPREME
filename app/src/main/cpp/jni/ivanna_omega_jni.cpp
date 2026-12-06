@@ -1324,6 +1324,18 @@ static void audioRouteBridgeLoop() {
         if (s_routeBTelemetryReader.readLatest(snap, s_lastGen)) {
             rms  = snap.raw_rms;
             peak = snap.raw_peak;
+            // v2.5.530 (ABI v22, defensa): un snapshot SIN sello de sesión
+            // (telemetry_session_id 0) y con niveles en 0 es de un efecto
+            // viejo o sin atribuir — NO es silencio real. Se descarta sin
+            // tocar lastRms/lastPeak: la huérfana no republica ceros y el
+            // resolver conserva los últimos niveles vivos hasta marcarlos
+            // STALE. Un snapshot sin sello CON niveles pasa igual (efecto
+            // viejo con música real); uno sellado en 0 pasa como silencio
+            // honesto de su sesión. No toca effectiveActiveRoute().
+            if (ivanna::omega_telemetry_session_id(snap) == 0 &&
+                !(rms > 1e-6f || peak > 1e-6f)) {
+                continue;
+            }
             // v2.5.476 (ABI v15) — bandas espectrales del efecto (RtBandMeter):
             // alimentan nativeGetAudioCharacteristics() (centroide/tonalidad/DYN).
             bandLo = snap.raw_band_low;

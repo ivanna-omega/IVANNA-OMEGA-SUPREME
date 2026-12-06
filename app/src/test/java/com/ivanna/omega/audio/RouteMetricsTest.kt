@@ -105,7 +105,46 @@ class RouteMetricsTest {
         assertEquals(MetricFreshness.FRESH, s.levelsFreshness)
     }
 
-    @Test fun engineOnlyMeansRouteAMotor() {
+    @Test fun engineRunningAloneMeansNoRoute() {
+        // v2.5.530 (regla de huérfanas): el motor encendido SOLO ya NO
+        // es evidencia de Ruta A. Antes este test consagraba lo
+        // contrario (engineRunning=true → ROUTE_A): con la app abierta
+        // + YouTube Music en Ruta B, el motor está encendido y eso
+        // fabricaba un "A + B (solapadas)" fantasma. Sin captura, sin
+        // beacon y sin unified fresco → NONE, DSP inactivo, sin niveles.
+        val s = RouteMetricsResolver.resolve(
+            RouteMetricsResolver.initial(),
+            input(engineRunning = true, unifiedActiveRoute = null, rms = 0.05f, peak = 0.2f)
+        )
+        assertFalse(s.dspActive)
+        assertEquals(ActiveRoute.NONE, s.activeRoute)
+        assertFalse(s.routeBConfirmed)
+        assertEquals(LevelsSource.NONE, s.levelsSource)
+        assertEquals(MetricFreshness.UNAVAILABLE, s.levelsFreshness)
+        assertNull(s.rms)
+        assertNull(s.peak)
+    }
+
+    @Test fun engineRunningWithStaleUnifiedZeroMeansNoRoute() {
+        // Motor encendido + unified==0 (NONE) + niveles en la entrada:
+        // sin beacon ni captura ni unified fresco → NONE, NO ROUTE_A,
+        // y los niveles NO se atribuyen a nadie (no se finge un 0).
+        val s = RouteMetricsResolver.resolve(
+            RouteMetricsResolver.initial(),
+            input(engineRunning = true, unifiedActiveRoute = 0, rms = 0.05f, peak = 0.2f)
+        )
+        assertFalse(s.dspActive)
+        assertEquals(ActiveRoute.NONE, s.activeRoute)
+        assertEquals(LevelsSource.NONE, s.levelsSource)
+        assertEquals(MetricFreshness.UNAVAILABLE, s.levelsFreshness)
+        assertNull(s.rms)
+    }
+
+    @Test fun freshUnifiedRouteAWithoutCaptureMeansRouteA() {
+        // unified==1 ES evidencia de Ruta A aunque no haya captura: es
+        // fresco por construcción (effectiveActiveRoute solo devuelve 1
+        // si nativeProcess corrió hace ≤2 s). El motor encendido solo
+        // acompaña, no decide.
         val s = RouteMetricsResolver.resolve(
             RouteMetricsResolver.initial(),
             input(engineRunning = true, unifiedActiveRoute = 1, rms = 0.05f, peak = 0.2f)
@@ -113,6 +152,27 @@ class RouteMetricsTest {
         assertTrue(s.dspActive)
         assertEquals(ActiveRoute.ROUTE_A, s.activeRoute)
         assertEquals(LevelsSource.ROUTE_A, s.levelsSource)
+        assertEquals(MetricFreshness.FRESH, s.levelsFreshness)
+    }
+
+    @Test fun orphanEngineRunningWithLiveRouteBIsRouteBNotBoth() {
+        // v2.5.530 — el caso vivo del 2026-12-06: app abierta (motor
+        // encendido) + YouTube Music sonando por Ruta B (beacon
+        // PROCESSING, unified==2, niveles vivos). La instancia huérfana
+        // no es Ruta A: el resultado es ROUTE_B, NUNCA BOTH.
+        val s = RouteMetricsResolver.resolve(
+            RouteMetricsResolver.initial(),
+            input(engineRunning = true, capturing = false, routeBProcessing = true,
+                unifiedActiveRoute = 2, rms = 0.0234f, peak = 0.0657f)
+        )
+        assertTrue(s.dspActive)
+        assertEquals(ActiveRoute.ROUTE_B, s.activeRoute)
+        assertTrue(s.routeBConfirmed)
+        assertTrue(s.routeBProcessing)
+        assertEquals(LevelsSource.ROUTE_B, s.levelsSource)
+        assertEquals(MetricFreshness.FRESH, s.levelsFreshness)
+        assertEquals(0.0234f, s.rms!!, 0f)
+        assertEquals(0.0657f, s.peak!!, 0f)
     }
 
     @Test fun beaconPlusCaptureIsBothWithLastPublisherAsLevelsSource() {

@@ -82,15 +82,16 @@ fun ControlTabScreen(
     // No depender de que otra ruta (dashboard legado o AdaptiveEngineScreen) haya
     // iniciado el sondeo: sin este ciclo el panel conserva el snapshot inicial 0/OFFLINE.
     DisposableEffect(adaptiveBack, context) {
-        // El panel depende de routeState para seleccionar la telemetría de Ruta A/B.
-        // Arrancar el monitor aquí hace que CONTROL sea autosuficiente incluso si
-        // IVANNAApplication no llegó a iniciar el singleton por una ruta de arranque
-        // alternativa; start() es idempotente y no crea un segundo poller.
+        // v2.5.530: el encabezado ya NO depende de routeState (la
+        // píldora de ruta sale del resolver, vía metrics.activeRoute).
+        // El monitor del pipeline sigue arrancando aquí porque la
+        // telemetría la leen otros componentes (AdaptiveBackend,
+        // IvannaBridgePlayer); start() es idempotente y no crea un
+        // segundo poller.
         IvannaUnifiedPipeline.start(context.applicationContext)
         adaptiveBack.startTelemetry()
         onDispose { adaptiveBack.stopTelemetry() }
     }
-    val routeState by com.ivanna.omega.audio.IvannaUnifiedPipeline.state.collectAsState()
     // ── Organismo (v2.5.506): interruptor maestro + indicador de estado ────
     // El controlador arranca solo al abrir la app (PersistedStateRestorer);
     // aquí solo se observa su estado y se cablean sus dos acciones.
@@ -339,7 +340,6 @@ fun ControlTabScreen(
         fusedProfileName = currentProfileName,
         metrics              = metrics,
         adaptiveTelemetry    = adaptiveTelemetry,
-        routeState           = routeState,
         onToggleCapture = onToggleCapture,
         onOpenFusion = onOpenAdaptiveTab,
         // ── Organismo (v2.5.506): interruptor maestro + indicador ──────────

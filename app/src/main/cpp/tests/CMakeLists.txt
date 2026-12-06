@@ -500,6 +500,30 @@ target_compile_options(test_p2_telemetry_mirror PRIVATE -Wall -Wextra)
 target_link_libraries(test_p2_telemetry_mirror PRIVATE GTest::gtest_main Threads::Threads)
 gtest_discover_tests(test_p2_telemetry_mirror PROPERTIES LABELS daemon)
 
+# ── test_530_local_telemetry_gate: 530 (2026-12-06, huérfana tapa niveles) ──
+# Dos instancias del efecto vivas (203/sesión 545 con música, 131/521 sin
+# ella) publicaban en el MISMO bus local; la huérfana en silencio
+# publicaba ceros en cada bloque y el último que escribe gana: medidores
+# en 0 con música sonando. omega_local_telemetry_gate.h (include/) fija
+# la decisión pura — instancia sin señal real NO publica; cada
+# publicación lleva el sello de su sesión (reserved_v16 como int32_t
+# telemetry_session_id, ABI v22) — y este test la fija sobre el bus REAL
+# (writer/reader seqlock + CRC32 en /tmp) más el cableado estructural
+# sobre omega_effect.cpp e ivanna_omega_jni.cpp (mismo patrón que
+# test_p2_telemetry_mirror + test_omega_effect_creation_block).
+add_executable(test_530_local_telemetry_gate
+  test_530_local_telemetry_gate.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../daemon/core/omega_control_bus.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../daemon/core/android_log_compat.cpp
+)
+target_include_directories(test_530_local_telemetry_gate PRIVATE .. ../include)
+target_compile_options(test_530_local_telemetry_gate PRIVATE -Wall -Wextra)
+target_link_libraries(test_530_local_telemetry_gate PRIVATE GTest::gtest_main Threads::Threads)
+target_compile_definitions(test_530_local_telemetry_gate PRIVATE
+  IVANNA_OMEGA_EFFECT_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../omega_effect.cpp"
+  IVANNA_OMEGA_JNI_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../jni/ivanna_omega_jni.cpp")
+gtest_discover_tests(test_530_local_telemetry_gate PROPERTIES LABELS daemon)
+
 # ── test_hmac_fail_closed: 522 (auditoría 521 §7 ítem 13) ─────────────────
 # El escritor publicaba snapshots con HMAC en ceros cuando no podía leer
 # la clave y el lector los aceptaba por CRC en silencio (fallo 519).

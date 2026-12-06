@@ -7,7 +7,6 @@ import com.ivanna.omega.audio.AdaptiveBackend
 import com.ivanna.omega.audio.AdaptiveMode
 import com.ivanna.omega.audio.IvannaBridgePlayer
 import com.ivanna.omega.audio.OmegaMetrics
-import com.ivanna.omega.audio.PipelineState
 import com.ivanna.omega.audio.RouteLifecycle
 import com.ivanna.omega.audio.RouteSelection
 import com.ivanna.omega.audio.VoiceProtectionManager
@@ -40,7 +39,6 @@ fun MainScaffold(
     onAdaptiveModeChange: (AdaptiveMode) -> Unit = {},
     adaptiveIntensity: Float = 50f,
     onAdaptiveIntensityChange: (Float) -> Unit = {},
-    routeState: PipelineState = PipelineState(),
     player: IvannaBridgePlayer,
     captureActive: Boolean = false,
     onToggleCapture: () -> Unit = {},
@@ -60,7 +58,6 @@ fun MainScaffold(
         onAdaptiveModeChange = onAdaptiveModeChange,
         adaptiveIntensity = adaptiveIntensity,
         onAdaptiveIntensityChange = onAdaptiveIntensityChange,
-        routeState = routeState,
         player = player,
         captureActive = captureActive,
         onToggleCapture = onToggleCapture,

@@ -49,7 +49,6 @@ import com.ivanna.omega.audio.ActiveRoute
 import com.ivanna.omega.audio.EffectsOffTransition
 import com.ivanna.omega.audio.IvannaEffectProfile
 import com.ivanna.omega.audio.OmegaMetrics
-import com.ivanna.omega.audio.PipelineState
 import com.ivanna.omega.audio.RealAcousticSensor
 import com.ivanna.omega.core.IvannaNativeLib
 import com.ivanna.omega.core.PersistedStateRestorer
@@ -422,7 +421,6 @@ fun IvannaControlPanel(
     onAdaptiveIntensityChange: (Float) -> Unit = {},
     voiceProtectionEnabled: Boolean = true,
     onVoiceProtectionChange: (Boolean) -> Unit = {},
-    routeState: PipelineState = PipelineState(),
     // F4b (v2.5.512, Lote 6) — Selector de ruta AUTO / Ruta A / Ruta B.
     // Lo hoistea ControlTabScreen desde RouteSelector.state; el panel
     // solo lo dibuja junto al EngineStatusCard (métricas).
@@ -989,7 +987,10 @@ fun IvannaControlPanel(
             spatialActive = spatialEnabled,
             autoMode = autoMode,
             omniLevel = omniLevel,
-            routeState = routeState,
+            // v2.5.530: la píldora de ruta del encabezado se alimenta de
+            // la salida del resolver (metrics.activeRoute), no del
+            // PipelineState crudo del nativo.
+            activeRoute = metrics.activeRoute,
             orbeActive = orbeAmount > 0f,
             holosActive = holosAmount > 0f,
             hyperActive = hyperAmount > 0f,

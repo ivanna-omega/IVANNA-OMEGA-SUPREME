@@ -57,7 +57,14 @@ internal fun OmniHeroHeader(
     spatialActive: Boolean,
     autoMode: Boolean,
     omniLevel: Float,
-    routeState: com.ivanna.omega.audio.PipelineState = com.ivanna.omega.audio.PipelineState(),
+    // v2.5.530: la píldora de ruta se alimenta de la salida del resolver
+    // (OmegaMetrics.shared.activeRoute: beacon + captura + unified
+    // fresco), NO del PipelineState crudo del nativo. El PipelineState
+    // decía ROUTE_A con solo el motor encendido y fabricaba "A + B
+    // (solapadas)" con YouTube Music en Ruta B; el resolver exige
+    // evidencia de procesamiento. "SIN AUDIO" solo cuando el resolver
+    // dice NONE/UNKNOWN sin fuente.
+    activeRoute: com.ivanna.omega.audio.ActiveRoute = com.ivanna.omega.audio.ActiveRoute.UNKNOWN,
     // v2.5.369: las funciones insignia activas por defecto (ORBE, HOLOS,
     // Φ, Volterra) también se ven aquí arriba — antes el héroe solo
     // mostraba OPE/NPE/BINAURAL/AUTO/RUTA y había que bajar dos tercios
@@ -145,15 +152,17 @@ internal fun OmniHeroHeader(
                 if (holosActive) StatusPill("HOLOS", NeonMagenta)
                 if (hyperActive) StatusPill("Φ", AuroraCyan)
                 if (volterraActive) StatusPill("VOLTERRA", AmberSignal)
-                val routeText = when (routeState.activeRoute) {
+                val routeText = when (activeRoute) {
                     com.ivanna.omega.audio.ActiveRoute.ROUTE_A -> "RUTA A"
                     com.ivanna.omega.audio.ActiveRoute.ROUTE_B -> "RUTA B"
+                    com.ivanna.omega.audio.ActiveRoute.BOTH -> "RUTA A+B"
                     else -> "SIN AUDIO"
                 }
                 // T2: sin ruta = texto secundario del sistema
                 // (onSurfaceVariant); el gris apagado legacy falla
                 // AA (4.07:1 sobre ObsidianVoid).
-                val routeAccent = if (routeState.activeRoute == com.ivanna.omega.audio.ActiveRoute.NONE)
+                val routeAccent = if (activeRoute == com.ivanna.omega.audio.ActiveRoute.NONE ||
+                    activeRoute == com.ivanna.omega.audio.ActiveRoute.UNKNOWN)
                     MaterialTheme.colorScheme.onSurfaceVariant else PhosphorGreen
                 StatusPill(routeText, routeAccent)
             }

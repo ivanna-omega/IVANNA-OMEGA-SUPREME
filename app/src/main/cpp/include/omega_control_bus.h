@@ -911,7 +911,20 @@ struct OmegaDspSnapshot {
     float    yamnet_music;
     int32_t  yamnet_class_id;
     float    yamnet_confidence;
-    uint32_t reserved_v16;     // reservado (0); mantiene sizeof múltiplo de 8
+    uint32_t reserved_v16;     // ABI v22 (v2.5.530): SELLO DE SESIÓN de
+                                 // telemetría (int32_t telemetry_session_id,
+                                 // ver omega_telemetry_session_id()): la
+                                 // sesión de AudioFlinger de la instancia
+                                 // del efecto que publicó este snapshot
+                                 // (0 = sin atribuir: snapshot viejo o del
+                                 // daemon, que lo deja en 0). Como INT con
+                                 // default 0 es seguro: los descartes
+                                 // previos de reutilizarlo eran por leerlo
+                                 // como FLOAT con default 1.0 (0.0 = campo
+                                 // apagado). Sin mover offsets ni cambiar
+                                 // sizeof (sigue 912); lo estampa el efecto
+                                 // en cada publicación al bus local, nunca
+                                 // el plano de control.
 
     // ── CONSERVACIÓN PERCEPTUAL (ABI v17, 2026-11-21) ─────────────────────
     // El árbitro de campo (fused/perceptual_conservation.hpp) en Ruta B:
@@ -1427,6 +1440,16 @@ static_assert(std::is_trivially_copyable<OmegaDspSnapshot>::value,
 // en 912 (crc32 en 876, hmac en 880..911, sin tail padding — el campo
 // nuevo ocupa el padding de v20).
 // neuro_adaptation en 872.
+// ABI v22 (nota, 2.5.530, 2026-12-06): SIN campo nuevo, SIN bump de
+// OMEGA_CTRL_VERSION (sigue 21) y SIN mover offsets: `reserved_v16`
+// (@784, siempre 0 hasta hoy) se reutiliza como sello de sesión de
+// telemetría (int32_t telemetry_session_id, 0 = sin atribuir; ver
+// omega_telemetry_session_id()). Como INT con default 0 es seguro: los
+// descartes previos de reutilizarlo eran por leerlo como FLOAT con
+// default 1.0 (0.0 = campo apagado y cambio de sonido en arranque).
+// Un snapshot viejo (reserved_v16 = 0) se lee como "sin atribuir",
+// igual que antes; un snapshot nuevo lleva la sesión de AudioFlinger
+// de la instancia que lo publicó. sizeof sigue 912.
 static_assert(sizeof(OmegaDspSnapshot) == 912, "ABI v21: sizeof debe ser 912");
 static_assert(offsetof(OmegaDspSnapshot, effect_frames) == 440, "ABI: effect_frames se movió");
 static_assert(offsetof(OmegaDspSnapshot, raw_rms) == 412, "ABI: raw_rms se movió");
@@ -1491,6 +1514,17 @@ static_assert(offsetof(OmegaDspSnapshot, fused_split_tonal_amount) == 868, "ABI 
 static_assert(offsetof(OmegaDspSnapshot, neuro_adaptation) == 872, "ABI v21: neuro_adaptation");
 static_assert(offsetof(OmegaDspSnapshot, crc32) == 876, "ABI v21: crc32");
 static_assert(offsetof(OmegaDspSnapshot, hmac) == 880, "ABI v21: hmac");
+
+// ABI v22 (nota, 2.5.530) — sello de sesión de la telemetría:
+// reserved_v16 (@784) leído como int32_t. 0 = sin atribuir (snapshot
+// del daemon o de un efecto viejo, que nunca lo estampa). El efecto lo
+// estampa con su sessionId de AudioFlinger en cada publicación al bus
+// local (omega_local_telemetry_gate.h); el puente JNI lo usa para
+// ignorar ceros sin atribuir. NO es un campo de control: el daemon no
+// lo escribe ni lo lee, y makeDefault()/makeNeutral() lo dejan en 0.
+inline int32_t omega_telemetry_session_id(const OmegaDspSnapshot& s) noexcept {
+    return static_cast<int32_t>(s.reserved_v16);
+}
 
 
 // ══════════════════════════════════════════════════════════════════════════════

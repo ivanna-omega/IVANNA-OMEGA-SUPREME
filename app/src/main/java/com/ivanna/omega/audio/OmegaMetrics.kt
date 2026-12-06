@@ -6,6 +6,11 @@ data class OmegaMetrics(
     var clipCount: Int = 0,
     var cpuPercent: Float = 0f,
     var latencyMs: Float = 0f,  // 0 = sin medición; el bus mmap / updateSharedLevels publica el valor real por bloque
+    // v2.5.530: true solo cuando una fuente REAL publicó la latencia
+    // (PlaybackCaptureService vía updateRefinedTelemetry, o
+    // updateSharedLatency). Sin ella la tarjeta ENGINE dice
+    // "no disponible", nunca 0.0ms fingido.
+    var latencyAvailable: Boolean = false,
     // FIX (UI mostraba 96 kHz aún con hardware a 48 kHz): el default estaba
     // hardcodeado a 96000 y OmegaMetrics sólo se actualiza dentro de
     // IvannaBridgePlayer.pollOmegaMetrics(), que sólo corre reproduciendo por
@@ -55,6 +60,12 @@ data class OmegaMetrics(
     var jitterMs: Float = 0f,
     var underrunCount: Int = 0,
     var dspLoadPercent: Float = 0f,
+    // v2.5.530: true solo cuando PlaybackCaptureService publicó la carga
+    // DSP real (AudioThreadBudgetGuard vía updateRefinedTelemetry). Sin
+    // ella la tarjeta ENGINE dice "no disponible", nunca 0% fingido.
+    // OJO: cpuPercent NUNCA se publica en el flujo compartido (siempre
+    // 0f), así que no es fuente válida.
+    var dspLoadAvailable: Boolean = false,
     var bufferHealthPercent: Float = 100f,
     var activeCodec: String = "—",
     var budgetBypasses: Int = 0,
@@ -129,6 +140,8 @@ data class OmegaMetrics(
             resyncCountShared = resyncs
             _shared.value = _shared.value.copy(
                 latencyMs = queueMs.coerceAtLeast(0f),
+                // v2.5.530: esta es una fuente real de latencia (Ruta A).
+                latencyAvailable = true,
                 resyncCount = resyncs
             )
         }
@@ -157,6 +170,12 @@ data class OmegaMetrics(
             val cur = _shared.value
             _shared.value = cur.copy(
                 latencyMs           = latencyMs           ?: cur.latencyMs,
+                // v2.5.530: un valor publicado aquí es una medición real
+                // (PlaybackCaptureService: latencia medida del controlador
+                // + carga DSP del guard). Sin publicación, la bandera se
+                // queda como estaba: nunca se finge disponibilidad.
+                latencyAvailable  = if (latencyMs != null) true else cur.latencyAvailable,
+                dspLoadAvailable  = if (dspLoadPercent != null) true else cur.dspLoadAvailable,
                 jitterMs            = jitterMs            ?: cur.jitterMs,
                 underrunCount       = underrunCount       ?: cur.underrunCount,
                 dspLoadPercent      = dspLoadPercent      ?: cur.dspLoadPercent,
