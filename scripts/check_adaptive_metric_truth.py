@@ -88,10 +88,14 @@ def main() -> int:
 
         # Route B telemetry must have a dedicated writer in audioserver even
         # while the daemon control reader is open, plus a dedicated app reader.
+        # v2.5.530: omega_publish_local_telemetry() ahora recibe ctx (no el
+        # snapshot): la puerta de señal y el sello de sesión viven dentro
+        # de ese único punto de paso, y los dos sitios (bloque por bloque
+        # y SET_PARAM) llaman omega_publish_local_telemetry(ctx).
         for needle in (
             "static ivanna::OmegaControlBus& omegaLocalTelemetryBus()",
             "omega_ensure_local_telemetry_bus()",
-            "omega_publish_local_telemetry(ctx->pendingSnap)",
+            "omega_publish_local_telemetry(ctx)",
             "g_omegaLocalTelemetryPublishBusy.test_and_set",
         ):
             if needle not in effect:
