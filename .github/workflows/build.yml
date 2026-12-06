@@ -406,24 +406,28 @@ jobs:
           echo "Keystores provisioned:"
           ls -la "$HOME/.android/debug.keystore" "$HOME/.config/.android/debug.keystore"
 
+      # DEMO (v2.5.529): con sabores `demo` + `full`, `assembleRelease`
+      # ya no existe: se construyen las dos variantes release.
       - name: Build APK (Gradle provisionado)
         run: |
           chmod +x gradlew
           set -o pipefail
-          gradle assembleRelease --no-daemon --stacktrace \
+          gradle assembleFullRelease assembleDemoRelease --no-daemon --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC" \
             -Dorg.gradle.caching=true 2>&1 | tee gradle_build.log || \
-          (echo "Retrying assembleDebug with --refresh-dependencies..." && \
-           gradle assembleRelease --no-daemon --stacktrace --refresh-dependencies \
+          (echo "Retrying assemble with --refresh-dependencies..." && \
+           gradle assembleFullRelease assembleDemoRelease --no-daemon --stacktrace --refresh-dependencies \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC" 2>&1 | tee gradle_build.log)
 
       # Gate obligatorio: el release no se publica si fallan las pruebas JVM
       # del APK. Las pruebas host y nativas no sustituyen estas regresiones Android.
+      # DEMO (v2.5.529): con sabores, `testReleaseUnitTest` ya no existe:
+      # corren las dos variantes release (full + demo).
       - name: JVM unit tests (gate obligatorio de release)
         run: |
           set -o pipefail
           rc=0
-          gradle testReleaseUnitTest --no-daemon --continue \
+          gradle testFullReleaseUnitTest testDemoReleaseUnitTest --no-daemon --continue \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC" 2>&1 | tee gradle_unit_tests.log || rc=${PIPESTATUS[0]}
           python3 - <<'PY'
           import glob, xml.etree.ElementTree as ET
@@ -470,22 +474,22 @@ jobs:
           exit 0
 
       # ── VALIDACIÓN EXTRA: detectar APK corrupto antes de artifact upload ──
+      # DEMO (v2.5.529): se validan los DOS APKs (full + demo) por su
+      # ruta de sabor; el `find | head -1` elegía uno al azar.
       - name: Validate Gradle APK CRC before staging
         run: |
           set -euo pipefail
 
-          APK_PATH=$(find app/build/outputs/apk -name "*.apk" -type f | head -1)
-
-          test -n "$APK_PATH" || {
-            echo "ERROR: no existe APK generado por Gradle"
-            exit 1
-          }
-
-          echo "APK generado:"
-          ls -lh "$APK_PATH"
-
-          echo "Validando ZIP interno:"
-          unzip -t "$APK_PATH"
+          for APK_PATH in app/build/outputs/apk/full/release/app-full-release.apk app/build/outputs/apk/demo/release/app-demo-release.apk; do
+            test -s "$APK_PATH" || {
+              echo "ERROR: no existe APK generado por Gradle: $APK_PATH"
+              exit 1
+            }
+            echo "APK generado:"
+            ls -lh "$APK_PATH"
+            echo "Validando ZIP interno:"
+            unzip -t "$APK_PATH"
+          done
 
           echo "Validación APK completada"
 
@@ -497,20 +501,31 @@ jobs:
       # desde un run de CI exitoso pese a que Gradle no fallaba nunca.
       # Mismo nivel de validación que ya se le exige a ivanna_daemon y
       # libomega_effect.so — no "cp si existe", el job muere si falta.
+      # DEMO (v2.5.529): se empaquetan los DOS APKs. El nombre canónico
+      # ivanna-omega-supreme-<SHA>.apk SIGUE siendo el FULL (es el que
+      # esperan update.json y los usuarios actuales); la demo lleva el
+      # infijo `-demo-`. apk_sha256.txt lleva el hash del full en la
+      # primera línea y el de la demo en la segunda (verify-release lee
+      # la primera para el full y la segunda para la demo).
       - name: Stage + validate APK artifact
         run: |
           set -euo pipefail
-          APK_PATH=$(find app/build/outputs/apk -name "*.apk" -type f | head -1)
-          test -n "$APK_PATH" || { echo "ERROR: gradle assembleRelease no produjo ningún .apk en app/build/outputs/apk/"; exit 1; }
-          test -s "$APK_PATH" || { echo "ERROR: $APK_PATH existe pero está vacío (0 bytes)"; exit 1; }
+          FULL_APK_PATH=app/build/outputs/apk/full/release/app-full-release.apk
+          DEMO_APK_PATH=app/build/outputs/apk/demo/release/app-demo-release.apk
+          test -s "$FULL_APK_PATH" || { echo "ERROR: gradle no produjo el APK full en $FULL_APK_PATH"; exit 1; }
+          test -s "$DEMO_APK_PATH" || { echo "ERROR: gradle no produjo el APK demo en $DEMO_APK_PATH"; exit 1; }
           # Validación real de que es un APK válido, no un archivo corrupto:
           # todo APK es un ZIP y DEBE contener AndroidManifest.xml en la raíz.
-          unzip -l "$APK_PATH" | grep -q "AndroidManifest.xml" || { echo "ERROR: $APK_PATH no contiene AndroidManifest.xml — APK corrupto"; exit 1; }
+          unzip -l "$FULL_APK_PATH" | grep -q "AndroidManifest.xml" || { echo "ERROR: APK full sin AndroidManifest.xml — APK corrupto"; exit 1; }
+          unzip -l "$DEMO_APK_PATH" | grep -q "AndroidManifest.xml" || { echo "ERROR: APK demo sin AndroidManifest.xml — APK corrupto"; exit 1; }
           APK_NAME="ivanna-omega-supreme-${GITHUB_SHA}.apk"
-          cp "$APK_PATH" "./$APK_NAME"
-          sha256sum "./$APK_NAME" | tee apk_sha256.txt
-          ls -lh "./$APK_NAME"
+          DEMO_APK_NAME="ivanna-omega-supreme-demo-${GITHUB_SHA}.apk"
+          cp "$FULL_APK_PATH" "./$APK_NAME"
+          cp "$DEMO_APK_PATH" "./$DEMO_APK_NAME"
+          sha256sum "./$APK_NAME" "./$DEMO_APK_NAME" | tee apk_sha256.txt
+          ls -lh "./$APK_NAME" "./$DEMO_APK_NAME"
           echo "APK_ARTIFACT_NAME=$APK_NAME" >> "$GITHUB_ENV"
+          echo "DEMO_APK_ARTIFACT_NAME=$DEMO_APK_NAME" >> "$GITHUB_ENV"
 
       # ── Seguridad anti-piratería fase 2: el APK debe llevar el asset ────
       # generateSoHashes (Gradle) escribe app/src/main/assets/ivanna_so_hashes.txt
@@ -526,16 +541,18 @@ jobs:
       - name: Validate ivanna_so_hashes.txt asset in APK (phase 2)
         run: |
           set -euo pipefail
-          APK_PATH=$(find app/build/outputs/apk -name "*.apk" -type f | head -1)
-          test -n "$APK_PATH" || { echo "ERROR: no existe APK generado por Gradle"; exit 1; }
-          unzip -l "$APK_PATH" | grep -q "assets/ivanna_so_hashes.txt" || { echo "ERROR: $APK_PATH no contiene assets/ivanna_so_hashes.txt — generateSoHashes no corrió o falló"; exit 1; }
-          echo "OK: APK contiene assets/ivanna_so_hashes.txt"
-          unzip -p "$APK_PATH" assets/ivanna_so_hashes.txt
-          EXPECTED=$(unzip -p "$APK_PATH" assets/ivanna_so_hashes.txt | awk '/libivanna_omega\.so/ {print $2}')
-          ACTUAL=$(unzip -p "$APK_PATH" lib/arm64-v8a/libivanna_omega.so | sha256sum | awk '{print $1}')
-          test -n "$EXPECTED" || { echo "ERROR: asset sin entrada para libivanna_omega.so"; exit 1; }
-          [ "$EXPECTED" = "$ACTUAL" ] || { echo "ERROR: hash .so en asset ($EXPECTED) != hash .so empaquetada ($ACTUAL) — IntegrityGate bloquearía la instalación release (ver 2026-11-09)"; exit 1; }
-          echo "OK: hash del asset coincide con la .so empaquetada ($ACTUAL)"
+          # DEMO (v2.5.529): el mismo chequeo en los DOS APKs (full + demo).
+          for APK_PATH in app/build/outputs/apk/full/release/app-full-release.apk app/build/outputs/apk/demo/release/app-demo-release.apk; do
+            test -s "$APK_PATH" || { echo "ERROR: no existe APK generado por Gradle: $APK_PATH"; exit 1; }
+            unzip -l "$APK_PATH" | grep -q "assets/ivanna_so_hashes.txt" || { echo "ERROR: $APK_PATH no contiene assets/ivanna_so_hashes.txt — generateSoHashes no corrió o falló"; exit 1; }
+            echo "OK: $APK_PATH contiene assets/ivanna_so_hashes.txt"
+            unzip -p "$APK_PATH" assets/ivanna_so_hashes.txt
+            EXPECTED=$(unzip -p "$APK_PATH" assets/ivanna_so_hashes.txt | awk '/libivanna_omega\.so/ {print $2}')
+            ACTUAL=$(unzip -p "$APK_PATH" lib/arm64-v8a/libivanna_omega.so | sha256sum | awk '{print $1}')
+            test -n "$EXPECTED" || { echo "ERROR: asset sin entrada para libivanna_omega.so"; exit 1; }
+            [ "$EXPECTED" = "$ACTUAL" ] || { echo "ERROR: hash .so en asset ($EXPECTED) != hash .so empaquetada ($ACTUAL) — IntegrityGate bloquearía la instalación release (ver 2026-11-09)"; exit 1; }
+            echo "OK: hash del asset coincide con la .so empaquetada ($ACTUAL)"
+          done
 
       # ── STAGING OBLIGATORIO: prohibido copiar "si existe", siempre ────
       # ── se copia el binario recién validado o el job muere. ────────────
@@ -929,31 +946,36 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Localizar el APK producido por Gradle — debe existir, tamaño >0
-          APK=$(find app/build/outputs/apk -name "*.apk" -type f | head -n 1)
-          [ -n "$APK" ] || { echo "ERROR: Gradle no produjo ningún APK"; exit 1; }
-          [ -s "$APK" ] || { echo "ERROR: APK existe pero está vacío"; exit 1; }
+          # DEMO (v2.5.529): los DOS APKs (full + demo) por su ruta de
+          # sabor. El nombre canónico sin infijo SIGUE siendo el FULL.
+          FULL_APK=app/build/outputs/apk/full/release/app-full-release.apk
+          DEMO_APK=app/build/outputs/apk/demo/release/app-demo-release.apk
+          for APK in "$FULL_APK" "$DEMO_APK"; do
+            [ -s "$APK" ] || { echo "ERROR: Gradle no produjo ningún APK: $APK"; exit 1; }
+            echo "APK origen: $APK  ($(du -h "$APK" | cut -f1))"
+            file "$APK"
+            # Validación ZIP — todo APK es un ZIP; debe contener AndroidManifest.xml
+            unzip -t "$APK"
+            unzip -l "$APK" | grep -q "AndroidManifest.xml" \
+              || { echo "ERROR: APK sin AndroidManifest.xml — corrupto"; exit 1; }
+          done
 
-          echo "APK origen: $APK  ($(du -h "$APK" | cut -f1))"
-          file "$APK"
-
-          # Validación ZIP — todo APK es un ZIP; debe contener AndroidManifest.xml
-          unzip -t "$APK"
-          unzip -l "$APK" | grep -q "AndroidManifest.xml" \
-            || { echo "ERROR: APK sin AndroidManifest.xml — corrupto"; exit 1; }
-
-          # Renombrar al nombre canónico versionado por SHA
+          # Renombrar a los nombres canónicos versionados por SHA
           APK_FINAL="ivanna-omega-supreme-${GITHUB_SHA}.apk"
-          cp "$APK" "./$APK_FINAL"
+          DEMO_APK_FINAL="ivanna-omega-supreme-demo-${GITHUB_SHA}.apk"
+          cp "$FULL_APK" "./$APK_FINAL"
+          cp "$DEMO_APK" "./$DEMO_APK_FINAL"
 
-          # Hash del archivo canónico (este es el que viaja como artefacto)
-          sha256sum "./$APK_FINAL" | tee apk_sha256.txt
+          # Hash de los archivos canónicos (estos son los que viajan como artefacto).
+          # Orden fijo: full primero, demo segundo (verify-release lee así el manifiesto).
+          sha256sum "./$APK_FINAL" "./$DEMO_APK_FINAL" | tee apk_sha256.txt
           echo "APK_ARTIFACT_NAME=$APK_FINAL" >> "$GITHUB_ENV"
+          echo "DEMO_APK_ARTIFACT_NAME=$DEMO_APK_FINAL" >> "$GITHUB_ENV"
 
           # Verificación cruzada inmediata — sha256sum -c lee el nombre del propio txt
           sha256sum -c apk_sha256.txt
 
-          echo "✓ APK verificado: $APK_FINAL"
+          echo "✓ APKs verificados: $APK_FINAL + $DEMO_APK_FINAL"
 
       - name: Prune old workflow artifacts to free storage quota
         continue-on-error: true
@@ -982,6 +1004,7 @@ jobs:
           gh release upload "$STAGE_TAG" \
             "ivanna-magisk-module-arm64-${GITHUB_SHA}.zip" \
             "ivanna-omega-supreme-${GITHUB_SHA}.apk" \
+            "ivanna-omega-supreme-demo-${GITHUB_SHA}.apk" \
             ivanna_daemon \
             libomega_effect_arm64.so \
             daemon_sha256.txt \
@@ -1086,9 +1109,20 @@ jobs:
           unzip -l "$APK_NAME" | grep -q "AndroidManifest.xml" || { echo "ERROR: APK publicado sin AndroidManifest.xml"; exit 1; }
           test -f apk_sha256.txt   || { echo "ERROR: manifiesto de hash del APK ausente"; exit 1; }
           H_APK_PUBLISHED=$(sha256sum "$APK_NAME" | awk '{print $1}')
-          H_APK_MANIFEST=$(awk '{print $1}' apk_sha256.txt)
+          H_APK_MANIFEST=$(awk 'NR==1 {print $1}' apk_sha256.txt)
           [ "$H_APK_PUBLISHED" = "$H_APK_MANIFEST" ] || { echo "ERROR FATAL: hash APK publicado != manifiesto apk_sha256.txt"; exit 1; }
           echo "APK OK: $APK_NAME ($(du -h "$APK_NAME" | cut -f1))"
+          # DEMO (v2.5.529): el segundo APK del bundle es la demo
+          # (nombre con infijo -demo-; su hash es la 2ª línea del manifiesto).
+          DEMO_APK_NAME="ivanna-omega-supreme-demo-${GITHUB_SHA}.apk"
+          test -f "$DEMO_APK_NAME" || { echo "ERROR: APK demo no publicado en el artefacto"; exit 1; }
+          test -s "$DEMO_APK_NAME" || { echo "ERROR: APK demo publicado pero vacío (0 bytes)"; exit 1; }
+          unzip -t "$DEMO_APK_NAME" || { echo "ERROR: APK demo publicado no pasa unzip -t"; exit 1; }
+          unzip -l "$DEMO_APK_NAME" | grep -q "AndroidManifest.xml" || { echo "ERROR: APK demo publicado sin AndroidManifest.xml"; exit 1; }
+          H_DEMO_PUBLISHED=$(sha256sum "$DEMO_APK_NAME" | awk '{print $1}')
+          H_DEMO_MANIFEST=$(awk 'NR==2 {print $1}' apk_sha256.txt)
+          [ "$H_DEMO_PUBLISHED" = "$H_DEMO_MANIFEST" ] || { echo "ERROR FATAL: hash APK demo publicado != manifiesto apk_sha256.txt"; exit 1; }
+          echo "APK demo OK: $DEMO_APK_NAME ($(du -h "$DEMO_APK_NAME" | cut -f1))"
 
           rm -f extracted_daemon
           unzip -p "$ZIPNAME" system/bin/ivanna_daemon > extracted_daemon
@@ -1288,13 +1322,16 @@ jobs:
           TAG="${{ steps.ver.outputs.version }}"
           ZIP_NAME="ivanna_omega_supreme_${TAG}.zip"
           APK_NAME="ivanna-omega-supreme-${GITHUB_SHA}.apk"
+          # DEMO (v2.5.529): el segundo APK del release es la demo
+          # (infijo -demo-). El nombre sin infijo SIGUE siendo el FULL.
+          DEMO_APK_NAME="ivanna-omega-supreme-demo-${GITHUB_SHA}.apk"
           FLYER_TAG="docs/release_media/ivanna_promo_flyer_${TAG}.png"
           FLYER_CANONICAL="docs/release_media/ivanna_promo_flyer.png"
           NOTES="Build automatico desde commit ${GITHUB_SHA} (run #${GITHUB_RUN_NUMBER})."
           STAGE_TAG="staging-${GITHUB_SHA}-${GITHUB_RUN_ID}"
 
           # Manifiesto de integridad publicado junto al Release (antes solo existia en el staging draft).
-          sha256sum "$ZIP_NAME" "$APK_NAME" > SHA256SUMS.txt
+          sha256sum "$ZIP_NAME" "$APK_NAME" "$DEMO_APK_NAME" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
           EXTRA_ASSETS=("SHA256SUMS.txt")
@@ -1302,7 +1339,7 @@ jobs:
           [ -f "$FLYER_CANONICAL" ] && EXTRA_ASSETS+=("$FLYER_CANONICAL")
 
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" "$ZIP_NAME" "$APK_NAME" "${EXTRA_ASSETS[@]}" \
+            gh release create "$TAG" "$ZIP_NAME" "$APK_NAME" "$DEMO_APK_NAME" "${EXTRA_ASSETS[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "IVANNA OMEGA SUPREME $TAG" \
@@ -1315,22 +1352,23 @@ jobs:
             IMMUTABLE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.immutable // false')
             if [ "$IMMUTABLE" = "true" ]; then
               ASSET_NAMES=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-              for required in "$ZIP_NAME" "$APK_NAME" "SHA256SUMS.txt"; do
+              for required in "$ZIP_NAME" "$APK_NAME" "$DEMO_APK_NAME" "SHA256SUMS.txt"; do
                 printf '%s\n' "$ASSET_NAMES" | grep -qxF "$required" || {
                   echo "::error title=publish-release::El release $TAG es inmutable y le falta $required para este build. Incrementa versionName/versionCode; bundle conservado en ${STAGE_TAG}."
                   exit 1
                 }
               done
-              echo "Release $TAG (inmutable) contiene ZIP, APK y checksums de este build; se verifican tamaños."
+              echo "Release $TAG (inmutable) contiene ZIP, APKs y checksums de este build; se verifican tamaños."
             else
               gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -E '^ivanna-omega-supreme-[0-9a-f]{40}\.apk$' | grep -v -F "$APK_NAME" | while read -r old; do gh release delete-asset "$TAG" "$old" --repo "$GITHUB_REPOSITORY" --yes; done || true
-              gh release upload "$TAG" "$ZIP_NAME" "$APK_NAME" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+              gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -E '^ivanna-omega-supreme-demo-[0-9a-f]{40}\.apk$' | grep -v -F "$DEMO_APK_NAME" | while read -r old; do gh release delete-asset "$TAG" "$old" --repo "$GITHUB_REPOSITORY" --yes; done || true
+              gh release upload "$TAG" "$ZIP_NAME" "$APK_NAME" "$DEMO_APK_NAME" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
               gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$NOTES"
             fi
           fi
 
           # Verificación posterior: lo publicado debe tener el mismo tamaño que lo local.
-          for f in "$ZIP_NAME" "$APK_NAME"; do
+          for f in "$ZIP_NAME" "$APK_NAME" "$DEMO_APK_NAME"; do
             REMOTE=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name==\"$f\") | .size")
             LOCAL=$(stat -c%s "$f")
             [ "$REMOTE" = "$LOCAL" ] || { echo "::error title=publish-release::$f en release=$REMOTE bytes, local=$LOCAL — artefacto desactualizado"; exit 1; }

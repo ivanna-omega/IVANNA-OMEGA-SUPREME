@@ -9,7 +9,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import com.ivanna.omega.demo.DemoGate
+import com.ivanna.omega.demo.DemoSilencer
+import com.ivanna.omega.demo.DemoStatus
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -54,6 +60,9 @@ import com.ivanna.omega.audio.EffectsOffTransition
 import com.ivanna.omega.audio.AdaptiveMode
 import com.ivanna.omega.neuromorphic.IvannaDspManager
 import com.ivanna.omega.ui.AdaptiveTelemetrySnapshot
+import com.ivanna.omega.ui.DemoBanner
+import com.ivanna.omega.ui.DemoExpiredScreen
+import com.ivanna.omega.ui.LicenseScreen
 import com.ivanna.omega.audio.toSnapshot
 import com.ivanna.omega.audio.ProfilesLoader
 import com.ivanna.omega.neuromorphic.PiLstmBridge
@@ -208,9 +217,32 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
         val sr = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
+        // ── DEMO (v2.5.529): LA PUERTA DEL AUDIO ─────────────────────
+        // Si la demo venció, NO se enciende nada de audio: ni DSP
+        // nativo, ni motor adaptativo, ni hilo Evo, ni control loop, ni
+        // backend, ni keepalive del daemon, ni renderer espacial. Sin
+        // fail-open: que se acabe es el punto. En el sabor full
+        // (BuildConfig.IS_DEMO = false) isExpired() es siempre false.
+        // La comprobación también corre en onResume y en la UI, porque
+        // la demo puede vencer con la app en segundo plano; y sobrevive
+        // a reinicios del proceso porque el inicio vive guardado, no
+        // en memoria. La validación de licencia NO se bloquea (abajo):
+        // el usuario tiene que poder activar su código.
+        val demoExpired = DemoGate.fromContext(applicationContext).isExpired()
+        // DEMO (v2.5.529): si venció, además de no encender nada, se
+        // empuja el bypass al daemon para que el audio deje de
+        // procesarse con el último estado guardado (el daemon guarda
+        // lo último que se le empujó). Best-effort: si el nativo no
+        // está cargado, solo queda en el log.
+        if (demoExpired) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                DemoSilencer.pushBypass(applicationContext)
+            }
+        }
         // La inicialización JNI/DSP puede tardar al cargar el motor o despertar
         // hilos nativos. No bloquear el hilo de UI: hacerlo en IO para evitar
         // jank/ANR en el primer frame. El sample rate sigue siendo el del HAL.
+        if (!demoExpired) {
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { DSPBridge.init(sr) }
             // 2.5.523 C5 (HCR prendido sí o sí): auto-carga del perfil HCR
@@ -269,19 +301,29 @@ class MainActivity : ComponentActivity() {
                 com.ivanna.omega.audio.IvannaControlLoop.start()
             }
         }
+        } // fin de la puerta demo (todo el arranque de audio)
         // FIX (root / sin root): elige el backend real de procesado. En
         // dispositivos sin root arranca el camino AudioEffect +
         // DynamicsProcessing en vez de escribir a un daemon inexistente.
-        com.ivanna.omega.audio.AudioBackendSelector.start(applicationContext)
+        // (Puerta demo: con la demo vencida no hay backend que elegir.)
+        if (!demoExpired) {
+            com.ivanna.omega.audio.AudioBackendSelector.start(applicationContext)
+        }
         // FIX (socket DESCONECTADO tras boot): startKeepalive() existía pero
         // NADIE lo invocaba — el hilo de probe cada 5 s nunca arrancaba y el
         // panel Magisk quedaba en DESCONECTADO hasta pulsar RECONECTAR a mano.
         // Se arranca aquí: el bridge se auto-reconecta en cuanto el daemon
         // bindea, sin intervención del usuario.
-        OmegaEngineBridge.startKeepalive()
+        // (Puerta demo: con la demo vencida no hay daemon que vigilar.)
+        if (!demoExpired) {
+            OmegaEngineBridge.startKeepalive()
+        }
         // Idempotente: si el renderer HRTF se liberó (cierre real de la Activity con el proceso vivo) se
         // vuelve a crear aquí; si ya está listo o en curso no hace nada.
-        com.ivanna.omega.spatial.IvannaSpatialManager.init(applicationContext)
+        // (Puerta demo: con la demo vencida no se crea el renderer.)
+        if (!demoExpired) {
+            com.ivanna.omega.spatial.IvannaSpatialManager.init(applicationContext)
+        }
         // LICENCIAS (v2.5.446): validación al arrancar, en IO, sin bloquear
         // la UI ni el audio. Fail-open con caché: si no hay red o el
         // servidor no responde, la app sigue funcionando como hoy.
@@ -309,10 +351,15 @@ class MainActivity : ComponentActivity() {
         // permitido. Respeta el interruptor maestro (OFF = no arranca) y
         // re-programa el trabajo T8. Síncrono a propósito: el inicio del
         // FGS debe pedirse mientras la app está en primer plano.
-        runCatching {
-            com.ivanna.omega.organism.OrganismController.start(applicationContext)
-        }.onFailure {
-            android.util.Log.w("IVANNA.Organism", "No se pudo re-asegurar el organismo en onResume", it)
+        // DEMO (v2.5.529): con la demo vencida tampoco se re-asegura el
+        // organismo (micrófono). Se vuelve a comprobar aquí, no solo al
+        // arrancar, porque la demo puede vencer con la app en segundo plano.
+        if (!DemoGate.fromContext(applicationContext).isExpired()) {
+            runCatching {
+                com.ivanna.omega.organism.OrganismController.start(applicationContext)
+            }.onFailure {
+                android.util.Log.w("IVANNA.Organism", "No se pudo re-asegurar el organismo en onResume", it)
+            }
         }
         // F5a (v2.5.512, Lote 7) — re-armar el ciclo de re-attach de Ruta B
         // en cada vuelta a primer plano, junto al re-aseguro del Organismo
@@ -327,14 +374,26 @@ class MainActivity : ComponentActivity() {
         // cuando el Organismo está ON, así que programarlo aquí no duplica
         // el ciclo. La puerta del selector (Ruta A) la consulta cada camino
         // del ciclo: el re-arme nunca re-acopla con Ruta A seleccionada.
-        runCatching {
-            val app = application as com.ivanna.omega.core.IVANNAApplication
-            app.globalEffectManager.rearmWatchdog()
-            if (!com.ivanna.omega.organism.OrganismController.isEnabled(applicationContext)) {
-                com.ivanna.omega.audio.RouteBReattachScheduler.schedule(applicationContext)
+        // DEMO (v2.5.529): con la demo vencida tampoco se re-arma el
+        // ciclo de re-attach de Ruta B (misma comprobación que arriba).
+        if (!DemoGate.fromContext(applicationContext).isExpired()) {
+            runCatching {
+                val app = application as com.ivanna.omega.core.IVANNAApplication
+                app.globalEffectManager.rearmWatchdog()
+                if (!com.ivanna.omega.organism.OrganismController.isEnabled(applicationContext)) {
+                    com.ivanna.omega.audio.RouteBReattachScheduler.schedule(applicationContext)
+                }
+            }.onFailure {
+                android.util.Log.w("IVANNA.RouteB", "No se pudo re-armar el watchdog de Ruta B en onResume", it)
             }
-        }.onFailure {
-            android.util.Log.w("IVANNA.RouteB", "No se pudo re-armar el watchdog de Ruta B en onResume", it)
+        }
+        // DEMO (v2.5.529): si la demo venció con la app en segundo
+        // plano, el sonido que quedó sonando se apaga empujando el
+        // bypass al daemon (el mismo empujón de onCreate).
+        if (DemoGate.fromContext(applicationContext).isExpired()) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                DemoSilencer.pushBypass(applicationContext)
+            }
         }
     }
 
@@ -465,6 +524,35 @@ fun OmegaApp() {
     // este archivo siguen resolviendo igual.
     IvannaMagistralTheme {
         val context = LocalContext.current
+        // DEMO (v2.5.529): estado del reloj, comprobado al entrar y en
+        // cada vuelta a primer plano (la demo puede vencer con la app
+        // en segundo plano). En full es NotADemo y no se muestra nada.
+        val demoGate = remember { DemoGate.fromContext(context.applicationContext) }
+        var demoStatus by remember { mutableStateOf(demoGate.status()) }
+        // DEMO (v2.5.529): desde la pantalla de bloqueo se puede abrir
+        // "Mi licencia" sin salir del bloqueo.
+        var showLicenseFromLock by remember { mutableStateOf(false) }
+        val demoLifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(demoLifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) demoStatus = demoGate.status()
+            }
+            demoLifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { demoLifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+        // DEMO (v2.5.529): si el estado pasa de vencida a desbloqueada
+        // por licencia, la Activity se recrea UNA sola vez: onCreate
+        // vuelve a correr y arranca el audio como un arranque normal
+        // (en este proceso el motor nunca se encendió).
+        var wasDemoExpired by remember { mutableStateOf(false) }
+        LaunchedEffect(demoStatus) {
+            if (demoStatus is DemoStatus.Expired) {
+                wasDemoExpired = true
+            } else if (demoStatus is DemoStatus.Licensed && wasDemoExpired) {
+                wasDemoExpired = false
+                (context as? android.app.Activity)?.recreate()
+            }
+        }
         // Revisor de actualizaciones (v2.5.444): al abrir la app revisa el
         // latest release de GitHub (como mucho una vez al día) y, si hay
         // versión nueva, muestra el diálogo "Nueva versión disponible"
@@ -610,6 +698,27 @@ fun OmegaApp() {
         // es AnimationSpec<Float> y solo sirve al fade; el slide exige
         // AnimationSpec<IntOffset>. Misma duración, mismo easing, cero
         // overshoot en ambos (un tween nunca rebota).
+        // DEMO (v2.5.529): si venció, la pantalla de bloqueo sustituye
+        // a TODA la navegación (no hay forma de llegar a los controles
+        // ni a la música), SALVO la pantalla "Mi licencia": quien ya
+        // compró mete su código ahí y la licencia válida levanta el
+        // bloqueo sin reinstalar. Si sigue viva, la tira de horas
+        // restantes va sobre la pantalla principal, encima de todo.
+        if (demoStatus is DemoStatus.Expired) {
+            if (showLicenseFromLock) {
+                LicenseScreen(onBack = {
+                    showLicenseFromLock = false
+                    demoStatus = demoGate.status()
+                })
+            } else {
+                DemoExpiredScreen(onOpenLicense = { showLicenseFromLock = true })
+            }
+        } else {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (demoStatus is DemoStatus.Active) {
+                DemoBanner(status = demoStatus as DemoStatus.Active)
+            }
+            Box(modifier = Modifier.weight(1f, fill = true)) {
         NavHost(
             nav,
             startDestination = "dashboard",
@@ -873,6 +982,10 @@ fun OmegaApp() {
                     onOpenFusion = { nav.navigate(IvannaRoute.FUSED_OPERATORS) },
                     onOpenFisicaNueva = { nav.navigate(IvannaRoute.FISICA_NUEVA) }
                 )
+            }
+            // LICENCIA (v2.5.529): en AMBOS sabores, desde SISTEMA → Mi licencia.
+            composable(IvannaRoute.LICENSE) {
+                LicenseScreen(onBack = { nav.popBackStack() })
             }
             composable("profiles") {
                 val context = LocalContext.current
@@ -1257,6 +1370,9 @@ fun OmegaApp() {
                                 com.ivanna.omega.ui.ShmFarrowArbitratorAxisScreen(onBack = { nav.popBackStack() })
                 }
             }
+        }
+            }
+        }
         }
     }
 }

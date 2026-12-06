@@ -112,6 +112,19 @@ class BootRestoreReceiver : BroadcastReceiver() {
     private fun doRestore(context: Context) {
         if (restored) return
 
+        // DEMO (v2.5.529): con la demo vencida NO se restaura el
+        // estado DSP tras el reinicio: el daemon se queda en sus
+        // valores por defecto (sin procesar) y el audio no vuelve
+        // solo. La mirada no registra el primer arranque (peek):
+        // el reloj de 24 h solo corre desde que se abre la app.
+        // Una licencia válida guardada levanta el bloqueo igual
+        // que en MainActivity.
+        if (com.ivanna.omega.demo.DemoGate.fromContext(context).peekExpired()) {
+            Log.i(TAG, "demo vencida: no se restaura el estado DSP tras boot")
+            restored = true
+            return
+        }
+
         // SR real del hardware: hardcodear 48 kHz desincronizaba el DSP del
         // HAL en dispositivos que corren a 96/192 kHz tras boot (mismas
         // consecuencias que el fix de IVANNAApplication: EQ desplazado,

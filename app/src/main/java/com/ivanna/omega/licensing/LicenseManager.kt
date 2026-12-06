@@ -50,6 +50,9 @@ class LicenseManager(
     fun baseUrl(): String =
         store.getBaseUrlOverride()?.trimEnd('/') ?: LicenseConfig.DEFAULT_BASE_URL
 
+    /** true si el usuario ya guardó un código (válido o no, comprobado o no). */
+    fun hasSavedKey(): Boolean = store.getLicenseKey() != null
+
     /** Guarda la clave que escribe el usuario. false = forma inválida. */
     fun saveLicenseKey(rawInput: String): Boolean {
         val canonical = LicenseKeyUtils.normalizeLicenseKey(rawInput) ?: return false

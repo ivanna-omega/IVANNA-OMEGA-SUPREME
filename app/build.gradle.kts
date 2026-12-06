@@ -45,6 +45,39 @@ android {
         }
     }
 
+    // ── SABORES demo / full (v2.5.529) ───────────────────────────────
+    // flavorDimension "edition": dos ediciones de la misma app.
+    //   demo = demostración de 24 h (reloj + bloqueo + aviso, ver
+    //        com.ivanna.omega.demo.DemoGate). MISMO applicationId que
+    //        full, a propósito: al instalar la versión completa encima
+    //        de la demo, Android lo trata como actualización y la llave
+    //        de licencia guardada sobrevive (si el demo llevara
+    //        applicationIdSuffix, la full sería otra app con otros
+    //        datos y la clave habría que volver a meterla). Lo que se
+    //        pierde con el mismo applicationId es tener demo y full
+    //        instaladas a la vez; para v1 es lo deseado (la full
+    //        sustituye a la demo). El bloqueo de demo vencida NO se
+    //        aplica en full aunque queden datos de demo (DemoGate lo
+    //        decide por el sabor, no por los datos).
+    //   full = comportamiento actual, SIN cambios de conducta.
+    // BuildConfig.IS_DEMO expone el sabor al código (true en demo).
+    // Las variantes pasan a ser demoDebug / demoRelease / fullDebug /
+    // fullRelease; los APK salen en
+    // app/build/outputs/apk/demo/release/ y .../full/release/.
+    // La CI debe construir assembleDemoRelease + assembleFullRelease
+    // (assembleRelease ya no existe con sabores).
+    flavorDimensions("edition")
+    productFlavors {
+        create("demo") {
+            dimension = "edition"
+            buildConfigField("boolean", "IS_DEMO", "true")
+        }
+        create("full") {
+            dimension = "edition"
+            buildConfigField("boolean", "IS_DEMO", "false")
+        }
+    }
+
     // ── RIESGO DE FIRMA (auditoría 2026-11-10; NO cambiar sin decisión de Esse) ──
     // La config `release` de abajo hace `initWith(debug)`: si NO existe una
     // llave de distribución (env/property KEYSTORE_FILE), el build release se
@@ -337,7 +370,7 @@ tasks.named("preBuild") { dependsOn("generateSecurityPins") }
 // el APK contenga el asset (ver .github/workflows/build.yml).
 androidComponents {
     onVariants { variant ->
-        val variantName = variant.name // "debug" / "release" (sin flavors)
+        val variantName = variant.name // "demoRelease" / "fullRelease" / "demoDebug" / "fullDebug" (con sabores)
         val capName = variantName.replaceFirstChar { it.uppercase() }
         val genTask = tasks.register<Exec>("generateSoHashes$capName") {
             dependsOn("externalNativeBuild$capName")
@@ -354,8 +387,12 @@ androidComponents {
             // strip<Variant>DebugSymbols); si no existe (debug no strippea),
             // se usa el intermedio de CMake.
             dependsOn(tasks.matching { it.name == "strip${capName}DebugSymbols" })
+            // (v2.5.529, sabores): la carpeta de CMake se llama por
+            // variante tal cual ("demoRelease"), NO en minúsculas
+            // ("demorelease" no existe). Antes valía el lowercase
+            // porque solo había "release"/"debug".
             val cmakeSoPath = layout.buildDirectory.file(
-                "intermediates/cmake/${variantName.lowercase()}/obj/arm64-v8a/libivanna_omega.so"
+                "intermediates/cmake/${variantName}/obj/arm64-v8a/libivanna_omega.so"
             )
             val outFile = file("${projectDir}/src/main/assets/ivanna_so_hashes.txt")
             // FIX (2026-11-09, CI run 42583087688): NO declarar la .so
@@ -391,7 +428,9 @@ androidComponents {
                 val stripped = candidates.firstOrNull { "stripped_native_libs" in it.path }
                 val so = when {
                     stripped != null -> stripped
-                    variantName == "release" -> throw GradleException(
+                    // (v2.5.529, sabores): "release" ahora es
+                    // "demoRelease"/"fullRelease".
+                    variantName.endsWith("Release") -> throw GradleException(
                         "generateSoHashes: no se encontró libivanna_omega.so bajo stripped_native_libs. " +
                         "Candidatos en ${buildDir.absolutePath}: " +
                         (candidates.joinToString(", ") { it.absolutePath }.ifEmpty { "(ninguno)" }) +

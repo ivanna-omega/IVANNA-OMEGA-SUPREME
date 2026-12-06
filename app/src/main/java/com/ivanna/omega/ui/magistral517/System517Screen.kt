@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -115,6 +116,10 @@ fun System517Screen(
         QuickLinkCard517("Mi equipo", "Salida · Bocinas · Perfil Genezi · Hi-Res", Icons.Filled.Headphones, Accent517.cyan) { onOpenOuter(IvannaRoute.MI_EQUIPO) }
         QuickLinkCard517("Salud del sistema", "Magisk · Ruta B · Térmica · Latencia", Icons.Filled.Assessment, Accent517.amber) { onOpenOuter(IvannaRoute.SALUD_SISTEMA) }
         QuickLinkCard517("Aprende", "La guía en español · Glosario · Qué es cada control", Icons.Filled.School, Accent517.green) { onOpenOuter(IvannaRoute.APRENDE) }
+        // LICENCIA (v2.5.529): en AMBOS sabores. Quien compra el código
+        // en demo lo activa aquí, sin reinstalar; la full lee la misma
+        // clave guardada (mismo applicationId).
+        QuickLinkCard517("Mi licencia", "Código de activación · Plan · Caducidad", Icons.Filled.VpnKey, Accent517.gold) { onOpenOuter(IvannaRoute.LICENSE) }
 
         // ── 2 · Equipo y sala ─────────────────────────────────────────────
         SectionHeader517(

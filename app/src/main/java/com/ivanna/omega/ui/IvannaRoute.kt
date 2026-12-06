@@ -70,6 +70,11 @@ object IvannaRoute {
     const val SALUD_SISTEMA     = "salud_sistema"
     const val APRENDE           = "aprende"
 
+    // ── Licencia (v2.5.529) ──────────────────────────────────────────
+    // Pantalla "Mi licencia" (código de activación, plan, caducidad):
+    // en AMBOS sabores, desde SISTEMA → Mi licencia.
+    const val LICENSE = "licencia"
+
     // ── Organización UI MAGISTRAL (2026-11-30) — Home = Sonido ───────────
     // Tres tabs (SONIDO / MÚSICA / SISTEMA); FUSIÓN es la cadena de Home, no
     // un tab. CONTROL clásico conserva su panel entero en CONTROL_CLASICO
