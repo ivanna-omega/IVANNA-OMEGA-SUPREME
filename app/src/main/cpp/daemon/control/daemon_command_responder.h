@@ -2358,6 +2358,11 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         p.hyperPreset = num("hyperPreset");
         p.hyperXtcEnabled = num("hyperXtcEnabled");
         p.volterraEnabled = num("volterraEnabled");
+        // masterBypass (2.5.531, R2): campo de MODO — el neutro del
+        // sistema lo escribe por este canal para silenciar sin matar los
+        // overrides por socket; sin esta línea el sistema no podía apagar
+        // (quedaba NaN) y el silencio solo llegaba por SET_BYPASS.
+        p.masterBypass = num("masterBypass");
         // Física Nueva (ABI v14, Fase 2, v2.5.472): los 17 controles
         // NewPhysicsControls. Claves camelCase, mismo patrón que
         // orbeAmount/holosAmount/hyperAmount (las pone la app en

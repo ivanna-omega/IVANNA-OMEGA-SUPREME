@@ -201,8 +201,10 @@ TEST(LocalTelemetryGate530, WiringInOmegaEffect) {
     // 1. La sesión se guarda en el contexto al crear el efecto.
     EXPECT_NE(src.find("int32_t sessionId = 0;"), std::string::npos);
     EXPECT_NE(src.find("ctx->sessionId = sessionId;"), std::string::npos);
-    // 2. Las DOS publicaciones al bus local pasan por la puerta con el ctx.
-    EXPECT_EQ(countOccurrences(src, "omega_publish_local_telemetry(ctx)"), 2u);
+    // 2. Las TRES publicaciones al bus local pasan por la puerta con el ctx
+    // (2.5.531: la tercera es omega_effect_telemetry_only_block, la sesión
+    // propia solo-telemetría, que mide y publica sin DSP).
+    EXPECT_EQ(countOccurrences(src, "omega_publish_local_telemetry(ctx)"), 3u);
     EXPECT_EQ(countOccurrences(src, "omega_publish_local_telemetry(ctx->pendingSnap)"), 0u);
     // 3. La puerta + sello viven en la función común de publicación.
     EXPECT_NE(src.find("omega_local_telemetry_prepare_publish(ctx->pendingSnap, ctx->sessionId)"),

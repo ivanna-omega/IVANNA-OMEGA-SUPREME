@@ -73,8 +73,10 @@ TEST(HcrSnapshotBusRoundTrip, DefaultsActive20Adopted) {
     ASSERT_TRUE(publishAndAdopt(path, HcrControlsV2::defaultsActive20(),
                                 &adopted, &lastSeenGen));
     EXPECT_EQ(adopted.controls.enabled, 1u);
+    // 2.5.531: la política activa es 2.1 (Genezi); defaultsActive20 es
+    // nombre LEGACY, su layout es kStereo2_1.
     EXPECT_EQ(adopted.controls.layout,
-              static_cast<uint32_t>(HcrLayout::kStereo2_0));
+              static_cast<uint32_t>(HcrLayout::kStereo2_1));
     EXPECT_EQ(adopted.controls.mode, static_cast<uint32_t>(HcrMode::kFocus));
     EXPECT_FLOAT_EQ(adopted.controls.temporalMix, 35.0f);
     EXPECT_GT(lastSeenGen, 0u);

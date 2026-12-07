@@ -241,11 +241,10 @@ struct HcrControlsV2 {
     // 2.5.531 — sistema 2.1 (topología Genezi kStereo2_1): 2 canales de
     // salida + sub. «2.0» = 2 canales de salida; «2.1» = sistema de
     // bocinas con sub. El nombre defaultsActive20 es LEGACY (venía de
-    // 2.0); la política ACTIVA es 2.1. BLOQUEO CONOCIDO 531: el gate de
-    // FusedChain::refreshHcrPlan (fused_chain.cpp, fuera de este archivo)
-    // solo acepta Auto/2.0 y desarma HCR con layout 2.1 — ese gate debe
-    // aceptar kStereo2_1 antes de que la 531 suene en Ruta A (el
-    // renderer ya lo acepta y el JNI también).
+    // 2.0); la política ACTIVA es 2.1. RESUELTO en la 531: el gate de
+    // FusedChain::refreshHcrPlan ya acepta kStereo2_1 (fused_chain.cpp),
+    // así que la 531 suena en Ruta A con layout 2.1 (el renderer y el
+    // JNI también lo aceptan).
     [[nodiscard]] static HcrControlsV2 defaultsActive20() noexcept {
         HcrControlsV2 c{};
         c.enabled = 1;

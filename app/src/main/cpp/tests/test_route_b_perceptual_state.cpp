@@ -140,11 +140,14 @@ int main() {
         check(snap.holos_eq_freq == 20.f, "clamp: eqFreq 1 -> 20");
     }
 
-    // 5. Alias de claves del servidor viejo.
+    // 5. Alias de claves del servidor viejo. Las 4 claves son campos del
+    // cerebro, así que el comando va con sender "brain": en AUTO la R1
+    // las rechazaría de cualquier otro remitente, y lo que se prueba aquí
+    // es el MAPEO de alias, no la R1.
     {
         CommandPlaneState st;
         const std::string r = handleCommand(
-            "{\"action\":\"SET_PERCEPTUAL_STATE\",\"exciterReduction\":0.3,"
+            "{\"action\":\"SET_PERCEPTUAL_STATE\",\"sender\":\"brain\",\"exciterReduction\":0.3,"
             "\"highCut\":18000.0,\"loudnessTargetLuFS\":-14.0,"
             "\"antiDolbyIntensity\":0.9,\"upmixingEnabled\":1.0,"
             "\"upmixingImmersivity\":0.8}",
