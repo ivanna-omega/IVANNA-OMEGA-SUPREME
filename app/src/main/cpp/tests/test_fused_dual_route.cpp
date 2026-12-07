@@ -84,8 +84,12 @@ TEST(FusedDualRoute, BothRoutesExecuteAllOperators) {
     routeB.setRouteTag("RutaB");
     routeA.prepare(kFs);
     routeB.prepare(kFs);
-    routeA.setControls(routeAControls());
-    routeB.setControls(routeBControls());
+    FusedControls cA = routeAControls();
+    cA.resonator.amount = 0.5f;  // 7. CUERPO RESONANTE (2.5.532).
+    FusedControls cB = routeBControls();
+    cB.resonator.amount = 0.5f;  // 7. CUERPO RESONANTE (2.5.532).
+    routeA.setControls(cA);
+    routeB.setControls(cB);
     std::vector<double> lA = tone(n), rA = tone(n);
     std::vector<double> lB = tone(n), rB = tone(n);
     routeA.process(lA.data(), rA.data(), static_cast<int>(n));

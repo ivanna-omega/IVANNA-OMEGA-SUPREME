@@ -9,7 +9,7 @@
 //     cada forma de Applied == 0 — nunca un 0% mudo — y APPLYING solo
 //     cuando el contador avanza.
 //  2. La FusedChain SÍ aplica cuando corre: con controles enganchados
-//     (7/7 operadores no neutros) appliedOperatorCount() == 7 y los
+//     (8/8 operadores no neutros) appliedOperatorCount() == 8 y los
 //     activeBlocks crecen; en neutro es 0. El 0% no es la cadena.
 //  3. Reproducción del bug con el ADE real: con música (métricas Ruta B)
 //     el motor publica estados, pero si nadie los consume (escucha por
@@ -181,20 +181,22 @@ TEST(AppliedStatus, RmsAgeNeverIsPreserved) {
     EXPECT_EQ(st.rmsSource, 0);
 }
 
-// ── 2. FusedChain: con controles enganchados aplica 7/7; en neutro 0 ──────
+// ── 2. FusedChain: con controles enganchados aplica 8/8; en neutro 0 ──────
 
 TEST(AppliedStatus, FusedChainAppliesWhenEngaged) {
     FusedChain chain;
     chain.prepare(kFs);
-    chain.setControls(engagedControls());
+    FusedControls c = engagedControls();
+    c.resonator.amount = 0.5f;  // 7. CUERPO RESONANTE (2.5.532).
+    chain.setControls(c);
     std::vector<double> l(4800), r(4800);
     fillToneDouble(l.data(), l.size(), kFs, 1000.0, 0.5);
     fillToneDouble(r.data(), r.size(), kFs, 1000.0, 0.5);
     chain.process(l.data(), r.data(), static_cast<int>(l.size()));
-    EXPECT_EQ(chain.appliedOperatorCount(), 7);
+    EXPECT_EQ(chain.appliedOperatorCount(), 8);
     const FusedChainStats s = chain.stats();
     EXPECT_GT(s.totalBlocks, 0u);
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         EXPECT_GT(s.activeBlocks[i], 0u) << "operador " << i << " sin bloques activos";
         EXPECT_EQ(s.activeBlocks[i], s.blocksProcessed[i]) << "operador " << i;
     }

@@ -197,7 +197,9 @@ TEST(FusedChain, NeutralGainUnity) {
 TEST(FusedChain, AllOperatorsExecute) {
     FusedChain chain;
     chain.prepare(kFs);
-    chain.setControls(engagedControls());
+    FusedControls c = engagedControls();
+    c.resonator.amount = 0.5f;  // 7. CUERPO RESONANTE (2.5.532): sin él activeBlocks[7] es 0.
+    chain.setControls(c);
     const std::size_t n = 4800;
     std::vector<double> l = tone(n), r = tone(n);
     chain.process(l.data(), r.data(), static_cast<int>(n));
