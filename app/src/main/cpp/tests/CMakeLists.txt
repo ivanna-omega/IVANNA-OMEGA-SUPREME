@@ -1344,6 +1344,22 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_holos_green_kernel PROPERTIES LABELS spatial)
 
+# CUERPO RESONANTE — síntesis física de percusión (2.5.532). Mismo patrón
+# que test_holos_green_kernel: solo la fuente DSP que no está en
+# ivanna_dsp_under_test.
+add_executable(test_modal_resonator
+  test_modal_resonator.cpp
+  ../spatial/ModalResonator.cpp
+)
+target_link_libraries(test_modal_resonator PRIVATE GTest::gtest_main ivanna_dsp_under_test)
+target_include_directories(test_modal_resonator PRIVATE .. ../include host_stubs)
+target_compile_options(test_modal_resonator PRIVATE -Wall -Wextra)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_modal_resonator PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_modal_resonator PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_modal_resonator PROPERTIES LABELS spatial)
+
 add_executable(test_holos_gain_field
   test_holos_gain_field.cpp
 )
