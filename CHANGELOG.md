@@ -1,3 +1,13 @@
+# v2.5.532 (822) - 2026-12-07 — CUERPO RESONANTE MODAL (OPERADOR #7)
+
+- **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.531 (821) a **2.5.532 (822)**. Push directo a main por orden de Esse (sin ramas).
+- **CUERPO RESONANTE — SÍNTESIS FÍSICA DE PERCUSIÓN SIN MUESTRAS.** Nuevo operador nativo C++ (#7, tras PULSO): los transientes de la música en vivo golpean un banco de 8 resonadores de 2 polos afinados por material (madera/membrana/metal/campana/híbrido) + resonador corporal en el fundamental. Cada golpe SUMA energía al cuerpo que sigue sonando: los estados persisten, los redobles se acumulan como en un instrumento real. Código original desde primeros principios (sin copiar FAUST-STK, STK ni SIMIAN).
+- **NACE APAGADO.** `amount` 0 = bypass bit-exacto en todos los perfiles. Nada audible sin ABX explícito de Esse.
+- **DETECTOR DE TRANSIENTES.** Flujo envFast (pico, 2 ms) vs envSlow (polo, 500 ms) con pestillo de 5 ms que toma la velocidad del pico real. Sin el pestillo el golpe salía débil.
+- **CONTROLES PHA-6.** Tarjeta CUERPO RESONANTE con 5 sliders SAFMUS + selector de material; 6 specs con para qué/cuándo/qué nivel en lenguaje público. JNI propio `nativeSetResonatorParams` → atomics `g_resonator_*` (puente en ivanna_omega, stub en omega_effect); IvannaFusionCore los lee cada bloque. Sin Ruta B (sin snapshot ABI).
+- **TESTS.** Nuevo `test_modal_resonator` (7 tests: bypass bit-exacto, silencio, decaimiento T60, acumulación entre golpes, acotación 10 s, clamp, detector con transiente real). 7/7 en verde local.
+- **PENDIENTE DE VERIFICACIÓN.** CI completa tras el push (CTest + Kotlin por sabor). En el G85 tras instalar: ABX del operador con música real (P8 exige ABX explícito); verificar que con amount 0 la cadena sigue bit-exacta y que el detector no dispara con música sostenida sin transientes.
+
 # v2.5.531 (821) - 2026-12-07 — RUTA A/B UNIFICADA + ASRC ENCENDIDO + FOTOHOLO VIVO + BARRIDO DE SALA
 
 - **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.530 (820) a **2.5.531 (821)**. Push directo a main por orden de Esse (sin ramas).
