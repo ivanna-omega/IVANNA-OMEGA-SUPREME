@@ -3582,7 +3582,7 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_fused_listener_room PROPERTIES LABELS fused)
 
-# Fuentes compartidas de la cadena (unión de los 7 operadores + sus motores).
+# Fuentes compartidas de la cadena (unión de los 8 operadores + sus motores).
 # volterra_h2_symmetric.cpp y predictive_audio_engine.cpp ya están en
 # ivanna_dsp_under_test y NO se listan aquí (símbolo duplicado si se repiten).
 set(FUSED_CHAIN_SOURCES
@@ -3602,6 +3602,7 @@ set(FUSED_CHAIN_SOURCES
   ../fused/fused_transducer.cpp
   ../fused/fused_tonal.cpp
   ../fused/fused_dynamics.cpp
+  ../fused/fused_resonator.cpp  # 7. CUERPO RESONANTE (2.5.532)
   ../fused/fused_brain.cpp
   ../fused/fused_split.cpp  # 6b. Split estructural HPSS (v2.5.522)
   ../EvolutionaryEQ.cpp
@@ -3635,6 +3636,7 @@ set(FUSED_CHAIN_SOURCES
   ../spatial/OrbeBinaural.cpp
   ../spatial/ivanna_head_tracker.cpp
   ../spatial/HolosOperator.cpp
+  ../spatial/ModalResonator.cpp  # 7. CUERPO RESONANTE (2.5.532)
   ../spatial/HolosVolterraKernel.cpp
 )
 
