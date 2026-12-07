@@ -1423,8 +1423,29 @@ static void audioRouteBridgeLoop() {
             }
         }
         static uint64_t s_lastGen = 0;
+        // 2.5.534 (Fase 1, punto 4): identidad de la sesión que publica
+        // en el bus. Si cambia (efecto nuevo tras reinicio de audioserver
+        // u otra sesión con foco), se reabre el bus y se tiran los niveles
+        // viejos: la sesión vieja no sigue sonando en los medidores ni en
+        // el handshake. 0 = sin sello (efecto viejo): no es un cambio de
+        // identidad, se trata como antes.
+        static int32_t s_lastSessionId = 0;
         ivanna::OmegaDspSnapshot snap{};
         if (s_routeBTelemetryReader.readLatest(snap, s_lastGen)) {
+            const int32_t sessionId = ivanna::omega_telemetry_session_id(snap);
+            if (sessionId != 0 && s_lastSessionId != 0 && sessionId != s_lastSessionId) {
+                __android_log_print(ANDROID_LOG_INFO, "IVANNA.AudioRoute",
+                    "sesion del bus cambio %d -> %d: reabriendo bus y tirando niveles viejos",
+                    (int)s_lastSessionId, (int)sessionId);
+                s_routeBTelemetryReader.close();
+                s_busOpen = false;
+                s_lastGen = 0;
+                lastRms = -1.0f;
+                lastPeak = -1.0f;
+                s_lastSessionId = 0;
+                continue;
+            }
+            if (sessionId != 0) s_lastSessionId = sessionId;
             rms  = snap.raw_rms;
             peak = snap.raw_peak;
             // v2.5.530 (ABI v22, defensa): un snapshot SIN sello de sesión
@@ -1454,8 +1475,14 @@ static void audioRouteBridgeLoop() {
         } else if (lastRms < 0.0f) {
             continue;  // el bus local aún no publicó un bloque PCM real
         } else {
-            rms = lastRms;
-            peak = lastPeak;
+            // 2.5.534 (Fase 1, puntos 4+5): sin generación nueva NO se
+            // republica. Antes se re-publicaban los últimos niveles en
+            // cada tick de 30 ms y se estampaba g_bridgeLastReadMs como
+            // lectura viva: el handshake decía «lectura hace 0 ms» con
+            // datos de hace minutos, y la sesión vieja seguía viva en
+            // los medidores. Ahora el silencio es silencio: el loop
+            // espera a la próxima generación real del efecto.
+            continue;
         }
         // Silencio absoluto sostenido (o sin cambios desde la última
         // lectura) → omega_effect probablemente no está procesando audio

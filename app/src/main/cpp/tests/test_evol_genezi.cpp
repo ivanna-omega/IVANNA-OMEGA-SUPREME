@@ -41,6 +41,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -445,7 +447,20 @@ TEST(EvolGenezi, GeneziKernelChangesOutputMeasurably) {
 // salto muestra-a-muestra durante la ventana del cambio no supera
 // 1.5× el mayor salto del mismo tono sin cambio; y ninguna ventana de
 // 5 ms cae más de 1 dB bajo el RMS en régimen (sin hueco de silencio).
+// 2.5.534 (Fase 1, punto 7) — CUARENTENA flaky por construcción: el
+// criterio de clic/hueco depende del timing entre el hilo de control
+// (replaceKernelPackage) y el hilo de audio (trozos de 128), así que el
+// resultado varía con la carga del runner. Mismo patrón que
+// AcousticHarness.CpuPerHopWithinBudget (C11/510): en la puerta por
+// push se SALTA (no falla) y solo corre de verdad en el carril semanal
+// con IVANNA_RUN_QUARANTINED=1 (ver tests-quarantined-weekly.yml).
+// Salida: 4 noches verdes seguidas → se quita el salto (propuesta, no
+// dato medido; la decide Esse).
 TEST(EvolGenezi, GeneziReplaceHasNoClick) {
+    const char* runQuarantined = std::getenv("IVANNA_RUN_QUARANTINED");
+    if (runQuarantined == nullptr || std::strcmp(runQuarantined, "1") != 0) {
+        GTEST_SKIP() << "en cuarentena 534: flaky por construccion (timing entre hilos); corre en el carril semanal con IVANNA_RUN_QUARANTINED=1";
+    }
     const auto genezi = readKernelAsset("genezy_mhc_pz1d.ivk1");
     const auto pz1d = readKernelAsset("moto_g85_pz1d.ivk1");
     ASSERT_EQ(genezi.size(), 8616u);

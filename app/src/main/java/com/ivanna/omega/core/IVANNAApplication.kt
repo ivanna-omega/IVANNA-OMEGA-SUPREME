@@ -107,9 +107,12 @@ class IVANNAApplication : Application() {
         // arrancar el proceso — lo primero que lee la pantalla «Salud
         // del sistema». MainActivity lo vuelve a anotar al hacer el init
         // DSP; el handshake solo registra el cambio, no duplica la línea.
+        // 2.5.534 (Fase 1, punto 3): se pasa el motivo específico del
+        // fallo de la puerta (antes solo verificado/bloqueado).
         com.ivanna.omega.audio.BridgeStartHandshake.noteGate(
             com.ivanna.omega.security.IntegrityGate.isVerified(),
-            com.ivanna.omega.security.IntegrityGate.isLocked
+            com.ivanna.omega.security.IntegrityGate.isLocked,
+            com.ivanna.omega.security.IntegrityGate.lastFailureReason
         )
         // FIX (control loop detenido, 2026-11-09): el loop es de proceso, no de
         // pantalla, pero solo se arrancaba en MainActivity.onCreate (dentro de

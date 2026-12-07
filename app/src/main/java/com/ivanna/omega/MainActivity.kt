@@ -266,9 +266,13 @@ class MainActivity : ComponentActivity() {
             // 2.5.531 [BRIDGE_START] (pasos 1–2): constancia del arranque
             // del puente — veredicto de la puerta + lib cargada, una línea
             // por paso (el handshake no repite el mismo valor).
+            // 2.5.534 (Fase 1, punto 3): se pasa el motivo específico
+            // del fallo de la puerta (antes solo verificado/bloqueado,
+            // sin decir por qué).
             com.ivanna.omega.audio.BridgeStartHandshake.noteGate(
                 com.ivanna.omega.security.IntegrityGate.isVerified(),
-                com.ivanna.omega.security.IntegrityGate.isLocked
+                com.ivanna.omega.security.IntegrityGate.isLocked,
+                com.ivanna.omega.security.IntegrityGate.lastFailureReason
             )
             com.ivanna.omega.audio.BridgeStartHandshake.noteLibLoaded(IvannaNativeLib.isLoaded)
             // Seguridad anti-piratería (v2.5.369): si la integridad falló

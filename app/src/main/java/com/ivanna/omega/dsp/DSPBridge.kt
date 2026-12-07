@@ -77,7 +77,14 @@ object DSPBridge {
         // Seguridad anti-piratería (v2.5.369): si la integridad falló
         // (IntegrityGate.isLocked), no inicializar el DSP. Fail-closed:
         // el audio pasa en limpio y el teléfono sigue funcionando.
-        if (com.ivanna.omega.security.IntegrityGate.isLocked) return
+        // 2.5.534 (Fase 1, punto 1): el retorno era silencioso y el
+        // puente muerto no dejaba rastro de POR QUÉ no arrancó. Una
+        // línea con el tag BRIDGE_START para que la captura de cierre
+        // de fase (4 tags) lo vea.
+        if (com.ivanna.omega.security.IntegrityGate.isLocked) {
+            Log.w("BRIDGE_START", "[BRIDGE_START] init DSP omitido: puerta cerrada (isLocked) — motivo=${com.ivanna.omega.security.IntegrityGate.lastFailureReason}")
+            return
+        }
         if (loaded) {
             nativeInit(sampleRate)
             // Bypass maestro (2.5.461): reenviar el último valor pedido si

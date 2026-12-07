@@ -114,11 +114,19 @@ object BridgeStartHandshake {
         val prev = _snapshot.value
         val changed = prev.bridgeStarted != started || prev.bridgeRunning != running ||
             prev.bridgeStartedAtMs == null && startedAtMs != null
+        // 2.5.534 (Fase 1, punto 6): el puente observado vivo resetea el
+        // presupuesto de reintentos — si no, un agotamiento viejo dejaba
+        // sin reintentos para siempre al próximo fallo real. También se
+        // limpia el aviso de agotamiento para que un próximo agotamiento
+        // vuelva a avisar una vez.
+        val aliveReset = started && running && (prev.retryAttempts != 0 || retryExhaustedLogged)
         _snapshot.value = prev.copy(
             bridgeStarted = started, bridgeRunning = running,
             bridgeStartedAtMs = startedAtMs ?: prev.bridgeStartedAtMs,
-            lastBridgeReadAgeMs = lastReadAgeMs, bridgeFrames = frames
+            lastBridgeReadAgeMs = lastReadAgeMs, bridgeFrames = frames,
+            retryAttempts = if (aliveReset) 0 else prev.retryAttempts
         )
+        if (aliveReset) retryExhaustedLogged = false
         if (changed) {
             android.util.Log.i(TAG, "[BRIDGE_START] paso=hilo_puente arrancado=$started corriendo=$running ultima_lectura_hace_ms=$lastReadAgeMs frames=$frames")
         }
@@ -146,6 +154,9 @@ object BridgeStartHandshake {
     // ── Reintento con backoff ──────────────────────────────────────────
     @Volatile private var retryAction: (() -> Boolean)? = null
     @Volatile private var retryLoopStarted = false
+    // 2.5.534 (Fase 1, punto 6): el aviso de agotamiento se registra
+    // una sola vez por episodio (ver checkAndRetryNow).
+    @Volatile private var retryExhaustedLogged = false
 
     /**
      * Registra cómo reintentar el arranque (MainActivity: re-ejecutar
@@ -163,7 +174,15 @@ object BridgeStartHandshake {
         val action = retryAction ?: return false
         val cur = _snapshot.value
         if (cur.retryAttempts >= cur.maxRetries) {
-            android.util.Log.w(TAG, "[BRIDGE_START] reintento agotado (${cur.retryAttempts}/${cur.maxRetries}) — puente muerto, sin más reintentos automáticos")
+            // 2.5.534 (Fase 1, punto 6): el aviso de agotamiento se
+            // registra UNA vez por episodio — antes el bucle de 30 s lo
+            // repetía para siempre. El bucle sigue como monitor (una
+            // llamada JNI por tick); el presupuesto vuelve solo cuando
+            // el puente se observa vivo (noteBridgeStatus).
+            if (!retryExhaustedLogged) {
+                retryExhaustedLogged = true
+                android.util.Log.w(TAG, "[BRIDGE_START] reintento agotado (${cur.retryAttempts}/${cur.maxRetries}) — puente muerto, sin más reintentos automáticos")
+            }
             return false
         }
         _snapshot.value = cur.copy(retryAttempts = cur.retryAttempts + 1)

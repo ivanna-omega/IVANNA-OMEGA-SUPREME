@@ -122,6 +122,15 @@ object IntegrityGate {
     @Volatile
     private var verified: Boolean = false
 
+    // 2.5.534 (Fase 1, punto 3): motivo específico del último fallo de
+    // verify(), para que el handshake (noteGate) y la pantalla «Salud del
+    // sistema» digan POR QUÉ se cerró la puerta, no solo que se cerró.
+    // Solo observabilidad: no cambia ningún veredicto ni el fail-closed.
+    // "" = sin fallo registrado (aún sin verificar o verificado).
+    @Volatile
+    var lastFailureReason: String = ""
+        private set
+
     /**
      * Comprobación de estado: el veredicto Kotlin (verified && !isLocked)
      * Y la puerta nativa (nativeIsGateOk — puesta por nativeSetGate en
@@ -147,6 +156,7 @@ object IntegrityGate {
         val libOk = runCatching { NativeLibraryLoader.ensureLoaded() }.getOrDefault(false)
         if (!libOk) {
             Log.w(TAG, "Lib nativa no cargada: DSP no disponible (bloqueo fail-closed)")
+            lastFailureReason = "lib nativa no cargada"
             lock()
             return false
         }
@@ -155,22 +165,37 @@ object IntegrityGate {
         val certHex = signingCertSha256Hex(context)
         if (certHex == null) {
             Log.w(TAG, "No se pudo leer el certificado de firma")
+            lastFailureReason = "no se pudo leer el certificado de firma"
             lock()
             return false
         }
-        when (nativeVerifyCert(certHex)) {
+        // 2.5.534 (Fase 1, punto 2): la llamada JNI iba sin runCatching
+        // (línea 161 de la auditoría 531 §4): si el símbolo faltaba, la
+        // excepción subía y verify() no llegaba al fail-closed. Ahora la
+        // excepción es un fallo más: se anota el motivo, se bloquea y se
+        // retorna false, como cualquier otro fallo.
+        val certResult = runCatching { nativeVerifyCert(certHex) }.getOrNull()
+        if (certResult == null) {
+            Log.w(TAG, "nativeVerifyCert lanzó excepción (fail-closed)")
+            lastFailureReason = "verificación de certificado falló (JNI)"
+            lock()
+            return false
+        }
+        when (certResult) {
             CERT_OK -> { /* sigue */ }
             CERT_NO_PIN -> {
                 if (BuildConfig.DEBUG) {
                     Log.w(TAG, "Sin pin de build (debug): verificación de cert omitida")
                 } else {
                     Log.w(TAG, "Sin pin de build en release: bloqueo fail-closed")
+                    lastFailureReason = "sin pin de build en release"
                     lock()
                     return false
                 }
             }
             else -> {
                 Log.w(TAG, "Certificado de firma NO coincide con el pin de build (re-firma)")
+                lastFailureReason = "certificado no coincide con el pin (re-firma)"
                 lock()
                 return false
             }
@@ -179,6 +204,7 @@ object IntegrityGate {
         // 2. Vinculación ANDROID_ID (con re-vinculación en actualización).
         if (!checkBinding(context)) {
             Log.w(TAG, "Vinculación de instalación no válida (re-firma o clonación)")
+            lastFailureReason = "vinculación de instalación no válida"
             lock()
             return false
         }
@@ -187,6 +213,7 @@ object IntegrityGate {
         val selfOk = runCatching { nativeSelfCheck() }.getOrDefault(false)
         if (!selfOk) {
             Log.w(TAG, "Self-check nativo falló (ruta de carga sospechosa)")
+            lastFailureReason = "self-check nativo falló"
             lock()
             return false
         }
@@ -194,6 +221,7 @@ object IntegrityGate {
         // 4. Hash de la .so en runtime vs hash generado en build-time (fase 2).
         if (!checkSoHash(context)) {
             Log.w(TAG, "Hash de la .so no coincide con el hash de build (sustitución)")
+            lastFailureReason = "hash de la .so no coincide"
             lock()
             return false
         }
@@ -202,6 +230,7 @@ object IntegrityGate {
         val signals = runCatching { nativeAntiTamperSignals() }.getOrDefault(0)
         if (signals and LOCKDOWN_MASK != 0) {
             Log.w(TAG, "Anti-tamper: señales de manipulación (mask=0x${signals.toString(16)})")
+            lastFailureReason = "anti-tamper: señales de manipulación (mask=0x${signals.toString(16)})"
             lock()
             return false
         }
@@ -211,15 +240,26 @@ object IntegrityGate {
             Log.i(TAG, "Anti-tamper: root detectado (informativo, no bloquea)")
         }
 
-        nativeSetGate(true)
+        // 2.5.534 (Fase 1, punto 2): igual que nativeVerifyCert (línea
+        // 214 de la auditoría 531 §4): sin runCatching, una excepción
+        // JNI aquí dejaba el gate a medias. Ahora es fallo fail-closed
+        // con motivo.
+        if (!runCatching { nativeSetGate(true) }.isSuccess) {
+            Log.w(TAG, "nativeSetGate lanzó excepción (fail-closed)")
+            lastFailureReason = "activación de la puerta nativa falló (JNI)"
+            lock()
+            return false
+        }
         // Readback nativo (nativeIsGateOk): la puerta debe leer true tras
         // activarla. Si el estado nativo no confirma, el gate Kotlin y el
         // nativo divergen — fail-closed, sin dar por verificado nada.
         if (!runCatching { nativeIsGateOk() }.getOrDefault(false)) {
             Log.w(TAG, "Puerta nativa no confirma el gate tras verify (fail-closed)")
+            lastFailureReason = "puerta nativa no confirma el gate tras verify"
             lock()
             return false
         }
+        lastFailureReason = ""
         verified = true
         Log.i(TAG, "Integridad verificada (cert + vinculación + self-check + hash .so + anti-tamper)")
         return true

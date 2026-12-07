@@ -18,6 +18,12 @@ name: Tests en cuarentena (carril semanal)
 #     el split métrica-vs-puerta del .cpp): en hosted es MÉTRICA REGISTRADA
 #     (se publica, no falla) y PUERTA DURA solo en self-hosted
 #     (IVANNA_CPU_GATE_HARD=1), donde la carga es conocida.
+#   - EvolGenezi.GeneziReplaceHasNoClick (SIN etiqueta: etiquetar el
+#     binario sacaría de la puerta 13 tests deterministas; su cuarentena es
+#     el salto GTEST_SKIP del .cpp, mismo patrón que CpuPerHop): en la
+#     puerta por push se SALTA (no falla) y en este carril corre de verdad
+#     con IVANNA_RUN_QUARANTINED=1 (paso «GeneziReplaceHasNoClick» en los
+#     dos jobs). Salida: 4 noches verdes seguidas → se quita el salto.
 # NO se usa `|| true` en ningún paso: una noche roja debe verse roja.
 #
 # La exclusión -LE QUARANTINED de la puerta por push vive en
@@ -83,6 +89,11 @@ jobs:
       - name: "Métrica CPU por hop del harness (hosted: solo registro, no falla)"
         run: ctest --test-dir build/tests-host -R 'AcousticHarness.CpuPerHopWithinBudget' --output-on-failure
 
+      # GeneziReplaceHasNoClick en cuarentena (534, flaky por construcción):
+      # en la puerta por push se salta; aquí corre de verdad con la variable.
+      - name: "GeneziReplaceHasNoClick en cuarentena (hosted)"
+        run: IVANNA_RUN_QUARANTINED=1 ctest --test-dir build/tests-host -R 'EvolGenezi.GeneziReplaceHasNoClick' --output-on-failure
+
       - name: Resumen
         if: always()
         run: echo "Carril semanal de cuarentena ejecutado. Una noche roja = el test sigue en cuarentena (no bloquea pushes); 4 noches verdes seguidas (N=4, propuesta a confirmar) = candidato a salir de cuarentena quitando su etiqueta LABELS."
@@ -125,6 +136,11 @@ jobs:
 
       - name: Puerta CPU dura del harness (self-hosted, IVANNA_CPU_GATE_HARD=1)
         run: IVANNA_CPU_GATE_HARD=1 ctest --test-dir build-tests-quarantined -R 'AcousticHarness.CpuPerHopWithinBudget' --output-on-failure
+
+      # GeneziReplaceHasNoClick en cuarentena (534, flaky por construcción):
+      # en la puerta por push se salta; aquí corre de verdad con la variable.
+      - name: GeneziReplaceHasNoClick en cuarentena (self-hosted)
+        run: IVANNA_RUN_QUARANTINED=1 ctest --test-dir build-tests-quarantined -R 'EvolGenezi.GeneziReplaceHasNoClick' --output-on-failure
 
       - name: Resumen
         if: always()
