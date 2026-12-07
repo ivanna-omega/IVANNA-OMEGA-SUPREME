@@ -14,11 +14,19 @@
 # checkout por el scrub de hatch-git (plataforma, solo lectura, no
 # arreglable desde adentro). El repo es público, así que se clona
 # anónimo y se fija el SHA exacto que disparó el run. La caché
-# (actions/cache) acelera los reruns: pip y el dir de build. ccache NO
-# está instalado en el runner y NO se instala aquí; el dir de build
-# cacheado cumple la misma función, y si algún día se instala ccache su
-# CCACHE_DIR debe vivir bajo el workspace del runner (o /home/runner),
-# NUNCA en ~/workspace (el usuario runner no lo puede leer).
+# (actions/cache) acelera los reruns: pip, el dir de build y ccache.
+#
+# Memoria de compilación Fénix (2026-12-06): ccache 4.9.1 instalado en
+# el runner y empaquetado en el taller (~/workspace/runner-taller/),
+# con CCACHE_DIR=/home/runner/.ccache (bajo /home/runner, NUNCA en
+# ~/workspace: el usuario runner no lo puede leer) y tope 10 GB con
+# limpieza automática de lo más viejo. La caché persiste entre runs
+# por actions/cache (servicio de GitHub, sobrevive a los reemplazos de
+# VM) y la clave es solo SO + versión del compilador, sin hash de
+# fuentes: ccache ya distingue por contenido de cada archivo. La
+# primera compilación (siembra) tarda ~117 min; la segunda sin cambiar
+# código debe tardar < 20 min. La pata ASan+UBSan NO usa caché a
+# propósito (CodeQL cache-poisoning, PR #14): build limpio cada vez.
 
 name: Tests host (self-hosted ivanna-vm)
 
@@ -50,7 +58,7 @@ permissions:
 # Un push nuevo cancela la corrida del push anterior que aún esté corriendo:
 # la única corrida que importa es la del HEAD (mismo patrón que
 # tests-host.yml). En este runner único (ivanna-vm) evita además que los
-# jobs ASan de 120 min se encolen detrás de corridas ya obsoletas.
+# jobs ASan de 300 min se encolen detrás de corridas ya obsoletas.
 concurrency:
   group: tests-selfhosted-${{ github.ref }}
   cancel-in-progress: true
@@ -59,11 +67,18 @@ jobs:
   ctest-selfhosted:
     name: DSP Native Tests (host, CTest, self-hosted)
     runs-on: [self-hosted, ivanna-vm]
-    timeout-minutes: 120
+    # Fénix (2026-12-06): 120 -> 300 min, paracaídas para la siembra de
+    # la caché (~117 min) y las compilaciones completas. El salto real es
+    # la memoria (ccache); el límite solo quita la guillotina mientras tanto.
+    timeout-minutes: 300
     env:
       CC: clang-18
       CXX: clang++-18
       CMAKE: /home/runner/cmake-3.30.3-linux-x86_64/bin/cmake
+      # Memoria Fénix: ccache bajo /home/runner (NUNCA ~/workspace),
+      # tope 10 GB, limpieza automática de lo más viejo.
+      CCACHE_DIR: /home/runner/.ccache
+      CCACHE_MAXSIZE: 10G
       # C11/510 (línea pendiente) — la CPU por hop del harness es PUERTA
       # DURA aquí (self-hosted, carga conocida), no solo en el carril
       # semanal. El job corre ctest en línea (equivalente a run_ctest.sh)
@@ -107,6 +122,19 @@ jobs:
           key: ctest-build-${{ runner.os }}-${{ hashFiles('app/src/main/cpp/tests/**', '.github/workflows/tests-selfhosted.yml') }}
           restore-keys: |
             ctest-build-${{ runner.os }}-
+      # Memoria Fénix: la caché de ccache persiste por actions/cache
+      # (sobrevive a los reemplazos de VM). Clave solo por compilador:
+      # si cambia clang, la caché vieja no se reutiliza por error.
+      - name: Cache ccache (memoria Fénix)
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.ccache
+          key: ccache-${{ runner.os }}-clang-18.1.3
+          restore-keys: |
+            ccache-${{ runner.os }}-
+      - name: Ccache stats a cero (medir esta corrida)
+        run: ccache --zero-stats || echo "ccache no disponible; la compilación seguirá sin memoria"
       - name: Install HDF5 validator
         run: python3 -m pip install --disable-pip-version-check --user --break-system-packages h5py numpy
       - name: Validate every SOFA with a real HDF5 reader
@@ -140,9 +168,17 @@ jobs:
       - name: Transaural route and RIR crossmix contract tests
         run: python3 -m unittest discover -s tests -p 'test_transaural_route_contract.py' -v
       - name: Configure (Release)
-        run: $CMAKE -B build-tests -S app/src/main/cpp/tests -DCMAKE_BUILD_TYPE=Release
+        run: |
+          # Launcher ccache solo si está instalado: la caché es un
+          # acelerador, no una puerta (si falta, build limpio).
+          LAUNCHER=""
+          command -v ccache >/dev/null && LAUNCHER="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          # shellcheck disable=SC2086
+          $CMAKE -B build-tests -S app/src/main/cpp/tests -DCMAKE_BUILD_TYPE=Release $LAUNCHER
       - name: Build
         run: $CMAKE --build build-tests -j2
+      - name: Ccache stats (aciertos de la memoria)
+        run: ccache --show-stats || echo "sin ccache en esta corrida"
       - name: Run tests
         run: |
           set -o pipefail
@@ -160,7 +196,7 @@ jobs:
   # tests, 0 fallos): un solo job hacía configurar + compilar (enlace ASan
   # de test_acoustic_harness >20 min) + ejecutar 1835 tests en 2 núcleos.
   # Subir el timeout solo movía el muro. La pata completa vive aquí:
-  # timeout 120 min, sin minutos de GitHub, y en hosted queda solo la pata
+  # timeout 300 min (Fénix 2026-12-06: 120 -> 300), sin minutos de GitHub, y en hosted queda solo la pata
   # plana como puerta rápida (tests-host.yml). Sin los pasos Python del job
   # plano (no dependen del sanitizador). Dir de build propio
   # (build-tests-asan) para no colisionar con build-tests del job plano en
@@ -172,7 +208,8 @@ jobs:
   ctest-selfhosted-asan:
     name: DSP Native Tests (ASan+UBSan, CTest, self-hosted)
     runs-on: [self-hosted, ivanna-vm]
-    timeout-minutes: 120
+    # Fénix (2026-12-06): 120 -> 300 min, igual que el job plano.
+    timeout-minutes: 300
     env:
       CC: clang-18
       CXX: clang++-18
