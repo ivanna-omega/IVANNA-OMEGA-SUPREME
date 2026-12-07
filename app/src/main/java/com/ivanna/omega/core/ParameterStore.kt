@@ -188,6 +188,15 @@ class ParameterStore(context: Context) {
         private const val KEY_HOLOS_EQ_PRESENCE  = "holos_eq_presence"
         private const val KEY_HOLOS_EQ_TILT_DB   = "holos_eq_tilt_db"
         private const val KEY_HOLOS_EQ_FREQ      = "holos_eq_freq"
+        // CUERPO RESONANTE (v2.5.532). amount 0 = apagado por defecto
+        // (bypass bit-exacto); material 0 madera / 1 membrana / 2 metal /
+        // 3 campana / 4 híbrido; bodyHz 60..400 Hz.
+        private const val KEY_RESONATOR_AMOUNT     = "resonator_amount"
+        private const val KEY_RESONATOR_MATERIAL   = "resonator_material"
+        private const val KEY_RESONATOR_RESONANCE  = "resonator_resonance"
+        private const val KEY_RESONATOR_BRIGHTNESS = "resonator_brightness"
+        private const val KEY_RESONATOR_BODY_HZ    = "resonator_body_hz"
+        private const val KEY_RESONATOR_MIX        = "resonator_mix"
         // Ω — Operador Universal (v2.5.444). OFF por defecto (fail-closed):
         // con Ω off la cadena es HOLOS-Σ bit-exacta. equipment: 0 Auto (por
         // ruta Android), 1 E1 audífonos, 2 E2 bocinas del teléfono, 3 E3
@@ -319,6 +328,12 @@ class ParameterStore(context: Context) {
             val holosEqPresence: Float,
             val holosEqTiltDb: Float,
             val holosEqFreq: Float,
+            val resonatorAmount: Float,
+            val resonatorMaterial: Int,
+            val resonatorResonance: Float,
+            val resonatorBrightness: Float,
+            val resonatorBodyHz: Float,
+            val resonatorMix: Float,
             val omniAmount: Float,
             val omniScenePull: Float,
             val omniDistanceM: Float,
@@ -343,6 +358,8 @@ class ParameterStore(context: Context) {
             holosBandCount = 24,
             holosEqLow = 0f, holosEqMid = 0f, holosEqHigh = 0f,
             holosEqPresence = 0f, holosEqTiltDb = 0f, holosEqFreq = 1000f,
+            resonatorAmount = 0f, resonatorMaterial = 1, resonatorResonance = 0.5f,
+            resonatorBrightness = 0.5f, resonatorBodyHz = 120f, resonatorMix = 0.5f,
             omniAmount = 1.0f, omniScenePull = 0.3f, omniDistanceM = 1.2f,
             omniHeadTracking = true,
             hyperAmount = 0.5f, hyperPreset = 0, hyperXtc = true,
@@ -806,6 +823,31 @@ class ParameterStore(context: Context) {
                 )
             )
         }
+    }
+
+    // ── CUERPO RESONANTE (v2.5.532) ── APAGADO por defecto (amount 0 =
+    // bypass bit-exacto). Nace en 0: el audio no cambia hasta activarlo.
+    // Sin contraparte fusionada (el JNI fusionado no tiene slot de
+    // resonador): los getters leen su clave legacy con default en
+    // BOOT_PROFILE, como getHolosDistanceM/Width/BandCount.
+    fun getResonatorAmount(): Float = safeGetFloat(KEY_RESONATOR_AMOUNT, BOOT_PROFILE.resonatorAmount)
+    fun getResonatorMaterial(): Int = safeGetInt(KEY_RESONATOR_MATERIAL, BOOT_PROFILE.resonatorMaterial).coerceIn(0, 4)
+    fun getResonatorResonance(): Float = safeGetFloat(KEY_RESONATOR_RESONANCE, BOOT_PROFILE.resonatorResonance)
+    fun getResonatorBrightness(): Float = safeGetFloat(KEY_RESONATOR_BRIGHTNESS, BOOT_PROFILE.resonatorBrightness)
+    fun getResonatorBodyHz(): Float = safeGetFloat(KEY_RESONATOR_BODY_HZ, BOOT_PROFILE.resonatorBodyHz)
+    fun getResonatorMix(): Float = safeGetFloat(KEY_RESONATOR_MIX, BOOT_PROFILE.resonatorMix)
+    fun setResonatorParams(
+        amount: Float, material: Int, resonance: Float,
+        brightness: Float, bodyHz: Float, mix: Float
+    ) {
+        prefs.edit()
+            .putFloat(KEY_RESONATOR_AMOUNT, if (amount.isFinite()) amount.coerceIn(0f, 1f) else 0f)
+            .putInt(KEY_RESONATOR_MATERIAL, material.coerceIn(0, 4))
+            .putFloat(KEY_RESONATOR_RESONANCE, if (resonance.isFinite()) resonance.coerceIn(0f, 1f) else 0.5f)
+            .putFloat(KEY_RESONATOR_BRIGHTNESS, if (brightness.isFinite()) brightness.coerceIn(0f, 1f) else 0.5f)
+            .putFloat(KEY_RESONATOR_BODY_HZ, if (bodyHz.isFinite()) bodyHz.coerceIn(60f, 400f) else 120f)
+            .putFloat(KEY_RESONATOR_MIX, if (mix.isFinite()) mix.coerceIn(0f, 1f) else 0.5f)
+            .apply()
     }
 
     // ── Ω — Operador Universal (v2.5.444) ── OFF por defecto (fail-closed).

@@ -712,6 +712,18 @@ object IvannaNativeLib {
         warmth: Float, dynamics: Float, width: Float, gamma: Float,
         roomRt60: Float, headTracking: Boolean, bandCount: Int
     )
+    /** CUERPO RESONANTE — Operador de cuerpo y resonancia (v2.5.532).
+     *  amount 0..1 (0 = apagado, bypass bit-exacto; **0.0 = APAGADO por
+     *  defecto**), material 0 madera / 1 membrana / 2 metal / 3 campana /
+     *  4 híbrido, resonance 0..1, brightness 0..1, bodyHz 60..400 Hz
+     *  (frecuencia fundamental del cuerpo), mix 0..1. Escriben los
+     *  atomics g_resonator_* (Ruta A). Sin Ruta B todavía (sin snapshot
+     *  ABI): Ruta B usa los defaults del efecto (off) hasta el bump
+     *  de ABI. */
+    external fun nativeSetResonatorParams(
+        amount: Float, material: Int, resonance: Float,
+        brightness: Float, bodyHz: Float, mix: Float
+    )
     /** EQ estático de Γ (plano por defecto = no-op): graves/medios/agudos/
      *  presencia/tilt en dB (-12..12) y frecuencia de tilt en Hz. Sin UI en
      *  v1; existe para que Ruta A y Ruta B (snapshot ABI v10) coincidan. */

@@ -152,6 +152,50 @@ object FusedControlSpecs {
         whenUse = "0.5 es la referencia; en Genezi también pasa (modo GENEZI, v2.5.483).",
         whenAvoid = "No lo subas para 'más cuerpo': pasado 0.5 el campo se come los transitorios."
     )
+    // ── CUERPO RESONANTE (v2.5.532) ──────────────────────────────────────
+    // Seis fichas, una por control, mismo formato que HOLOS/ORBE.
+    val resonatorAmount = SpecInfo(
+        title = "CUERPO RESONANTE · Cantidad",
+        what = "Intensidad del cuerpo resonante (0 = apagado, 1 = pleno).",
+        purpose = "Da cuerpo y presencia física al sonido, como si sonara dentro de un instrumento.",
+        whenUse = "0.0 es el apagado por defecto; sube poco a poco desde 0.2 y quédate donde el cuerpo aparezca sin tapar la voz.",
+        whenAvoid = "No lo subas para 'más cuerpo' en una mezcla ya pesada: el grave se embarra y la voz se hunde."
+    )
+    val resonatorMaterial = SpecInfo(
+        title = "CUERPO RESONANTE · Material",
+        what = "De qué está hecho el cuerpo que resuena: madera, membrana, metal, campana o híbrido.",
+        purpose = "Cada material colorea la resonancia de forma distinta: la madera calienta, el metal brilla, la campana canta.",
+        whenUse = "Membrana es el material por defecto; prueba la madera si buscas calidez y el metal si buscas brillo.",
+        whenAvoid = "No cambies de material buscando volumen: el material colorea, no sube el nivel."
+    )
+    val resonatorResonance = SpecInfo(
+        title = "CUERPO RESONANTE · Resonancia",
+        what = "Cuánto resuena el cuerpo tras cada nota (0 = seco, 1 = resonancia plena).",
+        purpose = "Controla la cola de la resonancia: cuánto vive el cuerpo después del ataque.",
+        whenUse = "0.5 es la referencia; baja si la resonancia se arrastra sobre la siguiente nota.",
+        whenAvoid = "No la subas al máximo en pasajes rápidos: las notas se pisan entre sí."
+    )
+    val resonatorBrightness = SpecInfo(
+        title = "CUERPO RESONANTE · Brillo",
+        what = "Cuánto brillo aporta la resonancia (0 = oscuro, 1 = brillante).",
+        purpose = "Abre o cierra el agudo del cuerpo sin tocar el EQ.",
+        whenUse = "0.5 es la referencia; sube si el cuerpo suena apagado, baja si suena metálico.",
+        whenAvoid = "No lo uses como agudos del EQ: el brillo es del cuerpo, no de la mezcla."
+    )
+    val resonatorBodyHz = SpecInfo(
+        title = "CUERPO RESONANTE · Cuerpo",
+        what = "Frecuencia fundamental del cuerpo (60–400 Hz): la nota sobre la que resuena.",
+        purpose = "Afina el cuerpo a la música: el cuerpo resuena en su frecuencia fundamental.",
+        whenUse = "120 Hz es la referencia; afínala al grave dominante de lo que suena.",
+        whenAvoid = "No la muevas a ciegas: una frecuencia fuera de la música deja el cuerpo sonando hueco."
+    )
+    val resonatorMix = SpecInfo(
+        title = "CUERPO RESONANTE · Mezcla",
+        what = "Cuánto del sonido con cuerpo se mezcla con el sonido original (0 = original, 1 = solo cuerpo).",
+        purpose = "Dosifica el efecto: del toque sutil al cuerpo total.",
+        whenUse = "0.5 es la referencia; baja si el efecto tapa el original.",
+        whenAvoid = "No la subas a 1.0 para escuchar 'solo el cuerpo': pierdes el sonido original."
+    )
     val phiAmount = SpecInfo(
         title = "Φ · Cantidad",
         what = "Intensidad del Hiper-Operador de Estado (0 = apagado, 0.5 = referencia).",

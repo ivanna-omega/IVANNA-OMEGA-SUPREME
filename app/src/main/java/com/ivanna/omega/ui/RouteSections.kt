@@ -190,6 +190,13 @@ fun plainLabelFor(spec: SpecInfo): PlainLabel? = with(FusedControlSpecs) {
         orbeParallax -> PlainLabel(AUD, "1.0")
         orbeMeasureHead -> PlainLabel(AUD, "Una sola medida; sin medir, KEMAR 0.0875 m")
         holosAmount -> PlainLabel(COM, "0.5 (referencia); el código trae 1.0 por defecto (ATREVIDA 502)")
+        // ── CUERPO RESONANTE (v2.5.532): niveles = defaults del contrato ──
+        resonatorAmount -> PlainLabel(COM, "0.0 (apagado por defecto); subir poco a poco desde 0.2")
+        resonatorMaterial -> PlainLabel(COM, "Membrana (1) por defecto")
+        resonatorResonance -> PlainLabel(COM, "0.5")
+        resonatorBrightness -> PlainLabel(COM, "0.5")
+        resonatorBodyHz -> PlainLabel(COM, "120 Hz")
+        resonatorMix -> PlainLabel(COM, "0.5")
         phiAmount -> PlainLabel(COM, "0.5")
         phiPreset -> PlainLabel(COM, "Sala con el Genezi, Teléfono con audífonos")
         holosPumping -> PlainLabel(COM, "0.0 (fijo por diseño)")

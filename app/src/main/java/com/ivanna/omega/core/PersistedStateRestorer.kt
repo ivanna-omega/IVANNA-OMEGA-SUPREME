@@ -254,6 +254,18 @@ object PersistedStateRestorer {
                 // tope en pushFusedToDaemon/safeSetFusedControls). La
                 // función JNI queda (sin llamador Kotlin).
             }
+            // CUERPO RESONANTE (v2.5.532): restaura amount/material/
+            // resonance/brightness/bodyHz/mix en la Ruta A por JNI.
+            // APAGADO por defecto (amount 0 = bypass bit-exacto); el
+            // resto de parámetros es inerte con amount 0. Sin Ruta B
+            // todavía (sin snapshot ABI).
+            runCatching {
+                IvannaNativeLib.nativeSetResonatorParams(
+                    paramStore.getResonatorAmount(), paramStore.getResonatorMaterial(),
+                    paramStore.getResonatorResonance(), paramStore.getResonatorBrightness(),
+                    paramStore.getResonatorBodyHz(), paramStore.getResonatorMix()
+                )
+            }
             // Ω — Operador Universal (v2.5.444): restaura enabled/equipment/
             // boostMax/ildPrecomp en la Ruta A por JNI. OFF por defecto
             // (fail-closed): con Ω off la cadena es HOLOS-Σ bit-exacta.

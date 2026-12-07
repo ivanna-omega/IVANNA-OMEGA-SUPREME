@@ -74,6 +74,7 @@ import com.ivanna.omega.audio.FusedPhiPreset
 import com.ivanna.omega.audio.FusedSpatialMode
 import com.ivanna.omega.audio.FusedTonalCurve
 import com.ivanna.omega.audio.SignatureRooms
+import com.ivanna.omega.core.IvannaNativeLib
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.fotoholo.FotoHoloCaller
 import com.ivanna.omega.ui.theme.AmberSignal
@@ -140,6 +141,24 @@ enum class FusionSection(val clave: String) {
             entries.firstOrNull { it.clave == clave }
     }
 }
+
+/**
+ * Estado local del operador CUERPO RESONANTE (v2.5.532). Sí tiene slot en
+ * [FusedControls] (ResonatorControls, commit de cableado C++): el estado
+ * vive en ParameterStore (claves "resonator_*") y se empuja por su propio
+ * JNI ([IvannaNativeLib.nativeSetResonatorParams]); IvannaFusionCore lo
+ * lee cada bloque y lo mete en FusedControls (patrón HOLOS). Defaults del
+ * contrato: amount 0 (apagado), material 1 membrana, resonance 0.5,
+ * brightness 0.5, bodyHz 120, mix 0.5.
+ */
+private data class ResonatorState(
+    val amount: Float = 0f,
+    val material: Int = 1,
+    val resonance: Float = 0.5f,
+    val brightness: Float = 0.5f,
+    val bodyHz: Float = 120f,
+    val mix: Float = 0.5f,
+)
 @Composable
 fun FusedOperatorsScreen(
     onBack: () -> Unit,
@@ -300,6 +319,55 @@ fun FusedOperatorsScreen(
         } else {
             pushSoon(controls)
         }
+    }
+
+    // ── CUERPO RESONANTE (v2.5.532) ─────────────────────────────────────
+    // Estado local con el mismo debounce de 120 ms que pushSoon: persistir
+    // en ParameterStore + empujar al nativo por su propio JNI (IvannaFusionCore
+    // lo lee cada bloque y lo mete en FusedControls). El A/B es local (misma
+    // idea que toggleOperatorAb): B = amount 0, A = valores guardados.
+    var resonator by remember {
+        mutableStateOf(
+            ResonatorState(
+                amount = fusedStore.getResonatorAmount(),
+                material = fusedStore.getResonatorMaterial(),
+                resonance = fusedStore.getResonatorResonance(),
+                brightness = fusedStore.getResonatorBrightness(),
+                bodyHz = fusedStore.getResonatorBodyHz(),
+                mix = fusedStore.getResonatorMix(),
+            )
+        )
+    }
+    var resonatorPushJob by remember { mutableStateOf<Job?>(null) }
+    var resonatorAbActive by remember { mutableStateOf(false) }
+    var resonatorAbStash by remember { mutableStateOf<ResonatorState?>(null) }
+
+    fun pushResonatorSoon(next: ResonatorState) {
+        resonatorPushJob?.cancel()
+        resonatorPushJob = scope.launch {
+            delay(120L)
+            fusedStore.setResonatorParams(
+                next.amount, next.material, next.resonance,
+                next.brightness, next.bodyHz, next.mix
+            )
+            runCatching {
+                IvannaNativeLib.nativeSetResonatorParams(
+                    next.amount, next.material, next.resonance,
+                    next.brightness, next.bodyHz, next.mix
+                )
+            }
+        }
+    }
+
+    fun updateResonator(next: ResonatorState, keepAb: Boolean = false) {
+        if (!keepAb) {
+            // Tocar un control del resonador en B vuelve a A con el
+            // valor nuevo (la B guardada queda obsoleta y se descarta).
+            resonatorAbActive = false
+            resonatorAbStash = null
+        }
+        resonator = next
+        pushResonatorSoon(next)
     }
 
     fun toggleOperatorAb(key: String, toNeutral: (FusedControls) -> FusedControls) {
@@ -857,6 +925,73 @@ fun FusedOperatorsScreen(
                         hint = "Difusión 0..1 (0.85 ATREVIDA 502)",
                         spec = FusedControlSpecs.holosDiffuse,
                     ) { update(controls.copy(field = f.copy(diffuse = it))) }
+                }
+            }
+
+            // ── CUERPO RESONANTE (v2.5.532) ──────────────────────────────
+            // Fila propia en COMPARTIDO (suena igual con audífonos que
+            // con bocinas): un control por efecto, mismo patrón que HOLOS
+            // (FusedSliderRow / FusedOptionRow con el wrapper SAFMUS).
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OperatorCard(
+                    title = "CUERPO RESONANTE",
+                    subtitle = "Cuerpo y resonancia",
+                    neutral = resonator.amount == 0f,
+                    modifier = Modifier.weight(1f),
+                    enterIndex = 2,
+                    initiallyExpanded = section == null,
+                    abActive = resonatorAbActive,
+                    onAbToggle = {
+                        if (resonatorAbActive) {
+                            resonatorAbStash?.let { updateResonator(it, keepAb = true) }
+                            resonatorAbActive = false
+                            resonatorAbStash = null
+                        } else {
+                            resonatorAbStash = resonator
+                            resonatorAbActive = true
+                            updateResonator(resonator.copy(amount = 0f), keepAb = true)
+                        }
+                    }
+                ) {
+                    FusedSliderRow(
+                        label = "Cantidad", value = resonator.amount, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Cantidad 0..1 (0 = apagado)",
+                        spec = FusedControlSpecs.resonatorAmount,
+                    ) { updateResonator(resonator.copy(amount = it)) }
+                    FusedOptionRow(
+                        label = "Material",
+                        options = listOf("Madera", "Membrana", "Metal", "Campana", "Híbrido"),
+                        selected = resonator.material,
+                        spec = FusedControlSpecs.resonatorMaterial,
+                    ) { updateResonator(resonator.copy(material = it)) }
+                    FusedSliderRow(
+                        label = "Resonancia", value = resonator.resonance, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Resonancia 0..1",
+                        spec = FusedControlSpecs.resonatorResonance,
+                    ) { updateResonator(resonator.copy(resonance = it)) }
+                    FusedSliderRow(
+                        label = "Brillo", value = resonator.brightness, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Brillo 0..1",
+                        spec = FusedControlSpecs.resonatorBrightness,
+                    ) { updateResonator(resonator.copy(brightness = it)) }
+                    FusedSliderRow(
+                        label = "Cuerpo (Hz)", value = resonator.bodyHz, range = 60f..400f,
+                        format = { "%.0f Hz".format(it) },
+                        hint = "Cuerpo 60..400 Hz",
+                        spec = FusedControlSpecs.resonatorBodyHz,
+                    ) { updateResonator(resonator.copy(bodyHz = it)) }
+                    FusedSliderRow(
+                        label = "Mezcla", value = resonator.mix, range = 0f..1f,
+                        format = { "%.2f".format(it) },
+                        hint = "Mezcla 0..1",
+                        spec = FusedControlSpecs.resonatorMix,
+                    ) { updateResonator(resonator.copy(mix = it)) }
                 }
             }
 
