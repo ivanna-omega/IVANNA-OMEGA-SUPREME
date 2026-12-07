@@ -83,6 +83,7 @@ float PerceptualConservation::operatorEnergySignature(int opIndex, int band) noe
         case 4: base = 1.08f; break;  // VOLTERRA
         case 5: base = 1.00f; break;  // ARMONÍA
         case 6: base = 1.05f; break;  // PULSO
+        case 7: base = 1.05f; break;  // CUERPO RESONANTE (el golpe añade energía)
         default: base = 1.00f; break;
     }
     // VOLTERRA: los armónicos viven en agudos (bandas >= 2 kHz).
@@ -99,6 +100,7 @@ float PerceptualConservation::operatorPressureSignature(int opIndex, int /*band*
         case 4: return 1.03f;  // VOLTERRA
         case 5: return 1.00f;  // ARMONÍA
         case 6: return 1.02f;  // PULSO
+        case 7: return 1.02f;  // CUERPO RESONANTE
         default: return 1.00f;
     }
 }
@@ -327,7 +329,7 @@ void PerceptualConservation::process(double* left, double* right, int frames,
         measuredEnergy[b] = clampf(static_cast<float>(e), 0.0f, 1.0f);
     }
 
-    // ── Propuestas de los 7 operadores (de sus amounts efectivos) ─────────
+    // ── Propuestas de los 8 operadores (de sus amounts efectivos) ─────────
     ConservationProposal proposals[kNumOperators]{};
     for (int i = 0; i < kNumOperators; ++i) {
         const float a = operatorAmounts_[static_cast<std::size_t>(i)].load(std::memory_order_relaxed);

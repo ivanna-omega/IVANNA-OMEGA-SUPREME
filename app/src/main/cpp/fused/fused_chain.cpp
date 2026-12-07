@@ -46,6 +46,7 @@ void FusedChain::prepare(double sampleRate) noexcept {
     transducer_.prepare(sampleRate_);
     tonal_.prepare(sampleRate_);
     dynamics_.prepare(sampleRate_);
+    resonator_.prepare(sampleRate_);  // 7. CUERPO RESONANTE (2.5.532).
     // 6b. Split estructural HPSS (v2.5.522): STFT N=512/hop=128.
     split_.prepare(sampleRate_);
     // 8. Conservación perceptual: banco de medición por banda.
@@ -193,6 +194,7 @@ void FusedChain::distributeControls() noexcept {
     transducer_.setControls(userControls_.transducer);
     tonal_.setControls(userControls_.tonal);
     dynamics_.setControls(userControls_.dynamics);
+    resonator_.setControls(userControls_.resonator);  // 7. CUERPO RESONANTE.
     // 6b. Split estructural HPSS: los controles van directos (sin
     // modulación del guardián: el split no tiene dueño modulador).
     split_.setControls(userControls_.split);
@@ -478,6 +480,7 @@ void FusedChain::reset() noexcept {
     transducer_.reset();
     tonal_.reset();
     dynamics_.reset();
+    resonator_.reset();  // 7. CUERPO RESONANTE.
     split_.reset();  // 6b. Split HPSS: historia STFT + wet a cero.
     conservation_.reset();  // 8. Conservación: banco + estado de campo a cero.
     // Gemelo + calibración P3: forzar el refresh en el próximo bloque
@@ -1233,7 +1236,7 @@ FusedChain::totalConservationCertificate(
     // operador (isNeutral()), no con un escalar parcial: ORBE altera
     // también vía width/wfsSpread/xtc/upmix aunque amount sea 0, y PULSO
     // vía exciter/compresor aunque punch sea 0. Orden canónico: ORBE,
-    // HOLOS, SALA VIVA, VOLTERRA, ARMONÍA, PULSO, NEURO.
+    // HOLOS, SALA VIVA, VOLTERRA, ARMONÍA, PULSO, CUERPO, NEURO.
     in.operatorAmounts = {
         userControls_.spatial.isNeutral() ? 0.0 : 1.0,
         userControls_.field.isNeutral() ? 0.0 : 1.0,
@@ -1241,6 +1244,7 @@ FusedChain::totalConservationCertificate(
         userControls_.transducer.isNeutral() ? 0.0 : 1.0,
         userControls_.tonal.isNeutral() ? 0.0 : 1.0,
         userControls_.dynamics.isNeutral() ? 0.0 : 1.0,
+        userControls_.resonator.isNeutral() ? 0.0 : 1.0,
         userControls_.brain.isNeutral() ? 0.0 : 1.0,
     };
     in.conservationActive = !userControls_.conservation.isNeutral();
@@ -1553,6 +1557,7 @@ void FusedChain::pushEffectiveControls() noexcept {
     transducer_.setControls(eff.transducer);
     tonal_.setControls(eff.tonal);
     dynamics_.setControls(eff.dynamics);
+    resonator_.setControls(eff.resonator);  // 7. CUERPO RESONANTE.
 
     // ── GEMELO ACÚSTICO + CALIBRACIÓN P3 — CALL SITE (2026-11-21) ────────
     // En runtime, la cadena consulta la estimación calibrada del gemelo
@@ -1631,6 +1636,7 @@ void FusedChain::pushEffectiveControls() noexcept {
             clampf(eff.transducer.correction, 0.0f, 1.0f),     // 4 VOLTERRA
             tonalAmt,                                          // 5 ARMONÍA
             pulseAmt,                                          // 6 PULSO
+            clampf(eff.resonator.amount, 0.0f, 1.0f),          // 7 CUERPO
         };
         conservation_.setOperatorAmounts(amounts, PerceptualConservation::kNumOperators);
     }
@@ -1896,8 +1902,8 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
         // Modulación del guardián + enrutado del upmix (con el cerebro ya actualizado).
         pushEffectiveControls();
 
-        // 1..6 en orden canónico. Cada operador es bit-transparente en neutro.
-        const bool active[7] = {
+        // 1..7 en orden canónico. Cada operador es bit-transparente en neutro.
+        const bool active[8] = {
             brainActive,
             !spatial_.isNeutral(),
             !field_.isNeutral(),
@@ -1905,6 +1911,7 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
             !transducer_.isNeutral(),
             !tonal_.isNeutral(),
             !dynamics_.isNeutral(),
+            !resonator_.isNeutral(),
         };
         runOperator(spatial_, 1, active[1]);
         runOperator(field_, 2, active[2]);
@@ -1912,6 +1919,7 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
         runOperator(transducer_, 4, active[4]);
         runOperator(tonal_, 5, active[5]);
         runOperator(dynamics_, 6, active[6]);
+        runOperator(resonator_, 7, active[7]);  // 7. CUERPO RESONANTE.
 
         if (apex) {
             // ── APEX 2: el TRANSITORIO (sin operadores) se retrasa ────────

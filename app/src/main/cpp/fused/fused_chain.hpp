@@ -1,7 +1,7 @@
 #pragma once
 // fused_chain.hpp — FUSIÓN MAGISTRAL (2026-11-18, directiva de Esse).
 //
-// La cadena ÚNICA de los 7 operadores fusionados. Núcleo C++ compartido:
+// La cadena ÚNICA de los 8 operadores fusionados. Núcleo C++ compartido:
 // la MISMA clase corre en Ruta A (app, nativeProcess/JNI, DSPBridge) y en
 // Ruta B (efecto en el HAL, omega_process / IvannaFusionEngine). Cada ruta
 // instancia su propio FusedChain; los OPERADORES (el código) son los mismos
@@ -72,7 +72,7 @@
 // SPEAKERS sustituye a la matriz volumétrica WOLA (mismo rol XTC, un
 // solo kernel); en HEADPHONES M = I y la etapa se salta a coste cero
 // (el render espacial vive en ORBE·Ω/HOLOS·Ω seriales; migrarlo al
-// compilador espectral es F3). Los 7 operadores seriales SIGUEN con
+// compilador espectral es F3). Los 8 operadores seriales SIGUEN con
 // matemática interna float32: sus archivos están fuera del ámbito de
 // este ítem (los tiene otro hijo) y NO se tocaron. El THD+N activo NO
 // se mueve con el double interno: −5.49/−6.48 dB es carácter intencional
@@ -92,6 +92,7 @@
 #include "fused/fused_transducer.hpp"
 #include "fused/fused_tonal.hpp"
 #include "fused/fused_dynamics.hpp"
+#include "fused/fused_resonator.hpp"  // 7. CUERPO RESONANTE (2.5.532)
 #include "fused/fused_brain.hpp"
 #include "fused/fused_split.hpp"  // 6b. Split estructural HPSS (v2.5.522)
 #include "fused/ivanna_apex_kernel.hpp"  // IVANNA-APEX: splitter + delay Lagrange
@@ -170,15 +171,15 @@ struct FusedTelemetry {
 // Contadores de ejecución por operador — verificación dual-ruta: cada
 // operador debe ejecutar y medirse en Ruta A y en Ruta B.
 struct FusedChainStats {
-    std::uint64_t blocksProcessed[7] = {};
-    std::uint64_t activeBlocks[7] = {};  // bloques donde el operador NO era neutro
+    std::uint64_t blocksProcessed[8] = {};
+    std::uint64_t activeBlocks[8] = {};  // bloques donde el operador NO era neutro
     std::uint64_t totalBlocks = 0;
 };
 
 class FusedChain {
 public:
-    static constexpr int kNumOperators = 7;
-    // 0 NEURO·Ω, 1 ORBE·Ω, 2 HOLOS·Ω, 3 SALA VIVA, 4 VOLTERRA·Ω, 5 ARMONÍA, 6 PULSO.
+    static constexpr int kNumOperators = 8;
+    // 0 NEURO·Ω, 1 ORBE·Ω, 2 HOLOS·Ω, 3 SALA VIVA, 4 VOLTERRA·Ω, 5 ARMONÍA, 6 PULSO, 7 CUERPO RESONANTE.
     static const char* operatorName(int i) noexcept {
         switch (i) {
             case 0: return FusedBrain::name();
@@ -188,6 +189,7 @@ public:
             case 4: return FusedTransducer::name();
             case 5: return FusedTonal::name();
             case 6: return FusedDynamics::name();
+            case 7: return FusedResonator::name();
             default: return "?";
         }
     }
@@ -265,7 +267,7 @@ public:
 
     // ── IVANNA-APEX (2026-11-18) — camino de transitorios ──────────────────
     // El splitter NLMS separa cada muestra en transitorio/sostenido. El
-    // SOSTENIDO pasa por los 7 operadores (orden canónico, sin tocarlos).
+    // SOSTENIDO pasa por los 8 operadores (orden canónico, sin tocarlos).
     // El TRANSITORIO NO pasa por los operadores (ni STFT ni compresor):
     // se retrasa por la línea de Lagrange con el ITD fraccionario del
     // azimut de ORBE y se SUMA a la salida. Así los ataques no se
@@ -413,6 +415,7 @@ public:
     FusedTransducer& transducer() noexcept { return transducer_; }
     FusedTonal& tonal() noexcept { return tonal_; }
     FusedDynamics& dynamics() noexcept { return dynamics_; }
+    FusedResonator& resonator() noexcept { return resonator_; }
     // 6b. Split estructural HPSS (acondicionamiento de entrada).
     FusedSplit& split() noexcept { return split_; }
     // Acceso a la capa de conservación (telemetría / Ruta B / tests).
@@ -477,12 +480,12 @@ public:
     // funciona con el flag en OFF o en ON. applyCompiledExperience() es
     // la única que escribe controles, y SOLO con el flag en ON: con OFF
     // devuelve false y NO cambia nada. Con ON aplica los amounts a los
-    // 7 operadores con escalar en FusedControls (ORBE→spatial.amount,
+    // 8 operadores con escalar en FusedControls (ORBE→spatial.amount,
     // HOLOS→field.amount, SALA VIVA→listenerRoom.roomWet,
     // VOLTERRA→transducer.correction, ARMONÍA→tonal.amount (escalar
     // continuo P8, CORONA D10 2026-11-25), PULSO→dynamics.punch — pegada,
-    // mapeo nominal —, NEURO→brain.adaptation) y el trim maestro
-    // RECOMPUTADO sobre los 7 aplicados en tonal.trimDb, así la
+    // mapeo nominal —, CUERPO→resonator.amount, NEURO→brain.adaptation)
+    // y el trim maestro RECOMPUTADO sobre los 8 aplicados en tonal.trimDb, así la
     // ganancia neta nominal de lo aplicado es 0.0 dB (Regla de Oro).
     // El trim usa la tabla nominal del MODO vigente (2026-12-01):
     // HEADPHONES +19.482 dB, GENEZI +14.652 dB (tablas medidas por
@@ -645,7 +648,7 @@ private:
     // Avanza UN hop de la rampa: userControls_ = lerp(from, to, done/total);
     // al llegar al total, snap exacto a `to` y desactiva la rampa.
     void advanceParamRampHop() noexcept;
-    // Reparte userControls_ a los 7 operadores (cuerpo de setControls sin
+    // Reparte userControls_ a los 8 operadores (cuerpo de setControls sin
     // la detección de cambio de modo; lo usan setControls y el pendiente).
     void distributeControls() noexcept;
 
@@ -683,15 +686,16 @@ private:
     FusedTransducer transducer_;
     FusedTonal tonal_;
     FusedDynamics dynamics_;
+    FusedResonator resonator_;  // 7. CUERPO RESONANTE (2.5.532).
     // ── 6b. SPLIT ESTRUCTURAL HPSS (v2.5.522, FORMATO .ivanna) ─────────
     // Etapa de acondicionamiento a la entrada de la cadena (antes de
-    // NEURO·Ω), NO un 8º operador: no reordena los 7 canónicos ni tiene
+    // NEURO·Ω), NO un 9º operador: no reordena los 8 canónicos ni tiene
     // wet por operador. Bypass bit-exacto por defecto (SplitControls
     // neutro); con controles activos corre su STFT (latencia 384
     // muestras mientras está activo, fundido wet ~20 ms).
     FusedSplit split_;
     // ── 8. CONSERVACIÓN PERCEPTUAL (árbitro de campo, 2026-11-21) ─────────
-    // NO es un operador: arbitra tras los 7 + APEX, antes de TΩ. Apagado
+    // NO es un operador: arbitra tras los 8 + APEX, antes de TΩ. Apagado
     // por defecto (amount 0 = no toca el buffer, bit-exacto).
     PerceptualConservation conservation_;
 
@@ -790,7 +794,7 @@ private:
     // ── IVANNA-APEX: matriz volumétrica (XTC Genezi, 2026-11-18) ─────────
     // STFT WOLA (N=512, hop=256, Hann solo en análisis, COLA exacta) que
     // aplica la matriz W por bin al FINAL de la cadena (corrección de
-    // altavoz, última etapa, tras los 7 operadores y tras la suma de
+    // altavoz, última etapa, tras los 8 operadores y tras la suma de
     // transitorios APEX). W precalculada por bin en prepareVolumetric()
     // (spec Genezi: span 0.90 m, distancia 0.85 m, hw 0.02). Latencia
     // ~512 muestras (~10.7 ms @ 48 kHz) SOLO cuando está activa; en

@@ -367,6 +367,32 @@ struct DynamicsControls {
     }
 };
 
+// ── 7. CUERPO RESONANTE (2.5.532) ────────────────────────────────────────
+// Síntesis física de percusión sin muestras (ModalResonator, spatial/):
+// los transientes de la música golpean un banco modal afinado. Operador
+// canónico #7 (tras PULSO; NEURO corre primero, índice 0; orden de
+// ejecución: NEURO → ORBE → HOLOS → SALA → VOLTERRA → ARMONÍA → PULSO →
+// CUERPO). Nace en bypass (amount 0 = bit-exacto): nada audible sin ABX
+// explícito de Esse.
+struct ResonatorControls {
+    float amount = 0.0f;      // 0..1: cantidad (0 = bypass bit-exacto).
+    int material = 1;         // 0 madera, 1 membrana, 2 metal, 3 campana, 4 híbrido.
+    float resonance = 0.5f;   // 0..1: escala del decaimiento (T60).
+    float brightness = 0.5f;  // 0..1: peso de los modos altos en el excitador.
+    float bodyHz = 120.0f;    // 60..400 Hz: fundamental del cuerpo (tamaño).
+    float mix = 0.5f;         // 0..1: mezcla del cuerpo sobre la señal seca.
+
+    void clamp() noexcept {
+        amount = clampf(amount, 0.0f, 1.0f);
+        material = std::clamp(material, 0, 4);
+        resonance = clampf(resonance, 0.0f, 1.0f);
+        brightness = clampf(brightness, 0.0f, 1.0f);
+        bodyHz = clampf(bodyHz, 60.0f, 400.0f);
+        mix = clampf(mix, 0.0f, 1.0f);
+    }
+    bool isNeutral() const noexcept { return amount <= 0.0f; }
+};
+
 // ── 6b. SPLIT ESTRUCTURAL HPSS (v2.5.522, FORMATO .ivanna) ───────────────
 // Separación armónico/percusiva por STFT (median filtering, Fitzgerald
 // 2010) — el operador Split estructural del formato .ivanna.json, MUERTO
@@ -458,6 +484,7 @@ struct FusedControls {
     TransducerControls transducer;
     TonalControls tonal;
     DynamicsControls dynamics;
+    ResonatorControls resonator;  // 7. CUERPO RESONANTE (2.5.532; bypass por defecto).
     BrainControls brain;
     ConservationControls conservation;  // 8. Árbitro de campo (apagado por defecto).
     SplitControls split;  // 6b. Split estructural HPSS (v2.5.522; bypass por defecto).
@@ -480,6 +507,7 @@ struct FusedControls {
         transducer.clamp();
         tonal.clamp();
         dynamics.clamp();
+        resonator.clamp();
         brain.clamp();
         conservation.clamp();
         split.clamp();
@@ -490,6 +518,7 @@ struct FusedControls {
         return spatial.isNeutral() && field.isNeutral() &&
                listenerRoom.isNeutral() && transducer.isNeutral() &&
                tonal.isNeutral() && dynamics.isNeutral() &&
+               resonator.isNeutral() &&
                brain.isNeutral() && conservation.isNeutral() &&
                split.isNeutral();
     }
@@ -527,6 +556,7 @@ struct FusedControls {
         dynamics.voice = 0.0f;
         dynamics.safety = 0.0f;
         dynamics.upmixImmersivity = 0.0f;
+        resonator.amount = 0.0f;  // 7. CUERPO RESONANTE en bypass.
         brain.mode = 1;
         brain.adaptation = 0.0f;
         conservation.amount = 0.0f;

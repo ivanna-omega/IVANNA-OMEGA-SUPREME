@@ -72,9 +72,9 @@ enum class Family : std::size_t {
 };
 inline constexpr std::size_t kNumFamilies = 6;
 
-// 7 operadores DSP, mismo orden canónico que perceptual_mpc (ORBE, HOLOS,
-// SALA VIVA, VOLTERRA, ARMONÍA, PULSO, NEURO).
-inline constexpr std::size_t kNumOperators = 7;
+// 8 operadores DSP, mismo orden canónico que perceptual_mpc (ORBE, HOLOS,
+// SALA VIVA, VOLTERRA, ARMONÍA, PULSO, CUERPO, NEURO).
+inline constexpr std::size_t kNumOperators = 8;
 
 enum class Codec : std::uint8_t {
     kWav = 0,      // sin pérdida
@@ -91,7 +91,7 @@ struct StageInput {
     // true si la decodificación es bit-exacta (sin resampling ni cambio
     // de sample rate). false = hubo resampling o no se sabe.
     bool decodeBitExact = false;
-    // Amounts efectivos de los 7 operadores DSP en [0,1].
+    // Amounts efectivos de los 8 operadores DSP en [0,1].
     std::array<double, kNumOperators> operatorAmounts{};
     // true si la conservación (P2) está activa con amount > 0.
     bool conservationActive = false;

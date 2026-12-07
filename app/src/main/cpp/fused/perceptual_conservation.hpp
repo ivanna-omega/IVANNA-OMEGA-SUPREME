@@ -132,8 +132,8 @@ public:
 class PerceptualConservation {
 public:
     // Índices canónicos de operador (mismo orden que FusedChain::kNumOperators):
-    // 0 NEURO, 1 ORBE, 2 HOLOS, 3 SALA VIVA, 4 VOLTERRA, 5 ARMONÍA, 6 PULSO.
-    static constexpr int kNumOperators = 7;
+    // 0 NEURO, 1 ORBE, 2 HOLOS, 3 SALA VIVA, 4 VOLTERRA, 5 ARMONÍA, 6 PULSO, 7 CUERPO.
+    static constexpr int kNumOperators = 8;
 
     PerceptualConservation() = default;
     PerceptualConservation(const PerceptualConservation&) = delete;
@@ -145,7 +145,7 @@ public:
     // Controles (RT-safe, atomics). amount=0 apaga la capa (bypass exacto).
     void setConfig(const ConservationConfig& c) noexcept;
     ConservationConfig config() const noexcept;
-    // Amounts efectivos de los 7 operadores (0..1), en orden canónico.
+    // Amounts efectivos de los 8 operadores (0..1), en orden canónico.
     // Los fija FusedChain::pushEffectiveControls() cada bloque.
     void setOperatorAmounts(const float* amounts, int count) noexcept;
 

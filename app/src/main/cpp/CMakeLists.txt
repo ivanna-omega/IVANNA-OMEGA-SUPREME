@@ -164,6 +164,7 @@ add_library(ivanna_omega SHARED
     fused/fused_transducer.cpp
     fused/fused_tonal.cpp
     fused/fused_dynamics.cpp
+    fused/fused_resonator.cpp  # 7. CUERPO RESONANTE (2.5.532)
     fused/fused_split.cpp  # 6b. Split estructural HPSS (v2.5.522, FORMATO .ivanna)
     fused/fused_brain.cpp
     fused/perceptual_conservation.cpp  # 8. Árbitro de campo (2026-11-21)
@@ -335,6 +336,8 @@ add_library(ivanna_omega SHARED
     new_physics_controls_bridge.cpp
     # HOLOS: atomics g_holos_* del proceso app (mismo patrón que ORBE).
     holos_controls_bridge.cpp
+    # CUERPO RESONANTE (2.5.532): atomics g_resonator_* del proceso app.
+    resonator_controls_bridge.cpp
     # Φ: atomics g_hyper_* del proceso app (mismo patrón que HOLOS).
     hyper_controls_bridge.cpp
     # IVANNA (v2.5.375): atomics g_omni_* del proceso app (mismo patrón).
@@ -349,6 +352,8 @@ add_library(ivanna_omega SHARED
     spatial/OrbeBinaural.cpp
     # HOLOS: operador único de campo acústico (instancia g_holosRouteA del JNI).
     spatial/HolosOperator.cpp
+    # CUERPO RESONANTE (2.5.532): banco modal + detector de transientes.
+    spatial/ModalResonator.cpp
     spatial/HolosVolterraKernel.cpp
 
     # Audio orchestrator (JNI para AudioEngine.kt) — FIX v1.5
@@ -548,6 +553,10 @@ add_library(omega_effect SHARED
     # NO añadir a ivanna_omega: ODR violation con omni_controls_bridge.cpp.
     omni_globals_effect.cpp
 
+    # CUERPO RESONANTE (2.5.532): stub de g_resonator_* para el proceso
+    # audioserver (mismo patrón que HOLOS/HCR). NO añadir a ivanna_omega: ODR.
+    resonator_globals_effect.cpp
+
     # HCR (2.5.531, FIX CI job 146489467748): stub de g_hcrMutex /
     # g_hcrAtlas para el proceso audioserver (mismo patrón que ORBE/WFS;
     # la definición real está en jni/ivanna_omega_jni.cpp, target
@@ -576,6 +585,7 @@ add_library(omega_effect SHARED
     spatial/IntelligentUpmixer.cpp
     spatial/OrbeBinaural.cpp
     spatial/HolosOperator.cpp
+    spatial/ModalResonator.cpp  # CUERPO RESONANTE (2.5.532)
     spatial/HolosVolterraKernel.cpp
     spatial/WfsRenderer.cpp
     spatial/HoaBinauralDecoder.cpp
@@ -651,6 +661,7 @@ add_library(omega_effect SHARED
     fused/fused_transducer.cpp
     fused/fused_tonal.cpp
     fused/fused_dynamics.cpp
+    fused/fused_resonator.cpp  # 7. CUERPO RESONANTE (2.5.532)
     fused/fused_split.cpp  # 6b. Split estructural HPSS (v2.5.522, FORMATO .ivanna)
     fused/fused_brain.cpp
     fused/perceptual_conservation.cpp  # 8. Árbitro de campo (2026-11-21)

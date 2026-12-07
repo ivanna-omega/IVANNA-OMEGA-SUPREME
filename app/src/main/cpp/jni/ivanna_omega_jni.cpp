@@ -356,6 +356,13 @@ static std::atomic<bool> g_hyperMeasuredA{false};
 // bridge.cpp; las declaraciones completas están más abajo en este TU,
 // pero los helpers del bucle cerrado viven aquí arriba).
 extern std::atomic<float> g_holos_gamma;
+// CUERPO RESONANTE (2.5.532): definidos en resonator_controls_bridge.cpp (este target).
+extern std::atomic<float> g_resonator_amount;
+extern std::atomic<int> g_resonator_material;
+extern std::atomic<float> g_resonator_resonance;
+extern std::atomic<float> g_resonator_brightness;
+extern std::atomic<float> g_resonator_body_hz;
+extern std::atomic<float> g_resonator_mix;
 // IVANNA: definidos en omni_controls_bridge.cpp (este target).
 extern std::atomic<float> g_omni_amount;
 extern std::atomic<float> g_omni_scene_pull;
@@ -6478,6 +6485,22 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetHolosParams(JNIEnv*, jobject
     if (std::isfinite(roomRt60)) g_holos_room_rt60.store(std::clamp(roomRt60, 0.18f, 1.8f), std::memory_order_relaxed);
     g_holos_head_tracking.store(headTracking == JNI_TRUE, std::memory_order_relaxed);
     g_holos_band_count.store((bandCount == 12) ? 12 : 24, std::memory_order_relaxed);
+}
+
+// CUERPO RESONANTE (2.5.532): lo publica la UI Kotlin en cada cambio de
+// parámetro (mismo patrón que nativeSetHolosParams: escribe los atomics del
+// puente; IvannaFusionCore los lee cada bloque). material 0 madera, 1
+// membrana, 2 metal, 3 campana, 4 híbrido.
+JNIEXPORT void JNICALL
+Java_com_ivanna_omega_core_IvannaNativeLib_nativeSetResonatorParams(JNIEnv*, jobject,
+        jfloat amount, jint material, jfloat resonance, jfloat brightness,
+        jfloat bodyHz, jfloat mix) {
+    if (std::isfinite(amount)) g_resonator_amount.store(std::clamp(amount, 0.0f, 1.0f), std::memory_order_relaxed);
+    g_resonator_material.store(std::clamp(material, 0, 4), std::memory_order_relaxed);
+    if (std::isfinite(resonance)) g_resonator_resonance.store(std::clamp(resonance, 0.0f, 1.0f), std::memory_order_relaxed);
+    if (std::isfinite(brightness)) g_resonator_brightness.store(std::clamp(brightness, 0.0f, 1.0f), std::memory_order_relaxed);
+    if (std::isfinite(bodyHz)) g_resonator_body_hz.store(std::clamp(bodyHz, 60.0f, 400.0f), std::memory_order_relaxed);
+    if (std::isfinite(mix)) g_resonator_mix.store(std::clamp(mix, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
 JNIEXPORT void JNICALL

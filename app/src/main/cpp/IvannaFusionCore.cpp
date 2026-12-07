@@ -41,6 +41,12 @@ extern std::atomic<float> g_orbe_diffuse;
 extern std::atomic<bool>  g_orbe_head_tracking;
 extern std::atomic<float> g_orbe_head_radius_m;  // Ψ: radio personalizado (KEMAR 0.0875)
 extern std::atomic<float> g_holos_amount;          // HOLOS: 0 = bypass bit-exacto (valor inicial del atomic; la app lo pone a 0.5, harmonics 0.0, al restaurar estado — ParameterStore, directiva 2026-11-08)
+extern std::atomic<float> g_resonator_amount;      // CUERPO RESONANTE (2.5.532): 0 = bypass bit-exacto
+extern std::atomic<int> g_resonator_material;      // CUERPO: 0 madera, 1 membrana, 2 metal, 3 campana, 4 híbrido
+extern std::atomic<float> g_resonator_resonance;   // CUERPO: escala del decaimiento
+extern std::atomic<float> g_resonator_brightness;  // CUERPO: peso de modos altos
+extern std::atomic<float> g_resonator_body_hz;     // CUERPO: fundamental 60..400 Hz
+extern std::atomic<float> g_resonator_mix;         // CUERPO: mezcla del cuerpo
 extern std::atomic<float> g_consv_amount;          // CONSERVACIÓN: 0 = bypass bit-exacto (valor inicial; la app lo pone al restaurar estado — ParameterStore, default 0.0, apagado)
 extern std::atomic<float> g_consv_energy_cap;      // CONSERVACIÓN: techo de energía por banda (1 = sin techo)
 extern std::atomic<float> g_consv_phase_coherence; // CONSERVACIÓN: suavidad del cambio de ganancia
@@ -265,6 +271,16 @@ void IvannaFusionEngine::syncFusedControlsFromAtomics() noexcept {
     c.conservation.energyCap = g_consv_energy_cap.load(std::memory_order_relaxed);
     c.conservation.phaseCoherence = g_consv_phase_coherence.load(std::memory_order_relaxed);
     c.conservation.inertia = g_consv_inertia.load(std::memory_order_relaxed);
+    // CUERPO RESONANTE (2.5.532): los atomics g_resonator_* (puestos por
+    // nativeSetResonatorParams) gobiernan el operador en la FusedChain.
+    // amount 0 = apagado (bypass bit-exacto). Sin snapshot ABI (mismo
+    // precedente que hyper/Omni): la Ruta B arranca en los defaults.
+    c.resonator.amount = g_resonator_amount.load(std::memory_order_relaxed);
+    c.resonator.material = g_resonator_material.load(std::memory_order_relaxed);
+    c.resonator.resonance = g_resonator_resonance.load(std::memory_order_relaxed);
+    c.resonator.brightness = g_resonator_brightness.load(std::memory_order_relaxed);
+    c.resonator.bodyHz = g_resonator_body_hz.load(std::memory_order_relaxed);
+    c.resonator.mix = g_resonator_mix.load(std::memory_order_relaxed);
     // SALA VIVA (oyente+sala): corrección cut-only (Fase 4).
     bool roomCorrZero = true;
     for (int i = 0; i < 10; ++i) {
