@@ -548,6 +548,15 @@ add_library(omega_effect SHARED
     # NO añadir a ivanna_omega: ODR violation con omni_controls_bridge.cpp.
     omni_globals_effect.cpp
 
+    # HCR (2.5.531, FIX CI job 146489467748): stub de g_hcrMutex /
+    # g_hcrAtlas para el proceso audioserver (mismo patrón que ORBE/WFS;
+    # la definición real está en jni/ivanna_omega_jni.cpp, target
+    # ivanna_omega). Sin este stub, libomega_effect.so no enlazaba
+    # (undefined symbol, --no-undefined) porque RoomSweepAnalyzer.cpp
+    # entra a ambos targets vía IVANNA_HCR_SOURCES. NO añadir a
+    # ivanna_omega: ODR violation con ivanna_omega_jni.cpp.
+    hcr_globals_effect.cpp
+
     HrtfManager.cpp
     EvolutionaryEQ.cpp
     Psychoacoustics.cpp
