@@ -2096,6 +2096,14 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeGetPortalTelemetry(JNIEnv* env, jobjec
 // puntos 2..9, levelPolicy N0..N4, SR real, HCR enabled); el runner de
 // barridos/micrófono es de otro frente y es quien aplica ese permiso —
 // aquí NO hay código de micrófono ni de sweep.
+// ── Dueños globales HCR (ámbito global, NO anónimo) ────────────────────────
+// g_hcrMutex y g_hcrAtlas los usa también RoomSweepAnalyzer.cpp vía extern
+// (portal/hcr/RoomSweepAnalyzer.cpp:430-431). Dentro de un namespace anónimo
+// tienen linkage interno y el link falla con «undefined symbol» (CI 531,
+// run 47776297750). El resto del estado HCR sigue interno a este TU.
+std::mutex g_hcrMutex;
+portal::hcr::BoundaryMemoryAtlas g_hcrAtlas{};
+
 namespace {
 
 // ── Estado HCR del proceso app ────────────────────────────────────────────
@@ -2103,7 +2111,6 @@ namespace {
 // audio. Excepción (2.5.526): la telemetría Ruta A (g_hcrTelemetry,
 // g_hcrTelemetryLive, g_hcrTelemetrySeq) SÍ la escribe el hilo de audio
 // vía hcrJniPublishTelemetry, por seqlock lock-free, sin mutex (Ledger C13).
-std::mutex g_hcrMutex;
 portal::hcr::HcrSnapshotV2 g_hcrSnapshot{};
 portal::hcr::HcrTelemetryV2 g_hcrTelemetry{};
 bool g_hcrTelemetryLive = false;  // true cuando el renderer publica telemetría
@@ -2122,7 +2129,6 @@ float g_hcrTrajectoryConfidence = 0.0f;  // sin trayectoria medida
 // aggregateTrajectoryConfidence() devuelve 0 exacto, correcto. Cuando el
 // frente 10 lo llene, la confianza de trayectoria deja de ser 0 sin
 // tocar estos call sites: loadProfile/autoLoad la calculan aquí abajo.
-portal::hcr::BoundaryMemoryAtlas g_hcrAtlas{};
 
 // Con el mutex tomado (g_hcrMutex): calcula la confianza de trayectoria
 // vigente desde el atlas + la fluxConfidence del perfil cargado. Sin
