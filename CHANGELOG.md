@@ -1,3 +1,10 @@
+# v2.5.533 (823) - 2026-12-07 — FIX TELEMETRÍA CUERPO RESONANTE
+
+- **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.532 (822) a **2.5.533 (823)**. Push directo a main por orden de Esse (sin ramas).
+- **CAUSA.** La 532 publicada (b321868) llevaba una escritura fuera de límites: `FusedTelemetry::active[7]` con `kNumOperators` ya en 8. `process()` escribía `telemetry_.active[7]` y `appliedOperatorCount()` lo leía. En la práctica pisaba `brainAuto` (siguiente miembro del struct) con `true` cuando el resonador estaba activo. Lo cazó cppcheck en la Fase 0 del workflow Tests host (CTest).
+- **FIX.** `active[7]` → `active[8]`. Sin cambio de sonido. Tests host (CTest) en verde en esta corrida.
+- **PENDIENTE DE VERIFICACIÓN.** CI completa tras el push. En el G85 tras instalar: ABX del operador (P8 exige ABX explícito); resto igual que la 532.
+
 # v2.5.532 (822) - 2026-12-07 — CUERPO RESONANTE MODAL (OPERADOR #7)
 
 - **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.531 (821) a **2.5.532 (822)**. Push directo a main por orden de Esse (sin ramas).
