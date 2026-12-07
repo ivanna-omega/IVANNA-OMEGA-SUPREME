@@ -283,8 +283,13 @@ int main() {
         // applyPendingPerceptual; el slider fusionado es 0..2, así que en
         // Ruta B gamma solo es efectivo en [0.5, 1.0] — límite del canal
         // legacy, no del fix).
+        // 2.5.531 (R1): el JSON trae las 3 claves de solape panel-cerebro
+        // (spatialWidth, compressor, harmonicGain); la app solo las manda
+        // en MANUAL (en AUTO buildFusedPerceptualFields las quita del mapa
+        // y el cerebro es el único escritor). El test declara MANUAL para
+        // probar el contrato del puente, no la R1.
         const std::string r = handleCommand(
-            "{\"action\":\"SET_PERCEPTUAL_STATE\","
+            "{\"action\":\"SET_PERCEPTUAL_STATE\",\"brainMode\":\"manual\","
             "\"orbeAmount\":1.0,\"orbeDistanceM\":1.0,\"orbeSpread\":1.5,"
             "\"orbeHeadTracking\":0.0,\"outputMode\":3.0,"
             "\"upmixingEnabled\":0.0,\"upmixingImmersivity\":1.25,"
