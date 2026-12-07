@@ -156,7 +156,7 @@ struct FusedTelemetry {
     HarmanOwner harmanOwner = HarmanOwner::kNone;
     int dominantGenre = 0;           // género del clasificador (NEURO·Ω)
     float genreConfidence = 0.0f;
-    bool active[7] = {};             // por operador, en el último bloque
+    bool active[8] = {};             // por operador, en el último bloque (8 con CUERPO, 2.5.532)
     bool brainAuto = true;           // NEURO·Ω en AUTO
     // ── GEMELO ACÚSTICO + CALIBRACIÓN P3 (call site, 2026-11-21) ─────────
     // true si la calibración P3 estimada del Genezi se aplicó en el
