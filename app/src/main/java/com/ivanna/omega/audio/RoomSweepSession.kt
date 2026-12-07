@@ -295,7 +295,7 @@ object RoomSweepSession {
                 emit(Phase.Measuring(index, points.size, point, "—", "—", 1f))
             }
             emit(Phase.Analyzing(0, takes.size))
-            val analyses = ArrayList<TakeAnalysis>()
+            val analyses = ArrayList<TakeAnalysis.Ok>()
             for ((i, take) in takes.withIndex()) {
                 val a = analyzeTake(take)
                 if (a is TakeAnalysis.Failed) {
@@ -604,7 +604,7 @@ object RoomSweepSession {
         val paths: List<PathAgg>, // delayMs, energy, confidence, freqHz
         val directDelayMs: Float,
         val noiseDbfs: Float,
-        val peakDbfs: Float,
+        val peakDbfsOverall: Float, // pico global de la toma (el array peakDbfs de arriba es por banda)
         val maxExcursionProxy: Float
     )
 

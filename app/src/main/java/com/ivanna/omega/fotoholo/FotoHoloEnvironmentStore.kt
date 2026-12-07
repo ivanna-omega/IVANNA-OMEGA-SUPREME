@@ -249,8 +249,7 @@ object FotoHoloEnvironmentStore {
             is Int -> editor.putInt(key, value)
             is Long -> editor.putLong(key, value)
             is String -> editor.putString(key, value)
-            @Suppress("UNCHECKED_CAST")
-            is Set<*> -> editor.putStringSet(key, value as Set<String>)
+            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
             null -> editor.remove(key)
             else -> editor.putString(key, value.toString())
         }

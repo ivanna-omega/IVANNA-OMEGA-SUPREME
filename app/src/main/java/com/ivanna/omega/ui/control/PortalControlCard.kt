@@ -262,7 +262,7 @@ private fun saveHcrState(context: Context, s: HcrUiState) {
  *  0 — solo se recortan a 0..100; el aprendizaje (28) YA NO se fuerza
  *  a OFF — solo se respeta el valor guardado (el sanitize nativo hace
  *  lo mismo). La puerta del 26 es N1+ (spec) y la validación A/B la
- *  hace Esse en vivo (V-11). */
+ *  hace Esse en vivo (V-11).
  *  2.5.528 ítem 1: con perfil APROX N2 y autorización (aproxCurvatureAllowed,
  *  que por defecto sigue a isAprox: la orden de Esse 2026-12-05 autoriza la
  *  curvatura/flujo ESTIMADOS), 10/12 sobreviven con el TOPE APROX (50, no

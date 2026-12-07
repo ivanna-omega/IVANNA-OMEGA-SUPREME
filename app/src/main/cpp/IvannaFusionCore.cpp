@@ -373,7 +373,7 @@ void IvannaFusionEngine::syncFusedControlsFromAtomics() noexcept {
     // 2.5.531 (V-8): Ruta B saltaba de perfil en escalón porque ponía los
     // controles directo; Ruta A ya rampeaba. Ahora la rampa es la misma en
     // ambas vías: setControlsRamped con los hops que calcula rampHopsFor.
-    fusedChain_.setControlsRamped(c, FusedChain::rampHopsFor(fusedChain_.controls(), c));
+    fusedChain_.setControlsRamped(c, ivanna::fused::FusedChain::rampHopsFor(fusedChain_.controls(), c));
 }
 
 void IvannaFusionEngine::runAcousticProfiling() {

@@ -28,6 +28,7 @@
 #include "include/omega_effect_evidence.h"   // evidencia medida HRTF/RIR/SAF por procesador
 #include "include/omega_effect_beacon.h"   // señal real "el efecto procesa" para la app (Ruta A/B)
 #include "include/omega_effect_no_effect.h" // v2.5.470: re-arme del auto-enable tras DISABLE espurio
+#include "include/omega_pcm_format.h" // 2.5.531: omega_effect_telemetry_only_block (~748) usa ivanna::omega_deinterleave_chunk; el include de la línea ~2024 llega tarde para él (pragma once: incluir dos veces es seguro).
 #include "include/audio_callback_clock.hpp" // reloj de cadencia software; nunca referencia de fase DAC
 #include "daemon/hal/ivanna_hal_stage.hpp" // 514-T05: publicador del músculo (Ruta B, noteBlock por bloque)
 #include "include/effect_sample_rate.hpp"   // EVOL-LIVEPATH: tasa del FusionCore desde el reloj de callback medido (SET_CONFIG no llega)
