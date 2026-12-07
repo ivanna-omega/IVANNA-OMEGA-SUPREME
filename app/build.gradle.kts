@@ -41,6 +41,15 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DCMAKE_CXX_STANDARD=26", "-DANDROID_STL=c++_shared")
+                // Memoria Fénix (CI, 2026-12-07): el launcher ccache solo se
+                // activa cuando la CI pone IVANNA_USE_CCACHE=1; en local no
+                // cambia nada. Acelera la compilación JNI (NDK clang).
+                if (System.getenv("IVANNA_USE_CCACHE") == "1") {
+                    arguments += listOf(
+                        "-DCMAKE_C_COMPILER_LAUNCHER=ccache",
+                        "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+                    )
+                }
             }
         }
     }

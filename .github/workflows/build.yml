@@ -38,9 +38,29 @@ jobs:
     env:
       CC: clang-18
       CXX: clang++-18
+      # Memoria Fénix (build.yml, 2026-12-07): mismo patrón que
+      # tests-selfhosted.yml — ccache bajo /home/runner, tope 5 GB
+      # (la cuota de caché del repo es 10 GB, compartida con Gradle).
+      CCACHE_DIR: /home/runner/.ccache
+      CCACHE_MAXSIZE: 5G
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
+      # Memoria Fénix: ccache en el runner hosted (si no viene
+      # preinstalado). Fail-soft: si no se puede instalar, los pasos
+      # de launcher son condicionales y el build sigue limpio.
+      - name: Install ccache (memoria Fénix)
+        run: command -v ccache >/dev/null || sudo apt-get install -y ccache || echo "ccache no disponible; compilación sin memoria"
+      - name: Cache ccache (memoria Fénix)
+        uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: ~/.ccache
+          key: ccache-host-tests-${{ runner.os }}-clang-18.1.3
+          restore-keys: |
+            ccache-host-tests-${{ runner.os }}-
+      - name: Ccache stats a cero (medir esta corrida)
+        run: ccache --zero-stats || echo "ccache no disponible; la compilación seguirá sin memoria"
       - name: Install HDF5 validator
         run: python3 -m pip install --disable-pip-version-check h5py numpy
       - name: Validate every SOFA with a real HDF5 reader
@@ -74,9 +94,17 @@ jobs:
       - name: Transaural route and RIR crossmix contract tests
         run: python3 -m unittest discover -s tests -p 'test_transaural_route_contract.py' -v
       - name: Configure (Release)
-        run: cmake -B build-tests -S app/src/main/cpp/tests -DCMAKE_BUILD_TYPE=Release
+        run: |
+          # Launcher ccache solo si está instalado: la caché es un
+          # acelerador, no una puerta (si falta, build limpio).
+          LAUNCHER=""
+          command -v ccache >/dev/null && LAUNCHER="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          # shellcheck disable=SC2086
+          cmake -B build-tests -S app/src/main/cpp/tests -DCMAKE_BUILD_TYPE=Release $LAUNCHER
       - name: Build
         run: cmake --build build-tests -j4
+      - name: Ccache stats (aciertos de la memoria)
+        run: ccache --show-stats || echo "sin ccache en esta corrida"
       - name: Run tests
         run: |
           set -o pipefail
@@ -93,9 +121,34 @@ jobs:
     name: Build APK & Native Binaries (artifact integrity enforced)
     runs-on: ubuntu-22.04
     needs: [test-native-dsp]
+    env:
+      # Memoria Fénix (build.yml, 2026-12-07): ccache para los builds
+      # nativos (daemon NDK, JNI por Gradle, asrcd). Tope 5 GB; la
+      # cuota de caché del repo es 10 GB, compartida con Gradle.
+      CCACHE_DIR: /home/runner/.ccache
+      CCACHE_MAXSIZE: 5G
+      # Activa los argumentos launcher de ccache en app/build.gradle.kts
+      # (solo CI; en local no hace nada si la variable no está puesta).
+      IVANNA_USE_CCACHE: "1"
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
+
+      # Memoria Fénix: ccache en el runner hosted (si no viene
+      # preinstalado). Fail-soft: si no se puede instalar, los pasos
+      # de launcher son condicionales y el build sigue limpio.
+      - name: Install ccache (memoria Fénix)
+        run: command -v ccache >/dev/null || sudo apt-get install -y ccache || echo "ccache no disponible; compilación sin memoria"
+      - name: Cache ccache (memoria Fénix)
+        uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: ~/.ccache
+          key: ccache-build-apk-${{ runner.os }}-ndk-${{ env.ANDROID_NDK_VERSION }}
+          restore-keys: |
+            ccache-build-apk-${{ runner.os }}-
+      - name: Ccache stats a cero (medir esta corrida)
+        run: ccache --zero-stats || echo "ccache no disponible; la compilación seguirá sin memoria"
 
       - name: Setup Java 17
         uses: actions/setup-java@v6
@@ -264,13 +317,17 @@ jobs:
           NDK="$ANDROID_NDK_HOME"
           TC="$NDK/build/cmake/android.toolchain.cmake"
           test -f "$TC" || { echo "ERROR: toolchain NDK no encontrado en $TC"; exit 1; }
+          # Memoria Fénix: launcher ccache solo si está instalado.
+          LAUNCHER=""
+          command -v ccache >/dev/null && LAUNCHER="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          # shellcheck disable=SC2086
           cmake -B build-daemon -S app/src/main/cpp/daemon \
             -DCMAKE_TOOLCHAIN_FILE="$TC" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-27 \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,relro -Wl,-z,now -Wl,--enable-new-dtags -Wl,-z,max-page-size=16384" \
-            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF $LAUNCHER
           cmake --build build-daemon -j --config Release
           # Localizar el binario producido — DEBE existir, nunca copiar otra cosa
           DAEMON_BIN_PATH=$(find build-daemon -name "ivanna_daemon" -type f | head -1)
@@ -304,7 +361,11 @@ jobs:
           CXX="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++"
           test -x "$CXX" || { echo "ERROR: clang++ NDK no encontrado"; exit 1; }
           test -f magisk_module/engine/build_aarch64.sh || { echo "ERROR: engine/build_aarch64.sh ausente"; exit 1; }
-          CC="$CXX" sh magisk_module/engine/build_aarch64.sh ./ivanna_asrcd
+          # Memoria Fénix: el script usa $CC sin comillas, así que
+          # "ccache <clang>" se parte en dos palabras y funciona.
+          CC="$CXX"
+          command -v ccache >/dev/null && CC="ccache $CXX"
+          CC="$CC" sh magisk_module/engine/build_aarch64.sh ./ivanna_asrcd
           chmod 755 ./ivanna_asrcd
           FILE_OUT="$(file ./ivanna_asrcd)"
           echo "$FILE_OUT"
@@ -418,6 +479,9 @@ jobs:
           (echo "Retrying assemble with --refresh-dependencies..." && \
            gradle assembleFullRelease assembleDemoRelease --no-daemon --stacktrace --refresh-dependencies \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC" 2>&1 | tee gradle_build.log)
+
+      - name: Ccache stats (aciertos de la memoria)
+        run: ccache --show-stats || echo "sin ccache en esta corrida"
 
       # Gate obligatorio: el release no se publica si fallan las pruebas JVM
       # del APK. Las pruebas host y nativas no sustituyen estas regresiones Android.
