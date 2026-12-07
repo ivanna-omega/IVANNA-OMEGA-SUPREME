@@ -321,6 +321,62 @@ object RouteBDeviceGate {
         if (requested == FusedSpatialMode.GENEZI && !fusionAllowed(hasUsbDac, fusionOverride))
             FusedSpatialMode.SPEAKERS else requested
 
+    /**
+     * v2.5.531 (§3.2.6, P1) — LA decisión de la puerta de bocinas, UNA
+     * sola función, aplicada en los DOS sumideros (JNI Ruta A en
+     * FusedControlsBridge.safeSetFusedControls y daemon Ruta B en
+     * pushFusedToDaemon). Antes solo gateaba Ruta B (por JSON en
+     * sendCommand): el mismo slider sonaba distinto según la vía.
+     *
+     * Campos neutralizados (la misma lista que
+     * gatePerceptualCommandJson, traducida a FusedControls):
+     *  - SPEAKERS (bocina plana): TODO neutro — orbeAmount,
+     *    holosAmount, spatialWidth (1.0), harmonicGain, compressor
+     *    (umbral 0 dB = bypass), upmixing, holosEq* (EQ 4 bandas).
+     *  - GENEZI: el holograma PASA (orbe/holos/spatialWidth/
+     *    harmonicGain del usuario); solo lo GENERAL va a neutro
+     *    (compressor, upmixing, holosEq* — protección 0032 intacta).
+     *  - HEADPHONES: pasa intacto.
+     * El tope EqStack.cap se aplica ANTES de esta puerta en ambos
+     * sumideros (mismo clamp, mismo orden); la puerta nunca reordena
+     * el clamp. Pura y testeable en host.
+     */
+    fun gateFusedControls(c: FusedControls, output: RouteBOutput): FusedControls {
+        if (output == RouteBOutput.HEADPHONES) return c
+        val generalNeutral = c.copy(
+            dynamics = c.dynamics.copy(
+                compThresholdDb = 0.0f,
+            ),
+            spatial = c.spatial.copy(
+                upmixEnabled = false,
+                upmixImmersivity = 0.0f,
+            ),
+            tonal = c.tonal.copy(
+                lowDb = 0.0f,
+                midDb = 0.0f,
+                highDb = 0.0f,
+                presenceDb = 0.0f,
+            )
+        )
+        if (output == RouteBOutput.GENEZI) return generalNeutral
+        // SPEAKERS: neutro total (binaural + general).
+        return generalNeutral.copy(
+            spatial = generalNeutral.spatial.copy(amount = 0.0f),
+            field = generalNeutral.field.copy(amount = 0.0f),
+            dynamics = generalNeutral.dynamics.copy(
+                width = 1.0f,
+                exciter = 0.0f,
+            )
+        )
+    }
+
+    /** Salida de la puerta derivada del modo espacial guardado (frío / sin AudioManager). */
+    fun outputForMode(mode: FusedSpatialMode): RouteBOutput = when (mode) {
+        FusedSpatialMode.HEADPHONES -> RouteBOutput.HEADPHONES
+        FusedSpatialMode.GENEZI -> RouteBOutput.GENEZI
+        FusedSpatialMode.SPEAKERS -> RouteBOutput.SPEAKERS
+    }
+
     /** Montos efectivos para Ruta B: usuario en audífonos, neutro en bocinas. */
     fun gate(user: RouteBBinauralAmounts, deviceTypes: IntArray): RouteBBinauralAmounts =
         gate(user, deviceTypes, UsbDacTarget.SPEAKERS)

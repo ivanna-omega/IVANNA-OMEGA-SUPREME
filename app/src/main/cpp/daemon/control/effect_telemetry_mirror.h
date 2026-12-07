@@ -85,6 +85,64 @@ struct EffectTelemetryMirror {
     OmegaDspSnapshot lastLocal{};
     bool haveLocal = false;
 
+    // 2.5.531, ítem 6 (handover Qobuz↔YouTube Music): sesión que el
+    // daemon descubrió como foco. 0 = sin descubrir (sin filtro: se
+    // acepta cualquier sello, como antes). Con foco conocido, el espejo
+    // solo acepta snapshots locales cuyo sello (reserved_v16) sea el
+    // foco: la instancia vieja puede seguir publicando un rato tras el
+    // cambio y sus niveles no deben tapar los de la nueva. El sello 0
+    // (efecto viejo, sin atribuir) tampoco se filtra: es el mismo
+    // comportamiento que antes para los ceros sin atribuir.
+    int32_t expectedSession = 0;
+    void setExpectedSession(int32_t id) noexcept { expectedSession = id; }
+
+    // Último frame LPC de Ruta B visto en el bus local (2.5.531, ítem
+    // 5). Solo lo escribe la instancia de foco; el espejo lo guarda con
+    // su timestamp para la frescura (misma ventana de 2000 ms).
+    OmegaRouteBLpcFrame lastLpc{};
+    bool haveLpc = false;
+    uint64_t lastLpcGen = 0;
+
+    // 2.5.531, ítem 6: al cambiar la sesión descubierta, el espejo se
+    // enfría: los niveles/frame LPC de la sesión vieja dejan de ser
+    // frescos hasta que la instancia nueva publique. El total de frames
+    // NO se resetea (es monotónico de la vida del daemon) ni se toca la
+    // generación vista (la del bus local es monotónica por proceso
+    // escritor: la instancia nueva publica con generación mayor).
+    void resetOnSessionChange() noexcept {
+        lastLocal = OmegaDspSnapshot{};
+        haveLocal = false;
+        lastLpc = OmegaRouteBLpcFrame{};
+        haveLpc = false;
+    }
+
+    // Niveles publicados por el espejo (lo que GET_TELEMETRY expone,
+    // ítem 3): con fresh=false el daemon publica ceros (silencio
+    // honesto), así que el espejo devuelve 0.0, no el último nivel.
+    float levelRms(bool fresh) const noexcept {
+        return (haveLocal && fresh) ? lastLocal.raw_rms : 0.0f;
+    }
+    float levelPeak(bool fresh) const noexcept {
+        return (haveLocal && fresh) ? lastLocal.raw_peak : 0.0f;
+    }
+    // Sesión a la que pertenecen los niveles (sello del último snapshot
+    // local aceptado; 0 = sin atribuir / sin niveles).
+    int32_t levelSessionId() const noexcept {
+        return haveLocal ? omega_telemetry_session_id(lastLocal) : 0;
+    }
+    // Generación del último snapshot local aceptado (0 = ninguno).
+    uint64_t levelGeneration() const noexcept {
+        return haveLocal ? lastLocal.generation : 0;
+    }
+    // Frame LPC fresco (edad <= 2000 ms) o nullptr. Sin frame o rancio
+    // no se inventa confianza: el llamador publica 0 / ausente.
+    const OmegaRouteBLpcFrame* lpcFrameIfFresh(uint64_t nowMs) const noexcept {
+        if (!haveLpc) return nullptr;
+        if (nowMs < lastLpc.timestampMs) return nullptr;
+        if ((nowMs - lastLpc.timestampMs) > kEffectTelemetryMaxAgeMs) return nullptr;
+        return &lastLpc;
+    }
+
     // Lee el bus local del efecto (si hay una generación nueva) y decide
     // si la telemetría es fresca. Devuelve true si el último snapshot
     // local tiene edad <= kEffectTelemetryMaxAgeMs respecto a nowMs
@@ -94,15 +152,38 @@ struct EffectTelemetryMirror {
     bool poll(const OmegaControlBus& bus, uint64_t nowMs) noexcept {
         OmegaDspSnapshot cur{};
         if (bus.readLatest(cur, lastLocalGen)) {
-            // Delta con detección de reseteo del contador local: si el
-            // local baja (adopción vieja, reinicio del efecto), el delta
-            // es el valor actual, nunca un negativo ni un salto atrás.
-            totalFrames += (cur.effect_frames >= lastLocalFrames)
-                               ? (cur.effect_frames - lastLocalFrames)
-                               : cur.effect_frames;
-            lastLocalFrames = cur.effect_frames;
-            lastLocal = cur;
-            haveLocal = true;
+            // 2.5.531, ítem 6: sello de sesión. Con foco conocido, un
+            // snapshot sellado por OTRA sesión se ignora (la instancia
+            // vieja publicando tras el handover): no actualiza niveles
+            // ni frames. La generación ya avanzó en readLatest, así que
+            // no se re-lee: se descarta una vez.
+            const int32_t seal = omega_telemetry_session_id(cur);
+            const bool sealMismatch = expectedSession != 0 && seal != 0 &&
+                                      seal != expectedSession;
+            if (!sealMismatch) {
+                // Delta con detección de reseteo del contador local: si el
+                // local baja (adopción vieja, reinicio del efecto), el delta
+                // es el valor actual, nunca un negativo ni un salto atrás.
+                totalFrames += (cur.effect_frames >= lastLocalFrames)
+                                   ? (cur.effect_frames - lastLocalFrames)
+                                   : cur.effect_frames;
+                lastLocalFrames = cur.effect_frames;
+                lastLocal = cur;
+                haveLocal = true;
+            }
+        }
+        // 2.5.531, ítem 5: frame LPC nuevo en el bus local (misma
+        // ventana de frescura; el sello del frame es la sesión de foco:
+        // con foco conocido, un frame de otra sesión se ignora).
+        OmegaRouteBLpcFrame lpc{};
+        if (bus.readLocalLpc(lpc, lastLpcGen)) {
+            const bool lpcMismatch = expectedSession != 0 &&
+                                     lpc.sessionId != 0 &&
+                                     lpc.sessionId != expectedSession;
+            if (!lpcMismatch) {
+                lastLpc = lpc;
+                haveLpc = true;
+            }
         }
         if (!haveLocal) return false;
         return (nowMs - lastLocal.timestamp_ms) <= kEffectTelemetryMaxAgeMs;

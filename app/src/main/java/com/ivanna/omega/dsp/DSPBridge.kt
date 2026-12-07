@@ -577,8 +577,9 @@ object DSPBridge {
     // controles HcrControlsV2 en vez de 17 campos PortalControlSnapshot.
     // Paso de controles: 28 escalares en orden de campos del struct
     // (enabled, layout, mode, 24 floats, bassManagement); schemaVersion,
-    // transducerGuard=1, preferenceLearning=0 y profileGeneration los fija
-    // el nativo (mismo patrón que setPortalControls). Defaults ACTIVOS 2.0
+    // transducerGuard=1 y profileGeneration los fija el nativo (mismo
+    // patrón que setPortalControls); preferenceLearning (2.5.531, control
+    // 28) lo manda la app — ya no se fuerza a 0 en el JNI. Defaults ACTIVOS 2.0
     // (orden de Esse, defaultsActive20()): enabled=true, FOCUS, mezcla 35.
     // Doble barrera: Kotlin coerceIn + nativo fail-closed (un NaN pasa
     // coerceIn —las comparaciones con NaN son false— y lo caza el nativo,
@@ -619,7 +620,10 @@ object DSPBridge {
         perceptualTransition: Float = 0f,
         transitionHysteresis: Float = 50f,
         reserveMargin: Float = 70f,
-        bassManagement: Int = 0
+        bassManagement: Int = 0,
+        // 2.5.531 (control 28): aprendizaje de gustos (A/B explícito y
+        // reversible). false = OFF (default, como en la 520).
+        preferenceLearning: Boolean = false
     ) {
         if (!loaded) return
         runCatching {
@@ -637,7 +641,7 @@ object DSPBridge {
                 maxBoostDb.coerceIn(0f, 3f), maxCutDb.coerceIn(0f, 12f),
                 crossoverHz.coerceIn(40f, 160f), perceptualTransition.coerceIn(0f, 100f),
                 transitionHysteresis.coerceIn(0f, 100f), reserveMargin.coerceIn(0f, 100f),
-                bassManagement.coerceIn(0, 2)
+                bassManagement.coerceIn(0, 2), preferenceLearning
             )
         }
     }
@@ -680,6 +684,15 @@ object DSPBridge {
         if (loaded) runCatching { nativeGetHcrTelemetry() ?: FloatArray(23) }.getOrDefault(FloatArray(23))
         else FloatArray(23)
 
+    /** Resolución de graves RESUELTA del renderer HCR Ruta A (2.5.531):
+     * FloatArray[3] = [subPresent 0/1, crossoverOwner 0=ninguno/1=Genezi,
+     * crossoverHz]. Sin plan publicado: [0, 0, 80]. No va dentro del
+     * array de 23 floats de getHcrTelemetry (el seam lo prohíbe). Ruta B:
+     * el valor del efecto lo publica el daemon (otro agente). */
+    fun getHcrBassResolution(): FloatArray =
+        if (loaded) runCatching { nativeGetHcrBassResolution() ?: floatArrayOf(0f, 0f, 80f) }.getOrDefault(floatArrayOf(0f, 0f, 80f))
+        else floatArrayOf(0f, 0f, 80f)
+
     private external fun nativeSetHcrEnabled(enabled: Boolean)
     private external fun nativeSetHcrMode(mode: Int)
     private external fun nativeSetHcrControls(
@@ -691,7 +704,8 @@ object DSPBridge {
         depth: Float, halo: Float, centerLock: Float, impact: Float,
         bassArticulation: Float, roomCorrection: Float, maxBoostDb: Float,
         maxCutDb: Float, crossoverHz: Float, perceptualTransition: Float,
-        transitionHysteresis: Float, reserveMargin: Float, bassManagement: Int
+        transitionHysteresis: Float, reserveMargin: Float, bassManagement: Int,
+        preferenceLearning: Boolean
     )
     private external fun nativeStartHcrCalibration(layout: Int, points: Int, levelPolicy: Int): Boolean
     private external fun nativeCancelHcrCalibration()
@@ -700,4 +714,5 @@ object DSPBridge {
     private external fun nativeAutoLoadHcrProfile(): Int
     private external fun nativeResetHcrProfile(profileId: String): Boolean
     private external fun nativeGetHcrTelemetry(): FloatArray
+    private external fun nativeGetHcrBassResolution(): FloatArray
 }

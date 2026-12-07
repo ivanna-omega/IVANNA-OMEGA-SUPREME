@@ -19,6 +19,16 @@
 // que output_device_id coincida con el hash del dispositivo: NUNCA se
 // reutiliza un perfil de otro dispositivo/sala sin verificar (§5.4).
 //
+// 2.5.531 (frente 10, barrido): el perfil MEDIDO añade los campos de
+// medición (H por banda, headroom, decaimiento, trayectorias, puntos
+// medidos) DESPUÉS del checksum legacy, con su propio checksum medido
+// (measuredChecksum). El checksum legacy NO cambia de campos — el test
+// del APROX fija su valor exacto (2773710903) y un perfil viejo sin
+// campos medidos sigue cargando igual. Un perfil medido
+// (calibrationTimestamp != 0) exige además measuredChecksum válido,
+// holdout superado (holdoutPassed == 1, holdoutPoints >= 1) y
+// measuredPoints >= 4: sin holdout no hay N2 medido.
+//
 // Niveles: N0 sin perfil (plan N0 activo, M2); N1 topología Genezi
 // precargada (M4, sin H medida); N2+ exigen medición (holdout). Sin
 // perfil medido en la 520, validation_holdout queda vacío y
@@ -40,6 +50,7 @@
 //   static HcrProfile makeN0(sampleRate)
 //   static HcrProfile makeGeneziN1(sampleRate)         // M4 precargado
 //   static HcrProfile makeGeneziN1ForDevice(sr, hash)
+//   static HcrProfile makeMeasuredN2(input)            // frente 10: barrido
 //   static bool validate(profile, expectedDeviceHashOrNull)
 //   static void newProfileId(out, outSize)  // "hcr-" + 32 hex aleatorios
 #pragma once
@@ -107,6 +118,27 @@ struct HcrProfile {
     uint64_t calibrationTimestamp = 0;  // 0 = sin medición
     uint32_t checksum = 0;              // FNV-1a, al final como HcrPlan
 
+    // ── Campos medidos (frente 10, barrido; 0/vacíos sin medición) ───────
+    // Niveles RELATIVOS (el micrófono del teléfono no está calibrado en
+    // absoluto: la forma de H es lo que corrige, no su nivel absoluto).
+    // Bandas: 8, bordes 31.5/63/125/250/500/1k/2k/4k/16k Hz (mismos
+    // que RoomSweepAnalyzer::kRoomSweepBandEdgesHz).
+    float hDbByBand[8] = {};         // H por banda, dB relativa a la mediana
+    float headroomDbByBand[8] = {};  // margen limpio medido por banda, 0..3 dB
+    float decayDbPerSecByBand[8] = {};  // decaimiento por banda, dB/s (≤ 0)
+    float trajectoryConfidence = 0.0f;  // β_R agregada al guardar (atlas)
+    float curvatureConfidence = 0.0f;   // confianza del mapa de curvatura
+    float maxExcursionProxy = 0.0f;     // excursión máx. relativa (proxy, 0..10)
+    uint32_t measuredPoints = 0;        // puntos medidos (fit + holdout)
+    uint32_t earlyPathCount = 0;        // trayectorias guardadas (≤ 16)
+    float earlyPathEnergy[16] = {};
+    float earlyPathDelaySpreadS[16] = {};
+    float earlyPathPhaseSpreadRad[16] = {};
+    float earlyPathConfidence[16] = {};
+    // Checksum SOLO de los campos medidos (FNV-1a por campos, mismo
+    // orden que computeMeasuredChecksum). 0 = sin campos medidos.
+    uint32_t measuredChecksum = 0;
+
     // Checksum FNV-1a POR CAMPOS (excluye el padding del struct; ver
     // nota arriba). El orden de los campos es parte del formato.
     [[nodiscard]] uint32_t computeChecksum() const noexcept {
@@ -149,6 +181,78 @@ struct HcrProfile {
     [[nodiscard]] bool checksumOk() const noexcept {
         return checksum == computeChecksum();
     }
+    // Checksum de los campos medidos (frente 10). NO toca el checksum
+    // legacy: un perfil viejo (sin medición) tiene estos campos en 0 y
+    // measuredChecksum en 0. Un perfil medido se sella con sealMeasured()
+    // y validate() exige measuredChecksumOk() cuando hay medición.
+    [[nodiscard]] uint32_t computeMeasuredChecksum() const noexcept {
+        uint32_t h = 2166136261u;
+        const auto feed = [&h](const void* p, size_t n) noexcept {
+            h = hcrFnv1aUpdate(h, p, n);
+        };
+        feed(hDbByBand, sizeof(hDbByBand));
+        feed(headroomDbByBand, sizeof(headroomDbByBand));
+        feed(decayDbPerSecByBand, sizeof(decayDbPerSecByBand));
+        feed(&trajectoryConfidence, sizeof(trajectoryConfidence));
+        feed(&curvatureConfidence, sizeof(curvatureConfidence));
+        feed(&maxExcursionProxy, sizeof(maxExcursionProxy));
+        feed(&measuredPoints, sizeof(measuredPoints));
+        feed(&earlyPathCount, sizeof(earlyPathCount));
+        feed(earlyPathEnergy, sizeof(earlyPathEnergy));
+        feed(earlyPathDelaySpreadS, sizeof(earlyPathDelaySpreadS));
+        feed(earlyPathPhaseSpreadRad, sizeof(earlyPathPhaseSpreadRad));
+        feed(earlyPathConfidence, sizeof(earlyPathConfidence));
+        return h;
+    }
+    void sealMeasured() noexcept {
+        seal();
+        measuredChecksum = computeMeasuredChecksum();
+    }
+    [[nodiscard]] bool measuredChecksumOk() const noexcept {
+        return measuredChecksum == computeMeasuredChecksum();
+    }
+    // True si el perfil trae medición real (barrido): es lo que distingue
+    // el N2 MEDIDO del N2 APROX (que tiene calibrationTimestamp == 0).
+    [[nodiscard]] bool isMeasured() const noexcept {
+        return calibrationTimestamp != 0;
+    }
+};
+
+// Entrada del constructor de perfil medido (frente 10). La sesión de
+// barrido (RoomSweepSession, app) agrega los puntos y llama al JNI de
+// guardado con estos números; el N3 NO se construye aquí: exige flujo
+// medido (sensor de intensidad, fluxConfidence >= 0.65) y el barrido
+// con un solo micrófono no lo mide — el nivel queda en N2 aunque la
+// curvatura sí se haya medido (queda guardada para el futuro N3).
+struct MeasuredProfileInput {
+    float sampleRate = 48000.0f;
+    char deviceHash[33] = {};  // "" = sin ligar (igual que el APROX)
+    uint32_t generation = 1;
+    float hDbByBand[8] = {};
+    float roomDecayDbPerSecByBand[8] = {};
+    float xiByBand[8] = {};
+    float headroomDbByBand[8] = {};
+    uint32_t bandCount = 0;  // 8 con barrido completo
+    float modalFrequencies[kHcrMaxModes] = {};
+    float modalDamping[kHcrMaxModes] = {};
+    uint32_t modalCount = 0;
+    float curvatureMap[8] = {};
+    float curvatureConfidence = 0.0f;
+    float fluxMap[8] = {};        // ceros sin sensor de intensidad
+    float fluxConfidence = 0.0f;  // 0 sin sensor de intensidad (N3 no)
+    float boundaryConfidence = 0.0f;  // β_R del atlas al guardar
+    float trajectoryConfidence = 0.0f;  // β_R agregada (misma que boundary)
+    float maxExcursionProxy = 0.0f;
+    float reserveDbPerSpeaker[3] = {};  // headroom mín por altavoz (L/R/sub)
+    float holdoutErrorDb = 0.0f;
+    uint32_t holdoutPoints = 0;
+    uint32_t measuredPoints = 0;  // fit + holdout, >= 4 para N2 medido
+    uint64_t calibrationTimestampMs = 0;  // != 0: hay medición real
+    float pathEnergy[16] = {};
+    float pathDelaySpreadS[16] = {};
+    float pathPhaseSpreadRad[16] = {};
+    float pathConfidence[16] = {};
+    uint32_t pathCount = 0;  // ≤ 16, por energía desc.
 };
 
 class PortalProfileStore {
@@ -177,6 +281,14 @@ public:
     [[nodiscard]] static HcrProfile makeGeneziN1(float sampleRate) noexcept;
     [[nodiscard]] static HcrProfile makeGeneziN1ForDevice(
         float sampleRate, const char* deviceHash) noexcept;
+    // N2 MEDIDO (frente 10): construye el perfil desde la agregación del
+    // barrido. profileId nuevo "hcr-..." (NO "hcr-aprox-": eso es lo que
+    // distingue medido de APROX en el JNI/autoLoad). Nivel siempre 2:
+    // N3 exige flujo medido y el barrido no lo mide. El llamador debe
+    // haber validado el holdout antes (aquí solo se re-exige en
+    // validate(): timestamp != 0 ⇒ holdout superado + >= 4 puntos).
+    [[nodiscard]] static HcrProfile makeMeasuredN2(
+        const MeasuredProfileInput& in) noexcept;
     // Validación completa (checksum, dims, rangos, NaN/Inf, sample
     // rate, layout, versiones, coherencia de nivel). expectedDeviceHash
     // == nullptr ⇒ no se comprueba la ligadura de dispositivo.

@@ -79,6 +79,11 @@ foreach(hcr_src
     portal/hcr/HcrPlanCompiler.cpp
     portal/hcr/HcrRenderer.cpp
     portal/hcr/PortalProfileStore.cpp
+    # 2.5.531 (barrido frente 10): analizador del barrido de sala — fuera
+    # de los 12 frentes fijos PHA-6 V2; su JNI (nativeAnalyzeSweep /
+    # nativeSaveMeasuredProfile) vive en este .cpp, así que sin esta línea
+    # la sesión de calibración no tendría sus símbolos.
+    portal/hcr/RoomSweepAnalyzer.cpp
 )
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${hcr_src}")
         list(APPEND IVANNA_HCR_SOURCES ${hcr_src})

@@ -44,6 +44,7 @@
 #include "audio_effect_compat.h"
 #include "ivanna_asrc_bridge.h"  // ASRC del daemon (v2.5.439, magistral): puente al efecto, init lazy + fail-closed. Include dir en CMakeLists (magisk_module/engine/effect/).
 #include "include/omega_control_bus.h"
+#include "predictive_audio_engine.hpp"  // 2.5.531, ítem 5: LPC de Ruta B (una instancia por efecto; header-only, RT-safe, sin malloc/locks/IO)
 #include "include/omega_snapshot_telemetry.h"  // P2 (2026-11-26): conservar RMS/pico/frames medidos al adoptar un snapshot nuevo
 #include "include/omega_local_telemetry_gate.h"  // v2.5.530: puerta de señal + sello de sesión del bus local (huérfana en silencio no publica)
 #include "include/omega_snapshot_freshness.h"  // P2 (2026-11-26): watchdog de frescura del snapshot con caída a defaults con rampa
@@ -499,6 +500,27 @@ struct omega_effect_context_t {
     // en cada publicación al bus local y alimenta la puerta de señal:
     // sin él no se distingue la instancia viva de la huérfana.
     int32_t sessionId = 0;
+    // 2.5.531, ítem 4: sesión propia de la app (la estampa el daemon en
+    // el snapshot, reserved_v16, ABI v23). 0 = aún no publicada: el
+    // efecto procesa normal (fail-closed). Se captura al adoptar (los dos
+    // puntos de adopción) en este campo aparte: la publicación local
+    // sobrescribe pendingSnap.reserved_v16 con sessionId en cada bloque,
+    // así que el valor del daemon no sobrevive en pendingSnap.
+    int32_t ownSessionId = 0;
+    // 2.5.531, ítem 5: analizador LPC de Ruta B (UNA instancia por
+    // efecto; el modelo lo da la instancia de foco con el puente
+    // inactivo — criterio de Esse 23:52). lpcFocusSession/lpcFocusGen =
+    // sello de foco con el que se preparó (cambio = arranque en frío,
+    // confidence=0 hasta verificar); lpcPreparedSr = tasa de prepare();
+    // lpcPublishGen = generación del frame LPC publicado.
+    ivanna::PredictiveAudioEngine routeBLpc;
+    int32_t lpcFocusSession = 0;
+    uint64_t lpcFocusGen = 0;
+    uint32_t lpcPreparedSr = 0;
+    uint64_t lpcPublishGen = 0;
+    // 2.5.531, FotoHolo Ruta B: generación del frame Bark publicado
+    // (64 bandas del FotoHoloBarkMeter, bus local, ABI v23).
+    uint64_t barkPublishGen = 0;
     std::atomic<bool>        localWriterOpen{false}; // writer de telemetría local, separado del reader de control
     ivanna::OmegaDspSnapshot pendingSnap;
     ivanna::PunchEngine punch;    // v2.5.41: impacto predictivo (amount desde snapshot.ext_flags)
@@ -583,6 +605,203 @@ static bool omega_publish_local_telemetry(omega_effect_context_t* ctx) noexcept 
     const bool ok = omegaLocalTelemetryBus().publish(ctx->pendingSnap);
     g_omegaLocalTelemetryPublishBusy.clear(std::memory_order_release);
     return ok;
+}
+
+// 2.5.531, ítem 5 — LPC de Ruta B: alimentar el analizador con la salida
+// procesada post-FusedChain (mono (L+R)/2), SOLO del bloque de la
+// instancia de FOCO (su sesión es la descubierta por el daemon) y SOLO
+// cuando el efecto procesa (SYSTEM_WIDE). Con el puente activo
+// (IN_PROCESS, Ruta A) el modelo lo da el puente, no el efecto; la
+// instancia solo-telemetría (sesión propia) tampoco alimenta. Al cambiar
+// la sesión de foco (sello) o la tasa, prepare() resetea el analizador:
+// arranque en frío honesto (confidence=0 hasta que el lazo cerrado
+// verifica el modelo). prepare() no aloja (buffers fijos del motor).
+static void omega_route_b_lpc_feed(omega_effect_context_t* ctx,
+                                   const float* L, const float* R, int n) noexcept {
+    if (!ctx || !L || !R || n <= 0) return;
+    const int32_t discovered = ctx->pendingSnap.discovered_session_id;
+    if (!ivanna::omega_route_b_lpc_is_focus(ctx->sessionId, discovered)) return;
+    if (static_cast<ivanna::RouteMode>(ctx->pendingSnap.active_route) !=
+        ivanna::RouteMode::SYSTEM_WIDE) {
+        return;
+    }
+    if (ivanna::omega_is_own_session_telemetry_only(ctx->sessionId, ctx->ownSessionId)) {
+        return;
+    }
+    const uint32_t sr = (ctx->lastConfiguredSr >= 8000u) ? ctx->lastConfiguredSr : 48000u;
+    if (ctx->lpcFocusSession != discovered ||
+        ctx->lpcFocusGen != ctx->pendingSnap.discovered_session_gen ||
+        ctx->lpcPreparedSr != sr) {
+        ctx->routeBLpc.prepare(static_cast<float>(sr));
+        ctx->lpcFocusSession = discovered;
+        ctx->lpcFocusGen = ctx->pendingSnap.discovered_session_gen;
+        ctx->lpcPreparedSr = sr;
+    }
+    ctx->routeBLpc.processStereo(L, R, n);
+}
+
+// 2.5.531, ítem 5 — publicar el frame LPC en el bus local (área
+// reservada, ABI v23). Mismo punto y misma puerta que la telemetría: el
+// llamador ya comprobó señal (rms/peak > 1e-6) y aquí se re-checa. Se
+// publica TAMBIÉN con valid=false (arranque en frío, confidence=0): la
+// tarjeta ve «calentando» en vez de un frame rancio de la sesión
+// anterior; a los pocos bloques el lazo cerrado verifica y el frame es
+// válido. Sin señal no se publica: el último frame se enfría en el
+// espejo a los 2000 ms (sin ruta sonando, «sin modelo» es verdad).
+static void omega_route_b_lpc_publish(omega_effect_context_t* ctx, uint64_t nowMs) noexcept {
+    if (!ctx) return;
+    if (!g_omegaLocalTelemetryReady.load(std::memory_order_acquire)) return;
+    const int32_t discovered = ctx->pendingSnap.discovered_session_id;
+    if (!ivanna::omega_route_b_lpc_is_focus(ctx->sessionId, discovered)) return;
+    if (static_cast<ivanna::RouteMode>(ctx->pendingSnap.active_route) !=
+        ivanna::RouteMode::SYSTEM_WIDE) {
+        return;
+    }
+    if (ivanna::omega_is_own_session_telemetry_only(ctx->sessionId, ctx->ownSessionId)) {
+        return;
+    }
+    if (!(ctx->pendingSnap.raw_rms > 1e-6f || ctx->pendingSnap.raw_peak > 1e-6f)) {
+        return;
+    }
+    const ivanna::PredictiveFrame& fr = ctx->routeBLpc.frame();
+    ivanna::OmegaRouteBLpcFrame out{};
+    out.magic = ivanna::kOmegaRouteBLpcMagic;
+    out.version = ivanna::kOmegaRouteBLpcVersion;
+    out.generation = ++ctx->lpcPublishGen;
+    out.sessionId = ctx->sessionId;
+    out.timestampMs = nowMs;
+    out.valid = fr.valid ? 1u : 0u;
+    out.confidence = fr.confidence;
+    out.predictionGainDb = fr.predictionGainDb;
+    out.predictedPeak = fr.predictedPeak;
+    out.zeroCrossHz = fr.zeroCrossHz;
+    out.transientFlag = fr.transient ? 1u : 0u;
+    out.onsetCount = fr.onsetCount;
+    out.forecastsGenerated = fr.forecastsGenerated;
+    out.forecastsRejected = fr.forecastsRejected;
+    if (g_omegaLocalTelemetryPublishBusy.test_and_set(std::memory_order_acquire)) return;
+    (void)omegaLocalTelemetryBus().publishLocalLpc(out);
+    g_omegaLocalTelemetryPublishBusy.clear(std::memory_order_release);
+}
+
+// 2.5.531, FotoHolo Ruta B — publicar las 64 bandas Bark en el bus local
+// (área reservada, ABI v23, offset 1152). Mismas puertas que el frame LPC:
+// solo la instancia de foco, solo SYSTEM_WIDE, nunca la sesión propia de
+// la app, y sin señal no se publica (la instancia huérfana no pisa el
+// espectro vivo con ceros). Las bandas salen del último frame analizado
+// por FotoHoloBarkMeter en este mismo callback (FotoHoloBarkMeter::
+// lastBands); valid=1 solo si alguna banda supera 1e-3 — con FotoHolo
+// apagado el medidor resetea sus bandas a cero y el frame sale válido=0,
+// así que la tarjeta cae al pulso por nivel en vez de dibujar un espectro
+// muerto. Sin FotoHolo encendido no hay espectro que mostrar, y eso es
+// verdad, no un fallo. Mismo candado de publicación que LPC/snapshot
+// (g_omegaLocalTelemetryPublishBusy): un solo escritor a la vez.
+static void omega_route_b_fotoholo_bark_publish(omega_effect_context_t* ctx, uint64_t nowMs) noexcept {
+    if (!ctx) return;
+    if (!g_omegaLocalTelemetryReady.load(std::memory_order_acquire)) return;
+    const int32_t discovered = ctx->pendingSnap.discovered_session_id;
+    if (!ivanna::omega_route_b_lpc_is_focus(ctx->sessionId, discovered)) return;
+    if (static_cast<ivanna::RouteMode>(ctx->pendingSnap.active_route) !=
+        ivanna::RouteMode::SYSTEM_WIDE) {
+        return;
+    }
+    if (ivanna::omega_is_own_session_telemetry_only(ctx->sessionId, ctx->ownSessionId)) {
+        return;
+    }
+    if (!(ctx->pendingSnap.raw_rms > 1e-6f || ctx->pendingSnap.raw_peak > 1e-6f)) {
+        return;
+    }
+    float bands[ivanna::rt::FotoHoloBarkMeter::kBands]{};
+    ctx->fotoHoloBarkMeter.lastBands(bands);
+    float peak = 0.0f;
+    for (std::size_t b = 0; b < ivanna::rt::FotoHoloBarkMeter::kBands; ++b) {
+        const float v = std::isfinite(bands[b])
+            ? std::clamp(bands[b], 0.0f, 1.0f) : 0.0f;
+        bands[b] = v;
+        if (v > peak) peak = v;
+    }
+    ivanna::OmegaRouteBBarkFrame out{};
+    out.magic = ivanna::kOmegaRouteBBarkMagic;
+    out.version = ivanna::kOmegaRouteBBarkVersion;
+    out.generation = ++ctx->barkPublishGen;
+    out.sessionId = ctx->sessionId;
+    out.timestampMs = nowMs;
+    out.valid = (peak > 1e-3f) ? 1u : 0u;
+    for (std::size_t b = 0; b < ivanna::rt::FotoHoloBarkMeter::kBands; ++b) {
+        out.bands[b] = bands[b];
+    }
+    if (g_omegaLocalTelemetryPublishBusy.test_and_set(std::memory_order_acquire)) return;
+    (void)omegaLocalTelemetryBus().publishLocalBark(out);
+    g_omegaLocalTelemetryPublishBusy.clear(std::memory_order_release);
+}
+
+// 2.5.531, ítem 4 — BLOQUE SOLO-TELEMETRÍA (sesión propia de la app).
+// La instancia cuyo sessionId es la sesión propia mide y publica niveles
+// + beacon, SIN DSP: el puente ya procesa ese audio en la app y
+// procesarlo otra vez aquí es el doble proceso de la 530. No crea el
+// FusionCore (el llamador lo invoca antes de la creación lazy). Mide la
+// ENTRADA (dry) con el mismo bandMeter del camino normal, publica con la
+// puerta 530 (sin señal no publica) y copia in→out. Sin buffers RT
+// (calloc falló en creación) mide en 0: la puerta bloquea la publicación
+// (como hoy: sin medición no hay niveles) pero el beacon y los frames
+// siguen contando y el audio pasa intacto.
+static void omega_effect_telemetry_only_block(omega_effect_context_t* ctx,
+                                              const audio_buffer_t* inBuf,
+                                              audio_buffer_t* outBuf,
+                                              uint8_t inFmt, int frames,
+                                              size_t frameBytes) noexcept {
+    if (!ctx || !inBuf || !outBuf || frames <= 0) return;
+    float sumSq = 0.0f, pk = 0.0f;
+    ivanna::rt::BandEnergy bandAccum{};
+    if (ctx->rtL && ctx->rtR && ctx->rtCapacity > 0) {
+        int offset = 0;
+        while (offset < frames) {
+            const int chunk = std::min(ctx->rtCapacity, frames - offset);
+            ivanna::omega_deinterleave_chunk(inBuf->raw, inFmt, offset, chunk,
+                                             ctx->rtL, ctx->rtR);
+            const auto chunkBands =
+                ctx->bandMeter.processBlock(ctx->rtL, ctx->rtR, (size_t)chunk);
+            bandAccum.low += chunkBands.low;
+            bandAccum.mid += chunkBands.mid;
+            bandAccum.high += chunkBands.high;
+            for (int n = 0; n < chunk; ++n) {
+                const float l = ctx->rtL[n], r = ctx->rtR[n];
+                sumSq += l * l + r * r;
+                const float a = std::fabs(l) > std::fabs(r) ? std::fabs(l) : std::fabs(r);
+                if (a > pk) pk = a;
+            }
+            offset += chunk;
+        }
+        const float invFrames = 1.0f / (float)frames;
+        const float bLo = __builtin_sqrtf(bandAccum.low * invFrames);
+        const float bMi = __builtin_sqrtf(bandAccum.mid * invFrames);
+        const float bHi = __builtin_sqrtf(bandAccum.high * invFrames);
+        ctx->pendingSnap.raw_band_low = bLo;
+        ctx->pendingSnap.raw_band_mid = bMi;
+        ctx->pendingSnap.raw_band_high = bHi;
+        const float bSum = bLo + bMi + bHi;
+        float spread = 0.0f;
+        if (bSum > 1e-6f) {
+            const float cen = (120.0f * bLo + 1500.0f * bMi + 8000.0f * bHi) / bSum;
+            const float dLo = 120.0f - cen, dMi = 1500.0f - cen, dHi = 8000.0f - cen;
+            const float var = (dLo * dLo * bLo + dMi * dMi * bMi + dHi * dHi * bHi) / bSum;
+            spread = __builtin_sqrtf(var > 0.0f ? var : 0.0f);
+        }
+        ctx->pendingSnap.raw_band_spread = spread;
+    }
+    const float rms = (frames > 0)
+        ? __builtin_sqrtf(sumSq / (float)(frames * 2)) : 0.0f;
+    ctx->pendingSnap.raw_rms = rms;
+    ctx->pendingSnap.raw_peak = pk;
+    ctx->pendingSnap.effect_frames += (uint64_t)frames;
+    if (ctx->localWriterOpen.load(std::memory_order_acquire)) {
+        (void)omega_publish_local_telemetry(ctx);
+    }
+    ivanna::effectBeacon().onBlock(static_cast<uint32_t>(frames),
+                                   ctx->pendingSnap.generation);
+    if (outBuf->raw != inBuf->raw) {
+        memmove(outBuf->raw, inBuf->raw, (size_t)frames * frameBytes);
+    }
 }
 
 static void omega_local_publish_or_apply(omega_effect_context_t* ctx) noexcept;
@@ -2160,6 +2379,27 @@ static int32_t omega_process(effect_handle_t self,
         }
     }
 
+    // 2.5.531, ítem 4: sesión propia → SOLO-TELEMETRÍA (sin DSP, sin crear
+    // el FusionCore). La sesión propia se conoce desde la adopción
+    // anterior; en los primeros bloques (aún sin adoptar) es 0 y se cae
+    // al camino normal, que la captura al adoptar (chequeo 2, abajo). El
+    // refresco por publishedSnapshotCopy no consume la generación: si el
+    // daemon cambió la sesión propia, esta instancia ya no es
+    // solo-telemetría y se cae al camino normal (que adopta el snapshot
+    // nuevo y aplica los controles).
+    if (ivanna::omega_is_own_session_telemetry_only(ctx->sessionId, ctx->ownSessionId)) {
+        if (ctx->ctrlBusOpen) {
+            ivanna::OmegaDspSnapshot peek{};
+            if (ivanna::effectControlBus().publishedSnapshotCopy(peek)) {
+                ctx->ownSessionId = ivanna::omega_own_session_id(peek);
+            }
+        }
+        if (ivanna::omega_is_own_session_telemetry_only(ctx->sessionId, ctx->ownSessionId)) {
+            omega_effect_telemetry_only_block(ctx, inBuf, outBuf, inFmt, frames, frameBytes);
+            return 0;
+        }
+    }
+
     // AUDIT FIX (session isolation): usar el fusionCore de ESTA instancia,
     // nunca el global g_fusionCore.
     // FIX (v2.5.396, 4to brick 2026-11-11): creación LAZY del FusionEngine,
@@ -2338,6 +2578,12 @@ static int32_t omega_process(effect_handle_t self,
             // daemon, la telemetría viene del efecto.
             ivanna::omega_preserve_effect_telemetry(snap, ctx->pendingSnap);
             ctx->pendingSnap = snap; // conserva los valores originales del control plane
+            // 2.5.531, ítem 4: capturar la sesión propia al adoptar (la
+            // publicación local sobrescribe reserved_v16 con sessionId en
+            // cada bloque, así que el valor del daemon solo vive aquí, en
+            // el snapshot recién leído). preserve_effect_telemetry NO toca
+            // reserved_v16: el id del daemon sobrevive a la adopción.
+            ctx->ownSessionId = ivanna::omega_own_session_id(snap);
             // FIX 1 (bofo Genezi): la puerta se fija al adoptar la
             // generación. RT-SAFE (v2.5.473): el LOGI directo en el
             // callback violaba check_rt_safety; ahora solo se encola el
@@ -2363,6 +2609,18 @@ static int32_t omega_process(effect_handle_t self,
             omega_apply_room(ctx, ctx->pendingSnap);  // cable RIR: sala desde snapshot
             omega_apply_saf_to_rir(ctx, ctx->pendingSnap);  // SAF q -> wetScale/rt60/early/decorrel de la IR viva
         }
+    }
+
+    // 2.5.531, ítem 4 (chequeo 2): si el snapshot recién adoptado dice
+    // que esta ES la sesión propia, el bloque es solo-telemetría (sin
+    // DSP). Cubre el primer bloque con el id ya aprendido (el chequeo 1
+    // de arriba solo lo conoce desde el bloque anterior): con el id en el
+    // seed o en esta adopción, la instancia nunca procesa la sesión
+    // propia (el bloque de creación ya fue passthrough por F1).
+    if (adoptedSnap &&
+        ivanna::omega_is_own_session_telemetry_only(ctx->sessionId, ctx->ownSessionId)) {
+        omega_effect_telemetry_only_block(ctx, inBuf, outBuf, inFmt, frames, frameBytes);
+        return 0;
     }
 
     // ── PHA-6 V2 HCR (Ruta B, spec §9.5) ─────────────────────────────────
@@ -3182,6 +3440,12 @@ static int32_t omega_process(effect_handle_t self,
             omega_write_output_frame(outBuf->raw, outFmt, offset + n, outL, outR);
         }
         sumSq += static_cast<float>(sumSq64);
+        // 2.5.531, ítem 5 (LPC): alimentar el analizador con la salida
+        // procesada post-FusedChain (mono (L+R)/2). Solo la instancia de
+        // foco alimenta (su sesión es la descubierta); con el puente
+        // activo el modelo lo da el puente. L/R aquí son la salida
+        // procesada (wet) antes de la mezcla dry/wet con masterEnv.
+        omega_route_b_lpc_feed(ctx, L, R, chunk);
         offset += chunk;
     }
 
@@ -3326,6 +3590,19 @@ if (ctx->adaptive && ctx->adaptiveEnabled) {
         // se toca: el vigilante de re-enganche depende de sus frames.
         if (ctx->localWriterOpen.load(std::memory_order_acquire)) {
             (void)omega_publish_local_telemetry(ctx);
+            // 2.5.531, ítem 5: frame LPC en el bus local (misma puerta de
+            // señal 530: sin señal no se publica; con el puente activo el
+            // modelo lo da el puente). Criterio de Esse 23:52: mientras
+            // una ruta suena, el frame llega fresco y válido; tras el
+            // cambio de sesión, arranque en frío (confidence=0) hasta
+            // verificar.
+            omega_route_b_lpc_publish(ctx, static_cast<uint64_t>(cpuT0.tv_sec) * 1000ull +
+                                           static_cast<uint64_t>(cpuT0.tv_nsec) / 1000000ull);
+            // 2.5.531, FotoHolo Ruta B: 64 bandas Bark en el bus local
+            // (misma puerta de señal 530: sin señal no se publica; la
+            // tarjeta dibuja el espectro real en vez del pulso por nivel).
+            omega_route_b_fotoholo_bark_publish(ctx, static_cast<uint64_t>(cpuT0.tv_sec) * 1000ull +
+                                                     static_cast<uint64_t>(cpuT0.tv_nsec) / 1000000ull);
         }
     }
     // Beacon (RT-safe): un bloque paso por TODO el DSP. Es la unica senal que la app puede
@@ -3758,6 +4035,11 @@ static int32_t omega_command(effect_handle_t self, uint32_t cmdCode,
                             ctx->adaptiveEnabled =
                                 (seed.temporal_field & ivanna::OMEGA_EFFECT_ADAPTIVE_ENABLED_BIT) != 0u;
                             ctx->pendingSnap = seed;
+                            // 2.5.531, ítem 4: capturar la sesión propia
+                            // desde el seed (el chequeo 1 de omega_process
+                            // la conoce desde el primer bloque y no crea el
+                            // FusionCore para la sesión propia).
+                            ctx->ownSessionId = ivanna::omega_own_session_id(seed);
                             // FIX 1 (bofo Genezi): puerta vigente desde el seed
                             // (general: bocina plana o Genezi).
                             ctx->routeBSpeakersGate = omega_output_is_speakers(seed) || omega_output_is_genezi(seed);

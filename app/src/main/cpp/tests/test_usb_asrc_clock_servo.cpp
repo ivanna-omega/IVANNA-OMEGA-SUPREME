@@ -57,3 +57,26 @@ TEST(UsbAsrcClockServo, OutOfRangeFillIsClampedAndResultRemainsFinite) {
     for (int i = 0; i < 10000; ++i) servo.update(std::numeric_limits<int>::max(), 1024);
     EXPECT_NEAR(servo.correction(), UsbAsrcClockServo::kMaxCorrection, 1e-9);
 }
+
+// ── 531: el servo sigue una deriva sostenida DENTRO del riel ───────────
+// Deriva medida +221..+308 ppm: el anillo se llena un poco por encima de
+// la mitad (error +0.221..+0.308) y el servo converge a una corrección
+// pequeña (+221..+308 ppm), SIN saturar en el riel ±1000 ppm. Lo mismo
+// en negativo (−308 ppm). El servo es el que alimenta al ASRC; si
+// saturara, la corrección aplicada sería la del riel y no la medida.
+TEST(UsbAsrcClockServo, SustainedInRailDriftConvergesWithoutSaturating) {
+    // +265 ppm (mitad del rango medido 531): fill = mitad * 1.265 ≈ 648.
+    UsbAsrcClockServo servo;
+    for (int i = 0; i < 10000; ++i) servo.update(648, 1024);
+    const double correction = servo.correction();
+    EXPECT_GT(correction, 200e-6);
+    EXPECT_LT(correction, 350e-6);
+    EXPECT_LT(correction, UsbAsrcClockServo::kMaxCorrection);
+    // −308 ppm: fill = mitad * (1 − 0.308) ≈ 354.
+    UsbAsrcClockServo servoNeg;
+    for (int i = 0; i < 10000; ++i) servoNeg.update(354, 1024);
+    const double correctionNeg = servoNeg.correction();
+    EXPECT_LT(correctionNeg, -200e-6);
+    EXPECT_GT(correctionNeg, -350e-6);
+    EXPECT_GT(correctionNeg, -UsbAsrcClockServo::kMaxCorrection);
+}

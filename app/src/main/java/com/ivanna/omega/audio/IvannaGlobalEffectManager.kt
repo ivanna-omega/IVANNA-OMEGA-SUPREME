@@ -402,6 +402,32 @@ internal fun shouldAttachDiscoveredSession(
 }
 
 /**
+ * v2.5.531 (§4.2) — Sesión de audio PROPIA de la app (la del
+ * reproductor puente). La app la publica al daemon (SET_OWN_SESSION,
+ * la envía IvannaBridgePlayer al crear su AudioTrack) y el efecto la
+ * trata como solo-telemetría (mide y publica niveles + beacon, sin
+ * DSP). Defensa en profundidad del lado app: ningún camino de attach
+ * (descubierto, escáner, broadcast) acopla omega a esta sesión, aunque
+ * el paquete llegue como null (el daemon ya excluye la propia, pero el
+ * manager no debe depender de eso). 0 = sin sesión propia publicada.
+ */
+object OwnAudioSession {
+    @Volatile var sessionId: Int = 0
+        private set
+
+    fun publish(id: Int) {
+        sessionId = if (id > 0) id else 0
+    }
+
+    fun clear() {
+        sessionId = 0
+    }
+
+    /** true si [id] es la sesión propia (y hay una publicada). */
+    fun isOwn(id: Int): Boolean = id > 0 && sessionId != 0 && id == sessionId
+}
+
+/**
  * FASE A (2026-11-18) — ¿es la sesión del reproductor propio? El manager
  * global es EXCLUSIVO para apps de terceros (IvannaBridgePlayer: la sesión
  * propia YA pasó por la cadena nativa completa; AudioSessionReceiver ya la
@@ -635,6 +661,11 @@ class IvannaGlobalEffectManager(
         // v2.5.476 — guarda de huérfano: tiempo tras el cual se permite
         // re-acoplar a la misma sesión (si sigue siendo la descubierta).
         const val ORPHAN_GUARD_TIMEOUT_MS: Long = 60_000L
+        // v2.5.531 — Handover de sesión (tronido Qobuz↔YouTube Music):
+        // pausa entre soltar la sesión vieja y acoplar la nueva para que
+        // AudioFlinger desmonte la cadena vieja (nunca dos instancias
+        // procesando a la vez). 80 ms: un fundido corto, no un corte.
+        const val HANDOVER_SETTLE_MS: Long = 80L
         // Gain staging (ver EffectTuningPolicy): BassBoost stock empuja picos de bombo sobre
         // 0 dBFS; Virtualizer stock fuerte da voces huecas/robotizadas.
         private const val BASS_STRENGTH_CAP: Short = 300
@@ -868,6 +899,12 @@ class IvannaGlobalEffectManager(
     private fun releaseEffects(
         fx: SessionEffects
     ) {
+        // v2.5.531 — Soltar LIMPIO: apagar el efecto ANTES de liberarlo
+        // (setEnabled(false) desmonta la cadena en AudioFlinger; un
+        // release directo con el efecto habilitado es el que tronaba al
+        // cambiar de reproductor). El resto de efectos stock se liberan
+        // como antes.
+        runCatching { fx.omega?.setEnabled(false) }
         runCatching { fx.equalizer?.release() }
         runCatching { fx.bassBoost?.release() }
         runCatching { fx.virtualizer?.release() }
@@ -946,6 +983,14 @@ class IvannaGlobalEffectManager(
             "openSession $audioSession source=$sourcePackage"
         )
         if (audioSession <= 0) return
+        // v2.5.531 (§4.2) — Sesión propia: NUNCA se le adjunta DSP, ni
+        // siquiera si el paquete llegó como null (el daemon ya excluye
+        // la propia, pero este choke point no depende de eso: el ID
+        // publicado por el puente es la autoridad).
+        if (OwnAudioSession.isOwn(audioSession)) {
+            Log.d(TAG, "openSession $audioSession omitida: sesión propia del puente (SET_OWN_SESSION, solo-telemetría en el efecto)")
+            return
+        }
         // F4b — Puerta de attach cerrada (selector en Ruta A): ningún
         // camino abre sesiones globales. Sin esto, el broadcast, el
         // escáner o el descubrimiento re-acoplarían omega en ≤3 s y el
@@ -1336,6 +1381,15 @@ class IvannaGlobalEffectManager(
         }
         val discoveredId = evidence.discoveredSessionId
         val discoveredGen = evidence.discoveredSessionGen
+        // v2.5.531 (§4.2) — Sesión propia publicada por el puente: el
+        // daemon NO debería descubrirla (ya la excluye), pero si llega
+        // aquí, no se acopla. El efecto la trata como solo-telemetría.
+        if (OwnAudioSession.isOwn(discoveredId)) {
+            logAttachThrottled("own-session") {
+                Log.i(TAG, "tryAttachDiscoveredSession: sesión descubierta $discoveredId es la propia del puente — sin attach (solo-telemetría)")
+            }
+            return false
+        }
         // F5b/F5c — Frescura ANTES de actualizar la línea base: una
         // sesión es "recién descubierta" si su ID cambió o si el ID es
         // el mismo pero la generación del daemon cambió (Qobuz reutiliza
@@ -1496,6 +1550,17 @@ class IvannaGlobalEffectManager(
             Log.i(TAG, "Sesión descubierta cambió: $discoveredAttachedSessionId -> $discoveredId — liberando la anterior")
             closeSessionNow(discoveredAttachedSessionId)
             discoveredAttachedSessionId = 0
+            // v2.5.531 — Handover de sesión (tronido Qobuz↔YouTube
+            // Music): la vieja se suelta LIMPIA antes de acoplar la
+            // nueva — nunca dos instancias procesando a la vez. El
+            // release apaga el efecto (setEnabled(false) en
+            // releaseEffects) y esta pausa deja que AudioFlinger
+            // desmonte la cadena vieja antes de crear la nueva (sin
+            // ella, el attach nuevo chocaba con la vieja aún ocupando
+            // el hilo: -38 / tronido). Corre en el hilo del watchdog
+            // (ciclo de 3 s), nunca en audio.
+            runCatching { Thread.sleep(HANDOVER_SETTLE_MS) }
+            Log.i(TAG, "Handover de sesión: vieja liberada, pausa ${HANDOVER_SETTLE_MS} ms antes de acoplar $discoveredId")
         }
         // K1-rev (diagnóstico en vivo 23:01 CST): el omega global (sesión 0)
         // YA está en el hilo de salida (AudioOut_15, "1 effects for session
@@ -1896,6 +1961,12 @@ class IvannaGlobalEffectManager(
             // el escaneo ve la sesión de MÚSICA con ID real (las configs
             // propias no se anonimizan) y sin este filtro le enganchaba
             // omega = doble procesado. No cuenta como sesión abierta.
+            // v2.5.531: también se excluye por ID publicado (SET_OWN_SESSION):
+            // el paquete puede llegar null y el filtro de paquete no verla.
+            if (OwnAudioSession.isOwn(sessionId)) {
+                Log.d(TAG, "scanActivePlaybackSessions: sesión propia $sessionId omitida por ID publicado (puente, solo-telemetría)")
+                continue
+            }
             if (isExcludedOwnSession(pkg, context.packageName)) {
                 Log.d(TAG, "scanActivePlaybackSessions: sesión propia $sessionId omitida (Ruta A local, sin efectos globales)")
                 continue

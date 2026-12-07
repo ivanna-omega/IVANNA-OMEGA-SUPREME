@@ -16,7 +16,15 @@ import androidx.compose.ui.unit.dp
 import com.ivanna.omega.audio.AudioClockTelemetry
 import com.ivanna.omega.audio.AudioEngine
 import com.ivanna.omega.audio.AudioTrackRouteReadback
+import com.ivanna.omega.audio.ActiveRoute
+import com.ivanna.omega.audio.BeaconHold
+import com.ivanna.omega.audio.BeaconHoldState
+import com.ivanna.omega.audio.BridgeStartHandshake
+import com.ivanna.omega.audio.IvannaBridgePlayer
+import com.ivanna.omega.audio.MetricFreshness
 import com.ivanna.omega.audio.OmegaMetrics
+import com.ivanna.omega.audio.PredictiveSource
+import com.ivanna.omega.audio.RouteArbiter
 import com.ivanna.omega.audio.RouteAAsrc
 import com.ivanna.omega.core.IvannaNativeLib
 import com.ivanna.omega.ui.theme.*
@@ -38,6 +46,10 @@ private fun mb(bytes: Long) = "%.1f MB".format(bytes / 1048576.0)
 @Composable
 internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
     val metrics by OmegaMetrics.shared.collectAsState()
+    // 2.5.531 [BRIDGE_START]: el snapshot del handshake de arranque.
+    val bridgeStart by BridgeStartHandshake.snapshot.collectAsState()
+    // 2.5.531 (V-7): último valor hardware VÁLIDO del beacon + su edad.
+    var beaconHold by remember { mutableStateOf(BeaconHoldState()) }
     var latencyUs   by remember { mutableLongStateOf(0L) }
     var appCpuPct   by remember { mutableStateOf<Float?>(null) }
     var nativeHeap  by remember { mutableLongStateOf(0L) }
@@ -64,6 +76,17 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
             effectClockTelemetry = withContext(Dispatchers.IO) {
                 AudioEngine.getClockTelemetryStatic()
             }
+            // 2.5.531 (V-7): solo una medición plausible renueva el
+            // último válido; si se pierde el lock, el anterior se
+            // conserva y su edad crece. Reloj elapsedRealtime en ambos
+            // lados (guardar y leer) para que la edad sea coherente.
+            beaconHold = BeaconHold.update(
+                beaconHold,
+                valid = effectClockTelemetry.hardwareClockValid,
+                rateHz = effectClockTelemetry.hardwareRateHz,
+                driftPpm = effectClockTelemetry.hardwareDriftPpm,
+                nowMs = android.os.SystemClock.elapsedRealtime()
+            )
             routeSnapshot = AudioTrackRouteReadback.current()
             val cpu = android.os.Process.getElapsedCpuTime()
             val wall = android.os.SystemClock.elapsedRealtime()
@@ -194,14 +217,23 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
                     "Deriva callback",
                     if (cbPlausible) "%+.1f ppm".format(effectClockTelemetry.callbackDriftPpm) else "—"
                 )
-                LiveRow("Reloj hardware", if (hwPlausible) "medición correlacionada disponible" else "no válido · sin productor PCM correlacionado")
+                // 2.5.531 (V-7): si se pierde el lock, se conserva el
+                // último valor válido con su edad («hace Xs») en vez de
+                // parpadear a «no válido». beaconHold solo lo renueva una
+                // medición plausible; la edad crece sola cada segundo.
+                val hwHeldAgeS = beaconHold.ageMs(android.os.SystemClock.elapsedRealtime())?.let { it / 1000 }
+                LiveRow("Reloj hardware", if (hwPlausible) "medición correlacionada disponible" else if (hwHeldAgeS != null) "último válido · hace ${hwHeldAgeS}s" else "no válido · sin productor PCM correlacionado")
                 LiveRow(
                     "Tasa hardware",
-                    if (hwPlausible) "%.2f Hz".format(effectClockTelemetry.hardwareRateHz) else "no válido · sin productor PCM correlacionado"
+                    if (hwPlausible) "%.2f Hz".format(effectClockTelemetry.hardwareRateHz)
+                    else if (beaconHold.rateHz != null && hwHeldAgeS != null) "%.2f Hz (último válido · hace ${hwHeldAgeS}s)".format(beaconHold.rateHz)
+                    else "no válido · sin productor PCM correlacionado"
                 )
                 LiveRow(
                     "Deriva hardware",
-                    if (hwPlausible) "%+.1f ppm".format(effectClockTelemetry.hardwareDriftPpm) else "no válido · sin productor PCM correlacionado"
+                    if (hwPlausible) "%+.1f ppm".format(effectClockTelemetry.hardwareDriftPpm)
+                    else if (beaconHold.driftPpm != null && hwHeldAgeS != null) "%+.1f ppm (último válido · hace ${hwHeldAgeS}s)".format(beaconHold.driftPpm)
+                    else "no válido · sin productor PCM correlacionado"
                 )
             }
         }
@@ -310,19 +342,99 @@ internal fun NeonProfilerPanel(modifier: Modifier = Modifier) {
                 )
                 LiveRow(
                     "Corrección del remuestreador",
-                    if (metrics.clockServoLocked) "%+.1f ppm".format(metrics.clockCorrectionPpm) else "0.0 ppm (seguro)"
+                    if (metrics.clockServoLocked) "objetivo %+.1f ppm · aplicada %+.1f ppm".format(metrics.clockCorrectionPpm, metrics.clockCorrectionAppliedPpm) else "0.0 ppm (seguro)"
                 )
             }
         }
         GlassCard(
             "MOTOR PREDICTIVO · LPC", AuroraCyan,
-            "Observador de solo lectura sobre la salida del reproductor; no modifica el audio"
+            "Observador de solo lectura: modelo del puente (Ruta A) o del efecto (Ruta B); no modifica el audio"
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LiveRow("Modelo", if (metrics.predictiveValid) "fiable" else "sin modelo fiable (requiere reproductor puente activo)")
+                // 2.5.531 (criterio de Esse): la tarjeta nunca dice «sin
+                // modelo fiable» mientras una ruta suena — muestra el
+                // modelo con su origen, o el motivo REAL si no hay modelo:
+                // en A, el analizador vive en el puente (si el puente está
+                // parado, ese es el motivo; si suena, se espera su primer
+                // pronóstico); en B, el pronóstico lo publica el efecto.
+                val bridgePlaying = IvannaBridgePlayer.isBridgePlayingNow()
+                LiveRow("Modelo", when {
+                    metrics.predictiveValid -> when (metrics.predictiveSource) {
+                        PredictiveSource.ROUTE_B -> "fiable (Ruta B)"
+                        PredictiveSource.ROUTE_A -> "fiable (Ruta A)"
+                        else -> "fiable"
+                    }
+                    metrics.predictiveSource == PredictiveSource.ROUTE_A ->
+                        if (bridgePlaying) "sin modelo · esperando el primer pronóstico del puente"
+                        else "sin modelo · reproductor puente inactivo"
+                    metrics.predictiveSource == PredictiveSource.ROUTE_B ->
+                        if (metrics.levelsFreshness == MetricFreshness.FRESH) "sin modelo · esperando el primer pronóstico del efecto"
+                        else "sin modelo · sin señal"
+                    else -> "sin modelo · sin señal"
+                })
                 LiveRow("Confianza", if (metrics.predictiveValid) "%.0f %%".format(metrics.predictiveConfidence * 100f) else "—")
                 LiveRow("Ganancia de predicción", if (metrics.predictiveValid) "%.1f dB".format(metrics.predictiveGainDb) else "—")
                 LiveRow("Transitorio", if (metrics.predictiveValid && metrics.predictiveTransient) "detectado" else "—")
+                LiveRow("Edad del modelo", metrics.predictiveAgeMs?.let { "hace ${it / 1000}s" } ?: "—")
+            }
+        }
+
+        // 2.5.531 [BRIDGE_START] — sección de diagnóstico de «Salud del
+        // sistema»: los cinco pasos del arranque del puente + daemon,
+        // sesión viva (sello), niveles, fuente LPC y estado del árbitro.
+        // Todo es lectura de estado ya publicado; nada se inventa
+        // («—» = aún sin dato).
+        GlassCard(
+            "DIAGNÓSTICO DE ARRANQUE DEL PUENTE · [BRIDGE_START]", AuroraCyan,
+            "Cinco pasos del arranque + daemon / sesión viva / niveles / fuente LPC / árbitro"
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LiveRow("1 · Puerta", when {
+                    bridgeStart.gateVerified == null -> "sin veredicto aún"
+                    bridgeStart.gateLocked == true -> "cerrada · ${bridgeStart.gateReason}"
+                    else -> "verificada"
+                })
+                LiveRow("2 · Lib nativa", when (bridgeStart.libLoaded) {
+                    null -> "—"
+                    true -> "cargada"
+                    false -> "sin cargar"
+                })
+                LiveRow("3 · Init DSP", when {
+                    bridgeStart.dspInitReached == null -> "—"
+                    bridgeStart.dspInitReached == true && bridgeStart.dspInitOk == true -> "alcanzado · ok"
+                    bridgeStart.dspInitReached == true -> "alcanzado · falló"
+                    else -> "no alcanzado"
+                })
+                LiveRow("4 · Hilo del puente", when {
+                    bridgeStart.bridgeAlive -> "vivo" + (bridgeStart.bridgeStartedAtMs?.let { " · arrancó hace ${(System.currentTimeMillis() - it) / 1000}s" } ?: "")
+                    bridgeStart.bridgeStarted == null -> "—"
+                    else -> "muerto · reintentos ${bridgeStart.retryAttempts}/${bridgeStart.maxRetries}"
+                })
+                LiveRow("5 · Última lectura", when (val age = bridgeStart.lastBridgeReadAgeMs) {
+                    null -> "—"
+                    -1L -> "nunca"
+                    else -> "hace ${age} ms · ${bridgeStart.bridgeFrames} frames"
+                })
+                LiveRow("Daemon", if (metrics.daemonReachable) "alcanzable · gen ${metrics.daemonSnapshotGeneration} · ${metrics.daemonProcessedFrames} frames" else "sin daemon")
+                LiveRow("Sesión viva (sello)", if (metrics.daemonSessionId > 0) "sesión ${metrics.daemonSessionId}" + (metrics.daemonSessionPackage.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") else "ninguna")
+                LiveRow("Niveles", (when (metrics.activeRoute) {
+                    ActiveRoute.ROUTE_A -> "Ruta A"
+                    ActiveRoute.ROUTE_B -> "Ruta B"
+                    ActiveRoute.BOTH -> "A + B"
+                    ActiveRoute.NONE -> "sin datos"
+                    else -> "—"
+                }) + if (metrics.levelsViaMirror) " · vía espejo" else "")
+                LiveRow("Fuente LPC", (when (metrics.predictiveSource) {
+                    PredictiveSource.ROUTE_A -> "Ruta A"
+                    PredictiveSource.ROUTE_B -> "Ruta B"
+                    else -> "ninguna"
+                }) + (metrics.predictiveAgeMs?.let { " · hace ${it / 1000}s" } ?: ""))
+                LiveRow("Árbitro", when (RouteArbiter.state()) {
+                    RouteArbiter.RouteState.SYSTEM_WIDE_ONLY -> "solo Ruta B (sistema)"
+                    RouteArbiter.RouteState.CAPTURE_ONLY -> "solo Ruta A"
+                    RouteArbiter.RouteState.LOOPBACK_PROCESSING -> "A + B a la vez (transitorio)"
+                    else -> "ninguna ruta"
+                })
             }
         }
     }

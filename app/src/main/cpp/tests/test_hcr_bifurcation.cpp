@@ -9,8 +9,12 @@
 //   de régimen; oscilaciones pequeñas no cambian el régimen.
 // T035 (host): m permanece en [−1,1] y finito ante entradas extremas;
 //   sin saltos de estado ante entradas pequeñas; con perceptualTransition=0
-//   el estado no se mueve solo; no hay vía de aprendizaje en la 520
-//   (sanitize fuerza preferenceLearning=0; la clase no guarda preferencia).
+//   el estado no se mueve solo; en la 531 sanitize CONSERVA
+//   preferenceLearning=1 (control 28, A/B explícito y reversible) y
+//   sigue forzando transducerGuard=1 — la vía de aprendizaje existe en
+//   el flag, pero la clase no guarda preferencia: la bifurcación en sí
+//   no aprende (dos instancias con los mismos controles reproducen el
+//   mismo estado).
 //
 // Estilo: gtest, como el resto de test_*.cpp del árbol. Valores iniciales
 // conservadores a=b=1, τ_m=0.5 s (mStar=1, hCrit=2/(3√3)≈0.3849): NO son
@@ -191,16 +195,18 @@ TEST(HcrBifurcationT035, TransitionZeroFreezesState) {
     EXPECT_EQ(def.state(), 0.3);
 }
 
-TEST(HcrBifurcationT035, NoLearningPathIn520) {
-    // sanitize() fuerza preferenceLearning=0 y transducerGuard=1 aunque la
-    // UI los pida al revés: en la 520 no hay vía de aprendizaje, solo A/B
-    // explícito futuro. La clase tampoco guarda preferencia alguna: dos
-    // instancias con los mismos controles reproducen el mismo estado.
+TEST(HcrBifurcationT035, LearningPreservedIn531) {
+    // 2.5.531 — el contrato cambió a propósito: sanitize() YA NO fuerza
+    // preferenceLearning=0 (control 28, A/B explícito y reversible; el
+    // daemon lo acepta desde la app). Solo lo normaliza a 0/1, y sigue
+    // forzando transducerGuard=1 aunque la UI lo pida al revés. La
+    // bifurcación en sí no aprende: dos instancias con los mismos
+    // controles reproducen el mismo estado (determinista).
     HcrControlsV2 c{};
     c.preferenceLearning = 1;
     c.transducerGuard = 0;
     c.sanitize(0, 0.0f);
-    EXPECT_EQ(c.preferenceLearning, 0u);
+    EXPECT_EQ(c.preferenceLearning, 1u);
     EXPECT_EQ(c.transducerGuard, 1u);
     EXPECT_TRUE(c.isValid());
 

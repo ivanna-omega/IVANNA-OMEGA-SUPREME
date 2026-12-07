@@ -35,7 +35,13 @@ class RouteMetricsTest {
         rms: Float? = null,
         peak: Float? = null,
         nowMs: Long = 1_000L,
-        routeBLivenessConfirmed: Boolean = false
+        routeBLivenessConfirmed: Boolean = false,
+        routeAFocused: Boolean = false,
+        routeBFocused: Boolean = false,
+        mirrorRms: Float? = null,
+        mirrorPeak: Float? = null,
+        mirrorAgeMs: Long? = null,
+        mirrorSessionId: Int? = null
     ) = RouteMetricsInput(
         engineRunning = engineRunning,
         capturing = capturing,
@@ -45,7 +51,13 @@ class RouteMetricsTest {
         rms = rms,
         peak = peak,
         nowMs = nowMs,
-        routeBLivenessConfirmed = routeBLivenessConfirmed
+        routeBLivenessConfirmed = routeBLivenessConfirmed,
+        routeAFocused = routeAFocused,
+        routeBFocused = routeBFocused,
+        mirrorRms = mirrorRms,
+        mirrorPeak = mirrorPeak,
+        mirrorAgeMs = mirrorAgeMs,
+        mirrorSessionId = mirrorSessionId
     )
 
     @Test fun noSignalsMeansDspInactiveAndLevelsUnavailable() {
@@ -316,5 +328,198 @@ class RouteMetricsTest {
     @Test fun staleThresholdIsFiveSeconds() {
         assertEquals(5_000L, RouteMetricsResolver.STALE_AFTER_MS)
         assertEquals(2_000L, RouteMetricsResolver.EVIDENCE_MIN_INTERVAL_MS)
+    }
+
+    // ── v2.5.531 — BOTH por foco, espejo, captura = Ruta A (V-4), beacon ──
+
+    @Test fun bothByFocusShowsFocusedRouteAndKeepsOtherTuple() {
+        // T1: la captura publica última (unified==1) → BOTH mostrando A.
+        var s = RouteMetricsResolver.resolve(
+            RouteMetricsResolver.initial(),
+            input(capturing = true, routeBProcessing = true, unifiedActiveRoute = 1,
+                rms = 0.04f, peak = 0.08f, nowMs = 1_000L)
+        )
+        assertEquals(ActiveRoute.BOTH, s.activeRoute)
+        assertEquals(LevelsSource.ROUTE_A, s.levelsSource)
+        assertEquals(0.04f, s.rms!!, 0f)
+        // T2: el puente de Ruta B publica último → BOTH mostrando B, pero
+        // la tupla de A se conserva (el cambio de publicador no la borra).
+        s = RouteMetricsResolver.resolve(
+            s,
+            input(capturing = true, routeBProcessing = true, unifiedActiveRoute = 2,
+                rms = 0.03f, peak = 0.07f, nowMs = 1_500L)
+        )
+        assertEquals(ActiveRoute.BOTH, s.activeRoute)
+        assertEquals(LevelsSource.ROUTE_B, s.levelsSource)
+        assertEquals(0.03f, s.rms!!, 0f)
+        assertEquals(0.04f, s.lastRouteARms!!, 0f)
+        // T3: foco en A → se muestra la tupla de A (1 s de edad, FRESH)
+        // aunque el unified siga publicando B. El foco no re-empuja nada
+        // ni reinicia el modelo de la otra ruta: la tupla de B sigue ahí.
+        s = RouteMetricsResolver.resolve(
+            s,
+            input(capturing = true, routeBProcessing = true, unifiedActiveRoute = 2,
+                rms = 0.03f, peak = 0.07f, nowMs = 2_000L, routeAFocused = true)
+        )
+        assertEquals(ActiveRoute.BOTH, s.activeRoute)
+        assertEquals(LevelsSource.ROUTE_A, s.levelsSource)
+        assertEquals(0.04f, s.rms!!, 0f)
+        assertEquals(MetricFreshness.FRESH, s.levelsFreshness)
+        assertEquals(1_000L, s.levelsAgeMs)
+        assertEquals(0.03f, s.lastRouteBRms!!, 0f)
+        // T4: foco en B → vuelve a mostrarse B.
+        s = RouteMetricsResolver.resolve(
+            s,
+            input(capturing = true, routeBProcessing = true, unifiedActiveRoute = 2,
+                rms = 0.03f, peak = 0.07f, nowMs = 2_500L, routeBFocused = true)
+        )
+        assertEquals(LevelsSource.ROUTE_B, s.levelsSource)
+        assertEquals(0.03f, s.rms!!, 0f)
+        // T5: sin foco → manda el último publicador (B).
+        s = RouteMetricsResolver.resolve(
+            s,
+            input(capturing = true, routeBProcessing = true, unifiedActiveRoute = 2,
+                rms = 0.03f, peak = 0.07f, nowMs = 3_000L)
+        )
+        assertEquals(LevelsSource.ROUTE_B, s.levelsSource)
+    }
+
+    @Test fun bothFocusOnRouteWithoutTupleFallsBackToOtherRoute() {
+        // Foco en A pero A aún no tiene tupla: no se muestra «sin datos»
+        // teniendo B viva — cae a B (el foco solo elige entre tuplas).
+        val s = RouteMetricsResolver.resolve(
+            RouteMetricsResolver.initial(),
+            input(capturing = true, routeBProcessing = true, unifiedActiveRoute = 2,
+                rms = 0.03f, peak = 0.07f, nowMs = 1_000L, routeAFocused = true)
+        )
+        assertEquals(ActiveRoute.BOTH, s.activeRoute)
+        assertEquals(LevelsSource.ROUTE_B, s.levelsSource)
+        assertEquals(0.03f, s.rms!!, 0f)
+    }
+
+    @Test fun mirrorFallbackShowsRouteBWhenUnifiedIsSilent() {
+        // Beacon válido + unified 0 (el puente nativo no publica) + espejo
+        // fresco (500 ms): Ruta B con niveles del espejo, marcados.
+        val s = RouteMetricsResolver.resolve(
+            RouteMetricsResolver.initial(),
+            input(routeBProcessing = true, unifiedActiveRoute = 0,
+                mirrorRms = 0.05f, mirrorPeak = 0.12f, mirrorAgeMs = 500L,
+                mirrorSessionId = 545, nowMs = 1_000L)
+        )
+        assertEquals(ActiveRoute.ROUTE_B, s.activeRoute)
+        assertTrue(s.routeBConfirmed)
+        assertEquals(LevelsSource.ROUTE_B, s.levelsSource)
+        assertEquals(MetricFreshness.FRESH, s.levelsFreshness)
+        assertTrue(s.levelsViaMirror)
+        assertEquals(0.05f, s.rms!!, 0f)
+        assertEquals(0.12f, s.peak!!, 0f)
+        // La edad es la de la muestra del espejo (500 ms), no la lectura.
+        assertEquals(500L, s.levelsAgeMs)
+    }
+
+    @Test fun staleMirrorMeansNoLevelsNeverZero() {
+        // Espejo de 2500 ms (>2000): no vale; sin unified, sin datos.
+        val s = RouteMetricsResolver.resolve(
+            RouteMetricsResolver.initial(),
+            input(routeBProcessing = true, unifiedActiveRoute = 0,
+                mirrorRms = 0.05f, mirrorPeak = 0.12f, mirrorAgeMs = 2_500L,
+                nowMs = 1_000L)
+        )
+        assertEquals(ActiveRoute.ROUTE_B, s.activeRoute)
+        assertEquals(LevelsSource.NONE, s.levelsSource)
+        assertEquals(MetricFreshness.UNAVAILABLE, s.levelsFreshness)
+        assertFalse(s.levelsViaMirror)
+        assertNull(s.rms)
+    }
+
+    @Test fun mirrorDoesNotOverrideFreshUnified() {
+        // El puente nativo publica B fresco: manda él, no el espejo.
+        val s = RouteMetricsResolver.resolve(
+            RouteMetricsResolver.initial(),
+            input(routeBProcessing = true, unifiedActiveRoute = 2,
+                rms = 0.03f, peak = 0.07f,
+                mirrorRms = 0.05f, mirrorPeak = 0.12f, mirrorAgeMs = 100L,
+                nowMs = 1_000L)
+        )
+        assertEquals(LevelsSource.ROUTE_B, s.levelsSource)
+        assertFalse(s.levelsViaMirror)
+        assertEquals(0.03f, s.rms!!, 0f)
+    }
+
+    @Test fun mirrorLevelsFreshnessBoundaries() {
+        assertTrue(RouteBMirrorLevels(0.05f, 0.12f, 0L).isFresh)
+        assertTrue(RouteBMirrorLevels(0.05f, 0.12f, 2_000L).isFresh)
+        assertFalse(RouteBMirrorLevels(0.05f, 0.12f, 2_001L).isFresh)
+        assertFalse(RouteBMirrorLevels(0.05f, 0.12f, -1L).isFresh)
+        assertEquals(2_000L, RouteMetricsResolver.MIRROR_MAX_AGE_MS)
+    }
+
+    @Test fun captureIsRouteAWhenUnifiedSaysOne() {
+        // V-4 (lado Kotlin): la captura ES Ruta A. El JNI mapea la
+        // fuente 3 (captura) a 1 en effectiveActiveRoute, así que el
+        // unified que ve Kotlin es 1: captura + unified==1 → ROUTE_A
+        // con niveles de la captura, sin beacon y sin motor encendido.
+        // (El arreglo del JNI no se puede probar en unit test JVM; se
+        // verificó leyendo effectiveActiveRoute en ivanna_omega_jni.cpp.)
+        val s = RouteMetricsResolver.resolve(
+            RouteMetricsResolver.initial(),
+            input(capturing = true, unifiedActiveRoute = 1, rms = 0.1f, peak = 0.4f)
+        )
+        assertTrue(s.dspActive)
+        assertEquals(ActiveRoute.ROUTE_A, s.activeRoute)
+        assertFalse(s.routeBConfirmed)
+        assertEquals(LevelsSource.ROUTE_A, s.levelsSource)
+        assertEquals(MetricFreshness.FRESH, s.levelsFreshness)
+        assertEquals(0.1f, s.rms!!, 0f)
+    }
+
+    @Test fun beaconHoldKeepsLastValidAndAgeGrows() {
+        // Primera medición válida: renueva.
+        var hold = BeaconHold.update(
+            BeaconHoldState(), valid = true, rateHz = 48_000f, driftPpm = 12.5f, nowMs = 1_000L
+        )
+        assertEquals(48_000f, hold.rateHz!!, 0f)
+        assertEquals(12.5f, hold.driftPpm!!, 0f)
+        assertEquals(1_000L, hold.validAtMs)
+        assertEquals(4_000L, hold.ageMs(5_000L))
+        // Lock perdido: el valor se conserva y la edad crece.
+        hold = BeaconHold.update(
+            hold, valid = false, rateHz = 0f, driftPpm = 0f, nowMs = 9_000L
+        )
+        assertEquals(48_000f, hold.rateHz!!, 0f)
+        assertEquals(12.5f, hold.driftPpm!!, 0f)
+        assertEquals(1_000L, hold.validAtMs)
+        assertEquals(8_000L, hold.ageMs(9_000L))
+        // Deriva imposible (>±2000 ppm, artefacto de ventana corta):
+        // NO renueva, aunque venga marcada como válida.
+        hold = BeaconHold.update(
+            hold, valid = true, rateHz = 48_000f, driftPpm = 2_500f, nowMs = 10_000L
+        )
+        assertEquals(12.5f, hold.driftPpm!!, 0f)
+        assertEquals(1_000L, hold.validAtMs)
+        // Tasa fuera de rango (8 kHz–768 kHz): tampoco renueva.
+        hold = BeaconHold.update(
+            hold, valid = true, rateHz = 100f, driftPpm = 10f, nowMs = 11_000L
+        )
+        assertEquals(48_000f, hold.rateHz!!, 0f)
+        assertEquals(1_000L, hold.validAtMs)
+        // Valor no finito: tampoco renueva.
+        hold = BeaconHold.update(
+            hold, valid = true, rateHz = Float.NaN, driftPpm = 10f, nowMs = 12_000L
+        )
+        assertEquals(1_000L, hold.validAtMs)
+        // Una medición válida nueva sí renueva (el lock volvió).
+        hold = BeaconHold.update(
+            hold, valid = true, rateHz = 47_999f, driftPpm = -3.0f, nowMs = 13_000L
+        )
+        assertEquals(47_999f, hold.rateHz!!, 0f)
+        assertEquals(13_000L, hold.validAtMs)
+        assertEquals(0L, hold.ageMs(13_000L))
+    }
+
+    @Test fun beaconHoldEmptyHasNoAge() {
+        val hold = BeaconHoldState()
+        assertNull(hold.rateHz)
+        assertNull(hold.ageMs(5_000L))
     }
 }

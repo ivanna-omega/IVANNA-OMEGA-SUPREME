@@ -65,6 +65,11 @@ inline constexpr int kPsiTaps = 64;
 inline constexpr double kRatioMin = 1.0 - 1000e-6;
 inline constexpr double kRatioMax = 1.0 + 1000e-6;
 
+// 531 (rampa de corrección, reporte de Esse 2026-12-06 23:51): velocidad
+// máxima de la corrección APLICADA, en ppm por segundo de reloj real.
+// Ver RouteAAsrc::setClockCorrectionPpm.
+inline constexpr double kClockSlewMaxPpmPerSec = 1.0;
+
 class RouteAAsrc {
 public:
     RouteAAsrc();
@@ -72,14 +77,17 @@ public:
     RouteAAsrc(const RouteAAsrc&) = delete;
     RouteAAsrc& operator=(const RouteAAsrc&) = delete;
 
-    // ── 0033 (bypass nativo, decisión de Esse 2026-11-16) ────────────────
-    // El ASRC no va en el Snapdragon: se bypassa y el reloj lo maneja el
-    // AudioTrack nativo. El código NO se borra (regla: nunca borrar, solo
-    // marcar legacy/bypass). setEnabled(false) deja process() en
-    // passthrough bit-exacto (sin FIR, sin Ψ, sin coste) y es conmutable
-    // en runtime para reactivarlo en pruebas futuras. Default true =
-    // comportamiento existente (la capa Kotlin impone el bypass con
-    // asrcEnabled=false); el nativo solo obedece el flag.
+    // ── 0033 (bypass nativo, LEGACY 531) ─────────────────────────────────
+    // 531 (orden de Esse 2026-12-06 22:59): el ASRC está ACTIVO — la capa
+    // Kotlin ya NO impone el bypass (asrcEnabled=true por defecto; deriva
+    // medida +221..+308 ppm dentro del riel ±500 ppm). setEnabled(false)
+    // sigue dejando process() en passthrough bit-exacto (sin FIR, sin Ψ,
+    // sin coste) y es conmutable en runtime: queda como apagado explícito.
+    // Historia 0033 (decisión de Esse 2026-11-16): el ASRC no iba en el
+    // Snapdragon y se bypassaba porque el servo pedía −635 ppm (fuera del
+    // riel). El código NO se borra (regla: nunca borrar, solo marcar
+    // legacy/bypass). Default true = comportamiento existente; el nativo
+    // solo obedece el flag.
     void setEnabled(bool on) noexcept { enabled_.store(on, std::memory_order_relaxed); }
     bool enabled() const noexcept { return enabled_.load(std::memory_order_relaxed); }
 
@@ -98,8 +106,33 @@ public:
     // rápido). Clampeado a ±1000 ppm; NaN/no-finito → 0 (ratio 1.0).
     // Llamado desde el hilo del reproductor (no el de audio) o desde el
     // poll del PLL: atómico, sin locks.
+    //
+    // ── 531 (rampa de corrección, reporte de Esse 2026-12-06 23:51) ──
+    // El PLL (y el writeClock de respaldo) saltaban de +10.7/+2.9 ppm a
+    // −5.4/−12.5 ppm en menos de 1 s, y el ASRC aplicaba cada salto tal
+    // cual. TODAS las fuentes pasan por aquí (punto único: el JNI solo
+    // reenvía a este setter; no existe otra entrada nativa de corrección
+    // de reloj en este ASRC), así que el límite vive AQUÍ y cubre a
+    // todas: el setter guarda el valor pedido como OBJETIVO, y la
+    // corrección APLICADA (la que usa process() y la que reporta
+    // clockCorrectionPpm()) se mueve hacia el objetivo a un máximo de
+    // 1 ppm por segundo de reloj real (slew-rate). Un salto de 23 ppm
+    // tarda ~23 s en aplicarse entero; ningún paso <1 s mueve más de
+    // ~1 ppm. La primera llamada tras construir la instancia aplica el
+    // valor entero: es la condición inicial (historia FIR vacía, fade-in
+    // de ~6 ms), no un salto sobre audio que ya suena. reset() NO toca
+    // objetivo/aplicado (la deriva es del reloj, no de la pista).
     void setClockCorrectionPpm(double ppm);
+    // Corrección APLICADA (ppm): la que realmente usa process(). Es la
+    // que muestra la telemetría (RouteAAsrc.clockCorrectionPpm): se mueve
+    // suave, sin saltos. Ver clockCorrectionTargetPpm() para lo pedido.
     double clockCorrectionPpm() const {
+        return ratioToPpm(appliedRatio_.load(std::memory_order_relaxed));
+    }
+    // Corrección PEDIDA (ppm, diagnóstico): el último objetivo que llegó
+    // por setClockCorrectionPpm, ya clampeado. Suele diferir de la
+    // aplicada mientras la rampa va en camino; en régimen son iguales.
+    double clockCorrectionTargetPpm() const {
         return ratioToPpm(ratio_.load(std::memory_order_relaxed));
     }
 
@@ -170,12 +203,23 @@ private:
     void histPush(float l, float r);
     void applyPsiFir(float* buf, int frames);
 
-    // Ratio (salida/entrada). 1.0 = sin corrección.
+    // Ratio OBJETIVO (salida/entrada), pedido por setClockCorrectionPpm.
+    // 1.0 = sin corrección. La corrección APLICADA es appliedRatio_.
     std::atomic<double> ratio_{1.0};
 
-    // 0033 (bypass nativo): false = process() es passthrough bit-exacto.
-    // Default true = comportamiento existente; la capa Kotlin lo pone en
-    // false (asrcEnabled=false, decisión de Esse 2026-11-16).
+    // 531 (rampa de corrección): ratio APLICADO — el que usa process()
+    // y reporta clockCorrectionPpm(). Solo se mueve hacia ratio_ a
+    // kClockSlewMaxPpmPerSec (1 ppm/s de reloj real); lo escribe el hilo
+    // que llama a setClockCorrectionPpm y lo leen process() + telemetría.
+    std::atomic<double> appliedRatio_{1.0};
+    // Marca de reloj (ns, steady_clock) de la última llamada a
+    // setClockCorrectionPpm; INT64_MIN = aún no se ha llamado nunca (la
+    // primera llamada aplica el objetivo entero: condición inicial).
+    std::atomic<int64_t> lastSetNs_{INT64_MIN};
+
+    // 0033 (bypass nativo, LEGACY 531): false = process() es passthrough
+    // bit-exacto. Default true = comportamiento existente; la capa Kotlin
+    // ya NO lo pone en false (531: asrcEnabled=true por defecto).
     std::atomic<bool> enabled_{true};
 
     // 0029 (doble precisión): acumulación del FIR 319 taps en double.

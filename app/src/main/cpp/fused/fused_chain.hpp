@@ -358,6 +358,9 @@ public:
     portal::hcr::HcrControlsV2 hcrControls() const noexcept { return hcrControls_; }
     bool refreshHcrPlan() noexcept;
     portal::hcr::HcrTelemetryV2 hcrTelemetry() const noexcept;
+    // 2.5.531: resolución de graves RESUELTA del renderer (sub presente,
+    // dueño del cruce, cruce Hz); sin plan publicado: 0/0/80 Hz.
+    portal::hcr::HcrBassResolution hcrBassResolution() const noexcept;
     bool hcrArmed() const noexcept {
         return hcrArmed_.load(std::memory_order_acquire);
     }

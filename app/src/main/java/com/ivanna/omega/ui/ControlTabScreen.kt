@@ -261,9 +261,38 @@ fun ControlTabScreen(
                                     processedFrames = ev.processedFrames,
                                     effectState = ev.effectState,
                                     status = ev.status,
-                                    sessionPackage = ev.discoveredSessionPackage
+                                    sessionPackage = ev.discoveredSessionPackage,
+                                    // 2.5.531: la sesión viva descubierta por
+                                    // el daemon (sello del diagnóstico).
+                                    discoveredSessionId = ev.discoveredSessionId
                                 )
                             }
+                    })
+                }
+                // 2.5.531 — fallback de niveles por espejo (GET_TELEMETRY)
+                // + reconciliación del estado efectivo (GET_EFFECTIVE_STATE
+                // o GET_STATUS extendido). Mismo bucle de ~2 s y mismo
+                // throttle interno que refreshRouteBEvidence; si el daemon
+                // no responde o no trae los campos, nada se toca (el espejo
+                // conserva el último bueno y el efectivo conserva el perfil).
+                runCatching {
+                    OmegaMetrics.refreshRouteBMirrorLevels(fetch = {
+                        com.ivanna.omega.magisk.OmegaEngineBridge
+                            .requestCommand(org.json.JSONObject().apply { put("action", "GET_TELEMETRY") })
+                            ?.let { com.ivanna.omega.audio.RouteMetricsResolver.parseMirrorLevelsJson(it) }
+                            ?: runCatching {
+                                com.ivanna.omega.magisk.MagiskBridge
+                                    .sendCommand("GET_TELEMETRY")
+                                    .let { com.ivanna.omega.audio.RouteMetricsResolver.parseMirrorLevelsText(it) }
+                            }.getOrNull()
+                    })
+                }
+                runCatching {
+                    OmegaMetrics.refreshEffectiveState(fetch = {
+                        com.ivanna.omega.magisk.OmegaEngineBridge
+                            .requestCommand(org.json.JSONObject().apply { put("action", "GET_EFFECTIVE_STATE") })
+                            ?: com.ivanna.omega.magisk.OmegaEngineBridge
+                                .requestCommand(org.json.JSONObject().apply { put("action", "GET_STATUS") })
                     })
                 }
                 kotlinx.coroutines.delay(2000)

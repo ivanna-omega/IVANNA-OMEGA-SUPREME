@@ -159,4 +159,25 @@ TEST(AsrcRevival, ResetPreservesEnabledDecision) {
     EXPECT_FALSE(asrcOff.enabled());
 }
 
+// ── 531 (ASRC ACTIVO, orden de Esse 2026-12-06 22:59) ──────────────────
+// Deriva medida +221 a +308 ppm (condición 5A cumplida): TODO el rango
+// medido está dentro del riel ±500 ppm, así que la puerta revive en los
+// tres puntos (extremos y mitad). La demanda 459 (−635 ppm) sigue fuera
+// del riel (ver Demand459StaysBypassed): el bypass solo se retiró
+// porque la deriva REAL bajó dentro del riel, no porque se quitara la
+// guarda.
+TEST(AsrcRevival, MeasuredDrift531RangeRevives) {
+    for (const double driftPpm : {221.0, 265.0, 308.0}) {
+        AsrcRevivalEvidence ev = validEvidence();
+        ev.driftPpm = driftPpm;
+        const AsrcRevivalDecision d = decideAsrcRevival(ev);
+        EXPECT_TRUE(d.mayRevive) << "deriva medida 531: " << driftPpm << " ppm";
+        EXPECT_EQ(d.reason, AsrcRevivalReason::kRevivalOk);
+    }
+    // Y el extremo negativo del mismo rango también revive.
+    AsrcRevivalEvidence evNeg = validEvidence();
+    evNeg.driftPpm = -308.0;
+    EXPECT_TRUE(decideAsrcRevival(evNeg).mayRevive);
+}
+
 } // namespace

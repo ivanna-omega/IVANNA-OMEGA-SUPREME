@@ -695,7 +695,12 @@ class ProfileManager(private val context: Context, private val audioEngine: Audi
                         adaptation = profile.brain.adaptation
                     )
                 ).clamp()
-                FusedControlsBridge.safeSetFusedControls(fused)
+                // v2.5.531 (§3.2.3): APLICAR un perfil sube la generación
+                // (profileApplied = true): el daemon sabe que cambió el
+                // perfil y los overrides por socket de la generación
+                // anterior dejan de mandar. Restaurar NO es aplicar
+                // (PersistedStateRestorer sigue con profileApplied=false).
+                FusedControlsBridge.safeSetFusedControls(fused, profileApplied = true)
                 fusedStore.saveFusedControls(fused)
             }.onFailure { Log.e(TAG, "applyToDsp fused: $it") }
 

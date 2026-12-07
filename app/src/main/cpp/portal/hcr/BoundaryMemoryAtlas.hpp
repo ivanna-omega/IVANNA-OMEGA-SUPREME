@@ -100,6 +100,17 @@ public:
     // β_R ∈ [0, 1]. 0 exacto sin trayectorias o sin energía total.
     [[nodiscard]] float boundaryReliability() const noexcept;
 
+    // Confianza media de trayectoria: media de c_q ponderada por
+    // energía (Σ E_q·c_q / Σ E_q). 0 exacto sin trayectorias o sin
+    // energía total. Diagnóstico: la confianza que el gate de ORBIT
+    // (M7) usa NO es esta, sino boundaryReliability() — que además
+    // pesa cada trayectoria por su fiabilidad de retardo/fase (r_q) —
+    // combinada con la confianza de flujo (ver
+    // aggregateTrajectoryConfidence en AcousticEnergyFlux.hpp).
+    // Una trayectoria detectada con SNR alta pero que varía 2 ms en la
+    // zona tiene c_q alta y r_q baja: el gate debe ver la segunda.
+    [[nodiscard]] float meanPathConfidence() const noexcept;
+
     // Energía total Σ E_q y energía usable Σ E_q·r_q (lineales).
     [[nodiscard]] float totalEnergy() const noexcept;
     [[nodiscard]] float usableEnergy() const noexcept;

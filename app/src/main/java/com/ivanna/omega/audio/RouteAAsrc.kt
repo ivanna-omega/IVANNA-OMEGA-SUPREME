@@ -42,28 +42,34 @@ class RouteAAsrc {
 
     companion object {
         private const val TAG = "IVANNA_ROUTE_A_ASRC"
-        // ── 0033 (bypass nativo, decisión de Esse 2026-11-16) ────────────
-        // El ASRC no va en el Snapdragon: se bypassa y el reloj lo maneja
-        // el AudioTrack nativo. Default false = BYPASS (nativo). true =
-        // ASRC activo (para pruebas futuras). Conmutable en runtime: se
-        // lee al crear cada instancia (RouteAAsrc()); la reproducción en
-        // curso no cambia (su instancia ya decidió), la siguiente sí.
-        // El código del ASRC NO se borra: queda con flag, bypassado.
+        // ── 531 (ASRC ACTIVO, orden de Esse 2026-12-06 22:59) ────────────
+        // El ASRC «ya debe estar en función afuerza»: default true =
+        // ASRC activo. La deriva medida (+221 a +308 ppm) está DENTRO del
+        // riel ±500 ppm, así que la condición «etapa 5A medida» está
+        // cumplida y el bypass ya no hace falta. Conmutable en runtime:
+        // se lee al crear cada instancia (RouteAAsrc()); la reproducción
+        // en curso no cambia (su instancia ya decidió), la siguiente sí.
         // Afecta a Route A (BridgePlayer) Y a la captura (PlaybackCapture
-        // Service usa la misma clase): ambas comparten el ASRC y la misma
-        // limitación del Snapdragon; ambas hacen passthrough con el flag
-        // en false (ver REPORT 0033).
+        // Service usa la misma clase): ambas comparten el ASRC.
+        // LEGACY 0033 (decisión de Esse 2026-11-16, RETIRADA por la 531):
+        // el ASRC no iba en el Snapdragon y se bypassaba (default false)
+        // porque en noviembre el servo pedía −635 ppm y se saturaba
+        // (riel ±500 ppm). El código del bypass NO se borra: queda con
+        // flag (asrcEnabled=false = passthrough bit-exacto, ver REPORT
+        // 0033) como apagado explícito si alguna vez hace falta.
         @Volatile
-        var asrcEnabled: Boolean = false
+        var asrcEnabled: Boolean = true
 
         /**
-         * Motivo del bypass vigente (Bug #4, release 513): el bypass ya no
-         * es mudo. Default: la decisión 0033 de Esse. `tryReviveIfClockValid`
-         * lo actualiza en cada intento (éxito o no). Solo diagnóstico: la
-         * UI lo muestra vía `statusDetail()`.
+         * Motivo del estado vigente (Bug #4, release 513): el estado ya no
+         * es mudo. Default (531): ASRC activo por orden de Esse.
+         * `tryReviveIfClockValid` lo actualiza en cada intento (éxito o
+         * no). Solo diagnóstico: la UI lo muestra vía `statusDetail()`.
+         * LEGACY 0033: el default era el bypass por decisión de Esse
+         * 2026-11-16; retirado por la 531 (deriva medida dentro del riel).
          */
         @Volatile
-        var bypassReason: String = "0033: bypass por defecto (decisión de Esse 2026-11-16)"
+        var bypassReason: String = "531: ASRC ACTIVO por orden de Esse 2026-12-06 22:59 (deriva +221..+308 ppm dentro del riel ±500 ppm)"
 
         /**
          * Puerta de salida de BYPASS 0033 con reloj válido (Bug #4).
@@ -74,17 +80,22 @@ class RouteAAsrc {
          * `asrcEnabled=true` y devuelve true; si no, deja el flag en
          * false, registra el motivo en `bypassReason` y devuelve false.
          *
-         * La llama IvannaBridgePlayer con reintentos (1 cada 10 s, 518):
-         * con la mejor fuente de reloj disponible (PLL si tiene lock, si
-         * no el reloj de escritura, que funciona también en direct_pcm
-         * donde getTimestamp() no devuelve nunca). LEGACY (f9155554): un
-         * único intento por reproducción en el primer isDriftLocked del
-         * PLL — inalcanzable en direct_pcm e insuficiente en float (la
-         * primera estima es la más ruidosa); sustituido por el reintento
-         * con backoff del BridgePlayer. El flag se lee al crear cada
-         * instancia; además `tryActivateNow()` lo aplica en caliente a
-         * la instancia viva. Sin llamada, el comportamiento audible es
-         * idéntico al de 0033 (bypass).
+         * 531: con asrcEnabled=true por defecto, la puerta ya NO es la
+         * que enciende el ASRC al arrancar; queda como guarda de
+         * RE-activación (si el flag se apaga a mano, vuelve a intentarlo
+         * cuando el reloj lo permite) y como verificación de que la
+         * deriva sigue en riel. La llama IvannaBridgePlayer con
+         * reintentos (1 cada 10 s, 518): con la mejor fuente de reloj
+         * disponible (PLL si tiene lock, si no el reloj de escritura,
+         * que funciona también en direct_pcm donde getTimestamp() no
+         * devuelve nunca). LEGACY (f9155554): un único intento por
+         * reproducción en el primer isDriftLocked del PLL — inalcanzable
+         * en direct_pcm e insuficiente en float (la primera estima es la
+         * más ruidosa); sustituido por el reintento con backoff del
+         * BridgePlayer. El flag se lee al crear cada instancia; además
+         * `tryActivateNow()` lo aplica en caliente a la instancia viva.
+         * Sin llamada, el comportamiento audible es idéntico al de 0033
+         * (bypass) — solo si el flag está en false.
          */
         @JvmStatic
         fun tryReviveIfClockValid(
@@ -114,12 +125,13 @@ class RouteAAsrc {
         /**
          * Etiqueta honesta del estado del ASRC de Ruta A (470, crítica
          * externa verificada). "BYPASS (0033)" cuando asrcEnabled=false
-         * (default): el nativo ni se crea y la corrección de reloj la
-         * lleva el resampler Kotlin / pacing, NO el FIR 319 taps. Sin
-         * esta etiqueta, la UI presentaba el ASRC como "corrigiendo
-         * activamente" aunque el nativo estuviera bypassado (la tarjeta
-         * CORE ASRC leía el servo PLL, no el ASRC). Función pura para
-         * que la UI y la telemetría usen la misma fuente de verdad.
+         * (apagado explícito): el nativo ni se crea y la corrección de
+         * reloj la lleva el resampler Kotlin / pacing, NO el FIR 319
+         * taps. Sin esta etiqueta, la UI presentaba el ASRC como
+         * "corrigiendo activamente" aunque el nativo estuviera bypassado
+         * (la tarjeta CORE ASRC leía el servo PLL, no el ASRC). Función
+         * pura para que la UI y la telemetría usen la misma fuente de
+         * verdad. 531: el default es ACTIVO, no bypass.
          */
         @JvmStatic
         fun statusLabel(asrcEnabled: Boolean): String =
@@ -169,10 +181,12 @@ class RouteAAsrc {
 
     /**
      * true si el ASRC está HABILITADO (asrcEnabled) Y el nativo está
-     * cargado Y la instancia se creó. false = bypass nativo (0033, por
-     * defecto) o fallback Kotlin: processInto() es passthrough y la
-     * corrección de reloj la lleva el remuestreador Kotlin (o nadie, si
-     * el PLL también está en bypass — ver IvannaBridgePlayer).
+     * cargado Y la instancia se creó. false = bypass nativo (apagado
+     * explícito con asrcEnabled=false, LEGACY 0033) o fallback Kotlin:
+     * processInto() es passthrough y la corrección de reloj la lleva el
+     * remuestreador Kotlin (o nadie, si el PLL también está en bypass —
+     * ver IvannaBridgePlayer). 531: asrcEnabled=true por defecto, así
+     * que el camino normal es ASRC activo.
      */
     val isAvailable: Boolean
         get() = asrcEnabled && loaded && handle != 0L
@@ -187,9 +201,12 @@ class RouteAAsrc {
     private var scratchOut = FloatArray(4096 * 2)
 
     init {
-        // 0033: con el bypass nativo (asrcEnabled=false, default) no se
-        // crea ni la instancia nativa: cero coste de FIR/Ψ. La próxima
-        // reproducción con asrcEnabled=true la crea como antes.
+        // 531: con el ASRC activo por defecto (asrcEnabled=true) se crea
+        // la instancia nativa y el FIR 319 taps + Ψ trabajan desde el
+        // primer bloque; el servo del PLL alimenta su ratio vía
+        // setClockCorrectionPpm (IvannaBridgePlayer). LEGACY 0033: con
+        // el bypass (asrcEnabled=false) no se crea ni la instancia
+        // nativa: cero coste de FIR/Ψ.
         if (loaded && asrcEnabled) {
             handle = runCatching { nativeCreate() }.getOrDefault(0L)
             if (handle == 0L) {

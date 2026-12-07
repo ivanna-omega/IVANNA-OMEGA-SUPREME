@@ -107,6 +107,73 @@ enum class HcrProfileLevel : uint32_t {
 
 enum class HcrBassManagement : uint32_t { kAuto = 0, kOff = 1, kManual = 2 };
 
+// ── Gestión de graves resuelta (control 24, 2.5.531) ───────────────────────
+// UN SOLO DUEÑO DEL CRUCE. El equipo de Esse es el Genezi 2.1: el Genezi
+// hace su propio reparto de graves (recibe estéreo completo y parte él).
+// El teléfono renderiza 2 salidas (FIR 2×2, sin tercera salida DSP —
+// T025) y NO puede partir la señal sin quitarle al sub lo que el Genezi
+// espera: si el teléfono filtrara los graves, el sub del Genezi no
+// recibiría nada por debajo del cruce (doble reparto al revés). Por eso:
+//   · AUTO (0) + topología 2.1 → sub PRESENTE, cruce ACTIVO en el cruce
+//     medido (control 25, 80 Hz por defecto), dueño = EL GENEZI.
+//   · AUTO (0) + 2.0/AUTO sin sub → sin sub, sin cruce.
+//   · OFF (1) → el teléfono declara que no gestiona graves (el Genezi
+//     sigue haciendo su propio reparto con su perilla física; OFF no
+//     puede apagar el sub del Genezi).
+//   · MANUAL (2) → fija el cruce que el sistema asume para el Genezi;
+//     el dueño sigue siendo el Genezi (el teléfono no puede girar su
+//     perilla ni renderizar un canal de sub).
+// `resolveBassManagement()` es la función única que decide esto (el
+// planificador la aplica al compilar; la app la espeja en Kotlin solo
+// para mostrar el estado). El resultado viaja en el HcrPlan (campos
+// bassSubPresent/bassCrossoverHz/bassCrossoverOwner): el renderer lo
+// porta como estado resuelto y lo expone por bassResolution(). El
+// teléfono NUNCA parte la señal en esta build: phoneSplit no existe
+// como estado porque no hay salida de sub que alimentar.
+enum class HcrBassCrossoverOwner : uint32_t {
+    kNone = 0,    // sin sub / sin cruce activo
+    kGenezi = 1,  // el Genezi 2.1 hace el reparto (único dueño)
+};
+
+struct HcrBassResolution {
+    uint32_t subPresent = 0;       // 1 = la topología tiene sub real
+    uint32_t crossoverOwner = 0;   // HcrBassCrossoverOwner
+    float crossoverHz = 80.0f;     // cruce activo (Hz), control 25
+};
+
+[[nodiscard]] inline HcrBassResolution resolveBassManagement(
+    uint32_t bassManagement, uint32_t layoutKind, float crossoverHz) noexcept {
+    HcrBassResolution r{};
+    // Cruce: 40–160 Hz; no finito o fuera de rango ⇒ 80 Hz (partida).
+    if (!std::isfinite(crossoverHz) || crossoverHz < 40.0f ||
+        crossoverHz > 160.0f)
+        crossoverHz = 80.0f;
+    r.crossoverHz = crossoverHz;
+    // La topología instalada es la Genezi N1 (kStereo2_1). Un layout AUTO
+    // se resuelve a esa topología: AUTO declara lo que el sistema
+    // entrega de verdad, y lo que entrega es 2.1 con sub.
+    const bool hasSub =
+        layoutKind == static_cast<uint32_t>(HcrLayout::kStereo2_1) ||
+        layoutKind == static_cast<uint32_t>(HcrLayout::kAuto);
+    switch (bassManagement) {
+        case static_cast<uint32_t>(HcrBassManagement::kOff):
+            r.subPresent = 0;
+            r.crossoverOwner =
+                static_cast<uint32_t>(HcrBassCrossoverOwner::kNone);
+            break;
+        case static_cast<uint32_t>(HcrBassManagement::kManual):
+        case static_cast<uint32_t>(HcrBassManagement::kAuto):
+        default:  // valor inválido ⇒ AUTO (fail-closed, nunca OFF inventado)
+            r.subPresent = hasSub ? 1u : 0u;
+            r.crossoverOwner =
+                hasSub
+                    ? static_cast<uint32_t>(HcrBassCrossoverOwner::kGenezi)
+                    : static_cast<uint32_t>(HcrBassCrossoverOwner::kNone);
+            break;
+    }
+    return r;
+}
+
 // ── Límites de transductor por altavoz (§9.2) ───────────────────────────────
 struct SpeakerLimit {
     float maxPeakDbfs = 0.0f;
@@ -168,13 +235,21 @@ struct HcrControlsV2 {
     // fiel al spec; la política ACTIVA vive en defaultsActive20().
     [[nodiscard]] static HcrControlsV2 defaults() noexcept { return HcrControlsV2{}; }
 
-    // Plan activo N0 (M2, orden de Esse): ACTIVO para altavoces 2.0, modo
+    // Plan activo N0 (M2, orden de Esse): ACTIVO para el Genezi 2.1, modo
     // FOCUS, mezcla HCR inicial 35, sin curvatura/flujo, sin boost, sin
     // corrección de sala. Es lo primero que Esse va a probar en la 520.
+    // 2.5.531 — sistema 2.1 (topología Genezi kStereo2_1): 2 canales de
+    // salida + sub. «2.0» = 2 canales de salida; «2.1» = sistema de
+    // bocinas con sub. El nombre defaultsActive20 es LEGACY (venía de
+    // 2.0); la política ACTIVA es 2.1. BLOQUEO CONOCIDO 531: el gate de
+    // FusedChain::refreshHcrPlan (fused_chain.cpp, fuera de este archivo)
+    // solo acepta Auto/2.0 y desarma HCR con layout 2.1 — ese gate debe
+    // aceptar kStereo2_1 antes de que la 531 suene en Ruta A (el
+    // renderer ya lo acepta y el JNI también).
     [[nodiscard]] static HcrControlsV2 defaultsActive20() noexcept {
         HcrControlsV2 c{};
         c.enabled = 1;
-        c.layout = static_cast<uint32_t>(HcrLayout::kStereo2_0);
+        c.layout = static_cast<uint32_t>(HcrLayout::kStereo2_1);
         c.mode = static_cast<uint32_t>(HcrMode::kFocus);
         c.temporalMix = 35.0f;
         c.temporalApertureMs = 60.0f;
@@ -186,11 +261,16 @@ struct HcrControlsV2 {
         return c;
     }
 
-    // sanitize(): fail-closed. Recorta rangos, fuerza TransducerGuard=1 y
-    // PreferenceLearning=0 (sin vía de aprendizaje en la 520), aplica el
-    // gate de ORBIT (M7) y apaga lo que exige medición que no existe:
-    // curvatura/flujo sin N3, roomCorrection sin N2, boost sin N2, y
-    // temporalAperture bloqueado en 60 ms en N0. Nunca sube un límite.
+    // sanitize(): fail-closed. Recorta rangos, fuerza TransducerGuard=1,
+    // aplica el gate de ORBIT (M7) y apaga lo que exige medición que no
+    // existe: curvatura/flujo sin N3, roomCorrection sin N2, boost sin
+    // N2, y temporalAperture bloqueado en 60 ms en N0. Nunca sube un
+    // límite. 2.5.531 — preferenceLearning YA NO se fuerza a 0: el
+    // control 28 existe (comparaciones A/B explícitas y reversibles,
+    // PreferenceLearningController en la app); sanitize solo normaliza
+    // el valor a 0/1 y es isValid() quien rechaza > 1. El daemon sigue
+    // fijando learning=0 por contrato hasta que su responder lo cambie
+    // (otro agente); la app ya envía el campo `learning` en el JSON HCR.
     // 2.5.523 — aproxProfile: un perfil APROX (sintético, sin medición)
     // solo puede CORREGIR POR CORTE: maxBoostDb se fuerza a 0 (ninguna
     // ganancia positiva, por pequeña que sea); los cortes siguen
@@ -247,7 +327,9 @@ struct HcrControlsV2 {
             bassManagement = static_cast<uint32_t>(HcrBassManagement::kAuto);
         // Guardas que no se negocian (M8 / §8):
         transducerGuard = 1;
-        preferenceLearning = 0;
+        // 2.5.531 (control 28): el aprendizaje ya no se fuerza a OFF.
+        // Solo se normaliza a 0/1; un valor > 1 lo rechaza isValid().
+        preferenceLearning = (preferenceLearning == 0u) ? 0u : 1u;
         if (profileLevel < 3) {  // sin malla/sensor: no se finge curvatura/flujo
             if (aproxProfile && aproxCurvatureAllowed) {
                 // 2.5.528 ítem 1: APROX N2 autorizado — sobreviven como
@@ -381,7 +463,17 @@ struct HcrPlan {
     // (HcrPlan no cruza proceso: vive en el doble slot interno).
     uint32_t aproxEstimated = 0;
 
-    uint32_t checksum = 0;  // FNV-1a sobre [generation .. aproxEstimated]
+    // 2.5.531 (control 24): gestión de graves RESUELTA por el
+    // planificador (resolveBassManagement): estado, no parámetros DSP.
+    // El teléfono renderiza 2 salidas; el Genezi parte los graves.
+    // subPresent/crossoverOwner/crossoverHz dicen qué resolvió AUTO/OFF/
+    // MANUAL con la topología; el renderer los porta y los expone por
+    // bassResolution(). Cubiertos por el checksum (están antes de él).
+    uint32_t bassSubPresent = 0;
+    float bassCrossoverHz = 80.0f;
+    uint32_t bassCrossoverOwner = 0;  // HcrBassCrossoverOwner
+
+    uint32_t checksum = 0;  // FNV-1a sobre [generation .. bassCrossoverOwner]
 
     void setIdentity(float mixValue = 0.0f, float xiValue = 0.0f) noexcept {
         for (uint32_t o = 0; o < 2; ++o)
@@ -401,6 +493,17 @@ struct HcrPlan {
         if (taps < 1 || taps > kHcrMaxFirTaps) return false;
         if (!std::isfinite(mix) || mix < 0.0f || mix > 1.0f) return false;
         if (!std::isfinite(xi) || xi < 0.0f || xi > 1.0f) return false;
+        // 2.5.531 (control 24): la resolución de graves estampada por el
+        // planificador también debe ser válida (cruce 40–160 Hz, dueño
+        // conocido, subPresent 0/1). Un plan sin resolver trae los
+        // defaults (sin sub, 80 Hz, dueño ninguno) y sigue siendo válido.
+        if (bassSubPresent > 1u) return false;
+        if (bassCrossoverOwner >
+            static_cast<uint32_t>(HcrBassCrossoverOwner::kGenezi))
+            return false;
+        if (!std::isfinite(bassCrossoverHz) || bassCrossoverHz < 40.0f ||
+            bassCrossoverHz > 160.0f)
+            return false;
         for (uint32_t o = 0; o < 2; ++o)
             for (uint32_t i = 0; i < 2; ++i)
                 for (uint32_t t = 0; t < taps; ++t)

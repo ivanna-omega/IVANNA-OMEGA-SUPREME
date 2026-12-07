@@ -6,6 +6,7 @@ import com.ivanna.omega.core.IVANNAApplication
 import com.ivanna.omega.core.NativeLibraryLoader
 import com.ivanna.omega.core.ParameterStore
 import com.ivanna.omega.magisk.OmegaEngineBridge
+import com.ivanna.omega.magisk.PerceptualStateDedup
 import com.ivanna.omega.magisk.PerceptualStatePayload
 
 /**
@@ -688,8 +689,37 @@ object FusedRampPolicy {
  * y los envoltorios safe* la absorben (log + no-op / NaN). La UI sigue
  * funcionando y mostrando "—" en la telemetría.
  */
+/**
+ * v2.5.531 (§3.2.3) — Generación de perfil.
+ *
+ * Sube SOLO cuando el usuario APLICA un perfil (ProfileManager,
+ * SonicProfileApplier, archivo .ivanna: llaman a
+ * FusedControlsBridge.noteProfileApplied()). RESTAURAR NO ES APLICAR:
+ * PersistedStateRestorer, el re-encendido tras EffectsOffTransition y
+ * el re-push de arranque NO suben la generación. Sin vencimiento por
+ * tiempo: un valor por socket sobrevive hasta que el usuario mueva ESE
+ * slider, aplique otro perfil o mande un borrado explícito
+ * (CLEAR_SOCKET_OVERRIDES, lado daemon). La generación viaja en cada
+ * SET_PERCEPTUAL_STATE para que el daemon sepa qué perfil manda.
+ */
+object ProfileGeneration {
+    private val generation = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** Generación vigente (0 = ningún perfil aplicado en esta sesión). */
+    fun current(): Long = generation.get()
+
+    /** Solo la llama quien APLICA un perfil. Devuelve la nueva generación. */
+    fun bumpOnProfileApply(): Long = generation.incrementAndGet()
+
+    /** Solo tests: vuelve a 0. */
+    internal fun resetForTest() = generation.set(0L)
+}
+
 object FusedControlsBridge {
     private const val TAG = "FusedControlsBridge"
+
+    /** Solo la llama quien APLICA un perfil (no restaurar, no re-encender). */
+    fun noteProfileApplied(): Long = ProfileGeneration.bumpOnProfileApply()
 
     /**
      * F3b (v2.5.512) — Keys del mapa del panel que SOLAPAN con campos del
@@ -987,7 +1017,25 @@ object FusedControlsBridge {
     }
 
     /** Empuja [controls] (previamente clampados) al nativo. No-op si la lib no cargó. */
-    fun safeSetFusedControls(controls: FusedControls) {
+    fun safeSetFusedControls(controls: FusedControls) =
+        safeSetFusedControls(controls, profileApplied = false)
+
+    /**
+     * v2.5.531 — Punto único de salida del panel (P1: un estado, dos
+     * sumideros). [profileApplied] = true SOLO cuando el usuario APLICA
+     * un perfil (sube la generación; restaurar NO es aplicar).
+     *
+     * La puerta de bocinas (RouteBDeviceGate.gateFusedControls, LA
+     * decisión única) se aplica AQUÍ, al MISMO valor, ANTES de los dos
+     * sumideros: Ruta A (JNI, con rampa) y Ruta B (daemon). En GENEZI
+     * el holograma pasa en ambas; en bocina plana se neutraliza en
+     * ambas. El tope EqStack.cap se aplica antes de la puerta, igual en
+     * ambos lados. La salida efectiva manda sobre el modo guardado: se
+     * lee del estado publicado (AudioRouteManager); sin datos, el modo
+     * guardado (fail-closed a SPEAKERS si no hay nada).
+     */
+    fun safeSetFusedControls(controls: FusedControls, profileApplied: Boolean) {
+        if (profileApplied) ProfileGeneration.bumpOnProfileApply()
         if (!isLoaded) {
             Log.w(TAG, "Native library not loaded; ignoring setFusedControls")
             return
@@ -995,7 +1043,9 @@ object FusedControlsBridge {
         val c0 = controls.clamp()
         // Unificación 2.5.509 (paso 4): el tope EqStack se aplica en el
         // borde JNI (Ruta A). Sin contexto (tests) no hay cap.
-        val c = c0.copy(tonal = EqStack.cap(c0.tonal, EqStack.inputs(appContextOrNull())))
+        val c1 = c0.copy(tonal = EqStack.cap(c0.tonal, EqStack.inputs(appContextOrNull())))
+        // v2.5.531 (§3.2.6): la MISMA puerta en los DOS sumideros.
+        val c = RouteBDeviceGate.gateFusedControls(c1, resolveGateOutput(c1))
         // S3/510: corrección de sala efectiva (ver effectiveRoomCorrDb).
         val roomCorr = effectiveRoomCorrDb(c)
         // F3c (v2.5.512) — ÚNICO camino de escritura a Ruta A: con
@@ -1008,6 +1058,21 @@ object FusedControlsBridge {
         // el efecto en audioserver nunca se entera. Independiente del JNI
         // (si el nativo falla, la Ruta B igual recibe los valores).
         pushFusedToDaemon(c)
+    }
+
+    /**
+     * v2.5.531 — Salida efectiva para la puerta: el estado PUBLICADO
+     * (AudioRouteManager, evaluado por cambio de dispositivo) manda;
+     * sin datos publicados, el modo espacial guardado. Nunca se lee el
+     * AudioManager aquí (sendCommand ya lo prohibía: sin AudioManager
+     * dentro del camino de envío).
+     */
+    private fun resolveGateOutput(c: FusedControls): RouteBOutput {
+        return runCatching {
+            val published = AudioRouteManager.routeBStateFlow.value
+            if (published.hasData) published.output
+            else RouteBDeviceGate.outputForMode(c.spatial.mode)
+        }.getOrDefault(RouteBDeviceGate.outputForMode(c.spatial.mode))
     }
 
     // ── F3c (v2.5.512) — RAMPA ÚNICA DE APLICACIÓN (Ruta A) ───────────────
@@ -1519,8 +1584,25 @@ object FusedControlsBridge {
      * omega_apply_snapshot → setters → atomics → syncFusedControlsFromAtomics.
      * Fail-closed: si el daemon no está o el envío falla, se loguea y no se
      * rompe nada (la Ruta A ya recibió los valores por JNI).
+     *
+     * v2.5.531 (§3.2.4) — El empuje del panel es SOLO POR CAMBIO:
+     * PerceptualStateDedup.shouldSend corta los duplicados exactos en
+     * ESTE camino (antes el dedup solo vivía en sendCommand). El
+     * heartbeat de OmegaEngineBridge YA NO re-envía con forceResend
+     * cada 1.5 s por encima de él: remate V-1 (2.5.531), el heartbeat
+     * pasa por el camino normal (sendCommand sin forceResend: dedup +
+     * throttle mandan) y solo transmite de verdad tras un reset del
+     * dedup (reconexión o envío fallido). Sin cambio no hay envío;
+     * nada de re-empujes periódicos desde el panel. [force] = true
+     * solo para el neutro de EffectsOffTransition / apagado (escritura
+     * SYSTEM) y para la re-aplicación tras reconexión: un neutro no
+     * se suprime por «igual al anterior». La puerta de bocinas YA se
+     * aplicó al mapa antes de llegar aquí (safeSetFusedControls); el
+     * gate JSON de sendCommand queda como segunda línea (idempotente).
+     * Cada envío lleva remitente («panel») y generación de perfil para
+     * que el daemon registre QUIÉN re-empuja y con qué generación (V-1).
      */
-    fun pushFusedToDaemon(controls: FusedControls) {
+    fun pushFusedToDaemon(controls: FusedControls, force: Boolean = false) {
         try {
             // Unificación 2.5.509 (pasos 3+4): el payload lo arma el
             // constructor único (outputMode desde el modo publicado) y la
@@ -1529,11 +1611,31 @@ object FusedControlsBridge {
                 buildFusedPerceptualFields(controls),
                 EqStack.inputs(appContextOrNull())
             )
+            // Dedup del camino del panel (pre-puerta; el post-puerta de
+            // sendCommand sigue vigente y caza lo que la puerta iguala).
+            val comparable: Map<String, Any?> = fields.mapValues { it.value as Any? }
+            if (!force && !panelPerceptualDedup.shouldSend("SET_PERCEPTUAL_STATE", comparable)) {
+                Log.d(TAG, "pushFusedToDaemon: sin cambio (dedup) — no se envía")
+                return
+            }
             val json = PerceptualStatePayload.buildSet(
                 fields, AudioRouteManager.routeBStateFlow.value.output
             )
+            json.put("profileGeneration", ProfileGeneration.current())
+            json.put("sender", "panel")
+            // El panel anota lo que REALMENTE empujó (ya gateado): la
+            // reconciliación con el efectivo compara contra esto.
+            OmegaMetrics.notePanelState(
+                fields["orbeAmount"] ?: 0f,
+                fields["holosAmount"] ?: 0f
+            )
             val ok = OmegaEngineBridge.sendCommand(json)
-            if (!ok) Log.w(TAG, "pushFusedToDaemon: SET_PERCEPTUAL_STATE no llegó al daemon")
+            if (!ok) {
+                Log.w(TAG, "pushFusedToDaemon: SET_PERCEPTUAL_STATE no llegó al daemon")
+                // El envío falló: el daemon pudo perder el estado; el
+                // próximo empuje debe re-enviarse aunque sea idéntico.
+                panelPerceptualDedup.reset()
+            }
             // F-1–F-5: campos fuera de SET_PERCEPTUAL_STATE, cada uno con
             // su acción del daemon (solo si cambió desde el último push).
             pushRouteBExtraFields(controls)
@@ -1541,6 +1643,9 @@ object FusedControlsBridge {
             Log.e(TAG, "pushFusedToDaemon falló", t)
         }
     }
+
+    /** Dedup propio del camino del panel (ver pushFusedToDaemon). */
+    private val panelPerceptualDedup = PerceptualStateDedup()
 
     /** Bypass total de la cadena en el nativo. No-op si la lib no cargó. */
     fun safeSetFusedNeutral() {
@@ -1561,7 +1666,9 @@ object FusedControlsBridge {
         synchronized(rampLock) { lastPushedControls = FusedControls().setNeutral() }
         // Ruta B (v2.5.469): el neutro también debe llegar al daemon, si no
         // la Ruta B seguiría con los valores viejos aunque la Ruta A quede neutra.
-        pushFusedToDaemon(FusedControls().setNeutral())
+        // v2.5.531: el neutro es escritura SYSTEM (modo off/on, no cambio de
+        // perfil): va FORZADO, nunca suprimido por el dedup.
+        pushFusedToDaemon(FusedControls().setNeutral(), force = true)
     }
 
     /** THD+N de la cadena en dB, o NaN si no hay lectura. */

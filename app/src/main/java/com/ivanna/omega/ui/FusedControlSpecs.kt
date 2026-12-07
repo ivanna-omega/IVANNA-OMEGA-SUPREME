@@ -1257,8 +1257,8 @@ object FusedControlSpecs {
     )
     val fotoholoScene = SpecInfo(
         title = "FotoHolo · Escena",
-        what = "La escena FotoHolo: el entorno que se le pone al sonido (estadio, estudio, iglesia…).",
-        purpose = "Elegir en qué entorno suena la música.",
+        what = "La escena FotoHolo: el entorno que se le pone al sonido (estadio, estudio, iglesia…). Cada entorno recuerda sus ajustes: al cambiar de entorno se guardan tus operadores y al volver se restauran tal como los dejaste.",
+        purpose = "Elegir en qué entorno suena la música, con sus ajustes guardados.",
         whenUse = "Con FotoHolo activo.",
         whenAvoid = "No cambies de escena en cada canción: cada escena escala el ancho distinto."
     )

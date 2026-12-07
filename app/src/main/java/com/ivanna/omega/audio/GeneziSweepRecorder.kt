@@ -210,9 +210,13 @@ object GeneziSweepRecorder {
             // grababa 14 s de silencio (ráfaga -180 dBFS, 2026-12-03).
             // Ahora el ancla se verifica cada ~1 s y si la ruta se fue al
             // USB se re-ancla en caliente; el contador queda en el log.
-            // El ancla nunca bloquea la captura: si no hay mic interno o
-            // el ancla falla, se sigue con el ruteo por defecto y el gate
-            // de la ráfaga decide (como antes).
+            // FIX 2.5.531 — eso NO bastó: la 527 juzgaba el éxito por la
+            // preferencia, no por la ruta enrutada, y el barrido volvió a
+            // marcar −180.0 dBFS (2026-12-06 23:51). La puerta real es
+            // MicRouteAnchor.confirmRoutedBuiltin() tras arrancar la
+            // grabación y tras arrancar la pista (abajo): sin ruta
+            // enrutada en el interno NO suena la ráfaga — se falla pronto
+            // con el dispositivo enrutado en el mensaje.
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             val micPort = am?.let { MicRouteAnchor.AndroidMicDevicePort(rcd, it) }
             var micStatus = MicRouteAnchor.RouteStatus()
@@ -246,18 +250,63 @@ object GeneziSweepRecorder {
                 .build()
             track = trk
             rcd.startRecording()
-            // Verificación inicial tras arrancar: el ruteo puede cambiar
-            // al empezar la captura con el DAC puesto (2.5.527).
+            // FIX 2.5.531 — CONFIRMAR la ruta ANTES de sonar (MicRouteAnchor).
+            // La 527 anclaba y verificaba, pero juzgaba el éxito por la
+            // preferencia y la verificación inicial corría ANTES de que la
+            // pista sonara; con el DAC JieLi la entrada quedaba en el mic
+            // del audífono USB (vacío) y la toma salía en ceros (ráfaga
+            // −180.0 dBFS, 2026-12-06 23:51). Ahora se espera hasta 2 s a
+            // que la ruta ENRUTADA sea el mic interno, re-anclando el
+            // registro en marcha; si no se logra, se falla PRONTO con el
+            // dispositivo que quedó enrutado, en vez de grabar 14 s de
+            // silencio. El drenado deja la toma en t=0 limpio (sin el
+            // audio previo acumulado durante la espera).
             if (micPort != null) {
-                when (val v = MicRouteAnchor.verify(micPort)) {
-                    is MicRouteAnchor.VerifyOutcome.Drifted -> {
-                        Log.w(TAG, "ruta del mic se fue a ${MicRouteAnchor.deviceTypeName(v.device?.type ?: AudioDeviceInfo.TYPE_UNKNOWN)} al arrancar; re-anclando")
-                        micStatus = MicRouteAnchor.reanchor(micPort, micStatus, System.currentTimeMillis())
+                when (val c = MicRouteAnchor.confirmRoutedBuiltin(micPort)) {
+                    is MicRouteAnchor.ConfirmOutcome.Confirmed -> {
+                        micStatus = micStatus.copy(
+                            anchored = true,
+                            routedType = c.device?.type ?: AudioDeviceInfo.TYPE_BUILTIN_MIC,
+                            routedTypeName = MicRouteAnchor.deviceTypeName(
+                                c.device?.type ?: AudioDeviceInfo.TYPE_BUILTIN_MIC
+                            ),
+                            reanchorCount = micStatus.reanchorCount + c.reanchors,
+                            lastCheckMs = System.currentTimeMillis()
+                        )
+                        Log.i(TAG, "mic confirmado en el interno antes de sonar (re-anclajes=${c.reanchors})")
                     }
-                    else -> Unit
+                    is MicRouteAnchor.ConfirmOutcome.NotConfirmed -> {
+                        val name = c.routed?.let { MicRouteAnchor.deviceTypeName(it.type) } ?: "desconocida"
+                        return@withContext LevelResult.Fail(
+                            "El micrófono no quedó en el interno (${c.reason}, ${c.reanchors} re-anclajes sin cambio): la entrada está en $name — el DAC USB desvía la entrada"
+                        )
+                    }
                 }
+                MicRouteAnchor.drainPendingInput(rcd)
             }
             trk.play()
+            // Segunda confirmación: al arrancar la pista la ruta se
+            // (re)decide — la salida al DAC puede llevarse la entrada al
+            // USB justo cuando va a sonar la ráfaga. Sin confirmar aquí,
+            // la ráfaga de 0.3 s se pierde antes del primer chequeo de ~1 s.
+            if (micPort != null) {
+                when (val c = MicRouteAnchor.confirmRoutedBuiltin(micPort)) {
+                    is MicRouteAnchor.ConfirmOutcome.Confirmed -> {
+                        micStatus = micStatus.copy(
+                            reanchorCount = micStatus.reanchorCount + c.reanchors,
+                            lastCheckMs = System.currentTimeMillis()
+                        )
+                        if (c.reanchors > 0) Log.i(TAG, "mic re-confirmado en el interno tras arrancar la pista (re-anclajes=${c.reanchors})")
+                    }
+                    is MicRouteAnchor.ConfirmOutcome.NotConfirmed -> {
+                        val name = c.routed?.let { MicRouteAnchor.deviceTypeName(it.type) } ?: "desconocida"
+                        return@withContext LevelResult.Fail(
+                            "El micrófono no quedó en el interno al sonar (${c.reason}, ${c.reanchors} re-anclajes sin cambio): la entrada está en $name — el DAC USB desvía la entrada"
+                        )
+                    }
+                }
+                MicRouteAnchor.drainPendingInput(rcd)
+            }
             val writer = launch {
                 var off = 0
                 while (off < seq.size && isActive) {

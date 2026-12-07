@@ -56,6 +56,7 @@
 #include "fused/np483_defaults.hpp"  // v2.5.483: valores por defecto de los órganos v3 (sub-graves, Klippel H2+H3, cola rir_0101)
 #include "../portal/PortalBridge.hpp"  // PHA-6 Fase 1 (v2.5.520): snapshot + puente JNI/cadena
 #include "../portal/hcr/PortalHcrTypes.hpp"  // PHA-6 V2 HCR (v2.5.520): HcrControlsV2/Telemetry/SnapshotV2
+#include "../portal/hcr/AcousticEnergyFlux.hpp"  // 2.5.531: aggregateTrajectoryConfidence() (control 03 / ORBIT)
 #include "../portal/hcr/PortalProfileStore.hpp"  // 2.5.523: carga validada del perfil APROX N2 instalado
 #include "../portal/hcr/HcrTelemetryBus.hpp"  // PHA-6 V2 HCR (2.5.522): lector telemetría Ruta B (SHM omega_hcr_telemetry)
 #include "../include/GainStage.h"
@@ -1123,6 +1124,11 @@ static int effectiveActiveRoute(std::uint64_t nowMs) noexcept {
     const std::uint64_t rmsMs = g_lastRawRmsMs.load(std::memory_order_relaxed);
     const int src = g_lastRawRmsSource.load(std::memory_order_relaxed);
     if (src == 2 && rmsMs != 0 && (nowMs - rmsMs) <= 2000ULL) return 2;
+    // 2.5.531 (V-4): la captura (fuente 3) ES Ruta A — el audio que entra
+    // por captura lo procesa la cadena en proceso, igual que el puente.
+    // Antes la captura caía a 0/NONE porque nunca tocaba
+    // g_lastRouteAProcessMs; la frescura la da su propia marca rmsMs.
+    if (src == 3 && rmsMs != 0 && (nowMs - rmsMs) <= 2000ULL) return 1;
     if (routeAMs != 0 && (nowMs - routeAMs) <= 2000ULL) return 1;
     return 0;
 }
@@ -1151,6 +1157,35 @@ static std::thread        g_snapshotThread;
 // Fix idéntico al del snapshot: hilo joinable + flag atómico de parada.
 static std::atomic<bool>  g_bridgeRunning{false};
 static std::thread        g_bridgeThread;
+// 2.5.531 [BRIDGE_START]: instrumentación del hilo del puente para el
+// handshake de arranque (la lee nativeBridgeThreadStatusJni). Escritor:
+// el propio loop; lectores: el getter JNI. Sin locks, sin I/O.
+// 0 = nunca (arranque o lectura aún no ocurrieron).
+static std::atomic<std::uint64_t> g_bridgeStartedAtMs{0};  // steady ms
+static std::atomic<std::uint64_t> g_bridgeLastReadMs{0};   // steady ms
+static std::atomic<std::uint64_t> g_bridgeFrames{0};
+
+// 2.5.531 (LPC Ruta B, criterio de Esse): último frame LPC del efecto
+// (ABI v23, bus local) leído por audioRouteBridgeLoop. Escritor: el
+// loop; lector: nativeRouteBPredictiveJni. Sin locks. timestampMs es
+// CLOCK_MONOTONIC del efecto; 0 = nunca se vio un frame.
+static std::atomic<int> g_routeBLpcValid{0};
+static std::atomic<float> g_routeBLpcConfidence{0.0f};
+static std::atomic<float> g_routeBLpcGainDb{0.0f};
+static std::atomic<int> g_routeBLpcTransient{0};
+static std::atomic<int> g_routeBLpcSessionId{0};
+static std::atomic<std::uint64_t> g_routeBLpcGeneration{0};
+static std::atomic<std::uint64_t> g_routeBLpcTimestampMs{0};
+
+// 2.5.531 (Bark Ruta B, FotoHolo): último frame Bark de 64 bandas del efecto
+// (ABI v23, bus local, offset 1152) leído por audioRouteBridgeLoop. Escritor:
+// el loop; lector: nativeRouteBBarkJni. Sin locks. timestampMs es
+// CLOCK_MONOTONIC del efecto; 0 = nunca se vio un frame.
+static std::atomic<int> g_routeBBarkValid{0};
+static std::atomic<std::uint64_t> g_routeBBarkGeneration{0};
+static std::atomic<std::uint64_t> g_routeBBarkTimestampMs{0};
+static std::atomic<int> g_routeBBarkSessionId{0};
+static std::atomic<float> g_routeBBarkBands[64]{};
 
 // ── Telemetría IVANNA (OmniField, Ruta A) — log con límite de frecuencia ──
 // Hilo de control (adaptiveSnapshotLoop, 20 ms), NUNCA el hilo de audio:
@@ -1287,6 +1322,12 @@ extern "C" bool ivanna_is_routeB_active() noexcept {
     return effectiveActiveRoute(nowSteadyMs()) == 2;
 }
 static void audioRouteBridgeLoop() {
+    // 2.5.531 [BRIDGE_START]: el arranque queda estampado (hora) y los
+    // contadores se resetean: un re-arranque no hereda frames ni lecturas
+    // del hilo viejo.
+    g_bridgeStartedAtMs.store(nowSteadyMs(), std::memory_order_relaxed);
+    g_bridgeLastReadMs.store(0, std::memory_order_relaxed);
+    g_bridgeFrames.store(0, std::memory_order_relaxed);
     // Última lectura vista, para no republicar/loguear si omega_effect no
     // está produciendo audio nuevo ahora mismo (evita contaminar el bus
     // con ceros repetidos cuando Spotify/YouTube no están sonando).
@@ -1319,6 +1360,61 @@ static void audioRouteBridgeLoop() {
             }
         }
         if (!s_busOpen) continue;
+        // 2.5.531 (LPC Ruta B, criterio de Esse): el frame LPC del efecto
+        // (ABI v23, offset 1024 del bus local) es el modelo REAL de Ruta
+        // B cuando el puente está inactivo. Se lee con el mismo reader
+        // del bus; readLocalLpc solo entrega generaciones nuevas con
+        // seqlock consistente. Sin frame (efecto viejo) los átomos quedan
+        // en 0 y el getter reporta «nunca»: la tarjeta dice el motivo
+        // real, nunca un modelo inventado. La sesión NO se filtra aquí
+        // (el efecto ya solo publica para la sesión con foco); el cotejo
+        // con la sesión descubierta lo hace Kotlin, como el espejo del
+        // daemon (effect_telemetry_mirror.h).
+        {
+            static uint64_t s_lastLpcGen = 0;
+            ivanna::OmegaRouteBLpcFrame lpc{};
+            if (s_routeBTelemetryReader.readLocalLpc(lpc, s_lastLpcGen)) {
+                const bool sane = std::isfinite(lpc.confidence) &&
+                    lpc.confidence >= 0.0f && lpc.confidence <= 1.0f &&
+                    std::isfinite(lpc.predictionGainDb) &&
+                    lpc.timestampMs != 0;
+                if (sane) {
+                    g_routeBLpcValid.store(lpc.valid != 0 ? 1 : 0, std::memory_order_relaxed);
+                    g_routeBLpcConfidence.store(lpc.confidence, std::memory_order_relaxed);
+                    g_routeBLpcGainDb.store(lpc.predictionGainDb, std::memory_order_relaxed);
+                    g_routeBLpcTransient.store(lpc.transientFlag != 0 ? 1 : 0, std::memory_order_relaxed);
+                    g_routeBLpcSessionId.store(lpc.sessionId, std::memory_order_relaxed);
+                    g_routeBLpcGeneration.store(lpc.generation, std::memory_order_relaxed);
+                    g_routeBLpcTimestampMs.store(lpc.timestampMs, std::memory_order_relaxed);
+                }
+            }
+        }
+        // 2.5.531 (Bark Ruta B, FotoHolo): el frame Bark de 64 bandas del
+        // efecto (ABI v23, offset 1152 del bus local) es el espectro REAL
+        // de Ruta B cuando la captura no alimenta la tarjeta. Se lee con
+        // el mismo reader del bus; readLocalBark solo entrega generaciones
+        // nuevas con seqlock consistente. Sin frame (efecto viejo) los
+        // átomos quedan en 0 y el getter reporta «nunca»: la tarjeta cae
+        // al pulso por nivel, nunca dibuja un espectro inventado. La
+        // sesión NO se filtra aquí (el efecto ya solo publica para la
+        // sesión con foco); el cotejo con la sesión descubierta lo hace
+        // Kotlin, como el frame LPC.
+        {
+            static uint64_t s_lastBarkGen = 0;
+            ivanna::OmegaRouteBBarkFrame bark{};
+            if (s_routeBTelemetryReader.readLocalBark(bark, s_lastBarkGen)) {
+                if (bark.timestampMs != 0) {
+                    g_routeBBarkValid.store(bark.valid != 0 ? 1 : 0, std::memory_order_relaxed);
+                    g_routeBBarkGeneration.store(bark.generation, std::memory_order_relaxed);
+                    g_routeBBarkTimestampMs.store(bark.timestampMs, std::memory_order_relaxed);
+                    g_routeBBarkSessionId.store(bark.sessionId, std::memory_order_relaxed);
+                    for (int i = 0; i < 64; ++i) {
+                        const float b = bark.bands[i];
+                        g_routeBBarkBands[i].store(std::isfinite(b) ? std::clamp(b, 0.0f, 1.0f) : 0.0f, std::memory_order_relaxed);
+                    }
+                }
+            }
+        }
         static uint64_t s_lastGen = 0;
         ivanna::OmegaDspSnapshot snap{};
         if (s_routeBTelemetryReader.readLatest(snap, s_lastGen)) {
@@ -1396,11 +1492,15 @@ static void audioRouteBridgeLoop() {
         g_lastRawRmsMs.store(nowSteadyMs(), std::memory_order_relaxed);
         g_lastRawGrDb.store(grDb, std::memory_order_relaxed);
         g_activeRoute.store(2, std::memory_order_relaxed);
+        // 2.5.531 [BRIDGE_START]: cada publicación válida es una lectura
+        // viva del puente (edad para el handshake de arranque).
+        g_bridgeLastReadMs.store(nowSteadyMs(), std::memory_order_relaxed);
         // La actuación SYSTEM_WIDE pertenece al ADE per-instance del
         // omega_effect: consume el PCM local de AudioFlinger y sus actuadores
         // viven en ese mismo contexto. Este observador global no escribe
         // ai_runtime_* sobre una SHM que no es suya ni reporta falsa aplicación.
         ++frameCounter;
+        g_bridgeFrames.store(frameCounter, std::memory_order_relaxed);
         // Log throttleado a ~1/s — este hilo NO es RT, loguear aquí es
         // seguro (a diferencia de dentro de Effect_Process/nativeProcess).
         auto now = std::chrono::steady_clock::now();
@@ -1412,6 +1512,93 @@ static void audioRouteBridgeLoop() {
                 g_adaptiveEngine.running() ? 1 : 0);
         }
     }
+}
+
+// 2.5.531 [BRIDGE_START]: estado del hilo del puente para el handshake
+// de arranque (AudioEngine.bridgeThreadStatusStatic). FloatArray[5]:
+// [started 1/0, running 1/0, edad última lectura ms (-1 nunca), frames,
+// edad del arranque ms (-1 nunca)]. Edades en steady_clock: Kotlin las
+// convierte a wall clock con System.currentTimeMillis().
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_ivanna_omega_audio_AudioEngine_nativeBridgeThreadStatusJni(JNIEnv* env, jobject) {
+    if (env == nullptr) return nullptr;
+    const bool started = g_audioRouteBridgeStarted.load(std::memory_order_acquire);
+    const bool running = g_bridgeRunning.load(std::memory_order_acquire);
+    const std::uint64_t nowMs = nowSteadyMs();
+    const std::uint64_t lastReadMs = g_bridgeLastReadMs.load(std::memory_order_relaxed);
+    const std::uint64_t startedAtMs = g_bridgeStartedAtMs.load(std::memory_order_relaxed);
+    const std::uint64_t frames = g_bridgeFrames.load(std::memory_order_relaxed);
+    const float lastReadAgeMs =
+        (lastReadMs == 0 || nowMs < lastReadMs) ? -1.0f
+                                                 : static_cast<float>(nowMs - lastReadMs);
+    const float startedAtAgeMs =
+        (startedAtMs == 0 || nowMs < startedAtMs) ? -1.0f
+                                                    : static_cast<float>(nowMs - startedAtMs);
+    jfloat vals[5] = {
+        started ? 1.0f : 0.0f,
+        running ? 1.0f : 0.0f,
+        lastReadAgeMs,
+        static_cast<float>(frames),
+        startedAtAgeMs
+    };
+    jfloatArray arr = env->NewFloatArray(5);
+    if (arr) env->SetFloatArrayRegion(arr, 0, 5, vals);
+    return arr;
+}
+
+// 2.5.531 (LPC Ruta B, criterio de Esse): último frame LPC del efecto
+// (bus local, ABI v23) para AudioEngine.routeBPredictiveStatic().
+// FloatArray[6]: [válido 1/0, confianza 0..1, ganancia dB, transitorio
+// 1/0, edad ms (-1 nunca), sessionId]. Válido SOLO si el frame es del
+// analizador (valid!=0) Y fresco (≤2000 ms, misma convención que el
+// beacon/espejo): un frame viejo no es un modelo real, es un recuerdo —
+// la tarjeta debe decir el motivo real, no mostrarlo como fiable.
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_ivanna_omega_audio_AudioEngine_nativeRouteBPredictiveJni(JNIEnv* env, jobject) {
+    if (env == nullptr) return nullptr;
+    const std::uint64_t tsMs = g_routeBLpcTimestampMs.load(std::memory_order_relaxed);
+    const std::uint64_t nowMs = nowSteadyMs();
+    const float ageMs =
+        (tsMs == 0 || nowMs < tsMs) ? -1.0f : static_cast<float>(nowMs - tsMs);
+    const bool fresh = ageMs >= 0.0f && ageMs <= 2000.0f;
+    const bool valid = fresh && g_routeBLpcValid.load(std::memory_order_relaxed) != 0;
+    jfloat vals[6] = {
+        valid ? 1.0f : 0.0f,
+        g_routeBLpcConfidence.load(std::memory_order_relaxed),
+        g_routeBLpcGainDb.load(std::memory_order_relaxed),
+        g_routeBLpcTransient.load(std::memory_order_relaxed) != 0 ? 1.0f : 0.0f,
+        ageMs,
+        static_cast<float>(g_routeBLpcSessionId.load(std::memory_order_relaxed))
+    };
+    jfloatArray arr = env->NewFloatArray(6);
+    if (arr) env->SetFloatArrayRegion(arr, 0, 6, vals);
+    return arr;
+}
+
+// FloatArray[67]: [válido 1/0, edad ms (-1 nunca), sessionId,
+// bandas[64] normalizadas 0..1]. Válido SOLO si el frame es del analizador
+// (valid!=0) Y fresco (≤2000 ms, misma convención que el frame LPC): un
+// frame viejo no es un espectro real, es un recuerdo — la tarjeta cae al
+// pulso por nivel en vez de dibujar bandas rancias.
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_ivanna_omega_fotoholo_FotoHoloEngine_nativeRouteBBarkJni(JNIEnv* env, jclass) {
+    if (env == nullptr) return nullptr;
+    const std::uint64_t tsMs = g_routeBBarkTimestampMs.load(std::memory_order_relaxed);
+    const std::uint64_t nowMs = nowSteadyMs();
+    const float ageMs =
+        (tsMs == 0 || nowMs < tsMs) ? -1.0f : static_cast<float>(nowMs - tsMs);
+    const bool fresh = ageMs >= 0.0f && ageMs <= 2000.0f;
+    const bool valid = fresh && g_routeBBarkValid.load(std::memory_order_relaxed) != 0;
+    jfloat vals[67] = {};
+    vals[0] = valid ? 1.0f : 0.0f;
+    vals[1] = ageMs;
+    vals[2] = static_cast<float>(g_routeBBarkSessionId.load(std::memory_order_relaxed));
+    for (int i = 0; i < 64; ++i) {
+        vals[3 + i] = g_routeBBarkBands[i].load(std::memory_order_relaxed);
+    }
+    jfloatArray arr = env->NewFloatArray(67);
+    if (arr) env->SetFloatArrayRegion(arr, 0, 67, vals);
+    return arr;
 }
 static inline float adaptive_mode_base_strength(int mode) noexcept {
     switch (mode) {
@@ -1859,11 +2046,12 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeGetPortalTelemetry(JNIEnv* env, jobjec
 //
 // DISEÑO DEL PASO DE LOS 32 CONTROLES — escalares en orden del struct.
 // nativeSetHcrControls recibe 28 escalares en el orden de campos de
-// HcrControlsV2 (enabled, layout, mode, 24 floats, bassManagement); los 4
-// restantes los fija el nativo, NO Kotlin (mismo patrón que
+// HcrControlsV2 (enabled, layout, mode, 24 floats, bassManagement) +
+// preferenceLearning (2.5.531, control 28: lo manda la app, ya no se
+// fuerza a 0 — sanitize() solo lo normaliza a 0/1 e isValid() rechaza
+// > 1); los 3 restantes los fija el nativo, NO Kotlin (mismo patrón que
 // nativeSetPortalControls): schemaVersion = kHcrSchemaVersion,
 // transducerGuard = 1 (forzado, §8/M8, no desactivable en modo normal),
-// preferenceLearning = 0 (sin vía de aprendizaje en la 520),
 // profileGeneration = generación del perfil cargado. Se eligieron
 // escalares —y no arrays float[]/int[]— por tres razones: (1) es el patrón
 // ya verificado del repo (nativeSetNewPhysicsParams, nativeSetPortalControls);
@@ -1928,6 +2116,26 @@ static_assert(std::atomic<uint64_t>::is_always_lock_free,
 uint32_t g_hcrProfileLevel = 1;   // N1 Genezi precargado (M4)
 uint32_t g_hcrProfileGeneration = 1;
 float g_hcrTrajectoryConfidence = 0.0f;  // sin trayectoria medida
+// 2.5.531 (control 03 / ORBIT): atlas de memoria de frontera — DUEÑO en
+// producción. Lo llena el barrido del frente 10 con trayectorias medidas
+// (addPath/addMode, bajo g_hcrMutex, nunca en RT); hoy está vacío y
+// aggregateTrajectoryConfidence() devuelve 0 exacto, correcto. Cuando el
+// frente 10 lo llene, la confianza de trayectoria deja de ser 0 sin
+// tocar estos call sites: loadProfile/autoLoad la calculan aquí abajo.
+portal::hcr::BoundaryMemoryAtlas g_hcrAtlas{};
+
+// Con el mutex tomado (g_hcrMutex): calcula la confianza de trayectoria
+// vigente desde el atlas + la fluxConfidence del perfil cargado. Sin
+// flujo medido (N0–N2 o confianza < 0.65) la confianza es β_R sola;
+// con flujo, el mínimo de las dos (ORBIT exige ambas ≥ 0.65).
+// Atlas vacío ⇒ 0 exacto (hoy, correcto).
+float hcrTrajectoryConfidenceFromProfile(float fluxConfidence,
+                                         uint32_t profileLevel) noexcept {
+    const bool fluxAvailable =
+        portal::hcr::flowEnabled(profileLevel, fluxConfidence);
+    return portal::hcr::aggregateTrajectoryConfidence(g_hcrAtlas, fluxConfidence,
+                                                      fluxAvailable);
+}
 std::string g_hcrProfileId = "genezi-n1";
 // 2.5.523 — perfil APROX N2 (sintético, NO medido: modelo de sala +
 // datasheets; instalado por el coordinador APROX 2026-12-04). El nivel
@@ -2220,7 +2428,8 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrControls(
         jfloat depth, jfloat halo, jfloat centerLock, jfloat impact,
         jfloat bassArticulation, jfloat roomCorrection, jfloat maxBoostDb,
         jfloat maxCutDb, jfloat crossoverHz, jfloat perceptualTransition,
-        jfloat transitionHysteresis, jfloat reserveMargin, jint bassManagement) {
+        jfloat transitionHysteresis, jfloat reserveMargin, jint bassManagement,
+        jboolean preferenceLearning) {
     if (layout != static_cast<jint>(portal::hcr::HcrLayout::kAuto) &&
         layout != static_cast<jint>(portal::hcr::HcrLayout::kStereo2_0) &&
         layout != static_cast<jint>(portal::hcr::HcrLayout::kStereo2_1)) {
@@ -2308,7 +2517,10 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeSetHcrControls(
         c.transitionHysteresis = transitionHysteresis;
         c.reserveMargin = reserveMargin;
         c.bassManagement = static_cast<uint32_t>(bassManagement);
-        c.preferenceLearning = 0;  // sin vía de aprendizaje en la 520
+        // 2.5.531 (control 28): el valor lo manda la app (A/B explícito
+        // y reversible, PreferenceLearningController); ya NO se fuerza a
+        // 0. sanitize() lo normaliza a 0/1 en hcrPublishLocked().
+        c.preferenceLearning = preferenceLearning == JNI_TRUE ? 1u : 0u;
         c.transducerGuard = 1;     // §8/M8: no desactivable en modo normal
         c.profileGeneration = g_hcrProfileGeneration;
         ok = hcrPublishLocked(c);
@@ -2422,6 +2634,10 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeLoadHcrProfile(
         LOGE("HCR: perfil desconocido, rechazado");
         return JNI_FALSE;
     }
+    // 2.5.531 (control 03): la fluxConfidence la trae el perfil (0 en
+    // N1 precargado / N2 APROX: sin sensor de intensidad no hay flujo).
+    // El atlas (g_hcrAtlas) hoy está vacío ⇒ la confianza agregada es 0.
+    float fluxConfidence = 0.0f;
     if (id == "genezi-aprox-n2") {
         portal::hcr::PortalProfileStore store;
         if (!store.load(portal::hcr::kHcrProfilePath)) {
@@ -2439,6 +2655,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeLoadHcrProfile(
         level = store.currentLevel();
         aprox = true;
         realId = pid;
+        fluxConfidence = p.fluxConfidence;
     } else {
         level = static_cast<uint32_t>(claimedLevel);
     }
@@ -2452,7 +2669,10 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeLoadHcrProfile(
         g_hcrProfileLevel = level;
         g_hcrProfileAprox = aprox;
         g_hcrProfileGeneration += 1;
-        g_hcrTrajectoryConfidence = 0.0f;
+        // 2.5.531 (control 03): ya no es 0 fijo — es la agregada del
+        // atlas + flujo del perfil (hoy 0: atlas vacío, correcto).
+        g_hcrTrajectoryConfidence =
+            hcrTrajectoryConfidenceFromProfile(fluxConfidence, level);
         trajectoryConfidence = g_hcrTrajectoryConfidence;
         portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
         ok = hcrPublishLocked(c);
@@ -2481,9 +2701,11 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeLoadHcrProfile(
 // El perfil APROX trae output_device_id vacío (sin ligar): load() →
 // loadForDevice(path, nullptr) → validate(p, nullptr) no exige ligadura.
 // Correcto: usar load(), NO loadForDevice().
-// trajectoryConfidence se deja en 0.0f a propósito: el boundaryConfidence
-// 0.5 del perfil NO es confianza de trayectoria; ORBIT sigue bloqueado
-// (correcto: sin medición no hay ORBIT).
+// 2.5.531 (control 03): trajectoryConfidence es la agregada del atlas +
+// flujo del perfil (hcrTrajectoryConfidenceFromProfile); hoy vale 0
+// (atlas vacío). El boundaryConfidence 0.5 del perfil NO es confianza de
+// trayectoria y nunca se usa como tal; ORBIT sigue bloqueado (correcto:
+// sin medición no hay ORBIT).
 extern "C" JNIEXPORT jint JNICALL
 Java_com_ivanna_omega_dsp_DSPBridge_nativeAutoLoadHcrProfile(JNIEnv*, jobject) {
     portal::hcr::PortalProfileStore store;
@@ -2491,6 +2713,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeAutoLoadHcrProfile(JNIEnv*, jobject) {
     bool ok = false;
     uint32_t level = 0;
     float trajectoryConfidence = 0.0f;
+    float fluxConfidence = 0.0f;  // 2.5.531: la trae el perfil instalado
     std::string id;
     {
         const std::lock_guard<std::mutex> lock(g_hcrMutex);
@@ -2503,7 +2726,7 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeAutoLoadHcrProfile(JNIEnv*, jobject) {
             g_hcrProfileLevel = level;
             g_hcrProfileAprox = (id.rfind("hcr-aprox-", 0) == 0);
             g_hcrProfileGeneration = store.current().generation;
-            g_hcrTrajectoryConfidence = 0.0f;  // APROX: sin trayectoria medida
+            fluxConfidence = store.current().fluxConfidence;
         } else {
             // Fallback N1: el perfil instalado no está o no valida.
             id = "genezi-n1";
@@ -2512,9 +2735,13 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeAutoLoadHcrProfile(JNIEnv*, jobject) {
             g_hcrProfileLevel = level;
             g_hcrProfileAprox = false;
             g_hcrProfileGeneration += 1;
-            g_hcrTrajectoryConfidence = 0.0f;
+            fluxConfidence = 0.0f;
             LOGE("HCR: autoLoad sin perfil válido, fallback N1");
         }
+        // 2.5.531 (control 03): ya no es 0 fijo — es la agregada del
+        // atlas + flujo del perfil (hoy 0: atlas vacío, correcto).
+        g_hcrTrajectoryConfidence =
+            hcrTrajectoryConfidenceFromProfile(fluxConfidence, level);
         trajectoryConfidence = g_hcrTrajectoryConfidence;
         portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
         ok = hcrPublishLocked(c);
@@ -2555,7 +2782,12 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeResetHcrProfile(
         g_hcrProfileLevel = static_cast<uint32_t>(portal::hcr::HcrProfileLevel::kN0);
         g_hcrProfileAprox = false;  // 2.5.523: el reset olvida el APROX
         g_hcrProfileGeneration += 1;
-        g_hcrTrajectoryConfidence = 0.0f;
+        // 2.5.531 (control 03): el reset olvida también el atlas medido
+        // (pertenece al perfil cargado); la agregada sobre atlas vacío
+        // es 0 exacto, correcto.
+        g_hcrAtlas.clear();
+        g_hcrTrajectoryConfidence =
+            hcrTrajectoryConfidenceFromProfile(0.0f, g_hcrProfileLevel);
         portal::hcr::HcrControlsV2 c = g_hcrSnapshot.controls;
         ok = hcrPublishLocked(c);
         if (ok) snap = g_hcrSnapshot;
@@ -2644,6 +2876,28 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeGetHcrTelemetry(JNIEnv* env, jobject) 
     };
     jfloatArray arr = env->NewFloatArray(23);
     if (arr) env->SetFloatArrayRegion(arr, 0, 23, vals);
+    return arr;
+}
+
+// Telemetría de graves (2.5.531): el valor RESUELTO del renderer Ruta A
+// (HcrRenderer::bassResolution, vía FusedChain::hcrBassResolution):
+// FloatArray[3] = [subPresent 0/1, crossoverOwner 0=ninguno/1=Genezi,
+// crossoverHz]. Sin plan publicado: [0, 0, 80] (defaults del plan —
+// nunca se inventa un sub). NO va dentro del array de 23 floats de
+// nativeGetHcrTelemetry (el seam lo prohíbe: ningún float existente se
+// secuestra). Ruta B: el valor del efecto lo publica el daemon por su
+// lado (otro agente); este getter es el renderer en proceso (Ruta A).
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_ivanna_omega_dsp_DSPBridge_nativeGetHcrBassResolution(JNIEnv* env, jobject) {
+    if (env == nullptr) return nullptr;
+    portal::hcr::HcrBassResolution r = g_fusedChainRouteA.hcrBassResolution();
+    jfloat vals[3] = {
+        static_cast<float>(r.subPresent),
+        static_cast<float>(r.crossoverOwner),
+        r.crossoverHz
+    };
+    jfloatArray arr = env->NewFloatArray(3);
+    if (arr) env->SetFloatArrayRegion(arr, 0, 3, vals);
     return arr;
 }
 
@@ -2787,6 +3041,26 @@ Java_com_ivanna_omega_dsp_DSPBridge_nativeInit(JNIEnv*, jobject, jint sr) {
         // destructores estáticos destruyan g_adaptiveEngine (mismo patrón
         // que g_snapshotThread, que ya tenía este fix aplicado).
         LOGI("AudioRoute bridge started joinable (omega_effect -> AdaptiveDecisionEngine, @30ms)");
+        LOGI("[BRIDGE_START] hilo_puente arrancado (joinable, @30ms)");
+    } else if (!g_bridgeRunning.load(std::memory_order_acquire)) {
+        // 2.5.531 [BRIDGE_START]: el guard dice «arrancado» pero el hilo
+        // está parado (muerto sin JNI_OnUnload de por medio). El reintento
+        // de Kotlin (checkAndRetryNow / bucle 30 s) llega aquí vía
+        // DSPBridge.init → nativeInit y lo re-arranca en vez de dejar un
+        // puente muerto en silencio. Solo se alcanza si nativeInit no
+        // hace early-return (SR distinto o nunca inicializado): con el
+        // DSP ya inicializado a la misma SR, nativeInit retorna antes y
+        // el hilo vivo no se toca (correcto: no hay nada que reiniciar).
+        // Sin try/catch: el build es -fno-exceptions (CMakeLists.txt) y
+        // un std::thread que falla es std::terminate — no hay nada que
+        // resetear en ese camino. El join previo es obligatorio: asignar
+        // un thread nuevo sobre uno joinable es terminate.
+        if (g_bridgeThread.joinable()) g_bridgeThread.join();
+        // El guard sigue en true (el hilo «pertenece» a este arranque);
+        // solo se re-levanta el flag y se crea el hilo de nuevo.
+        g_bridgeRunning.store(true, std::memory_order_release);
+        g_bridgeThread = std::thread(audioRouteBridgeLoop);
+        LOGI("[BRIDGE_START] hilo_puente RE-arrancado tras muerte (guard reseteado)");
     }
     // FIX RT (2026-08-27): el bloque RIR de nativeProcess (abajo) consume
     // g_rirDataset/g_rirConvolver — pero el init solo estaba en

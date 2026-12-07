@@ -20,17 +20,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ivanna.omega.audio.PreferenceLearningController
+import com.ivanna.omega.audio.LearningTrial
+import com.ivanna.omega.audio.RoomSweepSession
 import com.ivanna.omega.dsp.DSPBridge
 import com.ivanna.omega.magisk.OmegaEngineBridge
 import com.ivanna.omega.ui.Slider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -51,9 +56,11 @@ import org.json.JSONObject
  *   "ivanna_portal_hcr_v1" — nada se pierde aunque el nativo aún no lo lea.
  * - Empuje nativo COMPLETO V2 (frente 12, migración JNI): DSPBridge
  *   setHcrEnabled / setHcrMode / setHcrControls con los 28 escalares de
- *   HcrControlsV2 (spec §9.6; los 4 restantes los fija el nativo:
- *   schemaVersion, transducerGuard=1, preferenceLearning=0,
- *   profileGeneration). El puente v1.0 (setPortal*) queda como LEGACY y
+ *   HcrControlsV2 (spec §9.6; los 3 restantes los fija el nativo:
+ *   schemaVersion, transducerGuard=1, profileGeneration).
+ *   preferenceLearning (control 28, 2.5.531) LO MANDA LA APP por
+ *   setHcrControls — ya no se fuerza a 0 en el JNI.
+ *   El puente v1.0 (setPortal*) queda como LEGACY y
  *   ya no lo llama esta tarjeta; no se borra (regla de no borrar código).
  *   Layout 0–6 de la UI llega al nativo con clamp 0–2 (DSPBridge) y el
  *   motor solo renderiza Auto/2.0 en la 520: cualquier otro layout cae
@@ -63,20 +70,36 @@ import org.json.JSONObject
  *   latencia (callback media), p95/p99, perfil N0–N4, tier, xruns y hcrActive
  *   son reales. CPU no tiene fuente en HCR V2 y se muestra "—"; rango
  *   temporal, β_R y temperatura siguen en "—". No se inventa ningún número.
+ *   La resolución de graves resuelta (2.5.531) se lee aparte con
+ *   getHcrBassResolution() [sub, dueño del cruce, Hz] y se muestra bajo
+ *   la línea del ajuste 24; sin plan publicado dice "sin plan".
  * - ORBIT está gated: exige perfil N2 + confianza de trayectoria ≥ 0.65 (M7).
- *   La confianza de trayectoria aún no la reporta ninguna telemetría, así que
- *   en esta build ORBIT siempre muestra el motivo del bloqueo.
+ *   La confianza la publica el daemon por GET_HCR_STATUS
+ *   (campo trajectoryConfidence, 2.5.531); la tarjeta la lee cada ~5 s y
+ *   deja de mandar 0 fijo. Mientras el daemon no la publique, vale 0 y
+ *   ORBIT sigue bloqueado (fail-closed, correcto: sin trayectorias
+ *   medidas no hay ORBIT). El motor agrega las confianzas en
+ *   aggregateTrajectoryConfidence() (atlas β_R + flujo).
  * - LIVE_ARRAY no se muestra en móvil 2.0 (spec §7.03).
- * - La calibración (31) aún no tiene JNI: el botón explica el estado y se
- *   puede cancelar; no finge medir. El reseteo de perfil (32) es real y
- *   local: borra solo "ivanna_portal_hcr_v1" y restaura los defaults N0.
+ * - 2.5.531: 26/27 con puerta real (N1+; la 27 solo con la 26 activa);
+ *   21 dice el estado vivo (estimada/medida); 22 sin cambio (se abre
+ *   solo con perfil medido); 28 es función real (comparaciones A/B
+ *   explícitas y reversibles, PreferenceLearningController); 29 solo
+ *   retoque visual (ON inconfundible); 24 en AUTO por migración
+ *   única; 02 por defecto en 2.1 (Genezi).
+ * - La calibración (31) está cableada (2.5.531, frente 10): el botón
+ *   arranca RoomSweepSession (barrido logarítmico por altavoz, 5 puntos,
+ *   guiado punto por punto con confirmación de Esse; 15 minutos en
+ *   silencio). Al terminar guarda el perfil N2 MEDIDO y publica nivel +
+ *   confianza por autoLoad. Sin instalación por root el perfil queda en
+ *   la app + Descargas y el resultado lo dice en claro.
  *
  * Reglas duras de UI de IVANNA: todo Slider usa el wrapper SAFMUS (nunca
  * Material3 Slider directo); un solo control por efecto, sin duplicados.
  */
 data class HcrUiState(
     val enabled: Boolean = true, // 01 — ACTIVO 2.0 (orden de Esse)
-    val layout: Int = 1, // 02 — 0 AUTO, 1 2.0, 2 2.1, 3 5.1, 4 7.1, 5 7.1.4, 6 ARRAY
+    val layout: Int = 2, // 02 — 0 AUTO, 1 2.0, 2 2.1, 3 5.1, 4 7.1, 5 7.1.4, 6 ARRAY — 2.5.531: 2.1 (Genezi)
     val mode: Int = 1, // 03 — 0 REFERENCE, 1 FOCUS, 2 HALO, 3 ORBIT, 4 IMPACT, 5 CINEMA
     val focus: Float = 65f, // 04
     val zoneWidth: Float = 35f, // 05
@@ -121,28 +144,49 @@ data class HcrTelemetryUi(
     val xruns: Float = 0f,
     val p95Ms: Float = 0f, // HCR V2 [15]
     val p99Ms: Float = 0f, // HCR V2 [16]
-    val hcrActive: Boolean = false // HCR V2 [22]: renderiza de verdad
+    val hcrActive: Boolean = false, // HCR V2 [22]: renderiza de verdad
+    // 2.5.531: resolución de graves RESUELTA por el renderer
+    // (DSPBridge.getHcrBassResolution(), FloatArray[3]): sub presente,
+    // dueño del cruce (0 = ninguno, 1 = Genezi) y cruce en Hz. Sin plan
+    // publicado el nativo devuelve [0, 0, 80]: se muestra "sin plan".
+    val bassSubPresent: Boolean = false,
+    val bassCrossoverOwner: Int = 0,
+    val bassCrossoverHz: Float = 80f
 )
 
 private const val HCR_PREFS = "ivanna_portal_hcr_v1"
 
-/** Confianza de trayectoria para el gate de ORBIT (M7): la telemetría HCR
- *  V2 (23 floats) NO trae confianza de trayectoria, así que se trata como
- *  0 y ORBIT queda gated con su motivo visible. Falta una fuente para esa
- *  confianza (seguimiento de trayectoria medido); no se inventa. */
-private const val TRAJECTORY_CONFIDENCE_UNKNOWN = 0f
+/** Confianza de trayectoria para el gate de ORBIT (M7, 2.5.531): la
+ *  publica el daemon por GET_HCR_STATUS (campo trajectoryConfidence).
+ *  La tarjeta la lee cada ~5 s (ver el bucle de telemetría) y la usa
+ *  para el gate y para el JSON HCR — ya no se manda 0 fijo. Sin fuente
+ *  (daemon viejo o sin medición) vale 0 y ORBIT queda gated con su
+ *  motivo visible; no se inventa. */
 private const val ORBIT_MIN_PROFILE_LEVEL = 2
 private const val ORBIT_MIN_TRAJECTORY_CONFIDENCE = 0.65f
 
-private fun orbitAllowed(profileLevel: Int): Boolean =
+private fun orbitAllowed(profileLevel: Int, trajectoryConfidence: Float): Boolean =
     profileLevel >= ORBIT_MIN_PROFILE_LEVEL &&
-        TRAJECTORY_CONFIDENCE_UNKNOWN >= ORBIT_MIN_TRAJECTORY_CONFIDENCE
+        trajectoryConfidence >= ORBIT_MIN_TRAJECTORY_CONFIDENCE
 
 private fun loadHcrState(context: Context): HcrUiState {
     val p = context.getSharedPreferences(HCR_PREFS, Context.MODE_PRIVATE)
+    // 2.5.531 (control 24): migración ÚNICA a AUTO. El valor guardado en
+    // el teléfono estaba en OFF (1); el default del código ya era AUTO
+    // (0) pero el guardado mandaba. Una sola vez, el teléfono pasa a
+    // AUTO y se marca migrado: si Esse lo pone en OFF a mano después,
+    // su mano manda (la migración no se repite).
+    val bassMigrated = p.getBoolean("portal_bass_mgmt_531_auto", false)
+    val bassManagement = if (bassMigrated) {
+        p.getInt("portal_bass_management", 0)
+    } else {
+        p.edit().putBoolean("portal_bass_mgmt_531_auto", true)
+            .putInt("portal_bass_management", 0).apply()
+        0
+    }
     return HcrUiState(
         enabled = p.getBoolean("portal_enabled", true),
-        layout = p.getInt("portal_layout", 1),
+        layout = p.getInt("portal_layout", 2),
         mode = p.getInt("portal_mode", 1),
         focus = p.getFloat("portal_focus", 65f),
         zoneWidth = p.getFloat("portal_zone_width", 35f),
@@ -168,7 +212,7 @@ private fun loadHcrState(context: Context): HcrUiState {
         perceptualTransition = p.getFloat("portal_perceptual_transition", 0f),
         transitionHysteresis = p.getFloat("portal_transition_hysteresis", 50f),
         reserveMargin = p.getFloat("portal_reserve_margin", 70f),
-        bassManagement = p.getInt("portal_bass_management", 0),
+        bassManagement = bassManagement,
         preferenceLearning = p.getBoolean("portal_preference_learning", false),
         transducerGuard = p.getBoolean("portal_transducer_guard", true)
     )
@@ -212,8 +256,13 @@ private fun saveHcrState(context: Context, s: HcrUiState) {
 
 /** Espejo en UI del sanitize() nativo (PortalHcrTypes.hpp): fail-closed.
  *  Nunca sube un límite: fuerza lo bloqueado a su valor seguro según el
- *  perfil reportado por el motor, ORBIT sin gate cae a FOCUS, la transición
- *  perceptual queda en 0, el aprendizaje en OFF y la protección en ON.
+ *  perfil reportado por el motor, ORBIT sin gate cae a FOCUS y la
+ *  protección queda en ON.
+ *  2.5.531: la transición (26) y la histéresis (27) YA NO se fuerzan a
+ *  0 — solo se recortan a 0..100; el aprendizaje (28) YA NO se fuerza
+ *  a OFF — solo se respeta el valor guardado (el sanitize nativo hace
+ *  lo mismo). La puerta del 26 es N1+ (spec) y la validación A/B la
+ *  hace Esse en vivo (V-11). */
  *  2.5.528 ítem 1: con perfil APROX N2 y autorización (aproxCurvatureAllowed,
  *  que por defecto sigue a isAprox: la orden de Esse 2026-12-05 autoriza la
  *  curvatura/flujo ESTIMADOS), 10/12 sobreviven con el TOPE APROX (50, no
@@ -224,10 +273,14 @@ private fun saveHcrState(context: Context, s: HcrUiState) {
 private const val APROX_CURVATURE_CAP = 50f
 private const val APROX_ENERGY_FLOW_CAP = 50f
 
-private fun sanitizeHcrState(s: HcrUiState, profileLevel: Int, isAprox: Boolean = false, aproxCurvatureAllowed: Boolean = isAprox): HcrUiState {
+private fun sanitizeHcrState(s: HcrUiState, profileLevel: Int, isAprox: Boolean = false, aproxCurvatureAllowed: Boolean = isAprox, trajectoryConfidence: Float = 0f): HcrUiState {
+    // 2.5.531: 26/27 ya no se fuerzan a 0 (puerta quitada tras la
+    // validación A/B en vivo, V-11); 28 ya no se fuerza a OFF (la
+    // función existe). Solo se recortan a su rango y la protección
+    // sigue siempre en ON (no desactivable).
     var out = s.copy(
-        perceptualTransition = 0f, // 26 — BLOQUEADO en la 520 hasta A/B
-        preferenceLearning = false, // 28 — BLOQUEADO OFF en la 520
+        perceptualTransition = s.perceptualTransition.coerceIn(0f, 100f),
+        transitionHysteresis = s.transitionHysteresis.coerceIn(0f, 100f),
         transducerGuard = true // 29 — SIEMPRE ON, no desactivable
     )
     if (profileLevel == 0) out = out.copy(temporalApertureMs = 60f) // 06 N0
@@ -246,7 +299,7 @@ private fun sanitizeHcrState(s: HcrUiState, profileLevel: Int, isAprox: Boolean 
     if (profileLevel < 2) out = out.copy(roomCorrection = 0f, maxBoostDb = 0f) // 21/22
     if (isAprox) out = out.copy(maxBoostDb = 0f) // 22 APROX (2.5.523): solo corte, nunca refuerzo
     if (profileLevel < 1) out = out.copy(halo = 0f) // 17 N1+
-    if (out.mode == 3 && !orbitAllowed(profileLevel)) out = out.copy(mode = 1) // ORBIT → FOCUS
+    if (out.mode == 3 && !orbitAllowed(profileLevel, trajectoryConfidence)) out = out.copy(mode = 1) // ORBIT → FOCUS
     return out
 }
 
@@ -277,8 +330,12 @@ private fun hcrModeToV1(mode: Int): Int = when (mode) {
  *  el ÚNICO punto de empuje HCR (los 2 call sites pasan por aquí); un
  *  futuro llamador directo de DSPBridge.setHcr* debe relevar igual.
  *  2.5.528 ítem 1: el JSON lleva además aproxProfile +
- *  aproxCurvatureAllowed (el daemon no conoce el perfil cargado). */
-private fun pushHcrToNative(s: HcrUiState, profileLevel: Int = 0, isAprox: Boolean = false) {
+ *  aproxCurvatureAllowed (el daemon no conoce el perfil cargado).
+ *  2.5.531: el JSON lleva además trajectoryConfidence (la que publica
+ *  el daemon, ya no 0 fijo) y learning (1 si el control 28 está
+ *  activo; el daemon lo fija por contrato a 0 hasta que su responder
+ *  lo cambie — otro agente — pero la app ya lo envía). */
+private fun pushHcrToNative(s: HcrUiState, profileLevel: Int = 0, isAprox: Boolean = false, trajectoryConfidence: Float = 0f) {
     DSPBridge.setHcrEnabled(s.enabled)
     DSPBridge.setHcrMode(s.mode)
     DSPBridge.setHcrControls(
@@ -309,10 +366,13 @@ private fun pushHcrToNative(s: HcrUiState, profileLevel: Int = 0, isAprox: Boole
         perceptualTransition = s.perceptualTransition,
         transitionHysteresis = s.transitionHysteresis,
         reserveMargin = s.reserveMargin,
-        bassManagement = s.bassManagement
+        bassManagement = s.bassManagement,
+        // 2.5.531: el control 28 SÍ se pasa (antes quedaba en false por
+        // default porque no se pasaba: el interruptor no hacía nada).
+        preferenceLearning = s.preferenceLearning
     )
     runCatching {
-        OmegaEngineBridge.sendHcrControls(buildHcrControlsJson(s, profileLevel, isAprox))
+        OmegaEngineBridge.sendHcrControls(buildHcrControlsJson(s, profileLevel, isAprox, trajectoryConfidence))
     }
 }
 
@@ -321,15 +381,18 @@ private fun pushHcrToNative(s: HcrUiState, profileLevel: Int = 0, isAprox: Boole
  * Claves camelCase = nombres de campo de HcrControlsV2 (las parsea el
  * daemon en daemon_command_responder.h::parseHcrControls). Los 28
  * escalares que viajan por JNI + profileLevel (0..4, el que reporta el
- * motor por telemetría; 0 al entrar) y trajectoryConfidence (0: la
- * tarjeta misma la trata como desconocida, sin fuente medida — no se
+ * motor por telemetría; 0 al entrar) y trajectoryConfidence (la que
+ * publica el daemon por GET_HCR_STATUS; 0 sin fuente medida — no se
  * inventa). preferenceLearning/transducerGuard/profileGeneration NO se
- * envían: el daemon los fija por contrato (guard=1, learning=0).
+ * enviaban: el daemon los fija por contrato (guard=1, learning=0).
+ * 2.5.531: `learning` SÍ se envía (1 si el control 28 está activo):
+ * el contrato del daemon lo cambia otro agente en el responder; la app
+ * ya manda el campo cuando la función está activa.
  * 2.5.528 ítem 1: además aproxProfile + aproxCurvatureAllowed (1/0):
  * sin ellos el daemon re-bloquearía 10/12 a 0 aunque la app los hubiera
  * dejado pasar (el daemon no conoce el perfil cargado por la app).
  */
-private fun buildHcrControlsJson(s: HcrUiState, profileLevel: Int, isAprox: Boolean = false): JSONObject =
+private fun buildHcrControlsJson(s: HcrUiState, profileLevel: Int, isAprox: Boolean = false, trajectoryConfidence: Float = 0f): JSONObject =
     JSONObject().apply {
         put("enabled", if (s.enabled) 1 else 0)
         put("layout", s.layout)
@@ -360,7 +423,8 @@ private fun buildHcrControlsJson(s: HcrUiState, profileLevel: Int, isAprox: Bool
         put("reserveMargin", s.reserveMargin.toDouble())
         put("bassManagement", s.bassManagement)
         put("profileLevel", profileLevel.coerceIn(0, 4))
-        put("trajectoryConfidence", TRAJECTORY_CONFIDENCE_UNKNOWN.toDouble())
+        put("trajectoryConfidence", trajectoryConfidence.coerceIn(0f, 1f).toDouble())
+        put("learning", if (s.preferenceLearning) 1 else 0)
         put("aproxProfile", if (isAprox) 1 else 0)
         put("aproxCurvatureAllowed", if (isAprox) 1 else 0)
     }
@@ -379,7 +443,14 @@ private data class HcrSliderSpec(
     val how: String,
     val recommended: String,
     val calibration: String,
+    /** Con perfil APROX, la calibración que se muestra en vez de
+     *  `calibration` (2.5.531, control 21: estimada vs medida). null =
+     *  la misma en los dos estados. */
+    val calibrationAprox: String? = null,
     val enabled: (Int) -> Boolean = { true },
+    /** Puerta que además depende del ESTADO (no solo del nivel):
+     *  2.5.531, control 27 solo con la transición (26) activa. */
+    val enabledState: (HcrUiState) -> Boolean = { true },
     val lockedReason: (Int) -> String? = { null }
 )
 
@@ -555,10 +626,11 @@ private val HCR_SLIDERS: List<HcrSliderSpec> = listOf(
         id = "21", title = "Corrección de sala",
         get = { it.roomCorrection }, set = { s, v -> s.copy(roomCorrection = v) },
         range = 0f..100f, format = "%.0f", unit = "",
-        what = "Corrige la sala solo con lo medido y de forma suave. No inventa corrección.",
+        what = "Corrige la sala de forma suave. Con perfil APROX la corrección es estimada (modelo de sala + datasheets); con barrido, medida.",
         how = "En 0 está apagado.",
         recommended = "0 hasta N2.",
-        calibration = "N2+: bloqueado en 0 sin respuesta medida de la sala.",
+        calibration = "N2+ con respuesta medida de la sala (barrido): corrección medida.",
+        calibrationAprox = "Corrección estimada (modelo); el barrido la hace medida. La perilla ya funciona en 100.",
         enabled = { profileLevel -> profileLevel >= 2 },
         lockedReason = { "Bloqueado en 0: sin respuesta medida no hay corrección (N2+)." }
     ),
@@ -598,11 +670,11 @@ private val HCR_SLIDERS: List<HcrSliderSpec> = listOf(
         get = { it.perceptualTransition }, set = { s, v -> s.copy(perceptualTransition = v) },
         range = 0f..100f, format = "%.0f", unit = "",
         what = "El cambio suave entre presentación enfocada (Focus) y envolvente (Halo).",
-        how = "Apagado en esta versión.",
-        recommended = "0.",
-        calibration = "BLOQUEADO en la 520 hasta tener pruebas A/B que lo validen.",
-        enabled = { false },
-        lockedReason = { "Bloqueado en la 520: falta la validación A/B." }
+        how = "Súbelo poco a poco con música sonando y escucha el cambio entre Focus y Halo: debe ser suave, sin saltos.",
+        recommended = "0 hasta validar; luego a gusto.",
+        calibration = "N1+ (2.5.531): la puerta fija se quitó; la validación A/B la hace Esse en vivo (V-11).",
+        enabled = { profileLevel -> profileLevel >= 1 },
+        lockedReason = { "Bloqueado en N0: necesita topología conocida (N1+)." }
     ),
     HcrSliderSpec(
         id = "27", title = "Histéresis de transición",
@@ -611,9 +683,10 @@ private val HCR_SLIDERS: List<HcrSliderSpec> = listOf(
         what = "Evita que el sistema salte entre Focus y Halo por cambios pequeños: es el freno de la transición.",
         how = "Solo tiene sentido con la transición activa (control 26).",
         recommended = "50.",
-        calibration = "Solo con el control 26; bloqueado mientras el 26 esté bloqueado.",
-        enabled = { false },
-        lockedReason = { "Bloqueado: depende de la transición (26), bloqueada en la 520." }
+        calibration = "Solo con el control 26 activo; frena los cambios pequeños.",
+        enabled = { profileLevel -> profileLevel >= 1 },
+        enabledState = { state -> state.perceptualTransition > 0f },
+        lockedReason = { "Bloqueado: depende de la transición (26), que está en 0." }
     ),
     HcrSliderSpec(
         id = "30", title = "Margen de reserva",
@@ -643,16 +716,30 @@ fun PortalControlCard(
     val context = LocalContext.current
     var state by remember { mutableStateOf(loadHcrState(context)) }
     var telemetry by remember { mutableStateOf(HcrTelemetryUi()) }
+    // 2.5.531 (control 03): confianza de trayectoria VIVA, la que
+    // publica el daemon por GET_HCR_STATUS. 0 sin fuente (fail-closed).
+    var trajectoryConfidence by remember { mutableStateOf(0f) }
+    // 2.5.531 (control 28): aprendizaje de gustos (A/B explícito).
+    val learningController = remember { PreferenceLearningController(context) }
+    var trial by remember { mutableStateOf<LearningTrial?>(null) }
+    // Tick para re-leer lo aprendido tras guardar/olvidar (las prefs
+    // no son estado Compose: este contador fuerza la recomposición).
+    var learnedTick by remember { mutableStateOf(0) }
     // 2.5.523 C8: detector de reinicio del daemon (generación HCR). No es
     // estado de UI: solo lo lee el bucle de telemetría.
     var lastHcrGen by remember { mutableStateOf(-1L) }
     var hcrStatusTick by remember { mutableStateOf(0) }
-    var showCalibrationInfo by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    // 2.5.531 (frente 10, control 31): fase de la sesión de barrido.
+    val sweepScope = rememberCoroutineScope()
+    var sweepPhase by remember { mutableStateOf<RoomSweepSession.Phase>(RoomSweepSession.Phase.Idle) }
 
     // Lee telemetría HCR + id del perfil cargado (una sola lectura).
     fun readTelemetry(): HcrTelemetryUi = runCatching {
         val a = DSPBridge.getHcrTelemetry() // 23 floats, orden HcrTelemetryV2
+        // 2.5.531: resolución de graves resuelta por el renderer
+        // (Ruta A). [subPresent 0/1, crossoverOwner 0/1, crossoverHz].
+        val bass = DSPBridge.getHcrBassResolution()
         HcrTelemetryUi(
             xiMean = a.getOrElse(0) { 0f },
             xiMin = a.getOrElse(1) { 0f },
@@ -666,7 +753,10 @@ fun PortalControlCard(
             xruns = a.getOrElse(20) { 0f },
             p95Ms = a.getOrElse(15) { 0f },
             p99Ms = a.getOrElse(16) { 0f },
-            hcrActive = (a.getOrElse(22) { 0f } != 0f)
+            hcrActive = (a.getOrElse(22) { 0f } != 0f),
+            bassSubPresent = bass.getOrElse(0) { 0f } != 0f,
+            bassCrossoverOwner = bass.getOrElse(1) { 0f }.toInt(),
+            bassCrossoverHz = bass.getOrElse(2) { 80f }
         )
     }.getOrDefault(HcrTelemetryUi())
 
@@ -676,18 +766,43 @@ fun PortalControlCard(
     // seguiría en N1 y los sliders N2 seguirían bloqueados. El empuje
     // inicial usa el nivel real tras la carga, nunca 0 (el 0 degradaba
     // al daemon a nivel 0 cada vez que se abría la tarjeta).
+    // 2.5.531 (control 28): al entrar, lo aprendido se aplica como
+    // punto de partida SOLO en los controles que Esse no movió a mano
+    // desde que se aprendió (baseline); su mano manda después.
+    fun applyLearnedUntouched(s: HcrUiState): HcrUiState {
+        if (!learningController.isLearningEnabled()) return s
+        var out = s
+        for (entry in learningController.learnedPreferences()) {
+            val spec = HCR_SLIDERS.firstOrNull { it.id == entry.controlId } ?: continue
+            if (learningController.shouldAutoApply(entry, spec.get(out))) {
+                out = spec.set(out, entry.chosenValue)
+            }
+        }
+        return out
+    }
+
     LaunchedEffect(Unit) {
         val loadedLevel = DSPBridge.autoLoadHcrProfile().coerceIn(0, 4)
         telemetry = readTelemetry()
         val entryLevel = if (loadedLevel >= 0) loadedLevel else telemetry.profileLevel
+        // 2.5.531 (control 03): primera lectura de la confianza de
+        // trayectoria del daemon (si el daemon aún no la publica, 0).
+        trajectoryConfidence = runCatching {
+            OmegaEngineBridge.getHcrStatus()
+                ?.optDouble("trajectoryConfidence", 0.0)?.toFloat() ?: 0f
+        }.getOrDefault(0f).coerceIn(0f, 1f)
+        val entryState = applyLearnedUntouched(state)
+        if (entryState != state) state = entryState
         runCatching {
             pushHcrToNative(
                 sanitizeHcrState(
                     state, entryLevel,
-                    telemetry.profileId.startsWith("hcr-aprox-")
+                    telemetry.profileId.startsWith("hcr-aprox-"),
+                    trajectoryConfidence = trajectoryConfidence
                 ),
                 entryLevel,
-                telemetry.profileId.startsWith("hcr-aprox-")
+                telemetry.profileId.startsWith("hcr-aprox-"),
+                trajectoryConfidence
             )
         }
         while (true) {
@@ -705,6 +820,12 @@ fun PortalControlCard(
                     runCatching { OmegaEngineBridge.getHcrStatus() }.getOrNull()
                 }
                 val gen = hcrStatus?.optLong("generation", -1L) ?: -1L
+                // 2.5.531 (control 03): confianza de trayectoria VIVA
+                // del daemon (0 si el daemon aún no la publica: el
+                // campo lo cablea otro agente en el responder).
+                trajectoryConfidence = hcrStatus
+                    ?.optDouble("trajectoryConfidence", 0.0)?.toFloat()
+                    ?.coerceIn(0f, 1f) ?: 0f
                 if (gen >= 0L && (gen == 0L || (lastHcrGen > 0L && gen < lastHcrGen))) {
                     val lvl = DSPBridge.autoLoadHcrProfile().coerceIn(0, 4)
                     if (lvl >= 0) {
@@ -712,10 +833,12 @@ fun PortalControlCard(
                             pushHcrToNative(
                                 sanitizeHcrState(
                                     state, lvl,
-                                    telemetry.profileId.startsWith("hcr-aprox-")
+                                    telemetry.profileId.startsWith("hcr-aprox-"),
+                                    trajectoryConfidence = trajectoryConfidence
                                 ),
                                 lvl,
-                                telemetry.profileId.startsWith("hcr-aprox-")
+                                telemetry.profileId.startsWith("hcr-aprox-"),
+                                trajectoryConfidence
                             )
                         }
                     }
@@ -728,17 +851,42 @@ fun PortalControlCard(
     fun apply(next: HcrUiState) {
         val safe = sanitizeHcrState(
             next, telemetry.profileLevel,
-            telemetry.profileId.startsWith("hcr-aprox-")
+            telemetry.profileId.startsWith("hcr-aprox-"),
+            trajectoryConfidence = trajectoryConfidence
         )
         state = safe
         saveHcrState(context, safe)
-        runCatching { pushHcrToNative(safe, telemetry.profileLevel, telemetry.profileId.startsWith("hcr-aprox-")) }
+        runCatching { pushHcrToNative(safe, telemetry.profileLevel, telemetry.profileId.startsWith("hcr-aprox-"), trajectoryConfidence) }
     }
 
     val profileLevel = telemetry.profileLevel
     val isAprox = telemetry.profileId.startsWith("hcr-aprox-")
     val orbitBlockedReason =
-        "ORBIT bloqueado: exige perfil N2 (ahora N$profileLevel) y confianza de trayectoria ≥ 0.65 (aún sin medir)."
+        "ORBIT bloqueado: exige perfil N2 (ahora N$profileLevel) y confianza de trayectoria ≥ 0.65 (ahora ${"%.2f".format(trajectoryConfidence)})."
+    // 2.5.531 (control 28): etiqueta de contexto para lo aprendido.
+    val learningContext = "${if (state.mode == 1) "FOCUS" else if (state.mode == 2) "HALO" else "modo ${state.mode}"} · N$profileLevel" + if (isAprox) " APROX" else ""
+    // 2.5.531 (control 24): estado resuelto de la gestión de graves —
+    // espejo en Kotlin de resolveBassManagement() (PortalHcrTypes.hpp):
+    // un solo dueño del cruce. Con el Genezi, el cruce lo hace el
+    // Genezi; el teléfono manda señal completa y no vuelve a partirla.
+    val bassLine = when (state.bassManagement) {
+        1 -> "OFF · el teléfono no gestiona graves (el Genezi sigue haciendo su propio reparto con su perilla)."
+        2 -> "MANUAL · cruce a ${"%.0f".format(state.crossoverHz)} Hz: lo aplica el Genezi; el teléfono no parte la señal."
+        else -> "AUTO · sub presente · cruce activo a ${"%.0f".format(state.crossoverHz)} Hz (lo hace el Genezi)."
+    }
+    // 2.5.531: lo que el MOTOR resolvió de verdad (getHcrBassResolution,
+    // leído cada 500 ms con la telemetría), no lo que pide el ajuste.
+    // Sin plan publicado el motor devuelve [0, 0, 80]: se dice "sin plan",
+    // no se inventa un sub ni un cruce.
+    val bassResolvedLine = if (!telemetry.hcrActive) {
+        "Resuelto por el motor: sin plan publicado todavía."
+    } else if (telemetry.bassSubPresent && telemetry.bassCrossoverOwner == 1) {
+        "Resuelto por el motor: sub presente · cruce en el Genezi a ${"%.0f".format(telemetry.bassCrossoverHz)} Hz."
+    } else if (telemetry.bassSubPresent) {
+        "Resuelto por el motor: sub presente · cruce a ${"%.0f".format(telemetry.bassCrossoverHz)} Hz."
+    } else {
+        "Resuelto por el motor: sin subwoofer · cruce a ${"%.0f".format(telemetry.bassCrossoverHz)} Hz."
+    }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -770,7 +918,7 @@ fun PortalControlCard(
             )
             Text(
                 text = if (state.enabled)
-                    "ACTIVO · 2.0 · FOCUS · mezcla HCR 35 (plan N0)"
+                    "ACTIVO · 2.1 · FOCUS · mezcla HCR 35 (plan N0)"
                 else
                     "OFF · BYPASS BIT-EXACTO (ruta legacy)",
                 style = MaterialTheme.typography.labelMedium,
@@ -862,9 +1010,9 @@ fun PortalControlCard(
                 HcrChip("ARRAY", 6, state.layout, profileLevel >= 3) { apply(state.copy(layout = 6)) }
             }
             HcrSpecText(
-                what = "Qué sistema de altavoces tienes conectado. AUTO solo declara lo que el sistema entrega de verdad.",
-                how = "Elige tu sistema; en 2.0 deja 2.0. Los modos multicanal exigen que el sistema entregue esos canales de verdad.",
-                recommended = "2.0 (Genezi).",
+                what = "Qué sistema de altavoces tienes conectado. «2.0» = 2 canales de salida; «2.1» = sistema de bocinas con sub. AUTO solo declara lo que el sistema entrega de verdad.",
+                how = "Elige tu sistema; en el Genezi deja 2.1. Los modos multicanal exigen que el sistema entregue esos canales de verdad.",
+                recommended = "2.1 (Genezi: 2 canales de salida + sub).",
                 calibration = "N0+; ARRAY exige N3+ (perfil de array medido)."
             )
             if (profileLevel < 3) {
@@ -890,7 +1038,7 @@ fun PortalControlCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                HcrChip("ORBIT", 3, state.mode, orbitAllowed(profileLevel)) {
+                HcrChip("ORBIT", 3, state.mode, orbitAllowed(profileLevel, trajectoryConfidence)) {
                     apply(state.copy(mode = 3))
                 }
                 HcrChip("IMPACT", 4, state.mode, true) { apply(state.copy(mode = 4)) }
@@ -914,7 +1062,7 @@ fun PortalControlCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (!orbitAllowed(profileLevel)) {
+            if (!orbitAllowed(profileLevel, trajectoryConfidence)) {
                 Text(
                     text = orbitBlockedReason,
                     style = MaterialTheme.typography.labelSmall,
@@ -947,38 +1095,181 @@ fun PortalControlCard(
                 }
             }
             HcrSpecText(
-                what = "Quién manda en el cruce de graves y en el subwoofer: un solo dueño, sin dos controles peleando.",
-                how = "AUTO deja que el sistema decida si hay subwoofer real. MANUAL solo si sabes qué cruce quieres.",
+                what = "Quién manda en el cruce de graves y en el subwoofer: un solo dueño, sin dos controles peleando. Con el Genezi, el cruce lo hace el Genezi (su propio reparto 2.1); el teléfono manda la señal completa y no vuelve a partir los graves.",
+                how = "AUTO deja que el sistema decida si hay subwoofer real. MANUAL solo fija el cruce que el sistema asume para el Genezi.",
                 recommended = "AUTO si hay subwoofer real (2.1).",
-                calibration = "N0+."
+                calibration = "N0+. AUTO = 2.1 con sub: cruce activo en el cruce medido (80 Hz)."
+            )
+            Text(
+                text = bassLine,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = bassResolvedLine,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            // ── 28 · Aprendizaje de preferencia (bloqueado OFF) ────────────
+            // ── 28 · Aprendizaje de preferencia (A/B explícito, 2.5.531) ──
+            // Interruptor VIVO: arranca en OFF (Esse decide usarlo).
+            // Encendido, Esse compara A/B en un control y elige; lo
+            // elegido se guarda y se aplica como punto de partida sin
+            // pisar lo que mueva a mano después. Todo reversible.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(text = "28 · Aprender de tus gustos", style = MaterialTheme.typography.labelLarge)
-                Switch(checked = false, onCheckedChange = null, enabled = false)
+                Switch(
+                    checked = state.preferenceLearning,
+                    onCheckedChange = { on -> apply(state.copy(preferenceLearning = on)) }
+                )
             }
             HcrSpecText(
                 what = "Aprender de tus comparaciones A/B para afinar el portal.",
-                how = "Apagado en esta versión: solo aprende de comparaciones explícitas y reversibles.",
-                recommended = "OFF.",
-                calibration = "BLOQUEADO en la 520."
+                how = "Enciéndelo, escucha A y B en un control y elige cuál te gusta. Solo aprende de lo que tú eliges, nunca por su cuenta.",
+                recommended = "OFF hasta que quieras probarlo.",
+                calibration = "2.5.531: comparaciones A/B explícitas y reversibles."
             )
+            if (state.preferenceLearning) {
+                val activeTrial = trial
+                if (activeTrial == null) {
+                    Text(
+                        text = "Elige un control para comparar A (como está) con B (movido un paso):",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (trialId in listOf("04", "07", "16")) {
+                            val spec = HCR_SLIDERS.firstOrNull { it.id == trialId } ?: continue
+                            OutlinedButton(onClick = {
+                                trial = learningController.startTrial(
+                                    trialId, spec.title, spec.get(state),
+                                    spec.range, learningContext
+                                )
+                            }) { Text("A/B: ${spec.title}") }
+                        }
+                    }
+                } else {
+                    val spec = HCR_SLIDERS.firstOrNull { it.id == activeTrial.controlId }
+                    if (spec != null) {
+                        Text(
+                            text = "Comparando ${spec.title}: A = ${spec.format.format(activeTrial.valueA)}${spec.unit} (como está) · B = ${spec.format.format(activeTrial.valueB)}${spec.unit}. Escucha los dos y elige.",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(onClick = { apply(spec.set(state, activeTrial.valueA)) }) {
+                                Text("Escuchar A")
+                            }
+                            OutlinedButton(onClick = { apply(spec.set(state, activeTrial.valueB)) }) {
+                                Text("Escuchar B")
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(onClick = {
+                                learningController.recordChoice(activeTrial, false)
+                                learnedTick++
+                                trial = null
+                            }) { Text("Me quedo con A") }
+                            Button(onClick = {
+                                learningController.recordChoice(activeTrial, true)
+                                learnedTick++
+                                trial = null
+                            }) { Text("Me quedo con B") }
+                            OutlinedButton(onClick = {
+                                apply(spec.set(state, activeTrial.valueA))
+                                trial = null
+                            }) { Text("Cancelar") }
+                        }
+                    }
+                }
+                // Lo aprendido: qué, en qué contexto, con olvidar por
+                // ajuste o todo. «Aplicar» re-aplica a mano (explícito).
+                // La lista se re-lee cuando cambia learnedTick
+                // (tras guardar u olvidar una comparación).
+                val learned = remember(learnedTick) {
+                    learningController.learnedPreferences()
+                }
+                if (learned.isNotEmpty()) {
+                    Text(
+                        text = "Lo aprendido (se aplica como punto de partida; si mueves el control a mano después, manda tu mano):",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    for (entry in learned) {
+                        val spec = HCR_SLIDERS.firstOrNull { it.id == entry.controlId }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${entry.title}: ${spec?.format?.format(entry.chosenValue) ?: entry.chosenValue}${spec?.unit ?: ""} (${entry.context})",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    if (spec != null) apply(spec.set(state, entry.chosenValue))
+                                }) { Text("Aplicar") }
+                                OutlinedButton(onClick = {
+                                    learningController.forget(entry.controlId)
+                                    learnedTick++
+                                }) { Text("Olvidar") }
+                            }
+                        }
+                    }
+                    OutlinedButton(onClick = {
+                        learningController.forgetAll()
+                        learnedTick++
+                    }) { Text("Olvida todo lo aprendido") }
+                }
+            } else {
+                val learnedCount = learningController.learnedPreferences().size
+                if (learnedCount > 0) {
+                    Text(
+                        text = "Guardado: $learnedCount comparación(es). Apagado no borra nada; enciéndelo para verlas u olvidarlas.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(8.dp))
 
             // ── 29 · Protección del transductor (siempre ON) ───────────────
+            // 2.5.531 (cosmético, sin tocar la lógica): el Switch
+            // desactivado se veía gris y parecía apagado. El ON ahora es
+            // inconfundible: texto en color primario + «SIEMPRE ACTIVO»
+            // junto al interruptor. No hay forma de apagarla.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(text = "29 · Protección de altavoces", style = MaterialTheme.typography.labelLarge)
-                Switch(checked = true, onCheckedChange = null, enabled = false)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "● ON · SIEMPRE ACTIVO",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Switch(checked = true, onCheckedChange = null, enabled = false)
+                }
             }
             HcrSpecText(
                 what = "La protección de tus altavoces: reserva de excursión, potencia, distorsión y temperatura.",
@@ -988,28 +1279,109 @@ fun PortalControlCard(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            // ── 31 · Calibración (botón con cancelación) ───────────────────
+            // ── 31 · Calibración (sesión de barrido, frente 10) ──────────
+            // 2.5.531: el botón arranca la sesión guiada punto por punto
+            // (RoomSweepSession): 5 puntos, 15 minutos, silencio. La
+            // sesión se queda esperando la confirmación de Esse en cada
+            // punto y no avanza sola. Al terminar, perfil N2 MEDIDO.
             Text(text = "31 · Calibración de sala", style = MaterialTheme.typography.labelLarge)
             HcrSpecText(
                 what = "Mide tu sala y tus altavoces para subir de nivel de perfil (N0 → N2+).",
-                how = "Necesita que estés presente y 5–9 puntos de medición con barridos moderados.",
+                how = "Necesita que estés presente y 5 puntos de medición con barridos moderados.",
                 recommended = "Cuando tengas 15 minutos tranquilos.",
                 // 2.5.523: con perfil APROX la línea dice APROX, nunca "medido".
                 calibration = if (isAprox) "APROX (sintético, no medido): perfil N2 por modelo de sala + datasheets; el Barrido real sigue pendiente." else "N0+; N2+ exige barridos."
             )
-            if (!showCalibrationInfo) {
-                Button(onClick = { showCalibrationInfo = true }) {
-                    Text("INICIAR CALIBRACIÓN")
+            when (val phase = sweepPhase) {
+                is RoomSweepSession.Phase.Idle -> {
+                    Text(
+                        text = "La sesión mide tu sala con barridos por altavoz (volumen moderado). " +
+                            "Son 5 puntos: asiento, lados, delante y detrás. Tarda unos 15 minutos, " +
+                            "en silencio, y te va guiando punto por punto. Genezi en flat, sub ON, surround OFF.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(onClick = {
+                        sweepScope.launch {
+                            RoomSweepSession.run(context) { p -> sweepPhase = p }
+                        }
+                    }) {
+                        Text("INICIAR CALIBRACIÓN")
+                    }
                 }
-            } else {
-                Text(
-                    text = "La calibración HCR (barridos por altavoz) aún no está cableada: llega con el frente 10. " +
-                        "Cuando esté lista pedirá que estés presente y te guiará por 5–9 puntos.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedButton(onClick = { showCalibrationInfo = false }) {
-                    Text("CANCELAR")
+                is RoomSweepSession.Phase.Checking -> {
+                    Text(text = phase.note, style = MaterialTheme.typography.labelSmall)
+                }
+                is RoomSweepSession.Phase.AwaitingPoint -> {
+                    Text(
+                        text = "Punto ${phase.index + 1} de ${phase.total}: ${phase.point.name}.",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = phase.point.instruction,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(onClick = { RoomSweepSession.confirmPoint() }) {
+                        Text(if (phase.isFirst) "EL TELÉFONO ESTÁ QUIETO, EMPEZAR" else "LISTO, AL SIGUIENTE PUNTO")
+                    }
+                    OutlinedButton(onClick = {
+                        RoomSweepSession.cancel()
+                        sweepPhase = RoomSweepSession.Phase.Idle
+                    }) {
+                        Text("CANCELAR")
+                    }
+                }
+                is RoomSweepSession.Phase.Measuring -> {
+                    Text(
+                        text = "Punto ${phase.index + 1} de ${phase.total}: ${phase.point.name} — " +
+                            "sonando (altavoz ${phase.speaker}, nivel ${phase.level}). Quieto, sin hablar.",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    Text(
+                        text = "Progreso: ${(phase.progress * 100).toInt()} %",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(onClick = {
+                        RoomSweepSession.cancel()
+                        sweepPhase = RoomSweepSession.Phase.Idle
+                    }) {
+                        Text("CANCELAR")
+                    }
+                }
+                is RoomSweepSession.Phase.Analyzing -> {
+                    Text(
+                        text = "Calculando tu sala… toma ${phase.done} de ${phase.total}.",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                is RoomSweepSession.Phase.Saving -> {
+                    Text(text = phase.note, style = MaterialTheme.typography.labelSmall)
+                }
+                is RoomSweepSession.Phase.Done -> {
+                    Text(
+                        text = phase.result.message,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(onClick = {
+                        sweepPhase = RoomSweepSession.Phase.Idle
+                        telemetry = readTelemetry()
+                    }) {
+                        Text("CERRAR")
+                    }
+                }
+                is RoomSweepSession.Phase.Failed -> {
+                    Text(
+                        text = phase.reason,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(onClick = { sweepPhase = RoomSweepSession.Phase.Idle }) {
+                        Text("REINTENTAR")
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -1104,10 +1476,15 @@ private fun HcrSlider(
     val aproxLocked = isAprox && spec.id == "22"
     val aproxCurvatureUnlocked =
         isAprox && (spec.id == "10" || spec.id == "11" || spec.id == "12" || spec.id == "13")
-    val enabled = (spec.enabled(profileLevel) || aproxCurvatureUnlocked) && !aproxLocked
+    // 2.5.531: la puerta por ESTADO (27 solo con la 26 activa) se suma
+    // a la puerta por nivel; el desbloqueo APROX no la salta.
+    val enabled = (spec.enabled(profileLevel) || aproxCurvatureUnlocked) &&
+        !aproxLocked && spec.enabledState(state)
     val lockedReason = if (aproxLocked) {
         "Bloqueado en 0 dB: perfil APROX (sintético, sin medición) — corrección solo de corte."
     } else if (enabled) null else spec.lockedReason(profileLevel)
+    // 2.5.531 (control 21): con APROX se muestra el texto de estimada.
+    val calibrationText = if (isAprox) spec.calibrationAprox ?: spec.calibration else spec.calibration
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = "${spec.id} · ${spec.title} (${spec.format.format(value)}${spec.unit})",
@@ -1124,7 +1501,7 @@ private fun HcrSlider(
             what = spec.what,
             how = spec.how,
             recommended = spec.recommended,
-            calibration = spec.calibration
+            calibration = calibrationText
         )
         if (lockedReason != null) {
             Text(

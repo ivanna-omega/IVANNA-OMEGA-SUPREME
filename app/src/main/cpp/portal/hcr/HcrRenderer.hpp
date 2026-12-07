@@ -96,6 +96,15 @@ public:
     // True si prepare() ok y al menos un plan válido fue publicado.
     [[nodiscard]] bool planActive() const noexcept;
 
+    // 2.5.531 (control 24): gestión de graves RESUELTA del plan activo
+    // (sub presente / dueño del cruce / cruce en Hz). El planificador la
+    // estampa al compilar; el renderer la porta como estado resuelto.
+    // Sin plan publicado: sin sub, sin dueño, 80 Hz (defaults del plan).
+    // Seam para telemetría/JNI: quien publique la telemetría HCR lee
+    // aquí el estado resuelto (el struct HcrTelemetryV2 de 23 floats no
+    // tiene campo de graves: no se secuestra ningún float existente).
+    [[nodiscard]] HcrBassResolution bassResolution() const noexcept;
+
     // ── Máquina de degradación §6.4 (off-RT; el cableado dispara) ───────
     void setTier(HcrTier tier) noexcept;
     [[nodiscard]] HcrTier tier() const noexcept;

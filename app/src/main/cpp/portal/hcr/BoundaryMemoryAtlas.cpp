@@ -97,6 +97,22 @@ float BoundaryMemoryAtlas::boundaryReliability() const noexcept {
     return static_cast<float>(beta < 0.0 ? 0.0 : (beta > 1.0 ? 1.0 : beta));
 }
 
+float BoundaryMemoryAtlas::meanPathConfidence() const noexcept {
+    // Media de c_q ponderada por energía. Sin trayectorias o sin
+    // energía total: 0 exacto (sin trayectorias medidas no hay
+    // confianza que promediar, nunca se inventa).
+    double weighted = 0.0;
+    double total = 0.0;
+    for (uint32_t i = 0; i < pathCount_; ++i) {
+        const double e = static_cast<double>(paths_[i].energy);
+        total += e;
+        weighted += e * static_cast<double>(clamp01(paths_[i].confidence));
+    }
+    if (total <= 0.0) return 0.0f;
+    const double mean = weighted / total;
+    return static_cast<float>(mean < 0.0 ? 0.0 : (mean > 1.0 ? 1.0 : mean));
+}
+
 float BoundaryMemoryAtlas::totalEnergy() const noexcept {
     double total = 0.0;
     for (uint32_t i = 0; i < pathCount_; ++i)

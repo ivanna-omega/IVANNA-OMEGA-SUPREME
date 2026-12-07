@@ -139,6 +139,10 @@ void RouteAAsrc::reset() {
     psiLastDesignSec_ = -1e9;
     // El ratio NO se resetea (el PLL lo mantiene); la puerta Ψ tampoco
     // (la controla el cerebro/fusión, no el reset de bloque).
+    // 531 (rampa): el objetivo, la aplicada y la marca de reloj TAMPOCO
+    // se resetean: la deriva es del reloj, no de la pista; tras un seek
+    // o un reroute la aplicada sigue donde estaba y la rampa sigue
+    // andando hacia el objetivo, sin salto.
 }
 
 void RouteAAsrc::setClockCorrectionPpm(double ppm) {
@@ -151,7 +155,46 @@ void RouteAAsrc::setClockCorrectionPpm(double ppm) {
         ratio = 1.0 + ppm * 1.0e-6;
     }
     if (!(ratio >= kRatioMin) || ratio > kRatioMax) ratio = 1.0;
+    // El OBJETIVO se guarda tal cual (clamp ±1000, NaN → 0): es lo que
+    // pide el PLL/writeClock y lo que lee clockCorrectionTargetPpm().
     ratio_.store(ratio, std::memory_order_relaxed);
+    // ── 531 (rampa de corrección, reporte de Esse 2026-12-06 23:51) ──
+    // La APLICADA no sigue al objetivo de golpe: se mueve hacia él a
+    // kClockSlewMaxPpmPerSec (1 ppm/s de reloj real). El PLL llama aquí
+    // ~1 vez por bloque (~43 ms a 2048 frames), así que cada llamada
+    // mueve la aplicada ~0.04 ppm como mucho; un salto pedido de 23 ppm
+    // (+10.7 → −12.5) tarda ~23 s en aplicarse entero y la telemetría
+    // (clockCorrectionPpm = aplicada) se mueve suave, sin saltos. Sin
+    // locks, sin allocs, sin dormir: solo un steady_clock::now() por
+    // llamada (vDSO, ~1 vez por bloque, fuera del camino por muestra).
+    // La primera llamada aplica el objetivo entero: es la condición
+    // inicial (sin audio previo que proteger; la historia FIR está vacía
+    // y el primer bloque es fade-in). Sin tope superior en dt: tras una
+    // pausa larga (app en segundo plano, sin audio sonando) la aplicada
+    // puede alcanzar el objetivo de una vez; no hay salto sobre audio en
+    // curso porque no sonaba nada.
+    const int64_t nowNs = static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    const int64_t prevNs =
+        lastSetNs_.exchange(nowNs, std::memory_order_relaxed);
+    if (prevNs == INT64_MIN) {
+        appliedRatio_.store(ratio, std::memory_order_relaxed);
+        return;
+    }
+    const double applied = appliedRatio_.load(std::memory_order_relaxed);
+    if (!std::isfinite(applied)) {
+        // Defensa: una aplicada corrupta no debe atascar la rampa.
+        appliedRatio_.store(ratio, std::memory_order_relaxed);
+        return;
+    }
+    double dtSec = static_cast<double>(nowNs - prevNs) * 1.0e-9;
+    if (!(dtSec > 0.0)) dtSec = 0.0;  // reloj hacia atrás: no avanzar
+    const double maxMove =
+        kClockSlewMaxPpmPerSec * dtSec * 1.0e-6;  // en unidades de ratio
+    const double move = std::clamp(ratio - applied, -maxMove, maxMove);
+    appliedRatio_.store(applied + move, std::memory_order_relaxed);
 }
 
 void RouteAAsrc::setPsiFir(const float* firL, const float* firR) {
@@ -474,7 +517,8 @@ void RouteAAsrc::applyPsiFir(float* buf, int frames) {
 
 int RouteAAsrc::process(const float* in, int inFrames, float* out, int outCap) {
     if (!in || !out || inFrames <= 0 || outCap <= 0) return 0;
-    // ── 0033 (bypass nativo, decisión de Esse 2026-11-16) ───────────────
+    // ── 0033 (bypass nativo, LEGACY 531: solo con setEnabled(false)
+    // explícito; la 531 lo enciende por defecto) ────────────────────────
     // Passthrough bit-exacto: sin FIR, sin Ψ, sin coste. El estado
     // (historia FIR, posición fraccionaria, historia Ψ) NO se toca: al
     // reactivar, el ASRC retoma desde donde estaba. Los contadores sí
@@ -497,7 +541,11 @@ int RouteAAsrc::process(const float* in, int inFrames, float* out, int outCap) {
     // taps vigentes en este mismo bloque.
     updatePsiEnvelope(in, inFrames);
     maybeRedesignPsi(false);
-    double ratio = ratio_.load(std::memory_order_relaxed);
+    // 531 (rampa): process() usa la corrección APLICADA (con rampa), no
+    // el objetivo: el PLL puede pedir un salto y el audio no lo nota.
+    // La rampa vive en setClockCorrectionPpm, no aquí: el ratio no
+    // cambia a mitad de bloque ni entre bloques por procesar.
+    double ratio = appliedRatio_.load(std::memory_order_relaxed);
     if (!(ratio >= kRatioMin) || ratio > kRatioMax) ratio = 1.0;
     const double step = 1.0 / ratio;
     double pos = pos_;

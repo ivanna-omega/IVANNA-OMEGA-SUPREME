@@ -192,14 +192,20 @@ object OmegaEngineBridge {
         }, "omega-control-plane-poller").apply { isDaemon = true }.start()
     }
 
-    // ── H5 (auditoría 512) — Heartbeat de re-publicación completa ──────────
-    // Un solo SET_PERCEPTUAL_STATE atacante dejaba el snapshot del daemon
-    // degradado hasta el próximo apply/cambio de la app (el dedup suprimía
-    // los re-envíos idénticos y el keepalive solo sondea HELLO cada 5 s).
-    // Este hilo re-envía cada 1500 ms el último estado perceptual COMPLETO
-    // por el camino normal (sendCommand con forceResend: salta dedup +
-    // throttle, la puerta y los finitos siguen). Solo si isConnected y
-    // solo lo cacheado (sin payload no hay nada que reenviar).
+    // ── H5 (auditoría 512) — Heartbeat de re-publicación ─────────────────
+    // v2.5.531 (§3.2.4, V-1): ESTE HILO ERA EL RE-EMPUJE PERIÓDICO QUE
+    // BORRABA LO PUESTO POR SOCKET. Antes re-enviaba cada 1500 ms el
+    // último estado perceptual COMPLETO con forceResend (saltándose
+    // dedup + throttle): ORBE/HOLOS puestos por socket duraban minutos
+    // y la app los sobrescribía con sus valores calculados (0.528/0.364).
+    // Ahora el hilo SOLO re-envía por el camino normal (sendCommand sin
+    // forceResend: dedup + throttle mandan). Sin cambio real no hay
+    // envío: el hilo es un re-enviador de RECUPERACIÓN, no un re-empuje
+    // periódico. Solo transmite de verdad tras un reset del dedup
+    // (reconexión del keepalive o envío fallido: el daemon pudo perder
+    // su estado) — ese era el caso H5 original y sigue cubierto. La
+    // cadencia de 1500 ms solo marca cada cuánto se COMPRUEBA si toca
+    // re-enviar, no cada cuánto se envía.
     @Volatile var lastHeartbeatResendMs: Long = 0L; private set
     @Volatile var heartbeatResendCount: Int = 0; private set
     private val lastPerceptualPayload = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
@@ -221,7 +227,11 @@ object OmegaEngineBridge {
                 if (!isPerceptualHeartbeatDue(lastHeartbeatResendMs, System.currentTimeMillis(), intervalMs)) continue
                 for ((_, cached) in lastPerceptualPayload.entries.toList()) {
                     val copy = runCatching { JSONObject(cached.toString()) }.getOrNull() ?: continue
-                    if (sendCommand(copy, forceResend = true)) {
+                    // 531 V-1: SIN forceResend — el dedup corta el
+                    // re-envío idéntico (ver sendCommand). Solo se
+                    // transmite si algo cambió de verdad o si el dedup
+                    // se reseteó (daemon reiniciado / envío fallido).
+                    if (sendCommand(copy)) {
                         lastHeartbeatResendMs = System.currentTimeMillis()
                         heartbeatResendCount++
                     }

@@ -278,6 +278,17 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
         if (CaptureEngine.LEGACY_HAAS_MIX) {
             runCatching { audioCallbackManager.requestAudioFocus(duck = true) }
         }
+        // v2.5.531 (V-3) — Captura ↔ puente excluyentes: el puente toma
+        // la mezcla del sistema INCLUIDA su propia salida; si la captura
+        // arranca con el puente sonando, el audio del puente se
+        // re-captura y se re-inyecta (eco / doble proceso). El que llega
+        // segundo ESPERA: no arranca. El cambio de vía lo ordena el
+        // selector (para el puente antes de arrancar la captura).
+        if (!RouteArbiter.captureMayStart(IvannaBridgePlayer.isBridgePlayingNow())) {
+            Log.w(TAG, "Captura en espera: el reproductor puente está sonando (V-3) — para el puente antes de capturar")
+            stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
+            return START_NOT_STICKY
+        }
         startEngine(projection)
         return START_NOT_STICKY
     }
@@ -344,6 +355,16 @@ class PlaybackCaptureService : Service(), PerceptualStateListener {
     }
 
     private fun startEngine(projection: MediaProjection) {
+        // v2.5.531 (V-3) — Segunda línea de la exclusión captura ↔
+        // puente (la primera está en onStartCommand): los reinicios
+        // (scheduleRestart) también pasan por aquí, y el puente pudo
+        // arrancar DESPUÉS de que el servicio pidiera la captura. Sin
+        // arrancar el motor, sin marcar _isCapturing: el servicio queda
+        // en espera honesta hasta el próximo intento del usuario.
+        if (!RouteArbiter.captureMayStart(IvannaBridgePlayer.isBridgePlayingNow())) {
+            Log.w(TAG, "startEngine en espera: el reproductor puente está sonando (V-3)")
+            return
+        }
         lock.withLock {
             stopEngineLocked()
             projRef.set(projection)

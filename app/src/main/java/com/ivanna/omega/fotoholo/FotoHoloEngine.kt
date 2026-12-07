@@ -3,6 +3,8 @@ package com.ivanna.omega.fotoholo
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import com.ivanna.omega.audio.MetricFreshness
+import com.ivanna.omega.audio.OmegaMetrics
 import com.ivanna.omega.core.IvannaNativeLib
 import com.ivanna.omega.audio.RouteArbiter
 import com.ivanna.omega.spatial.IvannaSpatialEngine
@@ -41,6 +43,28 @@ data class FotoHoloTelemetry(
     val safmusDecision: String = "Esperando evidencia de ruta",
     /** Monotonic time of the latest valid Bark sample; 0 means no valid sample yet. */
     val sampleTimestampMonotonicNs: Long = 0L,
+    /** 531 — Intensidad que el motor tiene ahora (para que el slider de la
+     * tarjeta no viva de un `remember` que se desincroniza). */
+    val intensity: Float = 0.6f,
+    /** 531 — true cuando [bands] es una muestra Bark FRESCA (espectro real
+     * de 64 bandas: Ruta A por captura, Ruta B por el bus local del
+     * efecto). false = las bandas son ceros, no música. */
+    val barkFresh: Boolean = false,
+    /** 531 — Nivel en vivo del modelo compartido (OmegaMetrics: puente
+     * nativo o espejo del daemon; lo alimentan el puente y el fallback
+     * por espejo). Es lo que hace latir la gráfica cuando no hay Bark. */
+    val liveRms: Float = 0f,
+    val livePeak: Float = 0f,
+    /** 531 — true solo cuando el nivel en vivo es FRESCO (RouteMetrics). */
+    val levelsFresh: Boolean = false,
+    /** 531 — de dónde sale el nivel: ROUTE_A / ROUTE_B / NONE (+ " · espejo"). */
+    val levelsSource: String = "NONE",
+    val levelsViaMirror: Boolean = false,
+    val levelsAgeMs: Long? = null,
+    /** 531 — Últimas 64 muestras frescas de rms (la más vieja primero):
+     * el anillo de pulso de la tarjeta. Solo se añaden muestras frescas;
+     * sin datos en vivo el historial se congela, nunca se inventa. */
+    val levelHistory: FloatArray = FloatArray(FotoHoloMath.BANDS),
 ) {
     /** true si el motor reporta un ancho finito y coherente con el último comando (puede ser menor por recorte térmico). */
     val readbackConfirmed: Boolean get() =
@@ -131,6 +155,9 @@ object FotoHoloEngine {
                 enabled = p.getBoolean("enabled", true)
             }
             intensity = p.getFloat("intensity", 0.6f).let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0.6f }
+            // 531 — el bypass antes vivía solo en memoria: al reiniciar la
+            // app se perdía (y la foto por entorno no podía guardarlo).
+            bypass = p.getBoolean("bypass", false)
             genezyProfileEnabled = p.getBoolean("genezy_profile_enabled", false)
             genezyLateralExtension = p.getBoolean("genezy_lateral_extension", true)
             val mode = runCatching { SpeakerMode.valueOf(p.getString("speaker_mode", null) ?: "STEREO") }
@@ -164,8 +191,14 @@ object FotoHoloEngine {
         save(context)
         FotoHoloRouteB.setFotoHoloState(enabled && !bypass, intensity)
     }
-    fun setBypass(on: Boolean) {
+    /**
+     * 531 — el bypass ahora se persiste (antes solo vivía en memoria y se
+     * perdía al reiniciar la app y al cambiar de entorno). La firma gana
+     * el contexto para poder guardar; el único llamador es la tarjeta.
+     */
+    fun setBypass(context: Context, on: Boolean) {
         bypass = on
+        save(context)
         FotoHoloRouteB.setFotoHoloState(enabled && !bypass, intensity)
     }
 
@@ -189,7 +222,8 @@ object FotoHoloEngine {
     private fun save(context: Context) {
         try {
             context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putBoolean("enabled", enabled).putFloat("intensity", intensity).apply()
+                .edit().putBoolean("enabled", enabled).putFloat("intensity", intensity)
+                .putBoolean("bypass", bypass).apply()
         } catch (t: Throwable) {
             Log.w(TAG, "No se pudieron guardar preferencias", t)
         }
@@ -204,6 +238,67 @@ object FotoHoloEngine {
             Log.e(TAG, "Símbolo JNI de lectura de ancho no disponible", e)
             Float.NaN
         }
+    }
+
+    /**
+     * 531 — Muestra Bark de Ruta B (64 bandas del FotoHoloBarkMeter del
+     * efecto, bus local ABI v23, offset 1152). [isFresh] usa la misma
+     * convención que el frame LPC (≤2000 ms): un frame viejo no es un
+     * espectro real, es un recuerdo — la tarjeta cae al pulso por nivel
+     * en vez de dibujar bandas rancias.
+     */
+    private data class RouteBBarkSample(
+        val bands: FloatArray, // 64, normalizadas [0,1]
+        val ageMs: Float, // edad del frame al leerlo; -1 = nunca
+        val sessionId: Int,
+    ) {
+        val isFresh: Boolean get() = ageMs >= 0f && ageMs <= 2_000f
+    }
+
+    /**
+     * 531 — Enlace JNI del frame Bark de Ruta B. Símbolo nativo:
+     * `Java_com_ivanna_omega_fotoholo_FotoHoloEngine_nativeRouteBBarkJni`
+     * (método estático: jclass, no jobject). Lo implementa el puente JNI
+     * (ivanna_omega_jni.cpp, audioRouteBridgeLoop lee el frame con
+     * OmegaControlBus::readLocalBark y lo sirve en este getter, igual que
+     * nativeRouteBPredictiveJni sirve el frame LPC). FloatArray[67]:
+     * [0] válido 1/0, [1] edad ms (-1 = nunca), [2] sessionId,
+     * [3..66] bandas[64] normalizadas [0,1]. null = sin lib / sin símbolo
+     * (la 531 sin este enlace deja la tarjeta en pulso, nunca rota: el
+     * UnsatisfiedLinkError se traga una sola vez y se recuerda).
+     */
+    @JvmStatic private external fun nativeRouteBBarkJni(): FloatArray?
+
+    @Volatile private var routeBBarkJniMissing = false
+
+    /** null = sin frame Bark fresco de Ruta B (o sin enlace JNI todavía). */
+    private fun readRouteBBark(): RouteBBarkSample? {
+        if (!IvannaNativeLib.isLoaded || routeBBarkJniMissing) return null
+        val v = try {
+            nativeRouteBBarkJni()
+        } catch (e: UnsatisfiedLinkError) {
+            // La librería no trae el símbolo (531 sin el enlace JNI):
+            // no se reintenta en la vida del proceso; la tarjeta sigue
+            // en pulso por nivel hasta reinstalar con el enlace.
+            routeBBarkJniMissing = true
+            Log.w(TAG, "Símbolo JNI de Bark Ruta B no disponible", e)
+            return null
+        } catch (e: Exception) {
+            Log.w(TAG, "Falló la lectura JNI de Bark Ruta B", e)
+            return null
+        } ?: return null
+        if (v.size < 67 || v[0] < 0.5f) return null
+        val ageMs = v[1]
+        if (!ageMs.isFinite() || ageMs < 0f || ageMs > 2_000f) return null
+        val bands = FloatArray(FotoHoloMath.BANDS) { i ->
+            v[3 + i].takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+        }
+        // Sesión: mismo criterio que el frame LPC en OmegaMetrics (solo
+        // se descarta el frame si AMBAS sesiones se conocen y difieren).
+        val frameSession = v[2].toInt()
+        val discovered = OmegaMetrics.shared.value.daemonSessionId
+        if (discovered != 0 && frameSession != 0 && frameSession != discovered) return null
+        return RouteBBarkSample(bands, ageMs, frameSession)
     }
 
     /** null = llamada JNI retornó; texto = fallo conocido. La confirmación del DSP viene de [readDspWidth]. */
@@ -240,6 +335,11 @@ object FotoHoloEngine {
             try {
             val buf = FloatArray(FotoHoloMath.BANDS)
             var prev: FloatArray? = null
+            // 531 — Historial de nivel en vivo para el anillo de pulso de
+            // la tarjeta: últimas 64 muestras FRESCAS de rms del modelo
+            // compartido (OmegaMetrics). Solo se añaden muestras frescas.
+            val levelHistory = FloatArray(FotoHoloMath.BANDS)
+            var levelHistoryCount = 0
             var current = Float.NaN
             var lastCommanded = Float.NaN
             var modulating = false
@@ -259,6 +359,29 @@ object FotoHoloEngine {
             while (true) {
                 try {
                     val nowMs = SystemClock.elapsedRealtime()
+                    // 531 — Nivel en vivo del modelo compartido (puente
+                    // nativo o espejo del daemon). Es la fuente del PULSO
+                    // de la gráfica cuando no hay Bark de 64 bandas (en
+                    // Ruta B el espectro lo da el bus local del efecto,
+                    // readRouteBBark; el pulso queda de respaldo). Sin
+                    // frescura no se añade nada al historial: un nivel
+                    // rancio congelado no es música.
+                    val metrics = OmegaMetrics.shared.value
+                    val metricsFresh = metrics.levelsFreshness == MetricFreshness.FRESH
+                    val metricsRms = metrics.rmsLevel.takeIf { it.isFinite() }
+                        ?.coerceIn(0f, 1f) ?: 0f
+                    val metricsPeak = metrics.peakLevel.takeIf { it.isFinite() }
+                        ?.coerceIn(0f, 1f) ?: 0f
+                    val metricsSource = metrics.levelsSource.name +
+                        if (metrics.levelsViaMirror) " · espejo" else ""
+                    if (metricsFresh) {
+                        if (levelHistoryCount < FotoHoloMath.BANDS) {
+                            levelHistory[levelHistoryCount++] = metricsRms
+                        } else {
+                            levelHistory.copyInto(levelHistory, 0, 1, FotoHoloMath.BANDS)
+                            levelHistory[FotoHoloMath.BANDS - 1] = metricsRms
+                        }
+                    }
                     // AudioEffect.queryEffects hace Binder IPC: sondear en hilo de control,
                     // con caché de 1 s; nunca desde el callback de audio ni cada tick de 50 ms.
                     if (nowMs >= nextRouteProbeMs) {
@@ -327,8 +450,19 @@ object FotoHoloEngine {
                             features = FotoHoloFeatures.NONE, sampleTimestampMonotonicNs = 0L,
                             nativeWriteError = lastError, nativeWriteAttempted = lastAttempted,
                             nativeCallReturned = lastReturned, dspWidth = lastDspWidth,
-                            routeB = FotoHoloRouteB.status, activeRoute = "NONE",
-                            safmusDecision = "Sin señal/ruta procesable; estado seguro conservado"
+                            routeB = FotoHoloRouteB.status, activeRoute =
+                            // 531 — sin ruta FotoHolo activa, la ruta es la
+                            // que alimenta el nivel en vivo (si lo hay);
+                            // sin nivel, NONE. Antes era siempre NONE,
+                            // lo que mentía «sin ruta» con niveles frescos.
+                            if (metricsFresh) metrics.activeRoute.name else "NONE",
+                            safmusDecision = "Sin señal/ruta procesable; estado seguro conservado",
+                            intensity = intensity, barkFresh = false,
+                            liveRms = metricsRms, livePeak = metricsPeak,
+                            levelsFresh = metricsFresh, levelsSource = metricsSource,
+                            levelsViaMirror = metrics.levelsViaMirror,
+                            levelsAgeMs = metrics.levelsAgeMs,
+                            levelHistory = levelHistory.copyOf()
                         )
                         delay(IDLE_MS)
                         continue
@@ -336,7 +470,7 @@ object FotoHoloEngine {
 
                     val analyzerReady = shouldSample && IvannaVisualizerBark64Bridge.isReady
                     val sampleFresh = analyzerReady && IvannaVisualizerBark64Bridge.sampleInto(buf)
-                    val features = if (sampleFresh) {
+                    var features = if (sampleFresh) {
                         FotoHoloMath.features(buf, prev).also {
                             if (it.valid) {
                                 if (prev == null) prev = FloatArray(FotoHoloMath.BANDS)
@@ -350,6 +484,46 @@ object FotoHoloEngine {
                         buf.fill(0f)
                         prev = null
                         FotoHoloFeatures.NONE
+                    }
+
+                    // 531 — Fuente Bark de Ruta B: con el efecto global
+                    // activo, la captura de Ruta A no muestrea
+                    // (shouldSample=false por exclusividad SAFMUS) y el
+                    // espectro llega por el bus local del efecto
+                    // (readRouteBBark). Solo si Ruta A no dio muestra
+                    // válida: nunca se pisa un espectro de captura con
+                    // uno del efecto. Las bandas van a `buf` con la
+                    // misma escala [0,1], así que FotoHoloMath.features
+                    // las trata igual que las de captura (graves/agudos/
+                    // flujo para la tarjeta). NO modula nada: en Ruta B
+                    // SafmusRouteSupervisor decide allowSpectralAdaptation
+                    // =false, así que `features.valid` solo alimenta la
+                    // pantalla y `hasSignal`; el ancho lo mueve el
+                    // efecto, no este lazo. La decisión de ruta se toma
+                    // justo después y su primera rama (ROUTE_B) gana
+                    // siempre que el efecto global está activo, así que
+                    // un features válido de B no puede cambiarla: solo
+                    // alimenta la pantalla.
+                    var barkFromRouteB = false
+                    var routeBBarkAgeMs = -1f
+                    if (!features.valid && systemWideRouteActive &&
+                        (wantsModulation || viewers > 0)
+                    ) {
+                        readRouteBBark()?.let { sample ->
+                            if (sample.isFresh) {
+                                sample.bands.copyInto(buf)
+                                val rbFeatures = FotoHoloMath.features(buf, prev)
+                                if (rbFeatures.valid) {
+                                    if (prev == null) prev = FloatArray(FotoHoloMath.BANDS)
+                                    buf.copyInto(prev!!)
+                                    features = rbFeatures
+                                    barkFromRouteB = true
+                                    routeBBarkAgeMs = sample.ageMs
+                                } else {
+                                    prev = null
+                                }
+                            }
+                        }
                     }
 
                     // No enviar cambios al DSP si no hay una trama Bark válida de la captura.
@@ -454,8 +628,23 @@ object FotoHoloEngine {
                         nativeWriteError = lastError, nativeWriteAttempted = lastAttempted,
                         nativeCallReturned = lastReturned, dspWidth = lastDspWidth, routeB = FotoHoloRouteB.status,
                         activeRoute = routeDecision.route.name, safmusDecision = routeDecision.reason,
-                        sampleTimestampMonotonicNs = if (shouldSample)
-                            IvannaVisualizerBark64Bridge.lastSampleTimestampMonotonicNs else 0L,
+                        sampleTimestampMonotonicNs = when {
+                            shouldSample -> IvannaVisualizerBark64Bridge.lastSampleTimestampMonotonicNs
+                            // 531 — Ruta B: la edad del frame la da el
+                            // getter JNI; el instante es "ahora menos
+                            // edad" (elapsedRealtime es BOOTTIME y el
+                            // efecto estampa MONOTONIC: difieren solo por
+                            // suspensiones, despreciable a ≤2000 ms).
+                            barkFromRouteB -> SystemClock.elapsedRealtimeNanos() -
+                                (routeBBarkAgeMs * 1_000_000f).toLong()
+                            else -> 0L
+                        },
+                        intensity = intensity, barkFresh = features.valid,
+                        liveRms = metricsRms, livePeak = metricsPeak,
+                        levelsFresh = metricsFresh, levelsSource = metricsSource,
+                        levelsViaMirror = metrics.levelsViaMirror,
+                        levelsAgeMs = metrics.levelsAgeMs,
+                        levelHistory = levelHistory.copyOf(),
                     )
                     delay(TICK_MS)
                 } catch (cancel: CancellationException) {

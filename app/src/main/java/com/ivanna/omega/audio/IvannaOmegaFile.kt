@@ -455,7 +455,11 @@ object IvannaOmegaApplier {
             onDspUpdated(newDsp)
             runCatching { newDsp.pushToNative() }
                 .onFailure { Log.e(TAG, "pushToNative: $it") }
-            FusedControlsBridge.safeSetFusedControls(newFused)
+            // v2.5.531 (§3.2.3): aplicar un archivo .ivanna ES aplicar un
+            // perfil: sube la generación (profileApplied = true) para que
+            // el daemon sepa que cambió el perfil. También cubre a
+            // SonicProfileApplier, que aplica por esta vía.
+            FusedControlsBridge.safeSetFusedControls(newFused, profileApplied = true)
             store.saveFusedControls(newFused)
             store.setOmegaFileLabel(file.displayLabel)
             Log.i(TAG, "Aplicado archivo IVANNA OMEGA: ${file.displayLabel}")

@@ -45,11 +45,21 @@ public:
     // nivel N0–N4 del perfil cargado; `trajectoryConfidence` es la
     // confianza de trayectoria en [0,1] (gate de ORBIT, M7). Devuelve
     // siempre un plan válido y sellado; en fallo, identidad.
+    // 2.5.531 (control 24): el plan lleva estampada la gestión de graves
+    // RESUELTA (resolveBassManagement con la topología): 2.1 → sub
+    // presente → cruce activo en el cruce medido, dueño el Genezi.
+    // `layoutKind` es el tipo de la topología cargada (kStereo2_1 para
+    // la Genezi N1); la sobrecarga sin él usa la topología Genezi.
     [[nodiscard]] HcrPlan plan(const HcrControlsV2& controls,
                                const RoomModalStateSpace& model,
                                uint32_t profileLevel,
                                float trajectoryConfidence,
                                float sampleRate);
+    [[nodiscard]] HcrPlan plan(const HcrControlsV2& controls,
+                               const RoomModalStateSpace& model,
+                               uint32_t profileLevel,
+                               float trajectoryConfidence,
+                               float sampleRate, uint32_t layoutKind);
 
     // Sobrecarga N0: sin perfil (nivel 0, confianza 0). Con controles
     // activos devuelve el plan N0; desactivados, identidad mezcla 0.

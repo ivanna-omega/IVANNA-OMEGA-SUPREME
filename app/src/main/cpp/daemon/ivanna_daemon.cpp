@@ -719,6 +719,9 @@ int main() {
         const int32_t knownAppPid = cmdState.appPid.load(std::memory_order_relaxed);
         if (knownAppPid > 0 && ::kill(static_cast<pid_t>(knownAppPid), 0) != 0 && errno == ESRCH) {
             ivanna::daemon::clearOnAppExit(cmdState);
+            // 2.5.531, ítem 1: la procedencia se resetea con el deseado
+            // (un override por socket de una app muerta no sobrevive).
+            ivanna::daemon::resetPerceptualProvenanceOnAppExit(cmdState);
             // HCR 522: descartar un empuje HCR sin drenar (el bucle publica
             // el neutro HCR en la misma iteración, abajo).
             ivanna::daemon::clearPendingHcr(cmdState);
@@ -787,10 +790,14 @@ int main() {
             // v2 (Fase 2, ítem E): heartbeat del cerebro en ns monotónicos
             // (el músculo lo exige fresco <100 ms; al morir el daemon el
             // heartbeat envejece solo y el músculo cae a passthrough) y
-            // ASRC en BYPASS 0033 explícito (protección de estabilidad: el
-            // ASRC v6 NO se reactiva hasta la etapa 5A medida).
+            // ASRC ACTIVO (2.5.531, ítem 7, orden de Esse 2026-12-06
+            // 22:59: sacar el ASRC del bypass — ya debe estar en función,
+            // a fuerza). La deriva medida +221 a +308 ppm está dentro del
+            // riel ±500 ppm: la condición 5A está cumplida. El bypass 0033
+            // queda retirado; si la deriva se sale del riel, el servo lo
+            // dirá por su deriva medida, no por un bypass fijo.
             w.daemon_heartbeat_ns = nowMs * 1000000ULL;
-            w.asrc_bypass = 1;
+            w.asrc_bypass = 0;
             w.servo_updates = servoUpdates;
             w.fx_flags = fx.flags; w.fx_orbe_amount = fx.orbe;
             w.fx_holos_amount = fx.holos; w.fx_phi_amount = fx.phi;
@@ -886,6 +893,13 @@ int main() {
                 // viva, se re-siembra desiredPerceptual (sus efectos
                 // sobreviven al cambio de app de música).
                 lastSnap = ivanna::OmegaDspSnapshot::makeNeutral();
+                // 2.5.531, ítem 6 (handover Qobuz↔YouTube Music): el sello
+                // cambia limpio — el espejo se enfría y solo acepta niveles
+                // de la sesión nueva; la instancia vieja deja de publicar
+                // niveles que tapen a la nueva (el tronido era eso: dos
+                // instancias publicando a la vez).
+                telemetryMirror.resetOnSessionChange();
+                telemetryMirror.setExpectedSession(sessionId);
                 if (sessionId > 0) {
                     ivanna::daemon::PendingPerceptual desired;
                     if (ivanna::daemon::copyDesiredPerceptual(cmdState, desired)) {
@@ -958,6 +972,9 @@ int main() {
                 // conserva su último valor (0 si nunca aplicó nada).
                 bool telFresh = false;
                 if (localTelemetryOpen) {
+                    // 2.5.531, ítem 6: el espejo solo acepta niveles de la
+                    // sesión descubierta (foco); sin descubrir, sin filtro.
+                    telemetryMirror.setExpectedSession(sessionId);
                     telFresh = telemetryMirror.poll(localTelemetryBus, nowMs);
                 }
                 {
@@ -1018,6 +1035,40 @@ int main() {
                         std::memory_order_relaxed);
                 }
                 telemetryMirror.applyTo(lastSnap, telFresh);
+                // 2.5.531, ítem 4: estampar la sesión propia de la app en
+                // el snapshot (reserved_v16, ABI v23). El espejo no toca
+                // ese campo: el estampado va DESPUÉS de applyTo y ANTES de
+                // publish(). 0 = la app aún no publicó su sesión (el
+                // efecto procesa normal: fail-closed).
+                lastSnap.reserved_v16 = static_cast<uint32_t>(
+                    cmdState.ownSessionId.load(std::memory_order_relaxed));
+                // 2.5.531, ítem 3 (V-6) + ítem 5: espejos para
+                // GET_TELEMETRY / GET_EFFECTIVE_STATE (rms/peak/sesión/
+                // generación + LPC). Sin espejo todavía, rms/peak quedan
+                // en -1.0 (centinela honesto); 0.0 con espejo = silencio
+                // medido. El LPC llega fresco del efecto mientras suena y
+                // se enfría a los 2000 ms de silencio (criterio de Esse
+                // 23:52: la tarjeta nunca dice «sin modelo fiable»
+                // mientras una ruta suena).
+                cmdState.telemetryRms.store(
+                    telemetryMirror.haveLocal ? telemetryMirror.levelRms(telFresh) : -1.0f,
+                    std::memory_order_relaxed);
+                cmdState.telemetryPeak.store(
+                    telemetryMirror.haveLocal ? telemetryMirror.levelPeak(telFresh) : -1.0f,
+                    std::memory_order_relaxed);
+                cmdState.telemetrySessionId.store(
+                    telemetryMirror.levelSessionId(), std::memory_order_relaxed);
+                cmdState.telemetryGeneration.store(
+                    telemetryMirror.levelGeneration(), std::memory_order_relaxed);
+                {
+                    const auto* lpc = telemetryMirror.lpcFrameIfFresh(nowMs);
+                    cmdState.telemetryLpcConfidence.store(
+                        lpc ? lpc->confidence : -1.0f, std::memory_order_relaxed);
+                    cmdState.telemetryLpcSessionId.store(
+                        lpc ? lpc->sessionId : 0, std::memory_order_relaxed);
+                    cmdState.telemetryLpcGeneration.store(
+                        lpc ? lpc->generation : 0, std::memory_order_relaxed);
+                }
                 if (!bus.publish(lastSnap)) {
                     shmOk = false;
                 } else {
@@ -1084,11 +1135,13 @@ int main() {
         // propio como ÚNICO escritor. El bucle es el único escritor:
         // drena el pendiente del hilo de comandos (merge por campo
         // presente sobre lastHcrControls), sanitiza con el último perfil
-        // recibido, fuerza las guardas no negociables
-        // (transducerGuard=1, preferenceLearning=0) y publica solo si el
-        // juego resultante es válido (isValid: rangos + finitos); un juego
-        // inválido se descarta sin tocar lo publicado (fail-closed: el
-        // efecto conserva el último válido, HCR OFF si nunca hubo uno).
+        // recibido, fuerza la guarda no negociable (transducerGuard=1) y
+        // publica solo si el juego resultante es válido (isValid: rangos +
+        // finitos); un juego inválido se descarta sin tocar lo publicado
+        // (fail-closed: el efecto conserva el último válido, HCR OFF si
+        // nunca hubo uno). 2.5.531: preferenceLearning YA NO se fuerza a
+        // 0 — viaja con el merge desde la app (control 28, A/B explícito
+        // y reversible); sanitize() solo lo normaliza a 0/1.
         // Un publish por empuje drenado (no por iteración: sin empuje no
         // se republica; la generación del bus solo crece cuando la app
         // mueve un control). Si el openWriter falla (pre-creación fallida
@@ -1117,7 +1170,10 @@ int main() {
                 portal::hcr::HcrControlsV2 toPublish = lastHcrControls;
                 toPublish.schemaVersion = portal::hcr::kHcrSchemaVersion;
                 toPublish.transducerGuard = 1;
-                toPublish.preferenceLearning = 0;
+                // 2.5.531: preferenceLearning NO se fuerza a 0: viene en
+                // lastHcrControls desde el merge (control 28 de la app);
+                // sanitize() lo normaliza a 0/1 abajo. El guarda sí se
+                // fuerza (contrato guard=1, no negociable).
                 // 2.5.528 ítem 1: el sanitize al publicar lleva los flags
                 // APROX espejados del último SET_HCR_CONTROLS — sin
                 // ellos, el bucle re-bloquearía 10/12 a 0 (nivel 2 < 3)

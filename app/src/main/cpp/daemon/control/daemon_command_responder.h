@@ -172,10 +172,11 @@ inline constexpr int kMaxCommandConnections = 16;
 // SET_HCR_CONTROLS trae casi siempre el juego COMPLETO (28 escalares,
 // pushHcrToNative), pero setHcrEnabled/setHcrMode mandan un solo campo:
 // ausente = no tocar (merge por bit, no por NaN: HcrControlsV2 no usa
-// centinela NaN; sus defaults son valores válidos del spec). Los 4 campos
-// que el nativo fija (schemaVersion, transducerGuard=1,
-// preferenceLearning=0, profileGeneration) NO viajan por el socket y NO
-// tienen bit: el bucle del daemon los fuerza al publicar.
+// centinela NaN; sus defaults son valores válidos del spec). 2.5.531: los
+// campos que el nativo fija son schemaVersion, transducerGuard=1 y
+// profileGeneration (NO viajan por el socket y NO tienen bit: el bucle
+// del daemon los fuerza al publicar). preferenceLearning SÍ viaja desde
+// la 531 (bit 28, control 28 de la app): sanitize() ya no lo fuerza a 0.
 // Orden de bits = orden de campos de DSPBridge.setHcrControls.
 enum HcrFieldBit : uint32_t {
     kHcrEnabled = 0, kHcrLayout, kHcrMode, kHcrFocus, kHcrZoneWidth,
@@ -185,7 +186,12 @@ enum HcrFieldBit : uint32_t {
     kHcrDepth, kHcrHalo, kHcrCenterLock, kHcrImpact, kHcrBassArticulation,
     kHcrRoomCorrection, kHcrMaxBoostDb, kHcrMaxCutDb, kHcrCrossoverHz,
     kHcrPerceptualTransition, kHcrTransitionHysteresis, kHcrReserveMargin,
-    kHcrBassManagement,  // 27; 28 bits en total
+    kHcrBassManagement,  // 27
+    // 2.5.531 (control 28, PreferenceLearningController en la app): el
+    // campo `learning` SÍ se acepta por socket (0/1, A/B explícito y
+    // reversible). sanitize() ya no lo fuerza a 0 (PortalHcrTypes.hpp):
+    // solo lo normaliza a 0/1; el contrato guard=1 sigue forzado.
+    kHcrPreferenceLearning,  // 28; 29 bits en total
 };
 
 struct PendingHcr {
@@ -238,6 +244,7 @@ struct PendingHcr {
         HCR_APPLY(kHcrTransitionHysteresis, transitionHysteresis);
         HCR_APPLY(kHcrReserveMargin, reserveMargin);
         HCR_APPLY(kHcrBassManagement, bassManagement);
+        HCR_APPLY(kHcrPreferenceLearning, preferenceLearning);
 #undef HCR_APPLY
     }
     // Merge de otro pendiente sobre este (presentes de `o` ganan).
@@ -260,6 +267,214 @@ struct PendingHcr {
 // Estado vivo que el hilo de comandos lee. El bucle principal del daemon
 // lo actualiza cada iteración con stores atómicos; el hilo solo lee.
 // (No es copiable por los atómicos: se pasa siempre por referencia.)
+// ── PROCEDENCIA POR CAMPO (2.5.531, ítem 1) ──────────────────────────────────
+// Quién puso cada valor del estado perceptual, por campo. Vive en
+// CommandPlaneState (NO en el snapshot: el ABI no se toca) y la protege
+// provenanceMutex — NO pendingMutex: el filtro corre antes del stash y
+// GET_EFFECTIVE_STATE lee deseado + procedencia. Orden de locks en todo
+// el archivo: provenanceMutex -> pendingMutex (nunca al revés).
+//
+// Origen: PROFILE (panel / perfil aplicado), BRAIN (cerebro, sus 7
+// campos), SOCKET (herramienta externa por socket), SYSTEM (el sistema:
+// EffectsOffTransition neutro, vigilante). UNKNOWN = nadie lo ha puesto
+// todavía (o su override por socket se borró explícitamente).
+enum class PerceptualSender : int32_t {
+    kUnknown = -1, kProfile = 0, kBrain = 1, kSocket = 2, kSystem = 3, kRestore = 4
+};
+inline const char* perceptualSenderName(PerceptualSender s) noexcept {
+    switch (s) {
+        case PerceptualSender::kProfile: return "profile";
+        case PerceptualSender::kBrain: return "brain";
+        case PerceptualSender::kSocket: return "socket";
+        case PerceptualSender::kSystem: return "system";
+        case PerceptualSender::kRestore: return "restore";
+        default: return "unknown";
+    }
+}
+enum class PerceptualFieldOrigin : uint8_t {
+    kUnknown = 0, kProfile = 1, kBrain = 2, kSocket = 3, kSystem = 4
+};
+inline const char* perceptualFieldOriginName(PerceptualFieldOrigin o) noexcept {
+    switch (o) {
+        case PerceptualFieldOrigin::kProfile: return "profile";
+        case PerceptualFieldOrigin::kBrain: return "brain";
+        case PerceptualFieldOrigin::kSocket: return "socket";
+        case PerceptualFieldOrigin::kSystem: return "system";
+        default: return "unknown";
+    }
+}
+
+// Tabla de campos con procedencia: los campos del panel / cerebro /
+// socket que el daemon protege por origen. Cada fila: (id, miembro de
+// PendingPerceptual, clave JSON que usa la app, es campo del cerebro).
+// Los 7 del cerebro son los que despacha dispatchDecision (width /
+// compressor / exciter + exciterRed / highCut / loudnessTarget /
+// antiDolby); el resto son los sliders del panel y los campos que Esse
+// mueve por socket (ORBE/HOLOS, npEqClass, outputMode). Los ~90 campos
+// restantes de PendingPerceptual NO tienen procedencia por campo: siguen
+// con last-writer-wins + remitente registrado (H5, V-1).
+#define IVANNA_TRACKED_PERCEPTUAL_FIELDS \
+    X(kSpatialWidth, spatialWidth, "spatialWidth", true) \
+    X(kCompressor, compressor, "compressor", true) \
+    X(kHarmonicGain, harmonicGain, "harmonicGain", true) \
+    X(kExciterRed, exciterRed, "exciterRed", true) \
+    X(kHighCutHz, highCutHz, "highCutHz", true) \
+    X(kLoudnessTarget, loudnessTarget, "loudnessTarget", true) \
+    X(kAntiDolby, antiDolby, "antiDolby", true) \
+    X(kOrbeAmount, orbeAmount, "orbeAmount", false) \
+    X(kOrbeSpread, orbeSpread, "orbeSpread", false) \
+    X(kOrbeProximityDb, orbeProximityDb, "orbeProximityDb", false) \
+    X(kOrbeDiffuse, orbeDiffuse, "orbeDiffuse", false) \
+    X(kOrbeDistanceM, orbeDistanceM, "orbeDistanceM", false) \
+    X(kHolosAmount, holosAmount, "holosAmount", false) \
+    X(kHolosSpread, holosSpread, "holosSpread", false) \
+    X(kHolosProximityDb, holosProximityDb, "holosProximityDb", false) \
+    X(kHolosDiffuse, holosDiffuse, "holosDiffuse", false) \
+    X(kHolosHarmonics, holosHarmonics, "holosHarmonics", false) \
+    X(kHolosDistanceM, holosDistanceM, "holosDistanceM", false) \
+    X(kOmniAmount, omniAmount, "omniAmount", false) \
+    X(kNeuroAdaptation, neuroAdaptation, "neuroAdaptation", false) \
+    X(kHyperAmount, hyperAmount, "hyperAmount", false) \
+    X(kVolterraEnabled, volterraEnabled, "volterraEnabled", false) \
+    X(kNpAmount, npAmount, "npAmount", false) \
+    X(kNpEqClass, npEqClass, "npEqClass", false) \
+    X(kNpAzDeg, npAzDeg, "npAzDeg", false) \
+    X(kConsvAmount, consvAmount, "consvAmount", false) \
+    X(kConsvEnergyCap, consvEnergyCap, "consvEnergyCap", false) \
+    X(kFusedAzimuthDeg, fusedAzimuthDeg, "azimuthDeg", false) \
+    X(kFusedTrimDb, fusedTrimDb, "trimDb", false) \
+    X(kFusedLoudnessComp, fusedLoudnessComp, "loudnessComp", false) \
+    X(kFusedDynSafety, fusedDynSafety, "dynSafety", false) \
+    X(kFusedHrtfWet, fusedHrtfWet, "hrtfWet", false) \
+    X(kOutputMode, outputMode, "outputMode", false) \
+    X(kUpmixingEnabled, upmixingEnabled, "upmixingEnabled", false) \
+    X(kUpmixingImmersivity, upmixingImmersivity, "upmixingImmersivity", false) \
+    X(kHolosEqLow, holosEqLow, "holosEqLow", false) \
+    X(kHolosEqMid, holosEqMid, "holosEqMid", false) \
+    X(kHolosEqHigh, holosEqHigh, "holosEqHigh", false) \
+    X(kHolosEqPresence, holosEqPresence, "holosEqPresence", false) \
+    X(kMasterBypass, masterBypass, "masterBypass", false)
+
+enum class PerceptualFieldId : uint8_t {
+#define X(id, member, key, brain) id,
+    IVANNA_TRACKED_PERCEPTUAL_FIELDS
+#undef X
+    kCount
+};
+inline constexpr size_t kPerceptualTrackedFieldCount =
+    static_cast<size_t>(PerceptualFieldId::kCount);
+
+inline const char* perceptualFieldJsonKey(PerceptualFieldId id) noexcept {
+    switch (id) {
+#define X(id, member, key, brain) case PerceptualFieldId::id: return key;
+        IVANNA_TRACKED_PERCEPTUAL_FIELDS
+#undef X
+        default: return "?";
+    }
+}
+inline bool perceptualFieldIsBrain(PerceptualFieldId id) noexcept {
+    switch (id) {
+#define X(id, member, key, brain) case PerceptualFieldId::id: return brain;
+        IVANNA_TRACKED_PERCEPTUAL_FIELDS
+#undef X
+        default: return false;
+    }
+}
+inline float pendingPerceptualFieldValue(const PendingPerceptual& p,
+                                         PerceptualFieldId id) noexcept {
+    switch (id) {
+#define X(id, member, key, brain) case PerceptualFieldId::id: return p.member;
+        IVANNA_TRACKED_PERCEPTUAL_FIELDS
+#undef X
+        default: return std::numeric_limits<float>::quiet_NaN();
+    }
+}
+// Ausente = NaN = no tocar (el merge «ausente = se conserva» no cambia):
+// soltar un campo del PendingPerceptual parseado es como si la app no lo
+// hubiera enviado.
+inline void pendingPerceptualFieldDrop(PendingPerceptual& p,
+                                       PerceptualFieldId id) noexcept {
+    switch (id) {
+#define X(id, member, key, brain) \
+    case PerceptualFieldId::id: p.member = std::numeric_limits<float>::quiet_NaN(); break;
+        IVANNA_TRACKED_PERCEPTUAL_FIELDS
+#undef X
+        default: break;
+    }
+}
+// ¿El comando trae SOLO campos del cerebro (y al menos uno)? Así se
+// reconoce el despacho del cerebro sin que la app marque "sender":
+// despacha exactamente sus 7 campos; el panel y el restore traen el mapa
+// completo (con campos que no son del cerebro). Los campos NO seguidos no
+// cuentan: un comando con un campo del cerebro + uno no seguido no es
+// solo-cerebro.
+inline bool pendingPerceptualOnlyBrainFields(const PendingPerceptual& p) noexcept {
+    bool anyBrain = false;
+    for (size_t i = 0; i < kPerceptualTrackedFieldCount; ++i) {
+        const auto id = static_cast<PerceptualFieldId>(i);
+        if (std::isnan(pendingPerceptualFieldValue(p, id))) continue;
+        if (!perceptualFieldIsBrain(id)) return false;
+        anyBrain = true;
+    }
+    return anyBrain;
+}
+// ¿La clave JSON `key` está en la lista "changed" del comando
+// (["orbeAmount", ...])? La app la manda cuando el usuario mueve un
+// deslizador: es la marca precisa de "este campo sí lo movió el usuario"
+// (sin ella, el daemon usa la comparación de valor contra el último del
+// panel). Búsqueda por clave entrecomillada exacta, sin parsear JSON.
+inline bool perceptualChangedContains(const std::string& req, const char* key) noexcept {
+    const std::size_t at = req.find("\"changed\"");
+    if (at == std::string::npos) return false;
+    const std::size_t open = req.find('[', at);
+    const std::size_t close = (open == std::string::npos)
+        ? std::string::npos : req.find(']', open);
+    if (open == std::string::npos || close == std::string::npos) return false;
+    const std::string quoted = std::string("\"") + key + "\"";
+    return req.find(quoted, open) != std::string::npos &&
+           req.find(quoted, open) < close;
+}
+
+struct FieldProvenance {
+    PerceptualFieldOrigin origin = PerceptualFieldOrigin::kUnknown;
+    uint64_t profileGen = 0;    // generación de perfil vigente al escribir
+    uint64_t timestampMs = 0;   // CLOCK_MONOTONIC al escribir
+    float lastProfileValue = 0.0f;  // último valor que afirmó el PERFIL
+    bool hasLastProfileValue = false;
+};
+
+struct PerceptualProvenance {
+    FieldProvenance fields[kPerceptualTrackedFieldCount];
+    void noteWrite(PerceptualFieldId id, PerceptualFieldOrigin origin,
+                   uint64_t profileGen, uint64_t nowMs) noexcept {
+        auto& f = fields[static_cast<size_t>(id)];
+        f.origin = origin;
+        f.profileGen = profileGen;
+        f.timestampMs = nowMs;
+    }
+    void noteProfileValue(PerceptualFieldId id, float v) noexcept {
+        auto& f = fields[static_cast<size_t>(id)];
+        f.lastProfileValue = v;
+        f.hasLastProfileValue = true;
+    }
+    // Borrado explícito de overrides por socket (CLEAR_SOCKET_OVERRIDES o
+    // flag en SET_PERCEPTUAL_STATE): el origen vuelve a UNKNOWN; los
+    // VALORES se quedan hasta que el panel o el perfil los re-empuje (el
+    // daemon no conoce el valor del perfil para restaurarlo). Devuelve
+    // cuántos campos se borraron.
+    uint64_t clearSocketOverrides(uint64_t nowMs) noexcept {
+        uint64_t n = 0;
+        for (auto& f : fields) {
+            if (f.origin == PerceptualFieldOrigin::kSocket) {
+                f.origin = PerceptualFieldOrigin::kUnknown;
+                f.timestampMs = nowMs;
+                ++n;
+            }
+        }
+        return n;
+    }
+};
+
 struct CommandPlaneState {
     std::atomic<int32_t> sessionId{0};
     std::atomic<uint64_t> sessionGen{0};
@@ -300,6 +515,39 @@ struct CommandPlaneState {
     // GET_STATUS para que el doctor distinga "neutro por diseño" de
     // "neutro porque la app no publicó".
     mutable std::atomic<uint64_t> perceptualGen{0};
+
+    // 2.5.531, ítem 1: procedencia por campo + generación de perfil +
+    // remitente del último SET_PERCEPTUAL_STATE (V-1). La procedencia la
+    // protege provenanceMutex (NO pendingMutex: ver el bloque de arriba).
+    // profileGen sube SOLO cuando el usuario APLICA un perfil (restaurar
+    // NO es aplicar); brainMode recuerda el último modo que mandó la app
+    // (0 auto, 1 manual; default auto = fail-closed: el cerebro es el
+    // único escritor de sus 7 campos).
+    mutable std::mutex provenanceMutex;
+    mutable PerceptualProvenance provenance;
+    mutable std::atomic<uint64_t> profileGen{0};
+    mutable std::atomic<int> brainMode{0};
+    // 2.5.531, ítem 4: sesión propia de la app (SET_OWN_SESSION o campo
+    // ownSessionId en SET_PERCEPTUAL_STATE). 0 = aún no publicada.
+    mutable std::atomic<int32_t> ownSessionId{0};
+    mutable std::atomic<uint64_t> ownSessionGen{0};
+    // 2.5.531, ítem 3: espejo de telemetría del efecto (lo escribe el
+    // bucle principal desde EffectTelemetryMirror; rms/peak en -1.0 =
+    // sin espejo todavía; lpcConfidence en -1.0 = sin frame LPC).
+    mutable std::atomic<float> telemetryRms{-1.0f};
+    mutable std::atomic<float> telemetryPeak{-1.0f};
+    mutable std::atomic<int32_t> telemetrySessionId{0};
+    mutable std::atomic<uint64_t> telemetryGeneration{0};
+    mutable std::atomic<float> telemetryLpcConfidence{-1.0f};
+    mutable std::atomic<int32_t> telemetryLpcSessionId{0};
+    mutable std::atomic<uint64_t> telemetryLpcGeneration{0};
+    // 2.5.531, ítem 1 (V-1): último SET_PERCEPTUAL_STATE. lastSetSender:
+    // -1 nunca, 0 profile, 1 brain, 2 socket, 3 system, 4 restore.
+    mutable std::atomic<int32_t> lastSetSender{-1};
+    mutable std::atomic<uint64_t> lastSetProfileGen{0};
+    mutable std::atomic<uint64_t> lastSetBrainRejected{0};
+    mutable std::atomic<uint64_t> lastSetSocketSkipped{0};
+    mutable std::atomic<uint64_t> lastSetTimestampMs{0};
 
     // HCR (v2.5.522, relevo Ruta B): stash HCR pendiente + deseado
     // acumulado (misma disciplina que el perceptual: el hilo solo
@@ -591,6 +839,141 @@ inline bool copyDesiredPerceptual(const CommandPlaneState& st,
     return true;
 }
 
+// ── FILTRO DE PROCEDENCIA (2.5.531, ítem 1) ────────────────────────────────
+// Aplica las reglas de autoridad a un SET_PERCEPTUAL_STATE ya parseado,
+// ANTES del stash. Los campos que la regla rechaza se sueltan (NaN: como
+// si la app no los hubiera enviado; el merge «ausente = se conserva» no
+// cambia). Corre bajo provenanceMutex; NO toma pendingMutex (el stash lo
+// toma después, ya con el filtro liberado).
+//
+// Reglas:
+//   R1 (cerebro único escritor): en AUTO, solo el remitente BRAIN puede
+//       escribir los 7 campos del cerebro. Cualquier otro remitente los
+//       pierde (se cuentan en brainRejected). En MANUAL cualquiera puede.
+//   R2 (el socket sobrevive): un campo con origen SOCKET no lo pisa un
+//       empuje del panel / restore, salvo (a) que el usuario moviera ESE
+//       deslizador, (b) aplicación de otro perfil, (c) borrado explícito.
+//       (a) se detecta por la lista "changed" de la app, o porque el
+//       valor difiere del último que afirmó el panel (un re-empuje trae
+//       el mismo valor que el panel ya tenía). El empuje del SISTEMA
+//       (neutro de encendido/apagado) NUNCA pisa un override por socket:
+//       el silencio lo hace masterBypass; los valores se quedan para el
+//       re-encendido.
+//   R3 (aplicar mata overrides): con profileApply, los campos del perfil
+//       en el comando ganan sobre los overrides por socket y la
+//       generación de perfil sube (solo al aplicar; restaurar no sube).
+//   masterBypass es campo de MODO (encender/apagar), no un deslizador:
+//       la R2 no lo protege (el neutro del sistema siempre lo escribe).
+struct PerceptualFilterStats {
+    uint64_t brainRejected = 0;
+    uint64_t socketSkipped = 0;
+    uint64_t applied = 0;
+    uint64_t cleared = 0;
+    uint64_t profileGen = 0;  // generación de perfil vigente tras el comando
+};
+
+inline PerceptualFilterStats filterPerceptualByProvenance(
+    const CommandPlaneState& st, PendingPerceptual& p,
+    PerceptualSender sender, int brainModeSpecified,
+    bool profileApply, bool clearSocket, const std::string& req,
+    uint64_t nowMs) noexcept {
+    PerceptualFilterStats stats{};
+    // El modo que manda la app es autoritativo y se recuerda; un comando
+    // por socket puede traerlo explícito para ESE comando, pero no cambia
+    // el recordado.
+    if ((sender == PerceptualSender::kBrain ||
+         sender == PerceptualSender::kProfile) &&
+        brainModeSpecified >= 0) {
+        st.brainMode.store(brainModeSpecified, std::memory_order_relaxed);
+    }
+    const int effectiveMode = (brainModeSpecified >= 0)
+        ? brainModeSpecified
+        : st.brainMode.load(std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lk(st.provenanceMutex);
+        if (clearSocket) {
+            stats.cleared = st.provenance.clearSocketOverrides(nowMs);
+        }
+        // R3: aplicar un perfil sube la generación (solo al aplicar).
+        // Se sube antes del bucle para que los campos aplicados queden
+        // marcados con la generación nueva; un apply que no aplicara
+        // ningún campo (solo campos del cerebro en AUTO) subiría igual
+        // la generación: marca el intento de aplicar, no un cambio.
+        uint64_t gen = st.profileGen.load(std::memory_order_relaxed);
+        if (profileApply && p.any()) {
+            gen = st.profileGen.fetch_add(1, std::memory_order_relaxed) + 1;
+        }
+        stats.profileGen = gen;
+        const auto originFor = [](PerceptualSender s) {
+            switch (s) {
+                case PerceptualSender::kBrain: return PerceptualFieldOrigin::kBrain;
+                case PerceptualSender::kSocket: return PerceptualFieldOrigin::kSocket;
+                case PerceptualSender::kSystem: return PerceptualFieldOrigin::kSystem;
+                case PerceptualSender::kRestore: return PerceptualFieldOrigin::kProfile;
+                default: return PerceptualFieldOrigin::kProfile;
+            }
+        };
+        const PerceptualFieldOrigin origin = originFor(sender);
+        for (size_t i = 0; i < kPerceptualTrackedFieldCount; ++i) {
+            const auto id = static_cast<PerceptualFieldId>(i);
+            const float v = pendingPerceptualFieldValue(p, id);
+            if (std::isnan(v)) continue;
+            auto& prov = st.provenance.fields[i];
+            // R1: el cerebro es el único escritor de sus 7 campos en AUTO.
+            if (perceptualFieldIsBrain(id) && sender != PerceptualSender::kBrain &&
+                effectiveMode == 0) {
+                pendingPerceptualFieldDrop(p, id);
+                ++stats.brainRejected;
+                continue;
+            }
+            // R2: el socket sobrevive (masterBypass exento: es modo).
+            if (id != PerceptualFieldId::kMasterBypass &&
+                prov.origin == PerceptualFieldOrigin::kSocket && !profileApply) {
+                if (sender == PerceptualSender::kSystem) {
+                    pendingPerceptualFieldDrop(p, id);
+                    ++stats.socketSkipped;
+                    continue;
+                }
+                if (sender == PerceptualSender::kProfile ||
+                    sender == PerceptualSender::kRestore) {
+                    const char* key = perceptualFieldJsonKey(id);
+                    const bool userMoved = perceptualChangedContains(req, key);
+                    const bool valueDiffers = !prov.hasLastProfileValue ||
+                                              v != prov.lastProfileValue;
+                    if (!userMoved && !valueDiffers) {
+                        pendingPerceptualFieldDrop(p, id);
+                        ++stats.socketSkipped;
+                        continue;
+                    }
+                }
+            }
+            // El campo se aplica: anota origen + generación + marca, y si
+            // lo afirmó el panel/restore, su valor es la nueva referencia
+            // contra la que se compara el próximo re-empuje.
+            st.provenance.noteWrite(id, origin, gen, nowMs);
+            if (sender == PerceptualSender::kProfile ||
+                sender == PerceptualSender::kRestore) {
+                st.provenance.noteProfileValue(id, v);
+            }
+            ++stats.applied;
+        }
+    }
+    // V-1: remitente + generación + rechazos del último SET (los
+    // contadores son totales acumulados, no solo de este comando).
+    st.lastSetSender.store(static_cast<int32_t>(sender), std::memory_order_relaxed);
+    st.lastSetProfileGen.store(stats.profileGen, std::memory_order_relaxed);
+    if (stats.brainRejected > 0) {
+        st.lastSetBrainRejected.fetch_add(stats.brainRejected,
+                                          std::memory_order_relaxed);
+    }
+    if (stats.socketSkipped > 0) {
+        st.lastSetSocketSkipped.fetch_add(stats.socketSkipped,
+                                          std::memory_order_relaxed);
+    }
+    st.lastSetTimestampMs.store(nowMs, std::memory_order_relaxed);
+    return stats;
+}
+
 // ── HCR (v2.5.522, relevo Ruta B) ────────────────────────────────────────────
 // Stash de un SET_HCR_CONTROLS (merge por campo presente; la generación
 // es hcrGen, independiente de perceptualGen). Los valores ya vienen
@@ -694,6 +1077,16 @@ inline void clearOnAppExit(const CommandPlaneState& st) noexcept {
     st.desiredPerceptual = PendingPerceptual{};
     std::lock_guard<std::mutex> hcrLk(st.pendingHcrMutex);
     st.desiredHcr = PendingHcr{};
+}
+
+// 2.5.531, ítem 1: al morir la app, la procedencia se resetea con el
+// deseado (los valores ya no existen; un override por socket de una app
+// muerta no debe sobrevivir al reinicio). Función aparte de
+// clearOnAppExit (sin anidar locks: toma SOLO provenanceMutex; el bucle
+// la llama justo después de clearOnAppExit).
+inline void resetPerceptualProvenanceOnAppExit(const CommandPlaneState& st) noexcept {
+    std::lock_guard<std::mutex> lk(st.provenanceMutex);
+    st.provenance = PerceptualProvenance{};
 }
 
 // Texto de estado para GET_STATUS, derivado del veredicto del cerebro.
@@ -887,10 +1280,13 @@ inline void parseHcrControls(const std::string& req,
                            static_cast<uint32_t>(hcr::HcrBassManagement::kAuto),
                            static_cast<uint32_t>(hcr::HcrBassManagement::kManual),
                            kHcrBassManagement);
-    // preferenceLearning / transducerGuard / profileGeneration los fija el
-    // contrato (sanitize fuerza guard=1, learning=0); no se aceptan por
-    // socket: un cliente no puede desactivar el guarda ni inventar un
-    // perfil.
+    // 2.5.531: `learning` SÍ se acepta (control 28, A/B explícito y
+    // reversible; la app lo envía en el JSON HCR). sanitize() ya no lo
+    // fuerza a 0: solo lo normaliza a 0/1. transducerGuard y
+    // profileGeneration los sigue fijando el contrato (sanitize fuerza
+    // guard=1; un cliente no puede desactivar el guarda ni inventar un
+    // perfil): no se aceptan por socket.
+    out.preferenceLearning = u(num("learning"), 0u, 1u, kHcrPreferenceLearning);
     const float pl = num("profileLevel");
     profileLevelOut = std::isnan(pl) ? 0u
         : (pl < 0.0f ? 0u : (pl > 4.0f ? 4u : static_cast<uint32_t>(pl)));
@@ -977,6 +1373,14 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
     // H5: último escritor del estado perceptual (-1 = nadie escribió aún).
     const int32_t lwUid = st.lastWriterUid.load(std::memory_order_relaxed);
     const int32_t lwPid = st.lastWriterPid.load(std::memory_order_relaxed);
+    // 2.5.531, ítem 1 (V-1) + ítem 4: remitente del último SET, generación
+    // de perfil, rechazos acumulados y sesión propia de la app. Campos
+    // aditivos: el parse Kotlin los ignora si no los conoce.
+    const int32_t lastSender = st.lastSetSender.load(std::memory_order_relaxed);
+    const uint64_t profGen = st.profileGen.load(std::memory_order_relaxed);
+    const uint64_t brainRej = st.lastSetBrainRejected.load(std::memory_order_relaxed);
+    const uint64_t sockSkip = st.lastSetSocketSkipped.load(std::memory_order_relaxed);
+    const int32_t ownSid = st.ownSessionId.load(std::memory_order_relaxed);
     // 528 (ítem 2): espejo del vigilante de re-enganche (lo escribe el
     // bucle principal; 0/false = nunca pulsó / sin parada). Campos aditivos:
     // ningún campo existente cambia y el parse Kotlin los ignora si no los
@@ -1004,6 +1408,9 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
         "\"discovered_session_package\":\"%s\",\"foreground_package\":\"%s\","
         "\"snapshot_generation\":%llu,\"perceptual_generation\":%llu,"
         "\"orbe_amount\":%.3f,\"holos_amount\":%.3f,"
+        "\"own_session_id\":%d,\"profile_generation\":%llu,"
+        "\"last_set_sender\":\"%s\",\"brain_rejected_total\":%llu,"
+        "\"socket_skipped_total\":%llu,"
         "\"reengage_pulses\":%llu,\"last_reengage_ms\":%llu,"
         "\"reengage_state\":\"%s\",\"reengage_no_effect_ms\":%llu,"
         "\"uptime_ms\":%llu,\"clients_served\":%llu}",
@@ -1019,6 +1426,9 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
         sessionPkg.c_str(), foregroundPkg.c_str(),
         (unsigned long long)snapGen, (unsigned long long)percGen,
         static_cast<double>(orbeAmt), static_cast<double>(holosAmt),
+        static_cast<int>(ownSid), (unsigned long long)profGen,
+        perceptualSenderName(static_cast<PerceptualSender>(lastSender)),
+        (unsigned long long)brainRej, (unsigned long long)sockSkip,
         (unsigned long long)reengPulses, (unsigned long long)reengLastMs,
         reengageStateName(static_cast<ReengageState>(reengState)),
         (unsigned long long)reengNoEffectMs,
@@ -1062,6 +1472,19 @@ inline std::string buildTelemetryReply(const CommandPlaneState& st) noexcept {
     const uint64_t reengLastMs = st.reengageLastPulseMs.load(std::memory_order_relaxed);
     const int reengState = st.reengageState.load(std::memory_order_relaxed);
     const uint64_t reengNoEffectMs = st.reengageNoEffectMs.load(std::memory_order_relaxed);
+    // 2.5.531, ítem 3 (V-6): niveles del espejo del efecto (lo escribe el
+    // bucle principal desde EffectTelemetryMirror). rms/peak en -1.0 =
+    // sin espejo todavía (el -1 es el centinela honesto, como temp y
+    // latencia); 0.0 con espejo = silencio medido, no ausencia de dato.
+    // lpc_confidence en -1.0 = sin frame LPC (la tarjeta usa el modelo
+    // del efecto solo cuando el puente está inactivo y suena una ruta).
+    const float telRms = st.telemetryRms.load(std::memory_order_relaxed);
+    const float telPeak = st.telemetryPeak.load(std::memory_order_relaxed);
+    const int32_t telSid = st.telemetrySessionId.load(std::memory_order_relaxed);
+    const uint64_t telGen = st.telemetryGeneration.load(std::memory_order_relaxed);
+    const float telLpcConf = st.telemetryLpcConfidence.load(std::memory_order_relaxed);
+    const int32_t telLpcSid = st.telemetryLpcSessionId.load(std::memory_order_relaxed);
+    const uint64_t telLpcGen = st.telemetryLpcGeneration.load(std::memory_order_relaxed);
     PendingPerceptual desired;
     const bool haveDesired = copyDesiredPerceptual(st, desired);
     const int bypass = (haveDesired && !std::isnan(desired.masterBypass) &&
@@ -1088,11 +1511,14 @@ inline std::string buildTelemetryReply(const CommandPlaneState& st) noexcept {
             }
         }
     }
-    char buf[768];
+    char buf[1024];
     std::snprintf(buf, sizeof(buf),
         "{\"ok\":true,\"command\":\"GET_TELEMETRY\",\"temp\":-1.0,\"latency\":-1.0,"
         "\"frames\":%lld,\"bypass\":%d,\"samplerate\":%lld,\"version\":\"unknown\","
         "\"generation\":%llu,\"status\":\"%s\",\"discovered_session_id\":%d,"
+        "\"rms\":%.4f,\"peak\":%.4f,\"telemetry_session_id\":%d,"
+        "\"telemetry_generation\":%llu,"
+        "\"lpc_confidence\":%.4f,\"lpc_session_id\":%d,\"lpc_generation\":%llu,"
         "\"reengage_pulses\":%llu,\"last_reengage_ms\":%llu,"
         "\"reengage_state\":\"%s\",\"reengage_no_effect_ms\":%llu,"
         "\"clients_served\":%llu}",
@@ -1100,11 +1526,85 @@ inline std::string buildTelemetryReply(const CommandPlaneState& st) noexcept {
         static_cast<long long>(samplerate),
         (unsigned long long)snapGen, verdictStatus(verdict),
         static_cast<int>(sid),
+        static_cast<double>(telRms), static_cast<double>(telPeak),
+        static_cast<int>(telSid), (unsigned long long)telGen,
+        static_cast<double>(telLpcConf), static_cast<int>(telLpcSid),
+        (unsigned long long)telLpcGen,
         (unsigned long long)reengPulses, (unsigned long long)reengLastMs,
         reengageStateName(static_cast<ReengageState>(reengState)),
         (unsigned long long)reengNoEffectMs,
         (unsigned long long)clients);
     return std::string(buf);
+}
+
+// GET_EFFECTIVE_STATE (2.5.531, ítem 2): valores fusionados vigentes +
+// origen por campo + generación de perfil + remitente del último SET +
+// modelo LPC del espejo. Solo los 40 campos seguidos; ausente = null.
+// La procedencia y el deseado se leen en dos pasos (sin anidar locks:
+// copyDesiredPerceptual suelta pendingMutex antes de tomar
+// provenanceMutex): un SET entre medias puede dejar un valor con el
+// origen anterior; es un reply de estado, no una transacción.
+inline std::string buildEffectiveStateReply(const CommandPlaneState& st) {
+    PendingPerceptual desired;
+    const bool haveDesired = copyDesiredPerceptual(st, desired);
+    std::string out;
+    out += "{\"ok\":true,\"command\":\"GET_EFFECTIVE_STATE\",\"generation\":";
+    out += std::to_string(st.perceptualGen.load(std::memory_order_relaxed));
+    out += ",\"profile_generation\":";
+    out += std::to_string(st.profileGen.load(std::memory_order_relaxed));
+    const int32_t sender = st.lastSetSender.load(std::memory_order_relaxed);
+    out += ",\"last_set_sender\":\"";
+    out += perceptualSenderName(static_cast<PerceptualSender>(sender));
+    out += "\",\"brain_mode\":\"";
+    out += (st.brainMode.load(std::memory_order_relaxed) == 1) ? "manual" : "auto";
+    out += "\",\"brain_rejected_total\":";
+    out += std::to_string(st.lastSetBrainRejected.load(std::memory_order_relaxed));
+    out += ",\"socket_skipped_total\":";
+    out += std::to_string(st.lastSetSocketSkipped.load(std::memory_order_relaxed));
+    out += ",\"own_session_id\":";
+    out += std::to_string(st.ownSessionId.load(std::memory_order_relaxed));
+    // LPC del espejo (ítem 5, criterio de Esse 23:52): confianza -1 =
+    // sin frame; con el puente inactivo, el modelo lo da el analizador
+    // del efecto (Ruta B). La tarjeta nunca debe decir «sin modelo
+    // fiable» mientras una ruta suena: el frame llega fresco del efecto
+    // mientras suena y se enfría a los 2000 ms de silencio.
+    out += ",\"lpc_confidence\":";
+    {
+        char tmp[32];
+        std::snprintf(tmp, sizeof(tmp), "%.4f",
+            static_cast<double>(st.telemetryLpcConfidence.load(std::memory_order_relaxed)));
+        out += tmp;
+    }
+    out += ",\"lpc_session_id\":";
+    out += std::to_string(st.telemetryLpcSessionId.load(std::memory_order_relaxed));
+    out += ",\"fields\":{";
+    std::lock_guard<std::mutex> lk(st.provenanceMutex);
+    for (size_t i = 0; i < kPerceptualTrackedFieldCount; ++i) {
+        const auto id = static_cast<PerceptualFieldId>(i);
+        const auto& prov = st.provenance.fields[i];
+        if (i != 0) out += ",";
+        out += "\"";
+        out += perceptualFieldJsonKey(id);
+        out += "\":{\"value\":";
+        const float v = haveDesired ? pendingPerceptualFieldValue(desired, id)
+                                    : std::numeric_limits<float>::quiet_NaN();
+        if (std::isnan(v)) {
+            out += "null";
+        } else {
+            char tmp[32];
+            std::snprintf(tmp, sizeof(tmp), "%.4f", static_cast<double>(v));
+            out += tmp;
+        }
+        out += ",\"origin\":\"";
+        out += perceptualFieldOriginName(prov.origin);
+        out += "\",\"profile_gen\":";
+        out += std::to_string(prov.profileGen);
+        out += ",\"timestamp_ms\":";
+        out += std::to_string(prov.timestampMs);
+        out += "}";
+    }
+    out += "}}";
+    return out;
 }
 
 // GET_REENGAGE_STATUS (528, ítem 2, SOLO LECTURA): estado completo del
@@ -1203,13 +1703,22 @@ inline std::string buildHcrStatusReply(const CommandPlaneState& st) noexcept {
     const bool aproxProfile = published && desired.aproxProfile;
     const bool aproxCurvatureAllowed =
         published && desired.aproxCurvatureAllowed;
-    char buf[560];
+    // 2.5.531: preferenceLearning/transducerGuard, para verificar el
+    // contrato del control 28 (learning aceptado, guard=1 siempre). Sin
+    // HCR recibido, los valores del contrato por defecto (learning 0,
+    // guard 1).
+    const uint32_t preferenceLearning =
+        published ? desired.controls.preferenceLearning : 0u;
+    const uint32_t transducerGuard =
+        published ? desired.controls.transducerGuard : 1u;
+    char buf[640];
     std::snprintf(buf, sizeof(buf),
         "{\"ok\":true,\"command\":\"GET_HCR_STATUS\",\"generation\":%llu,"
         "\"received_generation\":%llu,\"published_generation\":%llu,"
         "\"published\":%s,\"enabled\":%s,\"mode\":%u,\"temporalMix\":%.4f,"
         "\"profileLevel\":%u,\"trajectoryConfidence\":%.4f,"
         "\"aproxProfile\":%s,\"aproxCurvatureAllowed\":%s,"
+        "\"preferenceLearning\":%u,\"transducerGuard\":%u,"
         "\"bus_writer_open\":%s,\"pending\":%s}",
         (unsigned long long)st.hcrGen.load(std::memory_order_relaxed),
         (unsigned long long)st.hcrGen.load(std::memory_order_relaxed),
@@ -1222,6 +1731,8 @@ inline std::string buildHcrStatusReply(const CommandPlaneState& st) noexcept {
         static_cast<double>(trajectoryConfidence),
         aproxProfile ? "true" : "false",
         aproxCurvatureAllowed ? "true" : "false",
+        preferenceLearning,
+        transducerGuard,
         st.hcrBusWriterOpen.load(std::memory_order_relaxed) ? "true" : "false",
         hcrHasPending(st) ? "true" : "false");
     return std::string(buf);
@@ -1413,9 +1924,10 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
     // (root ya posee el secreto). Las lecturas (HELLO / PING / GET_*)
     // siguen solo con UID. Sin secreto configurado, el gate está inactivo
     // (comportamiento 512: los tests host sin secreto no se ven afectados).
+    // 2.5.531: CLEAR_SOCKET_OVERRIDES también muta (borra protección).
     const bool mutating =
         action.rfind("SET_", 0) == 0 || action.rfind("SEND_", 0) == 0 ||
-        action.rfind("PUSH_", 0) == 0;
+        action.rfind("PUSH_", 0) == 0 || action == "CLEAR_SOCKET_OVERRIDES";
     if (mutating && !st.authSecretHex.empty() && peerUid != 0 &&
         !(peerPid > 0 && isAuthenticatedPid(st, peerPid))) {
         return std::string("{\"ok\":false,\"error\":\"auth_required\"}");
@@ -1916,7 +2428,49 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
         // la trae buildFusedPerceptualFields). Se guarda como deseada y la
         // aplica el próximo SET_HEAD_POSE (ver headPoseParallaxScale).
         p.parallaxAmount = num("parallaxAmount");
-        if (!p.any()) {
+        // 2.5.531, ítem 1/4: remitente, modo del cerebro, aplicar perfil,
+        // borrado de overrides y sesión propia viajan en el mismo JSON.
+        // Sin "sender" explícito se infiere: root/shell = socket (las
+        // herramientas externas); solo campos del cerebro = brain (el
+        // cerebro despacha exactamente sus 7 campos; el panel y el
+        // restore traen el mapa completo); resto = profile.
+        PerceptualSender sender = PerceptualSender::kProfile;
+        {
+            std::string senderName;
+            if (jsonString(req, "sender", senderName)) {
+                if (senderName == "brain") sender = PerceptualSender::kBrain;
+                else if (senderName == "socket") sender = PerceptualSender::kSocket;
+                else if (senderName == "system") sender = PerceptualSender::kSystem;
+                else if (senderName == "restore") sender = PerceptualSender::kRestore;
+                else sender = PerceptualSender::kProfile;
+            } else if (peerUid == 0 || peerUid == 2000) {
+                sender = PerceptualSender::kSocket;
+            } else if (pendingPerceptualOnlyBrainFields(p)) {
+                sender = PerceptualSender::kBrain;
+            }
+        }
+        int brainModeSpecified = -1;
+        {
+            std::string modeName;
+            if (jsonString(req, "brainMode", modeName)) {
+                brainModeSpecified = (modeName == "manual") ? 1 : 0;
+            }
+        }
+        const float profileApplyF = num("profileApply");
+        const bool profileApply = !std::isnan(profileApplyF) && profileApplyF >= 0.5f;
+        const float clearF = num("clearSocketOverrides");
+        const bool clearSocket = !std::isnan(clearF) && clearF >= 0.5f;
+        // Sesión propia de la app (ítem 4): no es un campo perceptual;
+        // se guarda aparte y el bucle la estampa en el snapshot.
+        const float ownSid = num("ownSessionId");
+        bool didOwnSession = false;
+        if (!std::isnan(ownSid) && ownSid >= 1.0f && ownSid <= 2147483647.0f) {
+            st.ownSessionId.store(static_cast<int32_t>(ownSid),
+                                  std::memory_order_relaxed);
+            st.ownSessionGen.fetch_add(1, std::memory_order_relaxed);
+            didOwnSession = true;
+        }
+        if (!p.any() && !didOwnSession && !profileApply && !clearSocket) {
             char buf[192];
             std::snprintf(buf, sizeof(buf),
                 "{\"ok\":true,\"command\":\"%s\",\"status\":\"no_fields\",\"generation\":%llu}",
@@ -1924,13 +2478,78 @@ inline std::string handleCommand(const std::string& req, const CommandPlaneState
                 (unsigned long long)st.perceptualGen.load(std::memory_order_relaxed));
             return std::string(buf);
         }
-        stashPendingPerceptual(st, p, peerUid, peerPid);
-        char buf[256];
+        const PerceptualFilterStats fstats = filterPerceptualByProvenance(
+            st, p, sender, brainModeSpecified, profileApply, clearSocket, req,
+            effectBeaconNowMs());
+        uint64_t gen = st.perceptualGen.load(std::memory_order_relaxed);
+        const char* status = "accepted_pending_consumer";
+        if (p.any()) {
+            stashPendingPerceptual(st, p, peerUid, peerPid);
+            gen = st.perceptualGen.load(std::memory_order_relaxed);
+        } else if (fstats.brainRejected > 0 || fstats.socketSkipped > 0) {
+            status = "rejected";
+        } else {
+            status = "accepted_flags_only";
+        }
+        char buf[384];
         std::snprintf(buf, sizeof(buf),
-            "{\"ok\":true,\"command\":\"%s\",\"status\":\"accepted_pending_consumer\",\"generation\":%llu}",
-            action.c_str(),
-            (unsigned long long)st.perceptualGen.load(std::memory_order_relaxed));
+            "{\"ok\":true,\"command\":\"%s\",\"status\":\"%s\",\"generation\":%llu,"
+            "\"profile_generation\":%llu,\"sender\":\"%s\","
+            "\"brain_rejected\":%llu,\"socket_skipped\":%llu,\"cleared\":%llu}",
+            action.c_str(), status,
+            (unsigned long long)gen,
+            (unsigned long long)fstats.profileGen,
+            perceptualSenderName(sender),
+            (unsigned long long)fstats.brainRejected,
+            (unsigned long long)fstats.socketSkipped,
+            (unsigned long long)fstats.cleared);
         return std::string(buf);
+    }
+    if (action == "CLEAR_SOCKET_OVERRIDES") {
+        // 2.5.531, ítem 1: borrado explícito de overrides por socket. Los
+        // valores se quedan hasta que el panel o el perfil los re-empuje;
+        // lo que se borra es la PROTECCIÓN (el origen vuelve a UNKNOWN).
+        uint64_t cleared = 0;
+        {
+            std::lock_guard<std::mutex> lk(st.provenanceMutex);
+            cleared = st.provenance.clearSocketOverrides(effectBeaconNowMs());
+        }
+        char buf[192];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"command\":\"CLEAR_SOCKET_OVERRIDES\",\"cleared\":%llu,"
+            "\"profile_generation\":%llu}",
+            (unsigned long long)cleared,
+            (unsigned long long)st.profileGen.load(std::memory_order_relaxed));
+        return std::string(buf);
+    }
+    if (action == "SET_OWN_SESSION") {
+        // 2.5.531, ítem 4: la app publica su propio sessionId (clave
+        // "sessionId", alias "ownSessionId"). El bucle lo estampa en el
+        // snapshot (reserved_v16, ABI v23) y el efecto trata esa sesión
+        // como solo-telemetría.
+        const float sid = jsonNumber(req, "sessionId",
+                                     std::numeric_limits<float>::quiet_NaN());
+        const float sidAlt = std::isnan(sid)
+            ? jsonNumber(req, "ownSessionId", 0.0f) : sid;
+        if (sidAlt < 1.0f || sidAlt > 2147483647.0f) {
+            return std::string("{\"ok\":false,\"command\":\"SET_OWN_SESSION\","
+                               "\"error\":\"bad_request\"}");
+        }
+        st.ownSessionId.store(static_cast<int32_t>(sidAlt),
+                              std::memory_order_relaxed);
+        const uint64_t g =
+            st.ownSessionGen.fetch_add(1, std::memory_order_relaxed) + 1;
+        char buf[192];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"command\":\"SET_OWN_SESSION\",\"own_session_id\":%d,"
+            "\"generation\":%llu}",
+            static_cast<int>(sidAlt), (unsigned long long)g);
+        return std::string(buf);
+    }
+    if (action == "GET_EFFECTIVE_STATE") {
+        // 2.5.531, ítem 2: valores fusionados + origen por campo +
+        // generación (ver buildEffectiveStateReply). Solo lectura.
+        return buildEffectiveStateReply(st);
     }
     // ── HCR (v2.5.522, relevo Ruta B): SET_HCR_CONTROLS ─────────────────
     // Único canal app -> daemon para los 28 escalares de HcrControlsV2.

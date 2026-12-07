@@ -1288,7 +1288,19 @@ fun FusedOperatorsScreen(
             // tras DevMode en LaboratorioScreen (ruta laboratorio). Ahora
             // también está en OPERADORES, junto a los demás operadores.
             // FotoHoloCard es del mismo paquete; no necesita import.
-            FotoHoloCard()
+            // 531 — la tarjeta recibe los controles VIVOS de esta pantalla
+            // (para fotografiar el entorno al salir) y devuelve los
+            // restaurados (para que los sliders no muestren valores viejos
+            // ni re-empujen lo restaurado). El push pendiente con debounce
+            // se cancela antes de sincronizar: si no, a los 120 ms
+            // re-empujaría los controles viejos por encima de lo restaurado.
+            FotoHoloCard(
+                currentFusedControls = { controls },
+                onFusedRestored = { restored ->
+                    pushJob?.cancel()
+                    controls = restored
+                },
+            )
 
             Spacer(Modifier.height(8.dp))
 

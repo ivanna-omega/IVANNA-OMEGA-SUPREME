@@ -118,6 +118,16 @@ public:
     }
 
     float lastDelta() const noexcept { return lastDelta_; }
+    // 2.5.531 (FotoHolo Ruta B): copia del último frame Bark analizado —
+    // amplitudes normalizadas por banda en [0,1] (0 = banda Bark más
+    // grave), tal como las dejó el último processBlock(). Todo ceros tras
+    // reset() (FotoHolo apagado o entrada en silencio: nunca un espectro
+    // rancio). Solo lectura: no cambia el estado DSP. La usa el
+    // publicador del bus local en omega_effect.cpp para que la tarjeta
+    // FotoHolo dibuje el espectro real en Ruta B.
+    void lastBands(float out[kBands]) const noexcept {
+        for (std::size_t b = 0; b < kBands; ++b) out[b] = previous_[b];
+    }
     std::size_t decimationStride() const noexcept { return stride_; }
 
 private:

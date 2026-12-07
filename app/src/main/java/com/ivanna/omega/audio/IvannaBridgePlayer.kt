@@ -27,6 +27,8 @@ import com.ivanna.omega.audio.effects.VolterraH2Processor
 import com.ivanna.omega.audio.VolterraSwitch
 import com.ivanna.omega.core.IvannaNativeLib
 import com.ivanna.omega.core.OEMTelemetry
+import com.ivanna.omega.magisk.OmegaEngineBridge
+import org.json.JSONObject
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -300,6 +302,22 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
         @Volatile var activeInstance: IvannaBridgePlayer? = null
 
         /**
+         * v2.5.531 (V-3) — ¿Está sonando el puente ahora? La captura y
+         * el árbitro lo consultan sin instanciar nada. PLAYING = el
+         * AudioTrack propio está en curso (no PAUSED/STOPPED/ERROR).
+         */
+        fun isBridgePlayingNow(): Boolean = activeInstance?.state == State.PLAYING
+
+        /**
+         * v2.5.531 (V-3) — true si el último play() se negó porque la
+         * captura estaba corriendo (el puente espera: el que llega
+         * segundo no arranca). La UI lo lee para avisar; se limpia al
+         * arrancar con éxito.
+         */
+        @Volatile var playBlockedByCapture: Boolean = false
+            private set
+
+        /**
          * Puerta Hi-Fi USB (0030, v2.5.459): default ON — el DAC de Esse fue
          * verificado en vivo (2026-11-16 13:29 CST) anunciando
          * PCM_24_BIT_PACKED @ 44100/48000, así que la condición "hasta
@@ -451,7 +469,7 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
             } catch (_: Throwable) { 0f }
 
             val predictive = predictiveAnalyzer?.snapshot() ?: PredictiveSnapshot()
-            OmegaMetrics.updateSharedPredictive(predictive.valid, predictive.confidence, predictive.predictionGainDb, predictive.transient)
+            OmegaMetrics.updateSharedPredictive(predictive.valid, predictive.confidence, predictive.predictionGainDb, predictive.transient, PredictiveSource.ROUTE_A)
 
             // Underruns del AudioTrack propio (v2.5.411, tarea 4): la captura
             // ya publica los suyos en OmegaMetrics.shared vía
@@ -626,6 +644,18 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
 
     /** Reproduce el archivo en [uri]. Cancela cualquier reproducción previa. */
     fun play(uri: Uri) {
+        // v2.5.531 (V-3) — Captura ↔ puente excluyentes: la captura toma
+        // la mezcla del sistema INCLUIDA la salida de este puente; si
+        // ambos corren, el audio se re-captura y se re-inyecta (eco /
+        // doble proceso). El que llega segundo ESPERA: no arranca, no
+        // para al otro. El cambio de vía lo ordena el selector (para la
+        // captura antes de arrancar el puente).
+        if (!RouteArbiter.bridgePlayerMayStart(PlaybackCaptureService.isCapturing.value)) {
+            playBlockedByCapture = true
+            Log.w(TAG, "play() en espera: la captura está corriendo (V-3) — para la captura antes de reproducir por el puente")
+            return
+        }
+        playBlockedByCapture = false
         activeInstance = this
         stop()
         stopRequested = false
@@ -758,6 +788,9 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
     private fun releaseTrackLocked() {
         // FIX: ya no se abre sesión de efectos stock para el propio track
         // (ver comentario en runDecodeLoop) — no hay nada que cerrar aquí.
+        // v2.5.531 (§4.2): la sesión del track que se suelta, para
+        // limpiar SET_OWN_SESSION al final (ver abajo).
+        val prevTrackSessionId = runCatching { audioTrack?.audioSessionId }.getOrNull() ?: 0
         val prev = codecState
         when (prev) {
             CodecState.RUNNING -> {
@@ -784,6 +817,27 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
         audioTrack = null
         hiresDirectActive = false
         codecState = CodecState.IDLE
+        // v2.5.531 (§4.2) — Al soltar el track, la sesión propia deja de
+        // existir: se limpia el registro y se avisa al daemon (sessionId
+        // 0) para que el efecto deje de tratarla como solo-telemetría.
+        // Solo si era la sesión publicada por ESTE reproductor.
+        runCatching {
+            val releasedId = prevTrackSessionId
+            if (releasedId > 0 && OwnAudioSession.isOwn(releasedId)) {
+                OwnAudioSession.clear()
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            OmegaEngineBridge.sendCommand(JSONObject().apply {
+                                put("action", "SET_OWN_SESSION")
+                                put("sessionId", 0)
+                                put("sender", "bridge")
+                            })
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun runDecodeLoop(uri: Uri) = withContext(audioDispatcher) {
@@ -953,6 +1007,32 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
             // para sesiones de apps de terceros (Spotify/YouTube, Ruta B),
             // que no pasan por DSPBridge y sí necesitan esos efectos.
             audioTrack = track
+            // v2.5.531 (§4.2) — Sesión propia: la app publica SU sessionId
+            // al daemon (SET_OWN_SESSION) para que el efecto la trate
+            // como solo-telemetría (mide y publica niveles + beacon, sin
+            // DSP). Sin esto, el módulo podía crear una instancia sobre
+            // la sesión del puente (131/521 en vivo, V-2). El manager
+            // también la excluye por ID aunque el paquete llegue null.
+            // Best-effort en IO: un fallo de socket jamás rompe la
+            // reproducción (el audio ya suena por Ruta A).
+            runCatching { track.audioSessionId }.onSuccess { ownId ->
+                if (ownId > 0) {
+                    OwnAudioSession.publish(ownId)
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                OmegaEngineBridge.sendCommand(JSONObject().apply {
+                                    put("action", "SET_OWN_SESSION")
+                                    put("sessionId", ownId)
+                                    put("sender", "bridge")
+                                })
+                            }.onFailure {
+                                Log.w(TAG, "SET_OWN_SESSION no llegó al daemon: ${it.message}")
+                            }
+                        }
+                    }
+                }
+            }
 
             codec = MediaCodec.createDecoderByType(mime)
             // Configuración + arranque bajo codecMutex: ningún stop()/
@@ -1004,6 +1084,10 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
             var submittedFrames = 0L
             submittedFramesForMetrics = 0L
             var lastClockPollNs = 0L
+            // 531 (suavizado ASRC): último log del par objetivo/aplicado
+            // del servo (throttle a 1 línea por segundo; el sondeo del
+            // PLL corre cada 250 ms). Mismo patrón que lastPacingLogNs.
+            var lastServoPpmLogNs = 0L
             // PRIMING (0025): el track arranca (play()) solo tras el primer
             // write aceptado; ver el comentario en codec.start() arriba.
             var trackStarted = false
@@ -1325,8 +1409,39 @@ class IvannaBridgePlayer(private val context: Context) : PerceptualStateListener
                                             locked = bufferPll.isLocked,
                                             measuredRateHz = bufferPll.measuredRateHz,
                                             measuredDriftPpm = bufferPll.measuredDriftPpm,
-                                            correctionPpm = correctionPpm
+                                            correctionPpm = correctionPpm,
+                                            // 2.5.531: la aplicada nativa (rampa 1 ppm/s);
+                                            // sin ASRC nativo es el objetivo.
+                                            correctionAppliedPpm = if (routeAAsrc.isAvailable) runCatching { routeAAsrc.clockCorrectionPpm }.getOrDefault(correctionPpm) else correctionPpm
                                         )
+                                        // 531 (suavizado ASRC): el log del
+                                        // servo mostraba SOLO el objetivo
+                                        // del PLL (correctionPpm), que
+                                        // salta (+10.7 → −5.4 ppm en <1 s)
+                                        // aunque el arreglo funcione: el
+                                        // nativo aplica con rampa (máx
+                                        // 1 ppm/s). Junto al objetivo, la
+                                        // APLICADA nativa leída de vuelta
+                                        // (routeAAsrc.clockCorrectionPpm,
+                                        // propiedad — no función — que
+                                        // devuelve la aplicada; 0.0 sin
+                                        // nativo). Throttle 1/s: el sondeo
+                                        // corre cada 250 ms. Solo con el
+                                        // ASRC nativo vivo: sin él no hay
+                                        // aplicada distinta del objetivo
+                                        // (el resampler Kotlin lleva el
+                                        // objetivo directo). La línea de
+                                        // telemetría 1 Hz ya lleva el mismo
+                                        // par (ppm= aplicada, pll_dem=
+                                        // demanda); esta línea lo deja
+                                        // explícito en el log del puente.
+                                        if (routeAAsrc.isAvailable &&
+                                            (lastServoPpmLogNs == 0L || nowNs - lastServoPpmLogNs >= 1_000_000_000L)
+                                        ) {
+                                            lastServoPpmLogNs = nowNs
+                                            val appliedPpm = runCatching { routeAAsrc.clockCorrectionPpm }.getOrDefault(0.0)
+                                            Log.i(TAG, "Servo reloj Ruta A: objetivo PLL=%+.1f ppm · aplicado nativo=%+.1f ppm (rampa máx 1 ppm/s)".format(correctionPpm, appliedPpm))
+                                        }
                                         // 0033-revival — LEGACY (f9155554, sustituido
                                         // en 518 por el bloque unificado con
                                         // reintentos al final de este sondeo):

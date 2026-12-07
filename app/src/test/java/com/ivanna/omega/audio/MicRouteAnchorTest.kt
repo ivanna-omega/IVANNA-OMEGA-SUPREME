@@ -21,7 +21,9 @@ class MicRouteAnchorTest {
             MicRouteAnchor.MicDevice(AudioDeviceInfo.TYPE_BUILTIN_MIC, 1, "Built-in Microphone"),
         var routed: MicRouteAnchor.MicDevice? = builtin,
         var preferred: MicRouteAnchor.MicDevice? = null,
-        var setPreferredWorks: Boolean = true
+        var setPreferredWorks: Boolean = true,
+        /** Si no es null, la ruta salta al mic interno al llegar a este número de llamadas a setPreferred (simula que Android mueve la ruta tras re-anclar). */
+        var flipRoutedToBuiltinAfterCalls: Int? = null
     ) : MicRouteAnchor.MicDevicePort {
         var setPreferredCalls = 0
         override fun builtinMic(): MicRouteAnchor.MicDevice? = builtin
@@ -29,6 +31,9 @@ class MicRouteAnchorTest {
             setPreferredCalls++
             if (!setPreferredWorks) return false
             preferred = device
+            if (flipRoutedToBuiltinAfterCalls != null && setPreferredCalls >= flipRoutedToBuiltinAfterCalls!!) {
+                routed = builtin
+            }
             return true
         }
 
@@ -104,5 +109,60 @@ class MicRouteAnchorTest {
         assertEquals("Mic interno", MicRouteAnchor.deviceTypeName(AudioDeviceInfo.TYPE_BUILTIN_MIC))
         assertEquals("Mic USB", MicRouteAnchor.deviceTypeName(AudioDeviceInfo.TYPE_USB_DEVICE))
         assertEquals("Mic Bluetooth", MicRouteAnchor.deviceTypeName(AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
+    }
+
+    // ── confirmRoutedBuiltin (v2.5.531): la puerta antes de sonar ────────
+
+    @Test
+    fun `confirm inmediato si la ruta ya es el mic interno (no re-ancla)`() {
+        val port = FakePort()
+        val outcome = MicRouteAnchor.confirmRoutedBuiltin(port, timeoutMs = 300L, pollMs = 50L)
+        assertTrue(outcome is MicRouteAnchor.ConfirmOutcome.Confirmed)
+        val confirmed = outcome as MicRouteAnchor.ConfirmOutcome.Confirmed
+        assertEquals(0, confirmed.reanchors)
+        assertEquals(0, port.setPreferredCalls)
+        assertEquals(AudioDeviceInfo.TYPE_BUILTIN_MIC, confirmed.device?.type)
+    }
+
+    @Test
+    fun `confirm re-ancla hasta que la ruta cambia al interno`() {
+        val port = FakePort(routed = usbMic(), flipRoutedToBuiltinAfterCalls = 2)
+        val outcome = MicRouteAnchor.confirmRoutedBuiltin(port, timeoutMs = 2000L, pollMs = 50L)
+        assertTrue(outcome is MicRouteAnchor.ConfirmOutcome.Confirmed)
+        val confirmed = outcome as MicRouteAnchor.ConfirmOutcome.Confirmed
+        assertEquals(2, confirmed.reanchors)
+        assertEquals(2, port.setPreferredCalls)
+        assertEquals(AudioDeviceInfo.TYPE_BUILTIN_MIC, confirmed.device?.type)
+    }
+
+    @Test
+    fun `confirm agota el tiempo si la ruta se queda en USB (no confirma)`() {
+        val port = FakePort(routed = usbMic())
+        val outcome = MicRouteAnchor.confirmRoutedBuiltin(port, timeoutMs = 300L, pollMs = 50L)
+        assertTrue(outcome is MicRouteAnchor.ConfirmOutcome.NotConfirmed)
+        val notConfirmed = outcome as MicRouteAnchor.ConfirmOutcome.NotConfirmed
+        assertEquals(AudioDeviceInfo.TYPE_USB_DEVICE, notConfirmed.routed?.type)
+        assertTrue(notConfirmed.reanchors > 0)
+        assertTrue(notConfirmed.reason.contains("Mic USB"))
+    }
+
+    @Test
+    fun `confirm no confirma con ruta desconocida (routed null)`() {
+        val port = FakePort(routed = null)
+        val outcome = MicRouteAnchor.confirmRoutedBuiltin(port, timeoutMs = 300L, pollMs = 50L)
+        assertTrue(outcome is MicRouteAnchor.ConfirmOutcome.NotConfirmed)
+        val notConfirmed = outcome as MicRouteAnchor.ConfirmOutcome.NotConfirmed
+        assertEquals(null, notConfirmed.routed)
+        assertTrue(notConfirmed.reason.contains("nunca se pudo leer"))
+    }
+
+    @Test
+    fun `confirm sin mic interno no espera el tiempo entero`() {
+        val port = FakePort(builtin = null, routed = usbMic())
+        val outcome = MicRouteAnchor.confirmRoutedBuiltin(port, timeoutMs = 5000L, pollMs = 50L)
+        assertTrue(outcome is MicRouteAnchor.ConfirmOutcome.NotConfirmed)
+        val notConfirmed = outcome as MicRouteAnchor.ConfirmOutcome.NotConfirmed
+        assertTrue(notConfirmed.reason.contains("no expone mic interno"))
+        assertEquals(0, notConfirmed.reanchors)
     }
 }

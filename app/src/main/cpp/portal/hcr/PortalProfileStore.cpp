@@ -204,6 +204,70 @@ HcrProfile PortalProfileStore::makeGeneziN1ForDevice(
     return p;
 }
 
+HcrProfile PortalProfileStore::makeMeasuredN2(
+    const MeasuredProfileInput& in) noexcept {
+    HcrProfile p{};
+    p.schemaVersion = kHcrSchemaVersion;
+    newProfileId(p.profileId, sizeof(p.profileId));
+    if (in.deviceHash[0] != '\0') {
+        std::snprintf(p.deviceHash, sizeof(p.deviceHash), "%s", in.deviceHash);
+    }
+    p.profileLevel = static_cast<uint32_t>(HcrProfileLevel::kN2);
+    p.generation = in.generation;
+    p.layout = geneziN1Layout();  // misma topología medida de Esse (M4)
+    p.sampleRate = std::isfinite(in.sampleRate) ? in.sampleRate : 48000.0f;
+    p.channelCount = 2;
+    // Modos medidos (el barrido los saca de los picos de |H| < 300 Hz).
+    p.modalCount = in.modalCount > kHcrMaxModes ? kHcrMaxModes : in.modalCount;
+    for (uint32_t i = 0; i < p.modalCount; ++i) {
+        p.modalFrequencies[i] = in.modalFrequencies[i];
+        p.modalDamping[i] = in.modalDamping[i];
+    }
+    // Bandas medidas (8 con barrido completo; menos solo si el análisis
+    // falló en alguna banda — validate() exige xiBandCount <= 8).
+    p.xiBandCount = in.bandCount > 8 ? 8 : in.bandCount;
+    for (uint32_t i = 0; i < p.xiBandCount; ++i) {
+        p.xiByBand[i] = in.xiByBand[i];
+        p.curvatureMap[i] = in.curvatureMap[i];
+        p.fluxMap[i] = in.fluxMap[i];
+        p.roomDecayByBand[i] = 0.0f;  // decaimiento en dB/s va aparte
+        p.hDbByBand[i] = in.hDbByBand[i];
+        p.headroomDbByBand[i] = in.headroomDbByBand[i];
+        p.decayDbPerSecByBand[i] = in.roomDecayDbPerSecByBand[i];
+    }
+    p.fluxConfidence = in.fluxConfidence;      // 0 sin sensor (N3 no)
+    p.boundaryConfidence = in.boundaryConfidence;  // β_R del atlas
+    p.trajectoryConfidence = in.trajectoryConfidence;
+    p.curvatureConfidence = in.curvatureConfidence;
+    p.maxExcursionProxy = in.maxExcursionProxy;
+    // Límites por altavoz: por defecto, salvo lo MEDIDO — reserva
+    // (headroom mín por altavoz) y excursión máxima. El resto (pico/RMS/
+    // térmico/THD) sigue sin medirse y queda en default, no se finge.
+    p.transducerCount = 3;  // L, R + sub
+    for (uint32_t i = 0; i < 3; ++i) {
+        p.transducerLimits[i] = SpeakerLimit{};
+        p.transducerLimits[i].reserveDb = in.reserveDbPerSpeaker[i];
+        p.transducerLimits[i].excursionProxyMax = in.maxExcursionProxy;
+    }
+    p.holdoutErrorDb = in.holdoutErrorDb;
+    p.holdoutPoints = in.holdoutPoints;
+    p.holdoutPassed = (in.holdoutPoints >= 1 && in.holdoutErrorDb >= 0.0f &&
+                       in.holdoutErrorDb <= 3.0f)
+                          ? 1
+                          : 0;
+    p.measuredPoints = in.measuredPoints;
+    p.earlyPathCount = in.pathCount > 16 ? 16 : in.pathCount;
+    for (uint32_t i = 0; i < p.earlyPathCount; ++i) {
+        p.earlyPathEnergy[i] = in.pathEnergy[i];
+        p.earlyPathDelaySpreadS[i] = in.pathDelaySpreadS[i];
+        p.earlyPathPhaseSpreadRad[i] = in.pathPhaseSpreadRad[i];
+        p.earlyPathConfidence[i] = in.pathConfidence[i];
+    }
+    p.calibrationTimestamp = in.calibrationTimestampMs;
+    p.sealMeasured();  // checksum legacy + checksum medido
+    return p;
+}
+
 bool PortalProfileStore::validate(const HcrProfile& p,
                                   const char* expectedDeviceHash) noexcept {
     if (p.schemaVersion != kHcrSchemaVersion) return false;
@@ -255,6 +319,36 @@ bool PortalProfileStore::validate(const HcrProfile& p,
     if (!finiteIn(p.holdoutErrorDb, -120.0f, 120.0f)) return false;
     if (p.holdoutPoints > 64) return false;
     if (p.holdoutPassed > 1) return false;
+    // Campos medidos (frente 10): rangos siempre (los ceros de un perfil
+    // viejo pasan); las reglas de N2 MEDIDO solo con medición real.
+    for (uint32_t i = 0; i < 8; ++i) {
+        if (!finiteIn(p.hDbByBand[i], -60.0f, 60.0f)) return false;
+        if (!finiteIn(p.headroomDbByBand[i], 0.0f, 3.0f)) return false;
+        if (!finiteIn(p.decayDbPerSecByBand[i], -120.0f, 0.0f)) return false;
+    }
+    if (!finiteIn(p.trajectoryConfidence, 0.0f, 1.0f)) return false;
+    if (!finiteIn(p.curvatureConfidence, 0.0f, 1.0f)) return false;
+    if (!finiteIn(p.maxExcursionProxy, 0.0f, 10.0f)) return false;
+    if (p.measuredPoints > 64) return false;
+    if (p.earlyPathCount > 16) return false;
+    for (uint32_t i = 0; i < p.earlyPathCount; ++i) {
+        if (!std::isfinite(p.earlyPathEnergy[i]) || p.earlyPathEnergy[i] < 0.0f)
+            return false;
+        if (!std::isfinite(p.earlyPathDelaySpreadS[i]) ||
+            p.earlyPathDelaySpreadS[i] < 0.0f)
+            return false;
+        if (!finiteIn(p.earlyPathPhaseSpreadRad[i], 0.0f, 3.2f)) return false;
+        if (!finiteIn(p.earlyPathConfidence[i], 0.0f, 1.0f)) return false;
+    }
+    // N2 MEDIDO (timestamp != 0): sin holdout superado no hay N2 — el
+    // perfil no se da por bueno sin probarse contra puntos que no usó
+    // para ajustarse. El APROX tiene timestamp 0 y no entra aquí.
+    if (p.calibrationTimestamp != 0) {
+        if (!p.measuredChecksumOk()) return false;
+        if (p.holdoutPoints < 1 || p.holdoutPassed != 1) return false;
+        if (p.measuredPoints < 4) return false;
+        if (p.profileLevel < 2) return false;
+    }
     // Coherencia de nivel: N2+ exige modos medidos; N4 exige transductor.
     if (p.profileLevel >= 2 && p.modalCount == 0) return false;
     if (p.profileLevel >= 4 && p.transducerCount == 0) return false;
@@ -366,8 +460,41 @@ bool PortalProfileStore::save(const char* path) const noexcept {
     appendFloat(s, p.fluxConfidence);
     s += ",\n  \"room_decay_by_band\": ";
     appendFloatArray(s, p.roomDecayByBand, p.xiBandCount);
-    s += ",\n  \"boundary_paths\": [],\n  \"boundary_confidence\": ";
+    // Trayectorias tempranas medidas (frente 10): objetos reales; [] sin
+    // medición (igual que antes). El atlas en vivo se reconstruye desde
+    // aquí (otro frente: autoLoad aún no lo hace — ver reporte 531).
+    s += ",\n  \"boundary_paths\": [";
+    for (uint32_t i = 0; i < p.earlyPathCount; ++i) {
+        if (i != 0) s += ", ";
+        s += "{\"energy\": ";
+        appendFloat(s, p.earlyPathEnergy[i]);
+        s += ", \"delay_spread_s\": ";
+        appendFloat(s, p.earlyPathDelaySpreadS[i]);
+        s += ", \"phase_spread_rad\": ";
+        appendFloat(s, p.earlyPathPhaseSpreadRad[i]);
+        s += ", \"confidence\": ";
+        appendFloat(s, p.earlyPathConfidence[i]);
+        s += "}";
+    }
+    s += "],\n  \"boundary_confidence\": ";
     appendFloat(s, p.boundaryConfidence);
+    // Campos medidos (frente 10): H, headroom y decaimiento por banda.
+    s += ",\n  \"h_db_by_band\": ";
+    appendFloatArray(s, p.hDbByBand, p.xiBandCount);
+    s += ",\n  \"headroom_db_by_band\": ";
+    appendFloatArray(s, p.headroomDbByBand, p.xiBandCount);
+    s += ",\n  \"decay_db_per_sec_by_band\": ";
+    appendFloatArray(s, p.decayDbPerSecByBand, p.xiBandCount);
+    s += ",\n  \"trajectory_confidence\": ";
+    appendFloat(s, p.trajectoryConfidence);
+    s += ",\n  \"curvature_confidence\": ";
+    appendFloat(s, p.curvatureConfidence);
+    s += ",\n  \"max_excursion_proxy\": ";
+    appendFloat(s, p.maxExcursionProxy);
+    s += ",\n  \"measured_points\": ";
+    s += std::to_string(p.measuredPoints);
+    s += ",\n  \"measured_checksum\": ";
+    s += std::to_string(p.measuredChecksum);
     s += ",\n  \"transducer_nonlinearity_profile\": [],\n";
     s += "  \"validation_holdout\": {\"error_db\": ";
     appendFloat(s, p.holdoutErrorDb);
@@ -513,6 +640,67 @@ bool parseProfileJson(const std::string& text, HcrProfile& out) noexcept {
     if (q != nullptr && parseFloat(q, f)) p.fluxConfidence = f;
     q = findKey(text, "boundary_confidence");
     if (q != nullptr && parseFloat(q, f)) p.boundaryConfidence = f;
+    // Campos medidos (frente 10): opcionales (un perfil viejo no los
+    // trae y queda en 0). Los arrays por banda deben medir lo mismo que
+    // xi_by_band cuando hay bandas.
+    q = findKey(text, "h_db_by_band");
+    if (q != nullptr) {
+        const int n = parseFloatArray(q, p.hDbByBand, 8);
+        if (n < 0 || (p.xiBandCount > 0 && static_cast<uint32_t>(n) != p.xiBandCount))
+            return false;
+    }
+    q = findKey(text, "headroom_db_by_band");
+    if (q != nullptr) {
+        const int n = parseFloatArray(q, p.headroomDbByBand, 8);
+        if (n < 0 || (p.xiBandCount > 0 && static_cast<uint32_t>(n) != p.xiBandCount))
+            return false;
+    }
+    q = findKey(text, "decay_db_per_sec_by_band");
+    if (q != nullptr) {
+        const int n = parseFloatArray(q, p.decayDbPerSecByBand, 8);
+        if (n < 0 || (p.xiBandCount > 0 && static_cast<uint32_t>(n) != p.xiBandCount))
+            return false;
+    }
+    q = findKey(text, "trajectory_confidence");
+    if (q != nullptr && parseFloat(q, f)) p.trajectoryConfidence = f;
+    q = findKey(text, "curvature_confidence");
+    if (q != nullptr && parseFloat(q, f)) p.curvatureConfidence = f;
+    q = findKey(text, "max_excursion_proxy");
+    if (q != nullptr && parseFloat(q, f)) p.maxExcursionProxy = f;
+    q = findKey(text, "measured_points");
+    if (q != nullptr && parseUint(q, u)) p.measuredPoints = u;
+    q = findKey(text, "measured_checksum");
+    if (q != nullptr && parseUint(q, u)) p.measuredChecksum = u;
+    // boundary_paths: array de objetos {energy, delay_spread_s,
+    // phase_spread_rad, confidence}; [] sin medición.
+    q = findKey(text, "boundary_paths");
+    if (q != nullptr && *q == '[') {
+        const char* arrEnd = std::strchr(q, ']');
+        if (arrEnd == nullptr) return false;
+        const char* cur = q + 1;
+        uint32_t n = 0;
+        while (*cur != '\0' && cur < arrEnd && n < 16) {
+            const char* open = std::strchr(cur, '{');
+            if (open == nullptr || open >= arrEnd) break;
+            const char* close = std::strchr(open, '}');
+            if (close == nullptr || close > arrEnd) return false;
+            float e = 0.0f, ds = 0.0f, ps = 0.0f, cf = 0.0f;
+            if (!parseFloatIn(open, close, "energy", e) ||
+                !parseFloatIn(open, close, "delay_spread_s", ds) ||
+                !parseFloatIn(open, close, "phase_spread_rad", ps) ||
+                !parseFloatIn(open, close, "confidence", cf))
+                return false;
+            p.earlyPathEnergy[n] = e;
+            p.earlyPathDelaySpreadS[n] = ds;
+            p.earlyPathPhaseSpreadRad[n] = ps;
+            p.earlyPathConfidence[n] = cf;
+            ++n;
+            cur = close + 1;
+            if (*cur == ',') ++cur;
+            if (*cur == ']') break;
+        }
+        p.earlyPathCount = n;
+    }
     // validation_holdout: objeto {error_db, points, passed}.
     q = findKey(text, "validation_holdout");
     if (q != nullptr && *q == '{') {

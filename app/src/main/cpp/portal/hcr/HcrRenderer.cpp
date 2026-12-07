@@ -197,6 +197,17 @@ bool HcrRenderer::boundaryActive() const noexcept {
     return tier() < HcrTier::kNoBoundary;
 }
 
+HcrBassResolution HcrRenderer::bassResolution() const noexcept {
+    HcrBassResolution r{};
+    if (!prepared_) return r;
+    const HcrPlan& active = plans_[activeSlot_.load(std::memory_order_acquire)];
+    if (activeGeneration_.load(std::memory_order_acquire) == 0) return r;
+    r.subPresent = active.bassSubPresent;
+    r.crossoverOwner = active.bassCrossoverOwner;
+    r.crossoverHz = active.bassCrossoverHz;
+    return r;
+}
+
 HcrTelemetryV2 HcrRenderer::telemetry() const noexcept {
     HcrTelemetryV2 t{};
     t.experimental = kHcrExperimental;

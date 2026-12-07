@@ -21,6 +21,180 @@ data class AudioClockTelemetry(
 )
 
 /**
+ * v2.5.531 (§5.3) — Handshake de arranque del puente [BRIDGE_START].
+ *
+ * El puente de la app (audioRouteBridgeLoop, hilo nativo que lee el bus
+ * local del efecto cada 30 ms) nunca arrancaba en la 530 y nadie lo
+ * veía: cero líneas en el registro. Este objeto deja constancia con
+ * CINCO estados nombrados y UNA línea de registro por paso:
+ *  1. veredicto de la puerta (IntegrityGate: verificado / cerrado + motivo),
+ *  2. lib cargada (sí/no),
+ *  3. init DSP alcanzado (sí/no + resultado),
+ *  4. hilo del puente arrancado (sí/no + hora),
+ *  5. última lectura del puente (edad de la última muestra del bus).
+ * La pantalla «Salud del sistema» lee [snapshot] y muestra los cinco
+ * datos + daemon / sesión viva + sello / fuente LPC / estado del
+ * árbitro. Sin esto, el próximo «no arranca» vuelve a ser un misterio.
+ *
+ * Reintento con backoff: si el hilo del puente muere o nunca arranca,
+ * se reintenta al reanudar (MainActivity.onResume →
+ * checkAndRetryNow()) y cada 30 s hasta [MAX_RETRIES] veces, con
+ * constancia en el registro; nunca un puente muerto en silencio. El
+ * reintento re-ejecuta el init DSP (nativeInitDSP es idempotente y su
+ * guard se resetea si la creación del hilo falló, lado JNI).
+ */
+object BridgeStartHandshake {
+    private const val TAG = "BRIDGE_START"
+    const val RETRY_INTERVAL_MS = 30_000L
+    const val MAX_RETRIES = 10
+
+    data class Snapshot(
+        /** null = aún sin veredicto (la app no llegó a verificar). */
+        val gateVerified: Boolean? = null,
+        val gateLocked: Boolean? = null,
+        val gateReason: String = "—",
+        val libLoaded: Boolean? = null,
+        val dspInitReached: Boolean? = null,
+        val dspInitOk: Boolean? = null,
+        val bridgeStarted: Boolean? = null,
+        val bridgeRunning: Boolean? = null,
+        /** Hora (wall clock, ms) en que arrancó el hilo; null = nunca. */
+        val bridgeStartedAtMs: Long? = null,
+        /** Edad de la última lectura del puente en ms; -1 = nunca leyó. */
+        val lastBridgeReadAgeMs: Long? = null,
+        val bridgeFrames: Long = 0L,
+        val retryAttempts: Int = 0,
+        val maxRetries: Int = MAX_RETRIES
+    ) {
+        /** El puente está vivo: hilo arrancado y corriendo. */
+        val bridgeAlive: Boolean get() = bridgeStarted == true && bridgeRunning == true
+    }
+
+    private val _snapshot = kotlinx.coroutines.flow.MutableStateFlow(Snapshot())
+    val snapshot: kotlinx.coroutines.flow.StateFlow<Snapshot> = _snapshot
+
+    /** 1. Veredicto de la puerta (IVANNAApplication + MainActivity).
+     * Una sola línea por paso: si el veredicto no cambió (los dos call
+     * sites informan lo mismo), no se vuelve a registrar. */
+    fun noteGate(verified: Boolean, locked: Boolean, reason: String = "") {
+        val prev = _snapshot.value
+        val r = reason.ifBlank { if (locked) "puerta cerrada" else "verificado" }
+        if (prev.gateVerified == verified && prev.gateLocked == locked && prev.gateReason == r) return
+        _snapshot.value = prev.copy(
+            gateVerified = verified, gateLocked = locked,
+            gateReason = r
+        )
+        android.util.Log.i(TAG, "[BRIDGE_START] paso=puerta verificado=$verified bloqueado=$locked motivo=${_snapshot.value.gateReason}")
+    }
+
+    /** 2. Lib cargada (MainActivity, antes del init DSP). Una sola línea
+     * por valor: repetir el mismo valor no vuelve a registrar. */
+    fun noteLibLoaded(loaded: Boolean) {
+        if (_snapshot.value.libLoaded == loaded) return
+        _snapshot.value = _snapshot.value.copy(libLoaded = loaded)
+        android.util.Log.i(TAG, "[BRIDGE_START] paso=lib cargada=$loaded")
+    }
+
+    /** 3. Init DSP alcanzado (MainActivity, resultado de nativeInitDSP).
+     * Una sola línea por valor (el reintento ya registra su propia
+     * línea «reintento N/10»). */
+    fun noteDspInit(reached: Boolean, ok: Boolean) {
+        val prev = _snapshot.value
+        if (prev.dspInitReached == reached && prev.dspInitOk == ok) return
+        _snapshot.value = prev.copy(dspInitReached = reached, dspInitOk = ok)
+        android.util.Log.i(TAG, "[BRIDGE_START] paso=init_dsp alcanzado=$reached ok=$ok")
+    }
+
+    /**
+     * 4+5. Estado del hilo del puente (leído del JNI). Se registra UNA
+     * línea solo cuando cambia (arrancado/parado) o en la primera
+     * lectura: el refresco periódico (30 s) no spamea el registro.
+     */
+    fun noteBridgeStatus(started: Boolean, running: Boolean, lastReadAgeMs: Long, frames: Long, startedAtMs: Long?) {
+        val prev = _snapshot.value
+        val changed = prev.bridgeStarted != started || prev.bridgeRunning != running ||
+            prev.bridgeStartedAtMs == null && startedAtMs != null
+        _snapshot.value = prev.copy(
+            bridgeStarted = started, bridgeRunning = running,
+            bridgeStartedAtMs = startedAtMs ?: prev.bridgeStartedAtMs,
+            lastBridgeReadAgeMs = lastReadAgeMs, bridgeFrames = frames
+        )
+        if (changed) {
+            android.util.Log.i(TAG, "[BRIDGE_START] paso=hilo_puente arrancado=$started corriendo=$running ultima_lectura_hace_ms=$lastReadAgeMs frames=$frames")
+        }
+    }
+
+    /**
+     * Lee el estado del hilo desde el JNI y lo anota (pasos 4+5).
+     * Devuelve true si el puente está vivo. Sin lib cargada o sin
+     * símbolo, no inventa nada: devuelve false y conserva el último
+     * snapshot conocido.
+     */
+    fun refreshBridgeStatus(): Boolean {
+        val v = runCatching { AudioEngine.bridgeThreadStatusStatic() }.getOrNull() ?: return false
+        if (v.size < 5) return false
+        val started = v[0] >= 0.5f
+        val running = v[1] >= 0.5f
+        val lastReadAgeMs = v[2].toLong()
+        val frames = v[3].toLong()
+        val startedAtAgeMs = v[4].toLong()
+        val startedAtMs = if (startedAtAgeMs >= 0L) System.currentTimeMillis() - startedAtAgeMs else null
+        noteBridgeStatus(started, running, lastReadAgeMs, frames, startedAtMs)
+        return started && running
+    }
+
+    // ── Reintento con backoff ──────────────────────────────────────────
+    @Volatile private var retryAction: (() -> Boolean)? = null
+    @Volatile private var retryLoopStarted = false
+
+    /**
+     * Registra cómo reintentar el arranque (MainActivity: re-ejecutar
+     * nativeInitDSP con la SR del HAL). La acción devuelve true si el
+     * init llegó a ok. No se ejecuta aquí: la ejecuta el bucle de
+     * reintento o checkAndRetryNow().
+     */
+    fun registerRetry(action: () -> Boolean) {
+        retryAction = action
+    }
+
+    /** Un intento de reintento, con constancia. Devuelve true si el puente quedó vivo. */
+    fun checkAndRetryNow(): Boolean {
+        if (refreshBridgeStatus()) return true
+        val action = retryAction ?: return false
+        val cur = _snapshot.value
+        if (cur.retryAttempts >= cur.maxRetries) {
+            android.util.Log.w(TAG, "[BRIDGE_START] reintento agotado (${cur.retryAttempts}/${cur.maxRetries}) — puente muerto, sin más reintentos automáticos")
+            return false
+        }
+        _snapshot.value = cur.copy(retryAttempts = cur.retryAttempts + 1)
+        android.util.Log.i(TAG, "[BRIDGE_START] reintento ${cur.retryAttempts + 1}/${cur.maxRetries} del arranque del puente")
+        val ok = runCatching { action() }.getOrDefault(false)
+        noteDspInit(reached = true, ok = ok)
+        return refreshBridgeStatus()
+    }
+
+    /**
+     * Bucle de reintento cada 30 s hasta MAX_RETRIES (hilo daemon, una
+     * sola vez). Solo reintenta si el puente NO está vivo; si está
+     * vivo, duerme sin tocar nada. Arranca en MainActivity.onCreate.
+     */
+    fun startRetryLoop() {
+        if (retryLoopStarted) return
+        retryLoopStarted = true
+        Thread({
+            while (true) {
+                try {
+                    Thread.sleep(RETRY_INTERVAL_MS)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                runCatching { checkAndRetryNow() }
+            }
+        }, "bridge-start-retry").apply { isDaemon = true }.start()
+    }
+}
+
+/**
  * Estado del core ASRC software (AsrcClockController), publicado por el
  * daemon de la ruta Magisk desde 2026-10-24 — antes el controlador compilaba
  * y tenía tests propios pero ningún consumidor real lo instanciaba, así que
@@ -197,6 +371,39 @@ class AudioEngine {
         }
 
         @JvmStatic private external fun nativeGetClockTelemetryJni(): FloatArray?
+
+        /**
+         * v2.5.531 — Estado del hilo del puente (audioRouteBridgeLoop,
+         * ivanna_omega_jni.cpp). FloatArray[5]: [0] arrancado (1/0),
+         * [1] corriendo (1/0), [2] edad de la última lectura del bus en
+         * ms (-1 = nunca leyó), [3] frames publicados, [4] edad del
+         * arranque en ms (-1 = nunca arrancó). null = sin lib / sin símbolo.
+         */
+        fun bridgeThreadStatusStatic(): FloatArray? {
+            if (!libLoaded) return null
+            return runCatching { nativeBridgeThreadStatusJni() }
+                .onFailure { Log.w(TAG, "bridgeThreadStatus JNI no disponible: $it") }
+                .getOrNull()
+        }
+
+        @JvmStatic private external fun nativeBridgeThreadStatusJni(): FloatArray?
+
+        /**
+         * 2.5.531 (LPC Ruta B, criterio de Esse) — último frame LPC del
+         * efecto (bus local, ABI v23), leído por el puente JNI.
+         * FloatArray[6]: [válido 1/0, confianza 0..1, ganancia dB,
+         * transitorio 1/0, edad ms (-1 = nunca), sessionId].
+         * null = sin lib / sin símbolo. Válido solo si el frame es
+         * fresco (≤2000 ms): un frame viejo no es un modelo real.
+         */
+        fun routeBPredictiveStatic(): FloatArray? {
+            if (!libLoaded) return null
+            return runCatching { nativeRouteBPredictiveJni() }
+                .onFailure { Log.w(TAG, "routeBPredictive JNI no disponible: $it") }
+                .getOrNull()
+        }
+
+        @JvmStatic private external fun nativeRouteBPredictiveJni(): FloatArray?
 
         /**
          * Estado del core ASRC software leído del canal IPC del daemon

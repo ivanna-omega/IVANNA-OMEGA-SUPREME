@@ -621,11 +621,14 @@ bool FusedChain::refreshHcrPlan() noexcept {
         hcrDisarm(hcrRenderer_, hcrArmed_, hcrHasCompiledControls_);
         return false;
     }
-    // Solo 2.0 en la 520: layout Auto se resuelve a 2.0 (el gate de
-    // process() ya exige salida altavoces); 2.1/5.1+/array ⇒ referencia.
+    // 2.5.531 (bloqueador): el layout 2.1 TAMBIÉN se acepta — el sistema
+    // corre en 2.1 (Genezi N1) y sin esto refreshHcrPlan() desarmaba el
+    // HCR y la Ruta A sonaba en referencia. Auto se resuelve a la
+    // topología instalada; 5.1+/array ⇒ referencia (sin renderer).
     const uint32_t layout = controls.layout;
     if (layout != static_cast<uint32_t>(portal::hcr::HcrLayout::kAuto) &&
-        layout != static_cast<uint32_t>(portal::hcr::HcrLayout::kStereo2_0)) {
+        layout != static_cast<uint32_t>(portal::hcr::HcrLayout::kStereo2_0) &&
+        layout != static_cast<uint32_t>(portal::hcr::HcrLayout::kStereo2_1)) {
         hcrDisarm(hcrRenderer_, hcrArmed_, hcrHasCompiledControls_);
         return false;
     }
@@ -713,6 +716,17 @@ portal::hcr::HcrTelemetryV2 FusedChain::hcrTelemetry() const noexcept {
 #endif
     portal::hcr::HcrTelemetryV2 t{};  // ceros, experimental=1, hcrActive=0
     return t;
+}
+
+// 2.5.531: la resolución de graves resuelta del renderer (HcrRenderer::
+// bassResolution). Sin renderer o sin plan publicado: defaults del plan
+// (sin sub, sin dueño, 80 Hz) — nunca se inventa un sub.
+portal::hcr::HcrBassResolution FusedChain::hcrBassResolution() const noexcept {
+#if defined(IVANNA_HCR_RENDERER_AVAILABLE)
+    if (hcrPrepared_) return hcrRenderer_.bassResolution();
+#endif
+    portal::hcr::HcrBassResolution r{};
+    return r;
 }
 
 // ── TRONIDOS 493 — fundido de enganche por operador + fundido de modo ────

@@ -30,6 +30,26 @@ import android.util.Log
  *      enrutado; el frame del sensor sigue siendo la verdad final
  *      (valid=true + ERB medido = mic vivo con música sonando).
  *
+ *   4. CONFIRMACIÓN ANTES DE SONAR (v2.5.531, [confirmRoutedBuiltin]):
+ *      la 527 puso las capas 1–3 y el barrido SEGUÍA marcando −180.0 dBFS
+ *      (ráfaga en silencio, 2026-12-06 23:51). La causa: [anchor] juzga
+ *      el éxito por el dispositivo PREFERIDO leído (`preferredDevice`),
+ *      que solo dice qué se pidió — no por el ENRUTADO (`routedDevice`),
+ *      que es por dónde entra el audio de verdad. La preferencia puede
+ *      quedar aceptada (true + preferido = interno) mientras la ruta
+ *      sigue en el mic del audífono USB (vacío): 14 s de ceros digitales
+ *      y la puerta de la ráfaga marca −180.0 dBFS. Además la ruta se
+ *      (re)decide al arrancar la pista de salida, DESPUÉS de la
+ *      verificación inicial de la 527, y el re-anclaje de ~1 s llega
+ *      cuando la ráfaga de 0.3 s ya sonó. Por eso la toma de prueba
+ *      (barrido / medición / RT60) ahora CONFIRMA la ruta enrutada
+ *      ANTES de sonar nada — tras arrancar la grabación y tras arrancar
+ *      la pista — re-anclando el registro EN MARCHA (llamada válida
+ *      post-start que hace que AudioPolicy re-evalúe la ruta) hasta que
+ *      `routedDevice` ES el mic interno, y si no lo logra en el tiempo
+ *      dado FALLA PRONTO con el dispositivo enrutado en el mensaje en
+ *      vez de grabar 14 s de silencio. Sin confirmación no hay ráfaga.
+ *
  * La lógica vive sobre [MicDevicePort] (interfaz fina, sin Android en la
  * firma salvo tipos planos) para que los tests unitarios la ejerciten con
  * un puerto falso, sin Robolectric ni hardware.
@@ -129,6 +149,14 @@ object MicRouteAnchor {
      * fuente que Android elija (el ancla nunca bloquea el audio).
      * Acepta el ancla si `setPreferredDevice` devolvió true Y el
      * dispositivo preferido leído es el mic interno.
+     *
+     * LÍMITE HONESTO (v2.5.531): `Anchored` solo dice que la PREFERENCIA
+     * quedó puesta — NO que el audio entre por el mic interno. La ruta
+     * real la dice [verify]/[confirmRoutedBuiltin] (`routedDevice`). Un
+     * `Anchored` con la ruta en USB es el fallo que la 527 no veía: el
+     * barrido grababa ceros (−180.0 dBFS) creyendo tener el mic anclado.
+     * Las tomas de prueba no se fían de `Anchored`: usan
+     * [confirmRoutedBuiltin] como puerta antes de sonar.
      */
     fun anchor(port: MicDevicePort): AnchorOutcome {
         val builtin = runCatching { port.builtinMic() }.getOrNull()
@@ -187,5 +215,101 @@ object MicRouteAnchor {
                 lastError = "sin mic interno"
             )
         }
+    }
+
+    /** Resultado de [confirmRoutedBuiltin]. */
+    sealed interface ConfirmOutcome {
+        /** La ruta enrutada ES el mic interno. [reanchors] = re-anclajes hechos para lograrlo (0 = ya estaba). */
+        data class Confirmed(val device: MicDevice?, val reanchors: Int) : ConfirmOutcome
+
+        /** Tras [timeoutMs] la ruta NO es el mic interno. [routed] = último
+         *  dispositivo leído (null = nunca se pudo leer la ruta);
+         *  [reason] lo dice en palabras simples para el mensaje de fallo. */
+        data class NotConfirmed(val routed: MicDevice?, val reanchors: Int, val reason: String) : ConfirmOutcome
+    }
+
+    /**
+     * CONFIRMACIÓN de la ruta ANTES DE SONAR (v2.5.531) — la puerta de
+     * las tomas de prueba (barrido Genezi, medición de sala, RT60).
+     *
+     * Llamar DESPUÉS de `AudioRecord.startRecording()` y ANTES de que
+     * suene la señal de prueba. Sondea `routedDevice()` cada [pollMs]
+     * hasta [timeoutMs]: si la ruta ya es el mic interno, vuelve al
+     * instante sin tocar nada; si está en otro lado (típico: mic del
+     * audífono USB, vacío, con el DAC JieLi puesto), re-afirma la
+     * preferencia sobre el registro EN MARCHA — la llamada post-start a
+     * `setPreferredDevice` es válida y hace que AudioPolicy re-evalúe
+     * la ruta (puede interrumpir brevemente la captura; aquí aún no
+     * suena nada, así que no se pierde ninguna muestra de la toma) —
+     * y vuelve a mirar. Solo devuelve [ConfirmOutcome.Confirmed] cuando
+     * la ruta ENRUTADA leída es el mic interno; en caso contrario
+     * devuelve [ConfirmOutcome.NotConfirmed] con el dispositivo que
+     * quedó enrutado, para fallar PRONTO con el motivo exacto en vez
+     * de grabar una toma entera de silencio (−180.0 dBFS).
+     *
+     * No lanza. Bloquea el hilo que llama hasta [timeoutMs] como mucho
+     * (llamar desde Dispatchers.IO, nunca desde el hilo principal ni
+     * desde el hilo de audio en vivo). El `Thread.sleep` es a propósito:
+     * la ruta tarda ~100–500 ms en conmutar y hay que darle tiempo.
+     */
+    fun confirmRoutedBuiltin(
+        port: MicDevicePort,
+        timeoutMs: Long = 2000L,
+        pollMs: Long = 250L
+    ): ConfirmOutcome {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var reanchors = 0
+        var lastRouted: MicDevice? = null
+        while (true) {
+            val routed = runCatching { port.routedDevice() }.getOrNull()
+            lastRouted = routed
+            if (routed != null && routed.isBuiltinMic) {
+                return ConfirmOutcome.Confirmed(routed, reanchors)
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                val reason = when {
+                    routed == null -> "la ruta enrutada nunca se pudo leer"
+                    else -> "la ruta se quedó en ${deviceTypeName(routed.type)}"
+                }
+                return ConfirmOutcome.NotConfirmed(routed, reanchors, reason)
+            }
+            when (val outcome = anchor(port)) {
+                is AnchorOutcome.Anchored -> reanchors++
+                is AnchorOutcome.AnchorFailed ->
+                    Log.w(TAG, "confirmRoutedBuiltin: re-ancla falló (${outcome.reason}); se sigue esperando a la ruta")
+                AnchorOutcome.NoBuiltinMic ->
+                    return ConfirmOutcome.NotConfirmed(routed, reanchors, "el sistema no expone mic interno")
+            }
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0) continue // el chequeo de arriba decide por tiempo
+            try {
+                Thread.sleep(minOf(pollMs, remaining))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return ConfirmOutcome.NotConfirmed(lastRouted, reanchors, "espera interrumpida")
+            }
+        }
+    }
+
+    /**
+     * Vacía lo que el AudioRecord ya acumuló en su anillo (v2.5.531).
+     * Tras arrancar la grabación y esperar a que la ruta se confirme,
+     * el anillo guarda hasta ~1 s de audio previo a la toma; sin
+     * drenarlo, la primera lectura bloqueante devuelve ese audio viejo
+     * y la ráfaga caería ~1 s tarde en la grabación (la latencia medida
+     * saldría ~1000 ms alta). Lecturas no bloqueantes hasta que no quede
+     * nada (o hasta [maxIterations], por si el registro no se vacía).
+     * Llamar justo antes de lanzar la reproducción + el bucle de lectura.
+     */
+    fun drainPendingInput(record: AudioRecord, maxIterations: Int = 200) {
+        val tmp = FloatArray(4800)
+        var guard = 0
+        while (guard++ < maxIterations) {
+            val n = runCatching {
+                record.read(tmp, 0, tmp.size, AudioRecord.READ_NON_BLOCKING)
+            }.getOrDefault(0)
+            if (n <= 0) return
+        }
+        Log.w(TAG, "drainPendingInput: el registro no se vació en $maxIterations lecturas; la toma puede llevar audio previo")
     }
 }

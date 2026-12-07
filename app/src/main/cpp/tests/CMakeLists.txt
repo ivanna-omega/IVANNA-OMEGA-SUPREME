@@ -4646,3 +4646,27 @@ if(IVANNA_SAN_FLAGS)
   target_compile_options(render_2112 PRIVATE ${IVANNA_SAN_FLAGS})
   target_link_options(render_2112 PRIVATE ${IVANNA_SAN_FLAGS})
 endif()
+
+# ── test_531_route_ab: 531 (2026-12-06, Ruta A/B) ───────────────────────────
+# Procedencia por campo (socket sobrevive a restore, muere al aplicar
+# perfil / al mover ese deslizador / con CLEAR_SOCKET_OVERRIDES; cerebro
+# no pisado por panel ni socket en AUTO), GET_EFFECTIVE_STATE, sesión
+# propia, HCR learning + trajectoryConfidence, GET_TELEMETRY del espejo,
+# frame LPC en el bus local, motor LPC (silencio/tono/arranque en frío)
+# y handover de sesión en el espejo. add_executable explícito (no
+# ivanna_add_test): el responder necesita omega_control_bus.cpp y el
+# motor LPC predictive_audio_engine.cpp directos, como test_p2_telemetry_mirror.
+add_executable(test_531_route_ab
+  test_531_route_ab.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../daemon/core/omega_control_bus.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../daemon/core/android_log_compat.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../predictive_audio_engine.cpp
+)
+target_include_directories(test_531_route_ab PRIVATE .. ../include)
+target_compile_options(test_531_route_ab PRIVATE -Wall -Wextra)
+target_link_libraries(test_531_route_ab PRIVATE GTest::gtest_main Threads::Threads)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_531_route_ab PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_531_route_ab PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_531_route_ab PROPERTIES LABELS daemon)

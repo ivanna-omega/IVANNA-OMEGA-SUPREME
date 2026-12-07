@@ -1526,6 +1526,107 @@ inline int32_t omega_telemetry_session_id(const OmegaDspSnapshot& s) noexcept {
     return static_cast<int32_t>(s.reserved_v16);
 }
 
+// ABI v23 (nota, 2.5.531) — DOBLE SIGNIFICADO de reserved_v16, según
+// la DIRECCIÓN del snapshot (el campo es el mismo, el que lo escribe
+// cambia):
+//   - Dirección DAEMON → EFECTO (bus de control): el daemon estampa su
+//     `own_session_id` (la sesión de AudioFlinger de la app, publicada
+//     por SET_OWN_SESSION). Es la sesión que el efecto debe tratar como
+//     SOLO-TELEMETRÍA: mide y publica niveles + beacon, SIN DSP.
+//     0 = el daemon aún no sabe cuál es la sesión propia (fail-closed:
+//     el efecto procesa normal).
+//   - Dirección EFECTO → DAEMON/APP (bus LOCAL): el efecto estampa su
+//     propio sessionId (sello de telemetría, ABI v22, ver arriba).
+// Un snapshot viejo (reserved_v16 = 0) se lee como "sin atribuir" en
+// ambas direcciones, igual que antes. sizeof sigue 912, sin mover
+// offsets, sin bump de OMEGA_CTRL_VERSION (sigue 21).
+inline int32_t omega_own_session_id(const OmegaDspSnapshot& s) noexcept {
+    return static_cast<int32_t>(s.reserved_v16);
+}
+
+// Predicado puro de la regla solo-telemetría (2.5.531, ítem 4): esta
+// instancia del efecto ES la sesión propia de la app → mide y publica
+// niveles, sin DSP. 0 = desconocido → nunca solo-telemetría.
+inline bool omega_is_own_session_telemetry_only(int32_t sessionId,
+                                                int32_t ownSessionId) noexcept {
+    return ownSessionId != 0 && sessionId != 0 && sessionId == ownSessionId;
+}
+
+// Predicado puro del foco LPC (2.5.531, ítem 5): solo la instancia que
+// hoy pasa la puerta de señal 530 (la de foco: su sesión es la sesión
+// descubierta por el daemon) alimenta el analizador LPC. 0 en cualquiera
+// de los dos = sin foco todavía → no se alimenta.
+inline bool omega_route_b_lpc_is_focus(int32_t sessionId,
+                                       int32_t discoveredSessionId) noexcept {
+    return discoveredSessionId != 0 && sessionId != 0 &&
+           sessionId == discoveredSessionId;
+}
+
+// ── Frame LPC de Ruta B (ABI v23, 2.5.531, ítem 5) ─────────────────────────
+// Vive FUERA del snapshot de control (sizeof sigue 912, sin mover
+// offsets): en la misma región mmap de 4096 B del bus LOCAL
+// (REGION_SIZE), DESPUÉS de SharedControlRegion (920 B), en el offset
+// fijo kOmegaLocalLpcOffset (1024). Solo lo escribe el efecto (writer
+// del bus local); lo leen el espejo del daemon (GET_TELEMETRY /
+// GET_EFFECTIVE_STATE) y la app (JNI, bus local). Un lector viejo (o el
+// daemon viejo) ignora el área: magic == 0 hasta la primera publicación.
+// Seqlock propio (guard par/impar) + magic/version en el frame.
+inline constexpr uint32_t kOmegaRouteBLpcMagic = 0x4C504321u; // "LPC!" + 1
+inline constexpr uint32_t kOmegaRouteBLpcVersion = 1u;
+inline constexpr size_t kOmegaLocalLpcOffset = 1024;
+
+struct OmegaRouteBLpcFrame {
+    uint32_t magic = 0;           // kOmegaRouteBLpcMagic
+    uint32_t version = 0;         // kOmegaRouteBLpcVersion
+    uint64_t generation = 0;      // monótona por publicador (efecto)
+    int32_t sessionId = 0;        // sesión de AudioFlinger que lo midió
+    uint64_t timestampMs = 0;     // CLOCK_MONOTONIC al publicar
+    uint32_t valid = 0;           // frame.valid de PredictiveAudioEngine
+    float confidence = 0.0f;      // [0,1]
+    float predictionGainDb = 0.0f;
+    float predictedPeak = 0.0f;
+    float zeroCrossHz = 0.0f;
+    uint32_t transientFlag = 0;   // hubo onset en el último hop
+    uint32_t onsetCount = 0;
+    uint32_t forecastsGenerated = 0;
+    uint32_t forecastsRejected = 0;
+};
+static_assert(sizeof(OmegaRouteBLpcFrame) == 72,
+    "ABI v23: OmegaRouteBLpcFrame debe ser 72 bytes");
+
+// ── Frame Bark de Ruta B (ABI v23, 2.5.531, FotoHolo Ruta B) ────────────────
+// Las 64 bandas Bark que el efecto YA analiza en Ruta B
+// (FotoHoloBarkMeter, omega_effect.cpp) para modular el ancho, publicadas
+// en el bus LOCAL para que la tarjeta FotoHolo dibuje el espectro real en
+// vez del pulso por nivel. Vive FUERA del snapshot de control (sizeof
+// sigue 912, sin mover offsets): en la misma región mmap de 4096 B del
+// bus LOCAL (REGION_SIZE), DESPUÉS del frame LPC (offset 1024, 80 B →
+// termina en 1104), en el offset fijo kOmegaLocalBarkOffset (1152, con
+// 48 B de hueco reservado entre medias). Solo lo escribe el efecto
+// (writer del bus local); lo leen el puente JNI de la app (y, si lo
+// necesita, el espejo del daemon). Un lector viejo (o el daemon viejo)
+// ignora el área: magic == 0 hasta la primera publicación. Seqlock
+// propio (guard par/impar) + magic/version en el frame, igual que LPC.
+// Bandas normalizadas [0,1] por pico del bloque (misma escala que la
+// captura de Ruta A: FotoHoloMath.features las acepta tal cual); valid=0
+// = último bloque sin señal o FotoHolo apagado (el medidor resetea sus
+// bandas a cero en ambos casos: nunca se publica un espectro rancio).
+inline constexpr uint32_t kOmegaRouteBBarkMagic = 0x4241524Bu; // "BARK"
+inline constexpr uint32_t kOmegaRouteBBarkVersion = 1u;
+inline constexpr size_t kOmegaLocalBarkOffset = 1152;
+
+struct OmegaRouteBBarkFrame {
+    uint32_t magic = 0;           // kOmegaRouteBBarkMagic
+    uint32_t version = 0;         // kOmegaRouteBBarkVersion
+    uint64_t generation = 0;      // monótona por publicador (efecto)
+    int32_t sessionId = 0;        // sesión de AudioFlinger que lo midió
+    uint64_t timestampMs = 0;     // CLOCK_MONOTONIC al publicar
+    uint32_t valid = 0;           // 1 = bandas de un bloque con señal
+    float bands[64] = {};         // amplitudes Bark normalizadas [0,1]
+};
+static_assert(sizeof(OmegaRouteBBarkFrame) == 296,
+    "ABI v23: OmegaRouteBBarkFrame debe ser 296 bytes (36 + 256, +4 pad)");
+
 
 // ══════════════════════════════════════════════════════════════════════════════
 // SharedControlRegion — layout real de la región mmap
@@ -1654,6 +1755,27 @@ public:
      *  (el llamador conserva el último valor conocido). */
     bool publishedSnapshotCopy(OmegaDspSnapshot& out) const noexcept;
 
+    // ── Frame LPC de Ruta B (ABI v23, 2.5.531, ítem 5) ───────────────────
+    // Solo el WRITER del bus LOCAL (el efecto, omega_effect.cpp) lo
+    // publica; lo leen el espejo del daemon y la app. El frame vive
+    // fuera del snapshot (kOmegaLocalLpcOffset, 1024) con seqlock
+    // propio; un lector viejo ignora el área (magic == 0 hasta la
+    // primera publicación). false = bus no abierto / no soy writer
+    // (publish) / lectura rota o sin frame nuevo (read).
+    bool publishLocalLpc(const OmegaRouteBLpcFrame& f) noexcept;
+    bool readLocalLpc(OmegaRouteBLpcFrame& out, uint64_t& lastSeenGen) const noexcept;
+
+    // ── Frame Bark de Ruta B (ABI v23, 2.5.531, FotoHolo Ruta B) ───────────
+    // Igual que el frame LPC: solo el WRITER del bus LOCAL (el efecto,
+    // omega_effect.cpp) lo publica; lo leen el puente JNI de la app (y el
+    // espejo del daemon si lo necesita). El frame vive fuera del snapshot
+    // (kOmegaLocalBarkOffset, 1152) con seqlock propio; un lector viejo
+    // ignora el área (magic == 0 hasta la primera publicación). false =
+    // bus no abierto / no soy writer (publish) / lectura rota o sin frame
+    // nuevo (read).
+    bool publishLocalBark(const OmegaRouteBBarkFrame& f) noexcept;
+    bool readLocalBark(OmegaRouteBBarkFrame& out, uint64_t& lastSeenGen) const noexcept;
+
     // ── Estado general ────────────────────────────────────────────────────────
 
     bool isWriterOpen() const noexcept { return m_region && m_isWriter; }
@@ -1711,6 +1833,127 @@ private:
     // host la redirigen con setHmacKeyPathForTest).
     const char*          m_hmacKeyPath = SNAPSHOT_HMAC_KEY_PATH;
 };
+
+// ── Región LPC del bus LOCAL (ABI v23, 2.5.531, ítem 5) ────────────────────
+// Vive en la misma región mmap de 4096 B del bus local, DESPUÉS de
+// SharedControlRegion (920 B), en kOmegaLocalLpcOffset (1024). Solo el
+// efecto (writer del bus local) la escribe; el espejo del daemon y la
+// app la leen. Un fichero viejo (sin LPC) la tiene en ceros: magic == 0
+// hasta la primera publicación, y el lector la ignora.
+struct OmegaLocalLpcRegion {
+    std::atomic<uint32_t> guard;  // seqlock propio (odd = escritura)
+    uint32_t _pad;
+    OmegaRouteBLpcFrame frame;
+};
+static_assert(sizeof(OmegaLocalLpcRegion) == 80,
+    "ABI v23: OmegaLocalLpcRegion debe ser 80 bytes (8 + 72)");
+static_assert(kOmegaLocalLpcOffset + sizeof(OmegaLocalLpcRegion) <=
+                  OmegaControlBus::REGION_SIZE,
+              "ABI v23: el frame LPC no cabe en la región de 4096 B");
+
+// Escritura del frame LPC (writer del bus local, efecto). Seqlock
+// propio: la base se fuerza par (si un proceso murió a mitad de una
+// publicación, el guard quedó impar y la siguiente publicación lo
+// repara en vez de dejar el área bloqueada para siempre).
+inline bool OmegaControlBus::publishLocalLpc(const OmegaRouteBLpcFrame& f) noexcept {
+    if (!m_region || !m_isWriter) return false;
+    auto* region = reinterpret_cast<OmegaLocalLpcRegion*>(
+        reinterpret_cast<uint8_t*>(m_region) + kOmegaLocalLpcOffset);
+    const uint32_t base =
+        region->guard.load(std::memory_order_relaxed) & ~1u;
+    region->guard.store(base + 1, std::memory_order_relaxed);  // impar
+    std::atomic_thread_fence(std::memory_order_release);
+    region->frame = f;
+    std::atomic_thread_fence(std::memory_order_release);
+    region->guard.store(base + 2, std::memory_order_relaxed);  // par
+    return true;
+}
+
+// Lectura del frame LPC (daemon/app). Solo actualiza `out` si hay un
+// frame nuevo (generation > lastSeenGen), consistente (seqlock) y con
+// magic/version válidos. false = sin frame nuevo, lectura rota o área
+// sin publicar todavía (el llamador conserva el último frame conocido).
+inline bool OmegaControlBus::readLocalLpc(OmegaRouteBLpcFrame& out,
+                                          uint64_t& lastSeenGen) const noexcept {
+    if (!m_region) return false;
+    const auto* region = reinterpret_cast<const OmegaLocalLpcRegion*>(
+        reinterpret_cast<const uint8_t*>(m_region) + kOmegaLocalLpcOffset);
+    const uint32_t g1 = region->guard.load(std::memory_order_acquire);
+    if ((g1 & 1u) != 0) return false;  // escritura en curso
+    const OmegaRouteBLpcFrame copy = region->frame;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    const uint32_t g2 = region->guard.load(std::memory_order_acquire);
+    if (g1 != g2) return false;  // cambió durante la copia
+    if (copy.magic != kOmegaRouteBLpcMagic ||
+        copy.version != kOmegaRouteBLpcVersion) {
+        return false;
+    }
+    if (copy.generation <= lastSeenGen) return false;  // nada nuevo
+    lastSeenGen = copy.generation;
+    out = copy;
+    return true;
+}
+
+// ── Región Bark del bus LOCAL (ABI v23, 2.5.531, FotoHolo Ruta B) ──────────
+// Vive en la misma región mmap de 4096 B del bus local, DESPUÉS del frame
+// LPC (offset 1024, 80 B → termina en 1104), en kOmegaLocalBarkOffset
+// (1152). Solo el efecto (writer del bus local) la escribe; el puente JNI
+// de la app la lee. Un fichero viejo (sin Bark) la tiene en ceros:
+// magic == 0 hasta la primera publicación, y el lector la ignora.
+struct OmegaLocalBarkRegion {
+    std::atomic<uint32_t> guard;  // seqlock propio (odd = escritura)
+    uint32_t _pad;
+    OmegaRouteBBarkFrame frame;
+};
+static_assert(sizeof(OmegaLocalBarkRegion) == 304,
+    "ABI v23: OmegaLocalBarkRegion debe ser 304 bytes (8 + 296)");
+static_assert(kOmegaLocalBarkOffset + sizeof(OmegaLocalBarkRegion) <=
+                  OmegaControlBus::REGION_SIZE,
+              "ABI v23: el frame Bark no cabe en la región de 4096 B");
+
+// Escritura del frame Bark (writer del bus local, efecto). Seqlock
+// propio: la base se fuerza par (si un proceso murió a mitad de una
+// publicación, el guard quedó impar y la siguiente publicación lo
+// repara en vez de dejar el área bloqueada para siempre).
+inline bool OmegaControlBus::publishLocalBark(const OmegaRouteBBarkFrame& f) noexcept {
+    if (!m_region || !m_isWriter) return false;
+    auto* region = reinterpret_cast<OmegaLocalBarkRegion*>(
+        reinterpret_cast<uint8_t*>(m_region) + kOmegaLocalBarkOffset);
+    const uint32_t base =
+        region->guard.load(std::memory_order_relaxed) & ~1u;
+    region->guard.store(base + 1, std::memory_order_relaxed);  // impar
+    std::atomic_thread_fence(std::memory_order_release);
+    region->frame = f;
+    std::atomic_thread_fence(std::memory_order_release);
+    region->guard.store(base + 2, std::memory_order_relaxed);  // par
+    return true;
+}
+
+// Lectura del frame Bark (puente JNI / daemon). Solo actualiza `out` si
+// hay un frame nuevo (generation > lastSeenGen), consistente (seqlock)
+// y con magic/version válidos. false = sin frame nuevo, lectura rota o
+// área sin publicar todavía (el llamador conserva el último frame
+// conocido).
+inline bool OmegaControlBus::readLocalBark(OmegaRouteBBarkFrame& out,
+                                           uint64_t& lastSeenGen) const noexcept {
+    if (!m_region) return false;
+    const auto* region = reinterpret_cast<const OmegaLocalBarkRegion*>(
+        reinterpret_cast<const uint8_t*>(m_region) + kOmegaLocalBarkOffset);
+    const uint32_t g1 = region->guard.load(std::memory_order_acquire);
+    if ((g1 & 1u) != 0) return false;  // escritura en curso
+    const OmegaRouteBBarkFrame copy = region->frame;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    const uint32_t g2 = region->guard.load(std::memory_order_acquire);
+    if (g1 != g2) return false;  // cambió durante la copia
+    if (copy.magic != kOmegaRouteBBarkMagic ||
+        copy.version != kOmegaRouteBBarkVersion) {
+        return false;
+    }
+    if (copy.generation <= lastSeenGen) return false;  // nada nuevo
+    lastSeenGen = copy.generation;
+    out = copy;
+    return true;
+}
 
 // ── Singleton del daemon (writer) ──────────────────────────────────────────
 

@@ -62,11 +62,14 @@ class PerceptualStateDedup {
      * el comportamiento de antes del fix).
      *
      * H5 (auditoría 512): [force] = true salta el dedup y devuelve true
-     * (el heartbeat de re-publicación re-envía el estado COMPLETO aunque
-     * sea idéntico). El force SÍ actualiza el caché: tras un envío forzado
-     * el siguiente envío sin force vuelve a suprimirse (el dedup no se
-     * pierde para el tráfico normal) y el force no cruza acciones (el
-     * caché sigue siendo por acción).
+     * (re-envía el estado COMPLETO aunque sea idéntico). El force SÍ
+     * actualiza el caché: tras un envío forzado el siguiente envío sin
+     * force vuelve a suprimirse (el dedup no se pierde para el tráfico
+     * normal) y el force no cruza acciones (el caché sigue siendo por
+     * acción). Remate V-1 (2.5.531): el heartbeat de re-publicación YA
+     * NO usa force — pasa por sendCommand sin forceResend y el dedup
+     * corta el re-envío idéntico; force queda solo para el neutro de
+     * apagado y la re-aplicación tras reconexión (ver FusedControls).
      */
     @Synchronized
     fun shouldSend(action: String, fields: Map<String, Any?>, force: Boolean = false): Boolean {

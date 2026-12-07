@@ -103,6 +103,14 @@ class IVANNAApplication : Application() {
         // hasta ahora solo leía isLocked; isVerified() es la única lectura
         // del veredicto entero y queda en el log de arranque (diagnóstico).
         android.util.Log.i(TAG, "IntegrityGate: verificado=${com.ivanna.omega.security.IntegrityGate.isVerified()}")
+        // 2.5.531 [BRIDGE_START] (paso 1): veredicto de la puerta al
+        // arrancar el proceso — lo primero que lee la pantalla «Salud
+        // del sistema». MainActivity lo vuelve a anotar al hacer el init
+        // DSP; el handshake solo registra el cambio, no duplica la línea.
+        com.ivanna.omega.audio.BridgeStartHandshake.noteGate(
+            com.ivanna.omega.security.IntegrityGate.isVerified(),
+            com.ivanna.omega.security.IntegrityGate.isLocked
+        )
         // FIX (control loop detenido, 2026-11-09): el loop es de proceso, no de
         // pantalla, pero solo se arrancaba en MainActivity.onCreate (dentro de
         // un launch IO condicional). Si ese arranque se saltaba o la Activity se
@@ -564,10 +572,15 @@ class IVANNAApplication : Application() {
                     Log.w(TAG, "No se pudo publicar preferencia adaptativa en daemon: ${it.message}")
                 }
                 runCatching { com.ivanna.omega.magisk.OmegaEngineBridge.startKeepalive() }
-                // H5 (auditoría 512) — heartbeat de re-publicación completa
-                // del estado perceptual cada 1500 ms, junto al keepalive:
-                // un solo SET atacante ya no deja el snapshot degradado
-                // hasta el próximo evento de la app.
+                // H5 (auditoría 512) — heartbeat de re-publicación del
+                // estado perceptual cada 1500 ms, junto al keepalive.
+                // Remate V-1 (2.5.531): el heartbeat YA NO re-envía con
+                // forceResend cada 1.5 s — pasa por el camino normal
+                // (sendCommand sin forceResend: dedup + throttle mandan)
+                // y solo transmite si algo cambió o si el dedup se
+                // reseteó (daemon reiniciado / envío fallido). La
+                // cadencia de 1500 ms solo marca cada cuánto se
+                // COMPRUEBA si toca re-enviar, no cada cuánto se envía.
                 runCatching { com.ivanna.omega.magisk.OmegaEngineBridge.startPerceptualHeartbeat() }
 
                 // The persisted restorer is the single startup owner. Do not send a second

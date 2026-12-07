@@ -1,5 +1,18 @@
 package com.ivanna.omega.audio
 
+/** v2.5.531 — De qué ruta sale el modelo LPC que muestra la tarjeta. */
+enum class PredictiveSource { NONE, ROUTE_A, ROUTE_B }
+
+/** v2.5.531 — Último modelo LPC verificado de una ruta (su edad se conserva al cambiar de foco). */
+data class PredictiveModel(
+    val valid: Boolean = false,
+    val confidence: Float = 0f,
+    val gainDb: Float = 0f,
+    val transient: Boolean = false,
+    /** elapsedRealtime (ms) de la verificación; 0 = nunca verificado. */
+    val verifiedAtMs: Long = 0L
+)
+
 data class OmegaMetrics(
     var rmsLevel: Float = 0f,
     var peakLevel: Float = 0f,
@@ -27,6 +40,10 @@ data class OmegaMetrics(
     var clockMeasuredRateHz: Float = 0f,
     var clockMeasuredDriftPpm: Float = 0f,
     var clockCorrectionPpm: Float = 0f,
+    // 2.5.531 (suavizado ASRC): la APLICADA nativa (con rampa máx 1 ppm/s),
+    // distinta del objetivo del PLL (clockCorrectionPpm) mientras la rampa
+    // va alcanzándolo; sin ASRC nativo es igual al objetivo.
+    var clockCorrectionAppliedPpm: Float = 0f,
     var yamnetCategory: String = "—",
     var yamnetConfidence: Float = 0f,
     var dspActive: Boolean = false,
@@ -42,6 +59,18 @@ data class OmegaMetrics(
     var levelsSource: LevelsSource = LevelsSource.NONE,
     var levelsFreshness: MetricFreshness = MetricFreshness.UNAVAILABLE,
     var levelsAgeMs: Long? = null,
+    // v2.5.531 — true cuando los niveles mostrados vienen del espejo
+    // del daemon (GET_TELEMETRY), no del puente nativo. La pantalla lo
+    // marca «vía espejo». mirrorAgeMs = edad de la muestra del espejo.
+    var levelsViaMirror: Boolean = false,
+    var mirrorAgeMs: Long? = null,
+    // v2.5.531 — Fuente del modelo LPC que muestra la tarjeta
+    // (predictiveSource) + su edad. Cada ruta conserva su modelo y su
+    // edad; al cambiar de vía el modelo se marca «sin modelo» hasta que
+    // el analizador de la nueva vía verifique su primer pronóstico
+    // (arranque en frío honesto, confidence=0 hasta verificar).
+    var predictiveSource: PredictiveSource = PredictiveSource.NONE,
+    var predictiveAgeMs: Long? = null,
     // F4a — estado de sesión del daemon (GET_STATUS, SIN niveles: esa
     // respuesta no trae RMS/peak). routeBEvidenceAgeMs/freshness se
     // recalculan en cada refresco desde el instante de la última
@@ -52,8 +81,22 @@ data class OmegaMetrics(
     var daemonEffectState: Int = -1,
     var daemonStatus: String = "—",
     var daemonSessionPackage: String = "",
+    /** v2.5.531 — sesión viva descubierta por el daemon (0 = ninguna). */
+    var daemonSessionId: Int = 0,
     var routeBEvidenceFreshness: MetricFreshness = MetricFreshness.UNAVAILABLE,
     var routeBEvidenceAgeMs: Long? = null,
+    // v2.5.531 — Estado EFECTIVO reconciliado con el daemon
+    // (GET_EFFECTIVE_STATE o GET_STATUS extendido): lo que el motor
+    // corre DE VERDAD, no lo que dice el perfil. null = el daemon aún
+    // no lo publicó (daemon viejo) o no hay daemon: la pantalla muestra
+    // el perfil SIN insignia, nunca un efectivo inventado.
+    // effectiveOrigin: "perfil" | "por socket" | "por el cerebro".
+    // effectiveDiffersFromProfile: efectivo ≠ último push del panel.
+    var effectiveOrbeAmount: Float? = null,
+    var effectiveHolosAmount: Float? = null,
+    var effectiveOrigin: String = "—",
+    var effectiveDiffersFromProfile: Boolean = false,
+    var effectiveProfileGeneration: Long = 0L,
     var hrtfActive: Boolean = false,
     var spatialWidth: Float = 0f,
     var audioRoute: String = "—",  // 4D: ruta de salida detectada por AudioRoutingManager
@@ -115,16 +158,93 @@ data class OmegaMetrics(
             _shared.value = _shared.value.copy(sampleRate = sr)
         }
 
-        /** Telemetría del motor predictivo; `valid=false` fuerza confianza/ganancia a 0 (sin dato). */
-        fun updateSharedPredictive(valid: Boolean, confidence: Float, gainDb: Float, transient: Boolean) {
+        /**
+         * Telemetría del motor predictivo; `valid=false` fuerza confianza/ganancia a 0 (sin dato).
+         *
+         * v2.5.531 — [source] dice de qué ruta sale el modelo (ROUTE_A:
+         * analizador de la app, alimentado por el puente/captura;
+         * ROUTE_B: analizador dentro del efecto, leído del bus local).
+         * Cada ruta conserva SU modelo y SU edad: el modelo se guarda
+         * por ruta y solo se MUESTRA el de la ruta con niveles vivos
+         * (lo decide [refreshFromNative]); un modelo de A nunca se
+         * presenta como si fuera de B. El cambio de foco dentro de BOTH
+         * no resetea nada; el cambio de vía (la ruta deja de estar viva)
+         * marca «sin modelo» hasta que el analizador de la nueva vía
+         * verifique su primer pronóstico (arranque en frío).
+         */
+        fun updateSharedPredictive(
+            valid: Boolean,
+            confidence: Float,
+            gainDb: Float,
+            transient: Boolean,
+            source: PredictiveSource = PredictiveSource.ROUTE_A
+        ) {
             val ok = valid && confidence.isFinite() && gainDb.isFinite()
-            _shared.value = _shared.value.copy(
-                predictiveValid = ok,
-                predictiveConfidence = if (ok) confidence.coerceIn(0f, 1f) else 0f,
-                predictiveGainDb = if (ok) gainDb else 0f,
-                predictiveTransient = ok && transient
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            val model = PredictiveModel(
+                valid = ok,
+                confidence = if (ok) confidence.coerceIn(0f, 1f) else 0f,
+                gainDb = if (ok) gainDb else 0f,
+                transient = ok && transient,
+                verifiedAtMs = if (ok) nowMs else 0L
             )
+            when (source) {
+                PredictiveSource.ROUTE_A -> lastRouteAPredictive = model
+                PredictiveSource.ROUTE_B -> lastRouteBPredictive = model
+                PredictiveSource.NONE -> { /* sin ruta: no hay modelo que guardar */ }
+            }
+            // Publicación inmediata SOLO si esta ruta es la que hoy
+            // alimenta la pantalla (o si aún no hay modelo publicado):
+            // el tick de refreshFromNative re-decide en cada refresco
+            // con la ruta viva, así que aquí no se pisa el modelo de la
+            // otra ruta con un dato rancio.
+            val cur = _shared.value
+            val displaySource = when (cur.levelsSource) {
+                LevelsSource.ROUTE_A -> PredictiveSource.ROUTE_A
+                LevelsSource.ROUTE_B -> PredictiveSource.ROUTE_B
+                LevelsSource.NONE -> cur.predictiveSource
+            }
+            if (source == displaySource || cur.predictiveSource == PredictiveSource.NONE) {
+                _shared.value = cur.copy(
+                    predictiveValid = ok,
+                    predictiveConfidence = if (ok) confidence.coerceIn(0f, 1f) else 0f,
+                    predictiveGainDb = if (ok) gainDb else 0f,
+                    predictiveTransient = ok && transient,
+                    predictiveSource = if (ok) source else cur.predictiveSource,
+                    predictiveAgeMs = if (ok) 0L else cur.predictiveAgeMs
+                )
+            }
         }
+
+        /** Último modelo LPC verificado por ruta (conserva edad al cambiar de foco/vía). */
+        private var lastRouteAPredictive = PredictiveModel()
+        private var lastRouteBPredictive = PredictiveModel()
+
+        /**
+         * v2.5.531 — El panel anota lo último que EMPUJÓ (valores ya
+         * gateados, los que realmente salieron al daemon). La
+         * reconciliación con el estado efectivo ([refreshEffectiveState])
+         * compara contra esto: si el daemon corre otro valor, la
+         * pantalla muestra el efectivo con su insignia de origen.
+         */
+        fun notePanelState(orbeAmount: Float, holosAmount: Float) {
+            val cur = _shared.value
+            lastPanelOrbe = orbeAmount
+            lastPanelHolos = holosAmount
+            // Re-evaluar la insignia con el efectivo ya conocido.
+            val effOrbe = cur.effectiveOrbeAmount
+            val effHolos = cur.effectiveHolosAmount
+            if (effOrbe != null && effHolos != null) {
+                val differs = kotlin.math.abs(effOrbe - orbeAmount) > 0.001f ||
+                    kotlin.math.abs(effHolos - holosAmount) > 0.001f
+                if (differs != cur.effectiveDiffersFromProfile) {
+                    _shared.value = cur.copy(effectiveDiffersFromProfile = differs)
+                }
+            }
+        }
+
+        private var lastPanelOrbe: Float? = null
+        private var lastPanelHolos: Float? = null
 
         fun updateSharedYamnet(category: String, confidence: Float) {
             _shared.value = _shared.value.copy(
@@ -198,7 +318,11 @@ data class OmegaMetrics(
             locked: Boolean,
             measuredRateHz: Double,
             measuredDriftPpm: Double,
-            correctionPpm: Double
+            correctionPpm: Double,
+            // 2.5.531: la aplicada nativa (rampa 1 ppm/s); por defecto es el
+            // objetivo (sin ASRC nativo, el remuestreador lleva el objetivo
+            // directo y ambas coinciden).
+            correctionAppliedPpm: Double = correctionPpm
         ) {
             val valid = timestampAvailable && locked && measuredRateHz.isFinite() &&
                 measuredRateHz in 8_000.0..768_000.0 && measuredDriftPpm.isFinite() &&
@@ -209,7 +333,8 @@ data class OmegaMetrics(
                 clockServoLocked = valid,
                 clockMeasuredRateHz = if (valid) measuredRateHz.toFloat() else 0f,
                 clockMeasuredDriftPpm = if (valid) measuredDriftPpm.toFloat() else 0f,
-                clockCorrectionPpm = if (valid) correctionPpm.toFloat().coerceIn(-500f, 500f) else 0f
+                clockCorrectionPpm = if (valid) correctionPpm.toFloat().coerceIn(-500f, 500f) else 0f,
+                clockCorrectionAppliedPpm = if (valid) correctionAppliedPpm.toFloat().coerceIn(-500f, 500f) else 0f
             )
         }
 
@@ -237,6 +362,13 @@ data class OmegaMetrics(
         private var lastEvidenceAttemptMs: Long = Long.MIN_VALUE
         private var lastEvidenceAtMs: Long? = null
         private var prevEvidenceFramesForLiveness: Long? = null
+        // v2.5.531 — espejo del daemon (último leído + cuándo se leyó).
+        private var lastMirrorLevels: RouteBMirrorLevels? = null
+        private var lastMirrorAtMs: Long? = null
+        private var lastMirrorAttemptMs: Long = Long.MIN_VALUE
+        // v2.5.531 — LPC: ruta mostrada + instante del último cambio de vía.
+        private var lastPredictiveDisplaySource: PredictiveSource = PredictiveSource.NONE
+        private var lastPredictiveRouteSwitchMs: Long = 0L
 
         fun refreshFromNative() {
             val lib = com.ivanna.omega.core.IvannaNativeLib
@@ -267,6 +399,29 @@ data class OmegaMetrics(
             val rms = unified?.getOrNull(1) ?: tele?.getOrNull(0)
             val peak = unified?.getOrNull(2) ?: tele?.getOrNull(1)
             val nowMs = android.os.SystemClock.elapsedRealtime()
+            // v2.5.531 — Foco de audio (BOTH): el puente propio suena =
+            // foco A; si no, y hay música con Ruta B confirmada = foco B.
+            // isMusicActive es de todo el sistema: con el puente sonando
+            // también es true, así que el puente manda (foco A primero).
+            val bridgePlaying = runCatching {
+                com.ivanna.omega.audio.IvannaBridgePlayer.isBridgePlayingNow()
+            }.getOrDefault(false)
+            val routeAFocused = bridgePlaying
+            val routeBFocused = !bridgePlaying && (routeBProcessingBeacon || routeBProcessing || routeBIdle) &&
+                runCatching {
+                    val ctx = com.ivanna.omega.core.IVANNAApplication.instance.applicationContext
+                    val am = ctx.getSystemService(android.content.Context.AUDIO_SERVICE)
+                        as? android.media.AudioManager
+                    am?.isMusicActive == true
+                }.getOrDefault(false)
+            // v2.5.531 — Espejo del daemon (último leído por
+            // refreshRouteBMirrorLevels, mismo throttle de 2 s que la
+            // evidencia). Su edad es la de la muestra, no la de la
+            // lectura: si el espejo lleva >2 s sin renovarse, no vale.
+            val mirror = lastMirrorLevels
+            val mirrorAgeAtRead = lastMirrorAtMs?.let { nowMs - it }?.plus(mirror?.ageMs ?: 0L)
+            val mirrorFresh = mirror != null && mirrorAgeAtRead != null &&
+                mirrorAgeAtRead <= RouteMetricsResolver.MIRROR_MAX_AGE_MS
             // F4a — vida de Ruta B por evidencia del daemon: los frames
             // procesados avanzaron desde la evidencia anterior.
             val evidenceFrames = _shared.value.daemonProcessedFrames
@@ -284,12 +439,72 @@ data class OmegaMetrics(
                     rms = rms?.takeIf { it.isFinite() },
                     peak = peak?.takeIf { it.isFinite() },
                     nowMs = nowMs,
-                    routeBLivenessConfirmed = livenessConfirmed
+                    routeBLivenessConfirmed = livenessConfirmed,
+                    routeAFocused = routeAFocused,
+                    routeBFocused = routeBFocused,
+                    mirrorRms = if (mirrorFresh) mirror?.rms else null,
+                    mirrorPeak = if (mirrorFresh) mirror?.peak else null,
+                    mirrorAgeMs = if (mirrorFresh) mirrorAgeAtRead else null,
+                    mirrorSessionId = mirror?.sessionId
                 )
             )
             lastRouteMetricsState = resolved
+            // 2.5.531 (LPC Ruta B, criterio de Esse): el modelo de Ruta B
+            // viene del efecto — frame LPC del bus local (ABI v23) leído
+            // por el puente JNI. Sin frame fresco, el modelo de B se
+            // invalida en este mismo tick: la tarjeta dice el motivo real
+            // en vez de mostrar un modelo viejo como fiable. La sesión se
+            // coteja como el espejo del daemon: solo se descarta el frame
+            // si AMBAS sesiones se conocen y difieren.
+            runCatching {
+                AudioEngine.routeBPredictiveStatic()?.let { v ->
+                    if (v.size >= 6) {
+                        val frameSession = v[5].toInt()
+                        val discovered = _shared.value.daemonSessionId
+                        val mismatch = discovered != 0 && frameSession != 0 &&
+                            frameSession != discovered
+                        if (!mismatch) {
+                            updateSharedPredictive(
+                                v[0] >= 0.5f, v[1], v[2], v[3] >= 0.5f,
+                                PredictiveSource.ROUTE_B
+                            )
+                        }
+                    }
+                }
+            }
+            // v2.5.531 — LPC por ruta (arranque en frío honesto): el
+            // modelo mostrado es el de la ruta que alimenta los niveles.
+            // Al cambiar de vía, el modelo de la nueva vía solo vale si
+            // su analizador verificó DESPUÉS del cambio (verifiedAtMs >=
+            // el instante del cambio); si no, «sin modelo» aunque la ruta
+            // anterior tuviera uno verificado. Dentro de BOTH el cambio
+            // de foco NO resetea: cada ruta conserva su modelo y su edad.
+            val displaySource = when (resolved.levelsSource) {
+                LevelsSource.ROUTE_A -> PredictiveSource.ROUTE_A
+                LevelsSource.ROUTE_B -> PredictiveSource.ROUTE_B
+                LevelsSource.NONE -> PredictiveSource.NONE
+            }
+            if (displaySource != lastPredictiveDisplaySource) {
+                lastPredictiveRouteSwitchMs = nowMs
+                lastPredictiveDisplaySource = displaySource
+            }
+            val displayModel = when (displaySource) {
+                PredictiveSource.ROUTE_A -> lastRouteAPredictive
+                PredictiveSource.ROUTE_B -> lastRouteBPredictive
+                PredictiveSource.NONE -> PredictiveModel()
+            }
+            val modelLive = displayModel.valid &&
+                displayModel.verifiedAtMs >= lastPredictiveRouteSwitchMs &&
+                displaySource != PredictiveSource.NONE
             // Género / confianza reales del NPE (misma fuente que el HUD de CONTROL).
-            val npeReady = com.ivanna.omega.neuromorphic.IvannaNpeEngine.isReady
+            // v2.5.531 — puerta por levelsSource: el NPE vive en la app y
+            // lo alimenta la Ruta A (puente/captura). En Ruta B sola el
+            // género sería rancio de otra sesión: «Sin clasificación
+            // todavía». En BOTH la Ruta A sigue viva y el género vale.
+            val routeAFeedLive = resolved.activeRoute == ActiveRoute.ROUTE_A ||
+                resolved.activeRoute == ActiveRoute.BOTH
+            val npeReady = routeAFeedLive &&
+                com.ivanna.omega.neuromorphic.IvannaNpeEngine.isReady
             val genre = if (npeReady) runCatching { com.ivanna.omega.neuromorphic.IvannaNpeEngine.getDetectedGenre() }.getOrNull() else null
             val conf = if (npeReady) runCatching { com.ivanna.omega.neuromorphic.IvannaNpeEngine.getSynthClassify().getOrNull(1) }.getOrNull() else null
             val cur = _shared.value
@@ -316,6 +531,15 @@ data class OmegaMetrics(
                 levelsSource   = resolved.levelsSource,
                 levelsFreshness = resolved.levelsFreshness,
                 levelsAgeMs    = resolved.levelsAgeMs,
+                levelsViaMirror = resolved.levelsViaMirror,
+                mirrorAgeMs = if (resolved.levelsViaMirror) mirrorAgeAtRead else cur.mirrorAgeMs,
+                // v2.5.531 — modelo LPC de la ruta que alimenta la pantalla.
+                predictiveValid = modelLive,
+                predictiveConfidence = if (modelLive) displayModel.confidence else 0f,
+                predictiveGainDb = if (modelLive) displayModel.gainDb else 0f,
+                predictiveTransient = modelLive && displayModel.transient,
+                predictiveSource = displaySource,
+                predictiveAgeMs = if (modelLive) nowMs - displayModel.verifiedAtMs else null,
                 // La edad de la evidencia del daemon crece entre fetches:
                 // se recalcula en cada refresco, no solo al recibirla.
                 routeBEvidenceFreshness = RouteMetricsResolver.classifyEvidenceFreshness(
@@ -357,8 +581,87 @@ data class OmegaMetrics(
                 daemonEffectState = evidence.effectState,
                 daemonStatus = evidence.status,
                 daemonSessionPackage = evidence.sessionPackage,
+                daemonSessionId = evidence.discoveredSessionId,
                 routeBEvidenceFreshness = MetricFreshness.FRESH,
                 routeBEvidenceAgeMs = 0L
+            )
+        }
+
+        /**
+         * v2.5.531 — Fallback de niveles por espejo (GET_TELEMETRY).
+         *
+         * Si el puente nativo está caído (H1), los niveles NO dependen
+         * de él: el daemon ya refleja la telemetría del bus en el
+         * snapshot (espejo, ≤2000 ms) y el `fetch` del llamador la trae
+         * por socket. Mismo throttle de 2 s que [refreshRouteBEvidence]
+         * y misma condición (solo con Ruta B confirmada por beacon). Un
+         * fetch nulo o un espejo rancio NO borra el último bueno: su
+         * edad crece y el resolver lo marca STALE; si TAMPOCO hay
+         * daemon, la pantalla dice «sin datos» (nunca 0).
+         */
+        fun refreshRouteBMirrorLevels(fetch: () -> RouteBMirrorLevels?) {
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (lastMirrorAttemptMs != Long.MIN_VALUE &&
+                nowMs - lastMirrorAttemptMs < RouteMetricsResolver.EVIDENCE_MIN_INTERVAL_MS
+            ) return
+            lastMirrorAttemptMs = nowMs
+            if (!_shared.value.routeBConfirmed) return
+            val mirror = runCatching { fetch() }.getOrNull() ?: return
+            if (!mirror.isFresh) return
+            lastMirrorLevels = mirror
+            lastMirrorAtMs = nowMs
+            val cur = _shared.value
+            _shared.value = cur.copy(mirrorAgeMs = mirror.ageMs)
+        }
+
+        /**
+         * v2.5.531 — Reconciliación con el estado EFECTIVO del daemon.
+         *
+         * El `fetch` del llamador trae el reply de GET_EFFECTIVE_STATE
+         * (o de GET_STATUS extendido, si el daemon 531 publica ahí los
+         * campos efectivos): valores fusionados vigentes + origen por
+         * campo + generación de perfil. Claves toleradas (snake o camel):
+         * orbe_amount/orbeAmount, holos_amount/holosAmount,
+         * orbe_origin/holos_origin/origin, profile_generation/
+         * profileGeneration. Un daemon viejo (sin estos campos) da null
+         * y NO toca el efectivo anterior: la pantalla muestra el perfil
+         * sin insignia, nunca un efectivo inventado. La insignia («por
+         * socket» / «por el cerebro») solo se muestra cuando el efectivo
+         * difiere de lo último que empujó el panel (ver notePanelState).
+         */
+        fun refreshEffectiveState(fetch: () -> org.json.JSONObject?) {
+            val json = runCatching { fetch() }.getOrNull() ?: return
+            if (!json.optBoolean("ok", true)) return
+            fun num(vararg keys: String): Double? {
+                for (k in keys) if (json.has(k)) {
+                    val v = json.optDouble(k, Double.NaN)
+                    if (v.isFinite()) return v
+                }
+                return null
+            }
+            val orbe = num("orbe_amount", "orbeAmount")?.toFloat() ?: return
+            val holos = num("holos_amount", "holosAmount")?.toFloat() ?: return
+            if (orbe !in 0f..1f || holos !in 0f..1f) return
+            val originRaw = json.optString("orbe_origin", "")
+                .ifBlank { json.optString("origin", "") }
+                .ifBlank { json.optString("holos_origin", "") }
+            val origin = when (originRaw.lowercase()) {
+                "socket", "por socket", "external" -> "por socket"
+                "brain", "cerebro", "por el cerebro" -> "por el cerebro"
+                "profile", "perfil", "panel" -> "perfil"
+                else -> "perfil"
+            }
+            val generation = num("profile_generation", "profileGeneration")?.toLong() ?: 0L
+            val cur = _shared.value
+            val differs = (lastPanelOrbe != null && lastPanelHolos != null) &&
+                (kotlin.math.abs(orbe - lastPanelOrbe!!) > 0.001f ||
+                    kotlin.math.abs(holos - lastPanelHolos!!) > 0.001f)
+            _shared.value = cur.copy(
+                effectiveOrbeAmount = orbe,
+                effectiveHolosAmount = holos,
+                effectiveOrigin = origin,
+                effectiveDiffersFromProfile = differs,
+                effectiveProfileGeneration = generation
             )
         }
 

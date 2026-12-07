@@ -16,6 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ivanna.omega.audio.ActiveRoute
+import com.ivanna.omega.audio.BridgeStartHandshake
 import com.ivanna.omega.audio.LevelsSource
 import com.ivanna.omega.audio.MetricFreshness
 import com.ivanna.omega.audio.OmegaMetrics
@@ -49,7 +52,7 @@ private fun routeLabel(metrics: OmegaMetrics): String = when (metrics.activeRout
     ActiveRoute.NONE -> "Ninguna"
     ActiveRoute.ROUTE_A -> "A · motor/captura"
     ActiveRoute.ROUTE_B -> if (metrics.routeBProcessing) "B · procesando" else "B · en espera"
-    ActiveRoute.BOTH -> "A + B (solapadas)"
+    ActiveRoute.BOTH -> "A + B"
 }
 
 private fun routeColor(metrics: OmegaMetrics): Color = when (metrics.activeRoute) {
@@ -72,16 +75,23 @@ private fun levelsLine(metrics: OmegaMetrics): String {
         LevelsSource.ROUTE_A -> "Ruta A · motor/captura"
         LevelsSource.NONE -> null
     }
+    // 2.5.531 (BOTH por foco): con las dos rutas vivas, la etiqueta dice
+    // cuál se muestra («mostrando B»); «vía espejo» cuando los niveles
+    // vienen del espejo del daemon (GET_TELEMETRY), no del puente nativo.
+    val shown = if (metrics.activeRoute == ActiveRoute.BOTH && source != null) {
+        "Ruta A + B · mostrando " + if (metrics.levelsSource == LevelsSource.ROUTE_B) "B" else "A"
+    } else source
+    val mirror = if (metrics.levelsViaMirror) " · vía espejo" else ""
     return when (metrics.levelsFreshness) {
         MetricFreshness.FRESH -> {
             val rms = metrics.rmsLevel
             val peak = metrics.peakLevel
-            "Niveles: RMS %.3f · Peak %.3f (%s)".format(rms, peak, source ?: "—")
+            "Niveles: RMS %.3f · Peak %.3f (%s%s)".format(rms, peak, shown ?: "—", mirror)
         }
         MetricFreshness.STALE -> {
             val ageS = (metrics.levelsAgeMs ?: 0L) / 1000L
-            "Niveles desactualizados · hace ${ageS}s (últimos: RMS %.3f · Peak %.3f, %s)".format(
-                metrics.rmsLevel, metrics.peakLevel, source ?: "—"
+            "Niveles desactualizados · hace ${ageS}s (últimos: RMS %.3f · Peak %.3f, %s%s)".format(
+                metrics.rmsLevel, metrics.peakLevel, shown ?: "—", mirror
             )
         }
         MetricFreshness.UNAVAILABLE -> "Niveles: sin datos (sin fuente viva)"
@@ -145,6 +155,26 @@ fun EngineStatusCard(
                 color = TextSecondary
             )
         }
+        // 2.5.531: estado EFECTIVO reconciliado con el daemon (lo que el
+        // motor corre de verdad, no lo que dice el perfil). Solo se muestra
+        // —con insignia de origen («por socket» / «por el cerebro»)— cuando
+        // difiere del último push del panel; si el daemon aún no lo publicó,
+        // no se inventa nada (la fila no aparece).
+        val effOrbe = metrics.effectiveOrbeAmount
+        val effHolos = metrics.effectiveHolosAmount
+        if (effOrbe != null && effHolos != null && metrics.effectiveDiffersFromProfile) {
+            Text(
+                "Efectivo: ORBE %.2f · HOLOS %.2f · ${metrics.effectiveOrigin}".format(effOrbe, effHolos),
+                style = MaterialTheme.typography.bodySmall,
+                color = AmberSignal
+            )
+        }
+        // 2.5.531 [BRIDGE_START]: bloque compacto del arranque del puente
+        // (la sección completa con los cinco pasos vive en «Salud del
+        // sistema» / NeonProfilerPanel).
+        DividerGlow()
+        Text("PUENTE · ARRANQUE", style = MaterialTheme.typography.labelMedium, color = NeonMagenta, fontWeight = FontWeight.Bold)
+        BridgeStartLine()
         // v2.5.530: latencia y carga DSP SOLO con fuente real; sin fuente,
         // "no disponible", nunca 0.0ms / 0% fingidos. La latencia real la
         // publica PlaybackCaptureService (updateRefinedTelemetry) y la
@@ -170,8 +200,11 @@ fun EngineStatusCard(
         // AudioPipeline); sin fuente de niveles viva (levelsSource NONE)
         // un género guardado sería rancio de otra sesión (p. ej. en
         // Ruta B con YouTube Music), así que no se muestra.
+        // 2.5.531: el gate es la RUTA QUE ALIMENTA EL NPE (A o A+B), no
+        // cualquier levelsSource: en Ruta B sola el género guardado es de
+        // otra sesión y no se muestra («Sin clasificación todavía»).
         Text(
-            if (metrics.levelsSource == LevelsSource.NONE || metrics.yamnetCategory.isBlank() || metrics.yamnetCategory == "—") "Sin clasificación todavía"
+            if ((metrics.activeRoute != ActiveRoute.ROUTE_A && metrics.activeRoute != ActiveRoute.BOTH) || metrics.yamnetCategory.isBlank() || metrics.yamnetCategory == "—") "Sin clasificación todavía"
             else "${metrics.yamnetCategory}  ·  %.0f%% confidence".format(metrics.yamnetConfidence * 100f),
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
@@ -195,6 +228,21 @@ fun EngineStatusCard(
             })
         }
     }
+}
+
+/** 2.5.531 [BRIDGE_START] — línea compacta del arranque del puente. */
+@Composable
+private fun BridgeStartLine() {
+    val bridge by BridgeStartHandshake.snapshot.collectAsState()
+    Text(
+        when {
+            bridge.bridgeAlive -> "Puente vivo" + (bridge.lastBridgeReadAgeMs?.let { " · última lectura hace ${it} ms" } ?: "")
+            bridge.bridgeStarted == null -> "Puente: sin dato aún"
+            else -> "Puente muerto · reintentos ${bridge.retryAttempts}/${bridge.maxRetries}"
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = if (bridge.bridgeAlive) PhosphorGreen else AmberSignal
+    )
 }
 
 @Composable

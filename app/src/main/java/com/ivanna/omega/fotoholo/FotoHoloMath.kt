@@ -108,6 +108,17 @@ object FotoHoloMath {
     fun changed(a: Float, b: Float, eps: Float = 0.002f) = !a.isFinite() || !b.isFinite() || abs(a - b) >= eps
 
     /**
+     * Punto del anillo de PULSO (531): mismo anillo de 64 nodos que
+     * [holoPoint], pero el radio lo manda el NIVEL RMS reciente ([value]
+     * = historial de rms, no espectro). Es una visualización honesta del
+     * nivel en vivo para cuando no hay espectro Bark de 64 bandas (Ruta B:
+     * el efecto modula con su propio Bark pero no devuelve las bandas a
+     * la app). El anillo late con la música; nunca se inventan bandas.
+     */
+    fun pulsePoint(index: Int, value: Float, rotation: Float): FloatArray =
+        holoPoint(index, value, rotation)
+
+    /**
      * Punto 3D proyectado de la banda [index] con valor [value]: anillo de 64 nodos, radio según energía,
      * ondulación en profundidad y perspectiva. Devuelve [x, y, escalaDeProfundidad] con x,y en ≈[-1, 1].
      */

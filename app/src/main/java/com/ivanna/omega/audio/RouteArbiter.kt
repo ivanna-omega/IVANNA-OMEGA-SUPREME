@@ -141,4 +141,21 @@ object RouteArbiter {
     fun reset() {
         currentState.set(RouteState.DISABLED)
     }
+
+    // ── v2.5.531 (§4.2, V-3) — Exclusión captura ↔ reproductor puente ──
+    // La captura (MediaProjection) toma la mezcla del sistema, INCLUIDA
+    // la salida del propio reproductor puente: si ambos corren, el audio
+    // del puente se re-captura y se re-inyecta (eco / doble proceso).
+    // La guarda captura↔efecto YA existía (beacon, LOOPBACK_PROCESSING);
+    // esta es la que FALTABA: captura y puente son excluyentes. El que
+    // llega segundo ESPERA (no arranca; el cambio de vía lo ordena el
+    // selector, que para el primero antes de arrancar el segundo). No
+    // hay auto-parada aquí: parar el primero es decisión de la vía, no
+    // del árbitro. Puro (sin Android): los llamadores pasan los dos
+    // booleanos que ya conocen.
+    /** ¿Puede arrancar el puente? Solo con la captura parada. */
+    fun bridgePlayerMayStart(capturing: Boolean): Boolean = !capturing
+
+    /** ¿Puede arrancar la captura? Solo con el puente parado. */
+    fun captureMayStart(bridgePlaying: Boolean): Boolean = !bridgePlaying
 }

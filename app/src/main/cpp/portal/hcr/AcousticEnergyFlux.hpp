@@ -6,6 +6,16 @@
 //   I_reac = (1/2)·Im{p·v*}                     intensidad reactiva media
 //   F_ac   = |I_ac| / (c·E_ac + ε), recortado a [0, 1]
 //
+// 2.5.531 (control 03, ORBIT): la confianza de flujo (fluxConfidence,
+// mismo umbral 0.65) es UNA de las dos entradas de la «confianza de
+// trayectoria» que abre ORBIT. La otra es la fiabilidad de frontera del
+// atlas (β_R: trayectorias tempranas medidas, ponderadas por energía y
+// por fiabilidad de retardo/fase). aggregateTrajectoryConfidence()
+// las junta en UN solo número (ver abajo): sin trayectorias medidas
+// vale 0 — el barrido (frente 10) es quien llena el atlas; sin sensor
+// de intensidad no hay flujo y la confianza es β_R sola. El daemon la
+// publica por GET_HCR_STATUS y la app la consume (ya no manda 0 fijo).
+//
 // Convención: fasores de amplitud PICO con dependencia temporal e^{+iωt}
 // (la misma que usa el spec §2). p es presión compleja [Pa]; v es velocidad
 // de partícula compleja [m/s] por eje (x lateral, y frontal, z vertical,
@@ -32,9 +42,11 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <complex>
 #include <cstdint>
 
+#include "BoundaryMemoryAtlas.hpp"  // 2.5.531: aggregateTrajectoryConfidence()
 #include "PortalHcrTypes.hpp"  // portal::hcr, kHcrReachabilityThreshold
 
 namespace portal::hcr {
@@ -83,6 +95,39 @@ struct AcousticFlux {
 [[nodiscard]] inline bool flowEnabled(uint32_t profileLevel,
                                       float fluxConfidence) noexcept {
     return profileLevel >= kHcrFluxMinProfileLevel && isObservable(fluxConfidence);
+}
+
+// ── Confianza de trayectoria (2.5.531, control 03 / ORBIT, M7) ───────────
+// Junta en UN solo número las dos confianzas que el motor ya calcula:
+//   · β_R del atlas (BoundaryMemoryAtlas::boundaryReliability): las
+//     trayectorias tempranas MEDIDAS, ponderadas por energía y por su
+//     fiabilidad de retardo/fase (r_q). Sin trayectorias medidas (atlas
+//     vacío o sin energía) vale 0 exacto: no hay nada de lo que estar
+//     seguro y ORBIT sigue bloqueado.
+//   · fluxConfidence: la confianza del flujo de energía (mismo umbral
+//     0.65, isObservable). Solo existe con sensor de intensidad medido
+//     (N3); `fluxAvailable=false` en N0–N2 dice que no hay flujo que
+//     aportar y la confianza es β_R sola.
+// Regla fail-closed: con flujo disponible, la confianza es el MÍNIMO de
+// las dos — ORBIT exige que AMBAS estén por encima de 0.65 (una
+// trayectoria fiable con flujo no observable no abre ORBIT, ni al
+// revés). Sin flujo, es β_R. El resultado está en [0, 1]; NaN/Inf o
+// fuera de rango en fluxConfidence ⇒ 0 en esa pata (mínimo con β_R).
+// Seam de publicación: quien cargue el perfil medido (el barrido del
+// frente 10 llena el atlas; el perfil trae fluxConfidence) llama aquí
+// y entrega el número a setHcrProfile()/GET_HCR_STATUS. Hoy el atlas
+// no tiene dueño en producción (solo tests): hasta que el frente 10 lo
+// llene, esta función devuelve 0 — correcto, no un 0 inventado.
+[[nodiscard]] inline float aggregateTrajectoryConfidence(
+    const BoundaryMemoryAtlas& atlas, float fluxConfidence,
+    bool fluxAvailable) noexcept {
+    if (atlas.empty()) return 0.0f;
+    const float beta = atlas.boundaryReliability();
+    if (!fluxAvailable) return beta;
+    float fc = 0.0f;
+    if (std::isfinite(fluxConfidence))
+        fc = fluxConfidence < 0.0f ? 0.0f : (fluxConfidence > 1.0f ? 1.0f : fluxConfidence);
+    return beta < fc ? beta : fc;
 }
 
 }  // namespace portal::hcr

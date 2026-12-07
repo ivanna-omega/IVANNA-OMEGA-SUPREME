@@ -263,6 +263,14 @@ class MainActivity : ComponentActivity() {
             // tarjeta Portal. Best-effort: si el nativo no cargó, no hace
             // nada; el HCR sigue en los defaults N1 (prendido).
             runCatching { DSPBridge.autoLoadHcrProfile() }
+            // 2.5.531 [BRIDGE_START] (pasos 1–2): constancia del arranque
+            // del puente — veredicto de la puerta + lib cargada, una línea
+            // por paso (el handshake no repite el mismo valor).
+            com.ivanna.omega.audio.BridgeStartHandshake.noteGate(
+                com.ivanna.omega.security.IntegrityGate.isVerified(),
+                com.ivanna.omega.security.IntegrityGate.isLocked
+            )
+            com.ivanna.omega.audio.BridgeStartHandshake.noteLibLoaded(IvannaNativeLib.isLoaded)
             // Seguridad anti-piratería (v2.5.369): si la integridad falló
             // (IntegrityGate.isLocked), no inicializar el DSP ni crear el
             // motor adaptativo. Fail-closed: audio en passthrough.
@@ -270,6 +278,27 @@ class MainActivity : ComponentActivity() {
                 val dspReady = runCatching {
                     IvannaNativeLib.nativeInitDSP(sr)
                 }.getOrDefault(false)
+                // 2.5.531 [BRIDGE_START] (paso 3 + reintento): init DSP
+                // alcanzado sí/no; si el hilo del puente muere o nunca
+                // arranca, el reintento re-ejecuta los dos inits (DSPBridge
+                // + nativeInitDSP) al reanudar y cada 30 s hasta 10 veces
+                // (nunca un puente muerto en silencio).
+                com.ivanna.omega.audio.BridgeStartHandshake.noteDspInit(reached = true, ok = dspReady)
+                com.ivanna.omega.audio.BridgeStartHandshake.registerRetry {
+                    // Fail-closed: el reintento no salta la puerta — si la
+                    // integridad se cerró después del arranque, no se re-inicia.
+                    if (com.ivanna.omega.security.IntegrityGate.isLocked || !IvannaNativeLib.isLoaded) false
+                    // El hilo del puente vive en DSPBridge.nativeInit, NO en
+                    // nativeInitDSP (ese solo prepara motores y nunca toca
+                    // el puente): el reintento re-ejecuta AMBOS, en el mismo
+                    // orden que el arranque. Sin el init, un puente que nunca
+                    // arrancó (lib tardía, init saltado) seguiría muerto.
+                    else runCatching {
+                        DSPBridge.init(sr)
+                        IvannaNativeLib.nativeInitDSP(sr)
+                    }.getOrDefault(false)
+                }
+                com.ivanna.omega.audio.BridgeStartHandshake.startRetryLoop()
 
                 // AudioStateManager is restored by attachPersistence() before
                 // this bootstrap. Read manual mode and perform the native
@@ -311,6 +340,11 @@ class MainActivity : ComponentActivity() {
                 // publicando ControlFrames aunque el usuario salga del Dashboard.
                 runCatching { IvannaNativeLib.nativeStartEvoThread() }
                 com.ivanna.omega.audio.IvannaControlLoop.start()
+            } else {
+                // 2.5.531 [BRIDGE_START]: init DSP no alcanzado (puerta
+                // cerrada o lib sin cargar) — queda registrado, no en
+                // silencio; el reintento no tiene qué reintentar aún.
+                com.ivanna.omega.audio.BridgeStartHandshake.noteDspInit(reached = false, ok = false)
             }
         }
         } // fin de la puerta demo (todo el arranque de audio)
@@ -405,6 +439,15 @@ class MainActivity : ComponentActivity() {
         if (DemoGate.fromContext(applicationContext).isExpired()) {
             lifecycleScope.launch(Dispatchers.IO) {
                 DemoSilencer.pushBypass(applicationContext)
+            }
+        }
+        // 2.5.531 [BRIDGE_START]: si el hilo del puente murió o nunca
+        // arrancó, reintenta al volver a primer plano (máx 10 intentos,
+        // cada 30 s; nunca un puente muerto en silencio). Con la demo
+        // vencida no se reintenta (no hay audio que recuperar).
+        if (!DemoGate.fromContext(applicationContext).isExpired()) {
+            runCatching {
+                com.ivanna.omega.audio.BridgeStartHandshake.checkAndRetryNow()
             }
         }
     }
