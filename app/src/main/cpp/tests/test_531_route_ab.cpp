@@ -549,7 +549,7 @@ TEST(Route531Handover, ResetOnSessionChangeCoolsMirror) {
     f.timestampMs = nowMs();
     f.valid = 1;
     f.confidence = 0.88f;
-    ASSERT_TRUE(bus.publishLpc(f));
+    ASSERT_TRUE(bus.writer.publishLocalLpc(f));
     ASSERT_TRUE(mirror.poll(bus.reader, nowMs()));
     ASSERT_NE(mirror.lpcFrameIfFresh(nowMs()), nullptr);
     // Cambio de sesión: el espejo se enfría (niveles y LPC) hasta que la
@@ -565,7 +565,7 @@ TEST(Route531Handover, ResetOnSessionChangeCoolsMirror) {
     f.generation = 2;
     f.sessionId = 222;
     f.timestampMs = nowMs();
-    ASSERT_TRUE(bus.publishLpc(f));
+    ASSERT_TRUE(bus.writer.publishLocalLpc(f));
     EXPECT_TRUE(mirror.poll(bus.reader, nowMs()));
     EXPECT_FLOAT_EQ(mirror.levelRms(true), 0.07f);
     ASSERT_NE(mirror.lpcFrameIfFresh(nowMs()), nullptr);
@@ -584,7 +584,7 @@ TEST(Route531Handover, StaleLpcFrameIsNotFresh) {
     f.timestampMs = nowMs() - (kEffectTelemetryMaxAgeMs + 3000u);
     f.valid = 1;
     f.confidence = 0.88f;
-    ASSERT_TRUE(bus.publishLpc(f));
+    ASSERT_TRUE(bus.writer.publishLocalLpc(f));
     // poll() devuelve false sin snapshot local (no hay niveles), pero el
     // frame LPC sí se ingiere; al ser rancio no es modelo vigente.
     EXPECT_FALSE(mirror.poll(bus.reader, nowMs()));
