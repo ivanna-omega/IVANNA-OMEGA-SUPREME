@@ -2468,12 +2468,15 @@ static int32_t omega_process(effect_handle_t self,
                 // FASE 3 (536): el mismo paquete alimenta al kernel con
                 // memoria de HOLOS·Ω en Ruta B. Fail-closed: si falla,
                 // HOLOS sigue con su aproximado; el transductor no se toca.
+                // RT-SAFE: NUNCA LOGE directo aquí (esto corre dentro de
+                // omega_process): el rechazo se publica como evento en el
+                // anillo y lo escribe el drenador en el hilo de control.
                 const int stHolosB =
                     fc->fusedChain().field().loadHolosVolterraKernel(ctx->volterraPkg.data(),
                                                                      ctx->volterraPkg.size());
                 if (stHolosB != 0) {
-                    LOGE("[omega_effect] Volterra kernel HOLOS rechazado en Ruta B: %d "
-                         "(HOLOS sigue con su aproximado)", stHolosB);
+                    ivanna::rtlog::push(ivanna::rtlog::Event::kHolosKernelRejected,
+                                        static_cast<uint8_t>(stHolosB), 0.f, 0.f, 0.f, 0.f);
                 }
             }
             // RT-SAFE (v2.5.446): antes LOGI directo en el callback; ahora evento en el anillo.
@@ -3752,6 +3755,10 @@ static void rtLogDrainCallback(const ivanna::rtlog::Record& r) noexcept {
             break;
         case ivanna::rtlog::Event::kFusionCreateFailed:
             LOGE("omega_process: FusionEngine lazy FALLO (nothrow null) — passthrough");
+            break;
+        case ivanna::rtlog::Event::kHolosKernelRejected:
+            LOGE("omega_process: Volterra kernel HOLOS rechazado en Ruta B: %d "
+                 "(HOLOS sigue con su aproximado)", (int)r.reason);
             break;
         case ivanna::rtlog::Event::kOutputMode:
             LOGI("OmegaControlBus output mode -> %s (gen=%llu)",

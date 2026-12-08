@@ -60,6 +60,7 @@ enum class Event : uint8_t {
     kDspShedActive,        // nativeProcess: shed ACTIVO; a=sheds b=total c=emaUs d=peakUs
     kDspShedEnded,         // nativeProcess: shed terminado; a=sheds b=total c=emaUs d=peakUs
     kOutputMode,           // omega_process: cambio de modo de salida; reason = 1 SPEAKERS, 0 HEADPHONES/UNKNOWN; a = generation (float, exacta < 2^24)
+    kHolosKernelRejected,  // omega_process: kernel Volterra de HOLOS rechazado en Ruta B (Fase 3, 536); reason = VolterraLoadStatus
     kCount,
 };
 
