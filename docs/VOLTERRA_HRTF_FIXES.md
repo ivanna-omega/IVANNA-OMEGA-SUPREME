@@ -42,20 +42,36 @@ const float shadowGain = 1.f - 0.5f * shadowAmount;  // -50% ganancia
 
 ## ✅ SOLUCIONES IMPLEMENTADAS
 
-### 1. Volterra H2 — SOFT CLIPPING SUAVE
+### 1. Volterra H2 — SATURADOR RACIONAL C1 (corrección 536: lo de abajo es lo que suena)
+
+> **CORRECCIÓN (v2.5.536):** el snippet de soft clipping con threshold 0.8
+> que estaba aquí NO es lo que hace el código hoy: quedó SUPERSEDED por el
+> saturador racional C1 de `VolterraH2Symmetric::processInterleaved`
+> (`neuromorphic/volterra_h2_symmetric.cpp`, rodilla 0.90, techo 0.995).
+> Se conserva el snippet viejo tachado como historia, no como especificación.
 
 ```cpp
-// DESPUÉS: Soft clipping con transición suave
+// ANTES (documentado, ya no vigente): soft clipping, threshold 0.8f
 const float threshold = 0.8f;  // Empieza a saturar antes de 1.0
 if (std::fabs(y) > threshold) {
-    // Compresión suave logarítmica en lugar de clipping abrupto
     const float sign = (y >= 0.0f) ? 1.0f : -1.0f;
     const float absY = std::fabs(y);
     y = sign * (threshold + (absY - threshold) / (1.0f + (absY - threshold)));
 }
+
+// AHORA (v2.5.536, lo que realmente suena): saturador racional C1
+// Lineal hasta 0.90; por encima, racional suave con techo 0.995
+// (nunca llega a 1.0: no hay clipping duro ni aliasing digital).
+if (ay > 0.90) {
+    constexpr double kKnee = 0.90;
+    constexpr double kCeil = 0.995;
+    constexpr double kRange = kCeil - kKnee;
+    const double over = (ay - kKnee) / kRange;
+    const double mag = kKnee + kRange * (over / (1.0 + over));
+}
 ```
 
-**Ventajas**:
+**Ventajas** (las mismas que se documentaron, con los números reales):
 - ✅ Sin aliasing digital
 - ✅ Transición suave sin discontinuidades
 - ✅ Preserva bajos sin distorsión
@@ -63,8 +79,8 @@ if (std::fabs(y) > threshold) {
 - ✅ Reduce percepción de clipping
 
 **Cómo funciona**:
-- Lineal hasta 0.8 (threshold)
-- Logarítmico suave después (compresión dinámica)
+- Lineal hasta 0.90 (rodilla, no 0.8)
+- Racional suave después (compresión dinámica), techo 0.995
 - Parece como si el Volterra estuviera "comprimido" naturalmente
 
 ### 2. Synthetic HRTF — NOTCH MEJORADO + SHADOWING NATURAL
@@ -126,11 +142,12 @@ Combinado:    Audio profesional, comparable a Dolby
 
 ## 🔊 PARÁMETROS CRÍTICOS
 
-### Volterra Soft Clipping
+### Volterra Soft Clipping (corrección 536: saturador racional C1 vigente)
 | Parámetro | Valor | Rango | Impacto |
 |-----------|-------|-------|---------|
-| threshold | 0.8 | 0.7-0.9 | Punto de inicio de saturación |
-| compression | logarítmico | ratio var | Suavidad de la curva |
+| rodilla (knee) | 0.90 | 0.85-0.95 | Punto de inicio de saturación |
+| techo (ceil) | 0.995 | — | Máximo: nunca llega a 1.0 |
+| compression | racional C1 | ratio var | Suavidad de la curva |
 
 ### HRTF Notch
 | Parámetro | Antes | Después | Impacto |

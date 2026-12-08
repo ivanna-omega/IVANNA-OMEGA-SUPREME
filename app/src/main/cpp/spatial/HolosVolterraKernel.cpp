@@ -78,13 +78,26 @@ int HolosVolterraKernel::loadKernelPackage(const uint8_t* package, size_t packag
     // La puerta IVK1 exige motor deshabilitado + silencioso (EngineBusy si
     // no): deshabilitar antes de cargar. En éxito el wrapper RE-habilita
     // (el cargador en crudo no lo hace): con kernel cargado, el término con
-    // memoria de K debe sonar (el envelope hace el fade-in). En error queda
-    // en bypass (deshabilitado), como documenta el cargador. Llamar con el
-    // motor en silencio (antes de procesar audio, o tras deshabilitar y
-    // drenar hasta isSilent()).
+    // memoria de K debe sonar (el envelope hace el fade-in). En error SIN
+    // kernel previo queda en bypass (deshabilitado), como documenta el
+    // cargador; con kernel viejo válido y estado previo encendido, el
+    // estado se restaura (FASE 3, 536). Llamar con el motor en silencio
+    // (antes de procesar audio, o tras deshabilitar y drenar hasta
+    // isSilent()).
+    const bool wasEnabled = volterra_->engine.isEnabled();
     volterra_->engine.setEnabled(false);
     const auto st = volterra_->engine.loadKernelPackage(package, packageSize, policy);
-    if (st == ivanna::dsp::VolterraLoadStatus::Ok) volterra_->engine.setEnabled(true);
+    if (st == ivanna::dsp::VolterraLoadStatus::Ok) {
+        volterra_->engine.setEnabled(true);
+    } else if (wasEnabled && volterra_->engine.hasEffectiveKernel()) {
+        // FASE 3 (536): un reemplazo en vivo que falla (EngineBusy: el motor
+        // no estaba en silencio) NO debe dejar el término con memoria
+        // apagado: el kernel viejo sigue cargado y válido, así que se
+        // restaura el estado previo. Sin esto, cambiar PZ1D↔Genezi con
+        // música sonando apagaba el H2 con memoria de HOLOS hasta el
+        // próximo arranque.
+        volterra_->engine.setEnabled(true);
+    }
     return (int)st;
 }
 

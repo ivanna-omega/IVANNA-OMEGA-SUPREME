@@ -100,6 +100,12 @@ if [ -x "$ASRCD_BIN" ] && [ ! -f "$STATE/pal_asr.off" ]; then
         sleep 1
         if pidof ivanna_asrcd >/dev/null 2>&1; then
             echo "$(date) ivanna_asrcd ARRANCADO pid=$(pidof ivanna_asrcd | awk '{print $1}')" >> "$LOG"
+            # FASE 4 (536): pin a los núcleos grandes A78 (cpu6-7), igual
+            # que el daemon (ver abajo). Fail-soft: si no hay taskset, se
+            # sigue igual y queda registrado en el log.
+            if command -v taskset >/dev/null 2>&1; then
+                taskset -pc 6,7 "$(pidof ivanna_asrcd | awk '{print $1}')" >> "$LOG" 2>&1 || true
+            fi
             setprop persist.ivanna.asrcd.active 1 2>/dev/null
         else
             # fail-soft: el modulo arranca, el audio queda intacto (ratio 1.0)
@@ -376,14 +382,26 @@ fi
 # deliberadamente; no pasar un flag de fallback que la app no debe usar.
 #
 # El daemon es el plano de control (sockets/SHM/watchdog/sondeo de reloj),
-# no el callback que procesa PCM. Se conserva --realtime por compatibilidad
-# con scripts/versiones anteriores, pero ivanna_daemon fuerza su hilo principal
-# y sus trabajadores a SCHED_OTHER para no competir con AudioFlinger/táctil.
-# La prioridad RT extrema debe reservarse a un hilo de audio dedicado y medido.
-"$DAEMON" --realtime >> "$LOG" 2>&1 &
+# no el callback que procesa PCM. CORRECCIÓN FASE 4 (536): el flag
+# --realtime que se pasaba aquí era MUERTO — ivanna_daemon.cpp es
+# `int main()` sin argumentos y no existe ninguna opción "realtime" ni
+# ninguna llamada a sched_* en el daemon; el comentario anterior que
+# decía que el daemon "fuerza SCHED_OTHER" no se verificaba en código.
+# El flag se retira y el comentario se corrige. La prioridad RT extrema
+# se reserva a un hilo de audio dedicado y medido.
+"$DAEMON" >> "$LOG" 2>&1 &
 
 PID=$!
 echo "$PID" > "$STATE/daemon.pid"
+
+# FASE 4 (536): aislamiento de núcleos en runtime — el daemon (plano de
+# control, no el camino de PCM) se fija a los núcleos grandes A78 (cpu6-7)
+# para que no compita con el táctil ni con los servicios en los A55. Sin
+# SCHED_FIFO: hace I/O y la prioridad RT se reserva a los hilos de audio
+# medidos. Fail-soft: si no hay taskset, se sigue igual.
+if command -v taskset >/dev/null 2>&1; then
+    taskset -pc 6,7 "$PID" >> "$LOG" 2>&1 || true
+fi
 
 # El daemon crea los archivos con 0660 root:root; se abre lectura a la app
 # cuando aparecen. Segundo plano, termina solo.

@@ -2465,6 +2465,16 @@ static int32_t omega_process(effect_handle_t self,
                 if (stFused == ivanna::dsp::VolterraLoadStatus::Ok && ctx->volterraEngine) {
                     fusedVolterra.setVolterraEnabled(ctx->volterraEngine->isEnabled());
                 }
+                // FASE 3 (536): el mismo paquete alimenta al kernel con
+                // memoria de HOLOS·Ω en Ruta B. Fail-closed: si falla,
+                // HOLOS sigue con su aproximado; el transductor no se toca.
+                const int stHolosB =
+                    fc->fusedChain().field().loadHolosVolterraKernel(ctx->volterraPkg.data(),
+                                                                     ctx->volterraPkg.size());
+                if (stHolosB != 0) {
+                    LOGE("[omega_effect] Volterra kernel HOLOS rechazado en Ruta B: %d "
+                         "(HOLOS sigue con su aproximado)", stHolosB);
+                }
             }
             // RT-SAFE (v2.5.446): antes LOGI directo en el callback; ahora evento en el anillo.
             ivanna::rtlog::push(ivanna::rtlog::Event::kFusionCreated, 0, 0.f, 0.f, 0.f, 0.f);

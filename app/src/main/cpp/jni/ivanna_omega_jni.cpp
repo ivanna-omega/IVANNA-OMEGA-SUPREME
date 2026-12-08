@@ -6224,6 +6224,16 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeLoadVolterraKernelPackage(
              "(el legacy sí cargó; VOLTERRA·Ω queda sin kernel efectivo)",
              ivanna::dsp::volterraLoadStatusName(stFused), static_cast<int>(stFused));
     }
+    // FASE 3 (536): el MISMO paquete medido alimenta al kernel con memoria
+    // de HOLOS·Ω (HolosVolterraKernel, término H2 K=64). Sin esto HOLOS
+    // usaba solo su polinomio aproximado sin memoria. Fail-closed: si la
+    // carga a HOLOS falla, HOLOS sigue con su aproximado y el transductor
+    // NO se toca (el st de arriba es el que manda en el retorno).
+    const int stHolos = g_fusedChainRouteA.field().loadHolosVolterraKernel(bytes.data(), bytes.size());
+    if (stHolos != 0) {
+        LOGE("[IvannaNativeLib] Volterra kernel HOLOS rechazado: %d "
+             "(HOLOS sigue con su aproximado)", stHolos);
+    }
     if (st == ivanna::dsp::VolterraLoadStatus::Ok) {
         // Restaura el estado que el usuario tenía: el kernel solo suena si
         // Volterra estaba encendido. Si estaba apagado, queda cargado pero
@@ -6304,6 +6314,16 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeReplaceVolterraKernelPackage(
     if (stFused != ivanna::dsp::VolterraLoadStatus::Ok) {
         LOGE("[IvannaNativeLib] Volterra kernel FUSIONADO rechazo en reemplazo: %s (%d)",
              ivanna::dsp::volterraLoadStatusName(stFused), static_cast<int>(stFused));
+    }
+    // FASE 3 (536): el mismo paquete reemplaza también el kernel con
+    // memoria de HOLOS·Ω. loadKernelPackage hace su propio disable
+    // interno; si falla en vivo (motor no en silencio), el wrapper
+    // restaura el estado previo con el kernel viejo — HOLOS nunca queda
+    // apagado por un reemplazo fallido.
+    const int stHolosRep = g_fusedChainRouteA.field().loadHolosVolterraKernel(bytes.data(), bytes.size());
+    if (stHolosRep != 0) {
+        LOGE("[IvannaNativeLib] Volterra kernel HOLOS rechazo en reemplazo: %d "
+             "(HOLOS conserva su kernel previo)", stHolosRep);
     }
     if (st == ivanna::dsp::VolterraLoadStatus::Ok) {
         g_volterra_engine.setEnabled(g_volterra_enabled.load(std::memory_order_acquire));

@@ -17,4 +17,13 @@ SOCK=${SOCK:-0}  # grep -c ya imprime 0; el viejo '|| echo 0' duplicaba "0\n0" e
 CDSP="absent"; [ -e /dev/adsprpc-smd ] || [ -e /dev/fastrpc-cdsp ] && CDSP="present"
 AF=$(dumpsys audio 2>/dev/null | grep -c "stream type:" 2>/dev/null || true)
 AF=${AF:-0}
-echo "$TS daemon=[$STATE] sockets=$SOCK cdsp=$CDSP audio_streams=$AF" >> "$LOG"
+# FASE 4 (536): afinidad de núcleos e IRQ (solo lectura): deja constancia
+# de si el pin a cpu6-7 se aplicó y dónde están las IRQ de audio (WCD
+# 296-306 y USB dwc3 287; hoy en cpu0-1 por irqaffinity=0-1 del cmdline).
+AFFIN=""; for P in $(pidof audioserver ivanna_daemon ivanna_asrcd 2>/dev/null); do
+  AFFIN="$AFFIN $P:$(grep Cpus_allowed_list /proc/$P/status 2>/dev/null | awk '{print $2}')"
+done
+IRQAFF=""; for IRQ in 296 297 298 299 300 301 302 303 304 305 306 287; do
+  [ -f /proc/irq/$IRQ/smp_affinity_list ] && IRQAFF="$IRQAFF $IRQ:$(cat /proc/irq/$IRQ/smp_affinity_list 2>/dev/null)"
+done
+echo "$TS daemon=[$STATE] sockets=$SOCK cdsp=$CDSP audio_streams=$AF affinity=[$AFFIN ] irq_affinity=[$IRQAFF ]" >> "$LOG"

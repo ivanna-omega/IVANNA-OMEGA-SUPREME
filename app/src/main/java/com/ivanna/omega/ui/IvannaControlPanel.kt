@@ -298,6 +298,12 @@ fun IvannaControlPanel(
     sweepProgress: Float = 0f,
     sweepStatus: String = "",
     onGeneziSweep: () -> Unit = {},
+    // FASE 5 (536): validación magistral stock-vs-magistral. El estado vive
+    // en ControlTabScreen (igual que el barrido).
+    validationBusy: Boolean = false,
+    validationProgress: Float = 0f,
+    validationStatus: String = "",
+    onValidationRun: () -> Unit = {},
     // Formato IVANNA OMEGA: archivo .ivanna.json por canción. El estado
     // vive en ControlTabScreen (selector SAF + parse + apply).
     omegaFileLabel: String = "",
@@ -1277,6 +1283,26 @@ fun IvannaControlPanel(
             ) {
                 Text("GRABAR BARRIDO GENEZI")
             }
+            }
+            // FASE 5 (536): validación magistral — la misma medición en
+            // STOCK y en MAGISTRAL, un solo JSON en Download
+            // (ivanna_validation_536.json). Dos barridos Genezi + dos
+            // mediciones de sala + dos silencios: varios minutos, sala en
+            // silencio, volumen del Genezi fijo.
+            if (validationBusy) {
+                LinearProgressIndicator(progress = { validationProgress }, modifier = Modifier.fillMaxWidth())
+            }
+            if (validationStatus.isNotEmpty()) {
+                Text(validationStatus, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            }
+            OutlinedButton(
+                enabled = !roomBusy && !sweepBusy && !validationBusy,
+                onClick = {
+                    with(IvannaMotion) { haptics.ivannaTick() }
+                    onValidationRun()
+                },
+            ) {
+                Text("MEDIR STOCK VS MAGISTRAL")
             }
             com.ivanna.omega.spatial.RoomGeometryPreviewPanel()
             Text(

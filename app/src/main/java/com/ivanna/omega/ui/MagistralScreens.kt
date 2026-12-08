@@ -390,6 +390,15 @@ fun MiSalaScreen(
         else "Último barrido: $date · ${files ?: "—"}" +
             if (peak.isFinite()) " · pico ${"%.1f".format(peak)} dBFS" else ""
     }
+    // FASE 5 (536): último resumen de la validación stock-vs-magistral
+    // (solo lectura; la sesión se dispara desde CONTROL, Sala).
+    val validationSummary = remember {
+        val sp = context.getSharedPreferences("validation_536", android.content.Context.MODE_PRIVATE)
+        val date = sp.getString("date", null)
+        val summary = sp.getString("summary", null)
+        if (date == null || summary == null) "Sin validación registrada"
+        else "Última validación ($date): $summary"
+    }
     MagistralScreenScaffold(
         title = "MI SALA",
         subtitle = "Medición · corrección · barrido · RIR",
@@ -406,6 +415,10 @@ fun MiSalaScreen(
             )
             Text(
                 text = sweepSummary,
+                color = TextSecondary, style = IvannaType.BodySmall
+            )
+            Text(
+                text = validationSummary,
                 color = TextSecondary, style = IvannaType.BodySmall
             )
         }

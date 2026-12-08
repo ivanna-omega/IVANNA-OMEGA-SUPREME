@@ -161,6 +161,14 @@ fun ControlTabScreen(
     var sweepProgress by remember { mutableStateOf(0f) }
     var sweepStatus by remember { mutableStateOf("") }
     var sweepPending by remember { mutableStateOf(false) }
+    // FASE 5 (536): la validación magistral comparte el permiso de micrófono
+    // del barrido, así que sus estados se declaran aquí también (antes del
+    // micLauncher, por la misma regla léxica de Kotlin).
+    var validationBusy by remember { mutableStateOf(false) }
+    var validationProgress by remember { mutableStateOf(0f) }
+    var validationStatus by remember { mutableStateOf("") }
+    var validationPending by remember { mutableStateOf(false) }
+    var startValidationRef: (() -> Unit)? by remember { mutableStateOf(null) }
     // Referencia diferida: micLauncher usa startSweep (declarado después)
     // vía este ref; micLauncher se declara ANTES de startSweep porque
     // startSweep lo usa directamente (Kotlin exige declaración léxica previa).
@@ -172,12 +180,14 @@ fun ControlTabScreen(
     ) { granted ->
         if (granted) {
             if (sweepPending) { sweepPending = false; startSweepRef?.invoke() }
+            if (validationPending) { validationPending = false; startValidationRef?.invoke() }
         }
         else {
             val msg = com.ivanna.omega.hardware.PermissionPolicy.micDeniedMessage(
                 com.ivanna.omega.hardware.PermissionGate.stateFor(context, android.Manifest.permission.RECORD_AUDIO)
             )
             if (sweepPending) { sweepPending = false; sweepStatus = msg }
+            if (validationPending) { validationPending = false; validationStatus = msg }
         }
     }
     val sweepScope = rememberCoroutineScope()
@@ -223,6 +233,68 @@ fun ControlTabScreen(
         }
     }
     startSweepRef = startSweep
+
+    // ── FASE 5 (536): validación magistral stock-vs-magistral ────────────
+    // Mismo paréntesis neutro que el barrido (pausa, sensor parado, estado
+    // guardado y restaurado en finally). La sesión mide lo mismo dos veces:
+    // STOCK (bypass bit-exacto + neutro + sala off) y MAGISTRAL (perfil del
+    // usuario tal como suena). Dura varios minutos; la sala debe estar en
+    // silencio y el volumen del Genezi fijo. Los estados viven arriba,
+    // junto a los del barrido (antes del micLauncher).
+    val validationScope = rememberCoroutineScope()
+    val startValidation: () -> Unit = {
+        if (!validationBusy && !sweepBusy) validationScope.launch {
+            val micState = com.ivanna.omega.hardware.PermissionGate.stateFor(context, android.Manifest.permission.RECORD_AUDIO)
+            if (micState != com.ivanna.omega.hardware.PermissionState.GRANTED) {
+                validationPending = true
+                com.ivanna.omega.hardware.PermissionGate.markRequested(context, android.Manifest.permission.RECORD_AUDIO)
+                micLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                return@launch
+            }
+            validationBusy = true; validationProgress = 0f
+            validationStatus = "Prepara: volumen del Genezi fijo, teléfono frente a las bocinas, sala en silencio. Dura varios minutos."
+            val prevFused = fusedControls
+            val prevDsp = dsp.value
+            val prevRoomGains = roomGains; val prevRoomEnabled = roomEnabled
+            val sensorWasRunning = com.ivanna.omega.audio.RealAcousticSensor.isRunning
+            try {
+                onPausePlayback()
+                com.ivanna.omega.audio.RealAcousticSensor.stop()
+                val applyMode: suspend (String) -> Unit = { mode ->
+                    if (mode == "STOCK") {
+                        com.ivanna.omega.audio.FusedControlsBridge.safeSetFusedNeutral()
+                        dsp.value = dsp.value.copy(bypass = true); dsp.value.pushToNative()
+                        applyRoom(null, false)
+                    } else {
+                        dsp.value = prevDsp; dsp.value.pushToNative()
+                        applyRoom(prevRoomGains, prevRoomEnabled)
+                        pushFused(prevFused)
+                        com.ivanna.omega.audio.FusedControlsBridge.safeSetFusedControls(prevFused)
+                    }
+                }
+                when (val out = com.ivanna.omega.audio.ValidationReport.runSession(
+                    context, metrics, applyMode
+                ) { validationProgress = it }) {
+                    is com.ivanna.omega.audio.ValidationReport.Outcome.Success -> {
+                        validationStatus = "Validación lista en Download (${out.file}): ${out.summary}"
+                    }
+                    is com.ivanna.omega.audio.ValidationReport.Outcome.Failure -> {
+                        validationStatus = "Validación fallida: ${out.reason}"
+                    }
+                }
+            } catch (t: Throwable) {
+                validationStatus = "Validación fallida: ${t.message ?: "error desconocido"}"
+            } finally {
+                dsp.value = prevDsp; dsp.value.pushToNative()
+                applyRoom(prevRoomGains, prevRoomEnabled)
+                pushFused(prevFused)
+                com.ivanna.omega.audio.FusedControlsBridge.safeSetFusedControls(prevFused)
+                if (sensorWasRunning) com.ivanna.omega.audio.RealAcousticSensor.start(context)
+                validationBusy = false
+            }
+        }
+    }
+    startValidationRef = startValidation
 
     LaunchedEffect(Unit) {
         if (npeBypassState && PiLstmBridge.isReady) {
@@ -344,6 +416,10 @@ fun ControlTabScreen(
         sweepProgress = sweepProgress,
         sweepStatus = sweepStatus,
         onGeneziSweep = startSweep,
+        validationBusy = validationBusy,
+        validationProgress = validationProgress,
+        validationStatus = validationStatus,
+        onValidationRun = startValidation,
         // ── Formato IVANNA OMEGA: archivo por canción ──────────────────
         omegaFileLabel = omegaLabel ?: "",
         omegaStatus = omegaStatus,

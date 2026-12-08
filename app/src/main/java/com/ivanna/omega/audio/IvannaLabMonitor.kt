@@ -38,6 +38,19 @@ object IvannaLabMonitor {
         val timestampMs: Long
     )
 
+    // FASE 4 (536) — piso de ruido en silencio total (medición DIGITAL de la
+    // captura, no analógica: el RMS de la captura no ve ruido de LDO/fuente).
+    data class SilenceBaseline(
+        val snrDb: Float,
+        val peakDbfs: Float,
+        val truePeakDbTp: Float,
+        val seconds: Int,
+        val timestampMs: Long
+    )
+
+    private val _silenceBaseline = MutableStateFlow<SilenceBaseline?>(null)
+    val silenceBaseline: StateFlow<SilenceBaseline?> = _silenceBaseline
+
     private val _snapshot = MutableStateFlow<LabSnapshot?>(null)
     val snapshot: StateFlow<LabSnapshot?> = _snapshot
 
@@ -100,5 +113,30 @@ object IvannaLabMonitor {
         }
         _snapshot.value = null
         startAutoMeasure()
+    }
+
+    /**
+     * FASE 4 (536) — mide el piso de ruido en silencio total.
+     * El llamador debe haber pausado la música y dejado la sala en silencio;
+     * la captura real sigue alimentando el analizador vía feed() (si no
+     * llega ningún buffer nuevo, el nativo devuelve el centinela -1.0f
+     * "no medido" y se devuelve null: NO se inventa un número).
+     * Devuelve el piso medido (snr/peak/truepeak) o null si no hubo datos.
+     */
+    suspend fun measureSilence(seconds: Int = 5): SilenceBaseline? {
+        if (!IvannaNativeLib.isLoaded) return null
+        val secs = seconds.coerceIn(2, 30)
+        runCatching { IvannaNativeLib.nativeLabReset() }
+        delay(secs * 1000L)
+        val vals = runCatching { IvannaNativeLib.nativeLabMeasure() }.getOrNull() ?: return null
+        if (vals.size < 7) return null
+        // Centinela nativo: peak == -1.0f Y snr == -1.0f = "no medido".
+        if (vals[5] == -1.0f && vals[4] == -1.0f) return null
+        val base = SilenceBaseline(
+            snrDb = vals[4], peakDbfs = vals[5], truePeakDbTp = vals[6],
+            seconds = secs, timestampMs = System.currentTimeMillis()
+        )
+        _silenceBaseline.value = base
+        return base
     }
 }

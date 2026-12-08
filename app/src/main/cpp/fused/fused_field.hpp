@@ -144,6 +144,15 @@ public:
     // de rampa de enganche.
     void requestHolosReseed() noexcept { holos_.requestEstimatorReseed(); }
     void clearHolosReseedRequest() noexcept { holos_.clearEstimatorReseedRequest(); }
+    // FASE 3 (536): alimenta el kernel Volterra medido (.ivk1) al
+    // HolosOperator (término H2 con memoria K=64). Sin esto HOLOS usaba
+    // solo su polinomio aproximado sin memoria: el .ivk1 llegaba al
+    // transductor (operador 4) y al legacy, pero nunca a HOLOS. Mismo
+    // formato de paquete; el wrapper maneja el contrato enable/disable.
+    // Devuelve el VolterraLoadStatus como int (0 = Ok); fail-closed.
+    int loadHolosVolterraKernel(const uint8_t* package, size_t packageSize) noexcept {
+        return holos_.loadVolterraKernel(package, packageSize);
+    }
     static const char* name() noexcept { return "HOLOS·Ω"; }
 
     // Telemetría: coherencia media estimada por HOLOS (0..1). Medida,
