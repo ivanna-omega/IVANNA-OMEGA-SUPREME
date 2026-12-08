@@ -86,7 +86,29 @@ fi
 
 memory_core_record "BOOT_EVENT" "Inicio del sistema (runtime health streak: $COUNT)"
 if [ "$COUNT" -ge 3 ] && [ ! -f "$MODDIR/.safe_mode" ]; then
-    activate_safe_mode "Tres arranques consecutivos sin alcanzar daemon + socket saludables"
+    # 537 — AUTO-REVIVE (orden de Esse 2026-12-08 16:13 CST): antes, 3 arranques
+    # malos seguidos dejaban el módulo muerto en .safe_mode PARA SIEMPRE (hasta
+    # que alguien lo quitara a mano). Ahora se intenta PRIMERO volver al módulo
+    # bueno que vive dentro del teléfono (core/ivanna_revive.sh) y reiniciar
+    # una vez; solo si no hay respaldo bueno, si es la misma versión o si esta
+    # versión ya se revivió una vez, se cae al .safe_mode de siempre.
+    _REVIVED=0
+    if [ -f "$MODDIR/core/ivanna_revive.sh" ]; then
+        . "$MODDIR/core/ivanna_revive.sh"
+        _MODVER=$(grep '^version=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2)
+        _MODVER="${_MODVER:-desconocida}"
+        if ivanna_try_rollback "$MODDIR" "$_MODVER" "boot_streak=$COUNT"; then
+            observatory_log "BOOT" "REVIVE: modulo bueno restaurado sobre $_MODVER; reiniciando para revivir"
+            memory_core_record "REVIVE" "Rollback a modulo bueno sobre $_MODVER (boot_streak=$COUNT)"
+            sync 2>/dev/null
+            reboot 2>/dev/null || setprop sys.powerctl reboot 2>/dev/null
+            _REVIVED=1
+            exit 0
+        fi
+    fi
+    if [ "$_REVIVED" -eq 0 ]; then
+        activate_safe_mode "Tres arranques consecutivos sin alcanzar daemon + socket saludables"
+    fi
 fi
 
 # Configurar propiedades persistentes de la plataforma.

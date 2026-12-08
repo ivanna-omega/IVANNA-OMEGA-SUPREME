@@ -138,6 +138,10 @@ void HcrRenderer::reset() noexcept {
     crossfadeRemaining_ = 0;
     crossfadeTotal_ = 0;
     mixCurrent_.store(0.0f, std::memory_order_relaxed);
+    // 2.5.537: la bifurcación vuelve a Focus (m=0) y la reserva a frío.
+    bifurcation_.reset();
+    reserve_.reset();
+    reserveGainCurrent_ = 1.0f;
     previousPlan_ = plans_[activeSlot_.load(std::memory_order_acquire)];
     framesProcessed_.store(0, std::memory_order_relaxed);
 }
@@ -287,12 +291,64 @@ void HcrRenderer::process(const float* const* input, float* const* output,
     const HcrTier tier = static_cast<HcrTier>(tier_.load(std::memory_order_acquire));
     const bool bypass = bypass_.load(std::memory_order_acquire) == 1;
 
+    // ── 2.5.537: Bifurcación Focus↔Halo (controles 26/27) + Reserva (30)
+    // Parámetros del plan activo (por bloque; baratos, sin alloc).
+    // Sin plan, los defaults del struct (26=0, 27=50, 30=70).
+    if (activeGen != 0) {
+        BifurcationParams bp{};
+        bp.transition = static_cast<double>(activePlan.bifurcationTransition);
+        bp.hysteresis = static_cast<double>(activePlan.bifurcationHysteresis);
+        bifurcation_.setParams(bp);
+        reserve_.setReserveMargin(activePlan.reserveMargin);
+    }
+    // Pre-paso del bloque (solo con plan activo y 2×2): contraste
+    // mid/side → campo h de la bifurcación, y pico/RMS para la reserva.
+    // h: mono → −2 (foco), ancho → +2 (halo). La máquina avanza un paso
+    // por bloque y su estado m modula la mezcla (m>0 más halo, m<0 más
+    // foco). Con transición=0 (default) step() es no-op (m=0) y la
+    // mezcla no cambia: el sonido no cambia.
+    // La reserva se actualiza con el pico/RMS del bloque de ENTRADA
+    // (la salida no puede superarlos: fila FIR Σ|·|=1.0 y mezcla
+    // convexa ⇒ es un proxy conservador).
+    float bifurMixScale = 1.0f;
+    float reserveTarget = 1.0f;
+    if (inputChannels == 2 && outputChannels == 2 && activeGen != 0 &&
+        !bypass && tier != HcrTier::kOff && input != nullptr &&
+        input[0] != nullptr && input[1] != nullptr && nFrames > 0 &&
+        sampleRate_ > 0.0f) {
+        double midE = 0.0, sideE = 0.0, peak = 0.0, rmsAcc = 0.0;
+        for (uint32_t n = 0; n < nFrames; ++n) {
+            const double l = static_cast<double>(sanitizeSample(input[0][n]));
+            const double r = static_cast<double>(sanitizeSample(input[1][n]));
+            const double mid = 0.5 * (l + r);
+            const double side = 0.5 * (l - r);
+            midE += mid * mid;
+            sideE += side * side;
+            const double a = std::max(std::abs(l), std::abs(r));
+            if (a > peak) peak = a;
+            rmsAcc += l * l + r * r;
+        }
+        const double denom = midE + sideE + 1e-12;
+        const double h = std::clamp(2.0 * (sideE - midE) / denom, -2.0, 2.0);
+        const double dt =
+            static_cast<double>(nFrames) / static_cast<double>(sampleRate_);
+        const double m = bifurcation_.step(h, dt);
+        bifurMixScale =
+            static_cast<float>(std::clamp(1.0 + 0.5 * m, 0.0, 1.5));
+        reserve_.update(static_cast<float>(peak),
+                        static_cast<float>(std::sqrt(rmsAcc / (2.0 * nFrames))),
+                        static_cast<float>(dt));
+        reserveTarget = reserve_.allowGain();
+    }
+
     // Mezcla objetivo: 0 sin plan, con bypass, o en tier 5 (PHA OFF).
     // Con mezcla efectiva 0 y sin crossfade pendiente, la salida es la
     // entrada exacta: se toma la copia legacy (sin click, m ya es 0).
     float targetMix = 0.0f;
     if (activeGen != 0 && !bypass && tier != HcrTier::kOff) {
-        targetMix = activePlan.mix * tierMixFactor(tier);
+        targetMix = activePlan.mix * tierMixFactor(tier) * bifurMixScale;
+        if (targetMix > 1.0f) targetMix = 1.0f;
+        if (targetMix < 0.0f) targetMix = 0.0f;
     }
     const bool firPath = inputChannels == 2 && outputChannels == 2 &&
                          activeGen != 0 &&
@@ -348,6 +404,20 @@ void HcrRenderer::process(const float* const* input, float* const* output,
             mix -= slewStep;
             if (mix < targetMix) mix = targetMix;
         }
+        // 2.5.537 — Reserva (control 30): la ganancia objetivo es
+        // allowGain() (1.0 en operación normal; <1 solo para devolver
+        // la señal al límite duro). Slew igual que la mezcla (5 ms)
+        // para no hacer click. En operación normal es 1.0 exacto y la
+        // salida no cambia.
+        if (reserveGainCurrent_ < reserveTarget) {
+            reserveGainCurrent_ += slewStep;
+            if (reserveGainCurrent_ > reserveTarget)
+                reserveGainCurrent_ = reserveTarget;
+        } else if (reserveGainCurrent_ > reserveTarget) {
+            reserveGainCurrent_ -= slewStep;
+            if (reserveGainCurrent_ < reserveTarget)
+                reserveGainCurrent_ = reserveTarget;
+        }
         float inS[2];
         for (uint32_t i = 0; i < 2; ++i) {
             inS[i] = (input[i] != nullptr) ? sanitizeSample(input[i][n])
@@ -394,7 +464,7 @@ void HcrRenderer::process(const float* const* input, float* const* output,
             for (uint32_t o = 0; o < 2; ++o) {
                 const float firBlend = firOld[o] * wOld + firNew[o] * wNew;
                 const float v = inS[o] * (1.0f - mix) + firBlend * mix;
-                output[o][n] = sanitizeSample(v);
+                output[o][n] = sanitizeSample(v * reserveGainCurrent_);
             }
             --crossfadeRemaining_;
             if (crossfadeRemaining_ == 0) {
@@ -403,7 +473,7 @@ void HcrRenderer::process(const float* const* input, float* const* output,
         } else {
             for (uint32_t o = 0; o < 2; ++o) {
                 const float v = inS[o] * (1.0f - mix) + firNew[o] * mix;
-                output[o][n] = sanitizeSample(v);
+                output[o][n] = sanitizeSample(v * reserveGainCurrent_);
             }
         }
     }

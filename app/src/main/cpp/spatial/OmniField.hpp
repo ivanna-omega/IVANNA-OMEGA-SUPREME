@@ -515,9 +515,9 @@ private:
         // E_render_canal): preserva la energía total Y el balance L/R de
         // la entrada (su centroide espacial). Las pistas espaciales
         // (ITD/ILD por stem) se conservan — solo se corrige el sesgo neto
-        // del campo. Mismo suavizado (0.05/bloque) y mismo clamp [0.5, 2.0]
-        // que el escalar anterior; el bypass bit-exacto (amount 0) y el
-        // fault no cambian.
+        // del campo. Suavizado 0.05/bloque; clamp [0.1, 10.0] desde la
+        // 537 (antes [0.5, 2.0], saturaba: ver nota junto al clamp). El
+        // bypass bit-exacto (amount 0) y el fault no cambian.
         double inEL = 0.0, inER = 0.0, renEL = 0.0, renER = 0.0;
         for (int i = 0; i < m; ++i) {
             inEL += l[i] * l[i];
@@ -536,14 +536,41 @@ private:
             fault_ = true;
             return;  // no se tocan l/r: bypass
         }
+        // [537] El clamp [0.5, 2.0] SATURABA: la ganancia que el render
+        // necesita queda FUERA de ese rango y el residuo es la degradación
+        // que se oye al subir el slider (mismo patrón que el blend del
+        // operador S de FÍSICA NUEVA, 537: un rango válido más estrecho
+        // que el rango físico). Medido con el operador real (48 kHz,
+        // dual-mono, estado estacionario, último 1 s de 2 s):
+        //   tono 4 kHz: R +8.56 dB (necesita tgt≈0.19, el piso 0.5 deja
+        //     +8.4 dB = 20·log10(0.5/0.19)); tono 8 kHz: L −6.56 dB
+        //     (necesita tgt≈3.1–4.3, el techo 2.0 deja −3.8 dB o más);
+        //   multi-seno banda ancha: R total +1.77 dB (necesita 0.41);
+        //   estéreo L>>R 1 kHz: L −2.41 dB, R +3.73 dB, la imagen colapsa
+        //     de 10.5 dB a 4.3 dB (L necesita 2.64). El rango necesario
+        //     medido es ≈[0.19, 4.25]: el clamp [0.1, 10.0] (±20 dB) lo
+        //     cubre con ~2× de margen en ambos lados. Con el clamp ancho
+        //     el multi-seno queda en RMS total exacto (R 0.3601→0.2939 =
+        //     entrada) y los tonos 4/8 kHz y el estéreo L>>R vuelven a
+        //     ±1 dB. El clamp solo actúa cuando el viejo saturaba; en los
+        //     demás casos el comportamiento es idéntico. Seguridad sin
+        //     cambios: la ganancia multiplica al propio render (salida ≈
+        //     entrada por construcción), el fault por render casi mudo
+        //     (renE < inE·1e-6) sigue intacto y el suavizado 0.05/bloque
+        //     sigue limitando el slew. La coloración espectral COMÚN del
+        //     HRTF (pico +10 dB a 4–5 kHz, muesca −9 dB a 8 kHz a 0°) NO
+        //     la toca este fix: es la cue espacial del SIREN/CIPIC, no un
+        //     error de ganancia; lo que se corrige es que el level-match
+        //     no pudiera cumplir su propio contrato (energía total Y
+        //     balance L/R de la entrada).
         if (inEL > 1e-12 && renEL > 1e-12) {
             double tgtL = std::sqrt(inEL / renEL);
-            tgtL = std::clamp(tgtL, 0.5, 2.0);
+            tgtL = std::clamp(tgtL, 0.1, 10.0);
             levelGainL_ += (tgtL - levelGainL_) * 0.05;
         }
         if (inER > 1e-12 && renER > 1e-12) {
             double tgtR = std::sqrt(inER / renER);
-            tgtR = std::clamp(tgtR, 0.5, 2.0);
+            tgtR = std::clamp(tgtR, 0.1, 10.0);
             levelGainR_ += (tgtR - levelGainR_) * 0.05;
         }
         // 9. Mezcla wet/dry (el dry es la entrada original, aún intacta).

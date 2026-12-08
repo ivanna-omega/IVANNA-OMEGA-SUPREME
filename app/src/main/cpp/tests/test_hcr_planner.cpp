@@ -439,3 +439,110 @@ TEST(HcrPlanner, DoubleSlotPublishLoad) {
     EXPECT_EQ(badLoads.load(), 0);
     EXPECT_GT(goodLoads.load(), 0);
 }
+
+// ── 2.5.537: MODOS (control 01) y CORTE MÁXIMO (control 23) ────────────────
+// Antes: FOCUS/HALO/IMPACT/CINEMA daban el mismo plan bit a bit y el
+// control 23 no lo leía nadie. Ahora cada modo modula mezcla/apertura/
+// FIR con factores v1 y el 23 pone el tope de recorte del FIR.
+// Controles con FIR no identidad: curvatura 50 + peso 100 + flujo 50
+// (estimaciones APROX por defecto: κ̂=0.8323, φ=0.4679).
+//   a = 0.10·0.5·1.0·0.8323 = 0.041615; b = 0.20·0.5·0.4679 = 0.04679
+//   (dirección 50 = simétrico); tap retardado k = 48 (1 ms @ 48 kHz).
+namespace {
+HcrControlsV2 modeControls(HcrMode mode, float maxCutDb) {
+    HcrControlsV2 c = HcrControlsV2::defaultsActive20();
+    c.mode = static_cast<uint32_t>(mode);
+    c.wavefrontCurvature = 50.0f;
+    c.curvatureWeight = 100.0f;
+    c.energyFlow = 50.0f;
+    c.flowDirection = 50.0f;
+    c.maxCutDb = maxCutDb;
+    return c;
+}
+}  // namespace
+
+TEST(HcrPlanner537, ModesDifferFocusIsReference) {
+    const RoomModalStateSpace m = prior();
+    const HcrAproxEstimates est{};
+    HcrPlan focus{}, halo{}, impact{}, cinema{};
+    ASSERT_TRUE(compileWithEstimates(modeControls(HcrMode::kFocus, 12.0f), m,
+                                     kSr48, est, focus));
+    ASSERT_TRUE(compileWithEstimates(modeControls(HcrMode::kHalo, 12.0f), m,
+                                     kSr48, est, halo));
+    ASSERT_TRUE(compileWithEstimates(modeControls(HcrMode::kImpact, 12.0f), m,
+                                     kSr48, est, impact));
+    ASSERT_TRUE(compileWithEstimates(modeControls(HcrMode::kCinema, 12.0f), m,
+                                     kSr48, est, cinema));
+    for (const HcrPlan* p : {&focus, &halo, &impact, &cinema}) {
+        EXPECT_TRUE(p->isValid());
+        EXPECT_TRUE(validatePlan(*p, kSr48));
+    }
+    // FOCUS es la referencia: cola y crossfeed sin escalar (valores
+    // pre-537, bit-idénticos a los de antes del cambio de modos).
+    const uint32_t k = 48;
+    EXPECT_NEAR(focus.fir[0][0][k], 0.041615f, 0.002f);
+    EXPECT_NEAR(focus.fir[0][1][0], 0.04679f, 0.002f);
+    EXPECT_GT(focus.mix, 0.0f);
+    // Cada modo mueve mezcla y FIR en su dirección documentada.
+    EXPECT_NEAR(halo.mix, focus.mix * 1.25f, 0.01f);
+    EXPECT_NEAR(halo.fir[0][0][k], focus.fir[0][0][k] * 1.2f, 0.002f);
+    EXPECT_NEAR(halo.fir[0][1][0], focus.fir[0][1][0] * 1.3f, 0.002f);
+    EXPECT_NEAR(impact.mix, focus.mix * 1.15f, 0.01f);
+    EXPECT_NEAR(impact.fir[0][0][k], focus.fir[0][0][k] * 0.5f, 0.002f);
+    EXPECT_NEAR(impact.fir[0][1][0], focus.fir[0][1][0] * 0.7f, 0.002f);
+    EXPECT_NEAR(cinema.mix, focus.mix * 1.3f, 0.01f);
+    EXPECT_NEAR(cinema.fir[0][0][k], focus.fir[0][0][k] * 1.1f, 0.002f);
+    EXPECT_NEAR(cinema.fir[0][1][0], focus.fir[0][1][0] * 1.5f, 0.002f);
+    // REFERENCE sigue en mezcla 0 aunque los sliders pidan 35.
+    HcrPlan ref{};
+    ASSERT_TRUE(compileWithEstimates(modeControls(HcrMode::kReference, 12.0f),
+                                     m, kSr48, est, ref));
+    EXPECT_FLOAT_EQ(ref.mix, 0.0f);
+}
+
+TEST(HcrPlanner537, MaxCutCap) {
+    const RoomModalStateSpace m = prior();
+    const HcrAproxEstimates est{};
+    // 23 = 0 dB → sin recorte: FIR identidad, la corrección se apaga.
+    HcrPlan off{};
+    ASSERT_TRUE(compileWithEstimates(modeControls(HcrMode::kFocus, 0.0f), m,
+                                     kSr48, est, off));
+    EXPECT_TRUE(off.isValid());
+    EXPECT_TRUE(validatePlan(off, kSr48));
+    EXPECT_EQ(off.taps, 1u);
+    EXPECT_FLOAT_EQ(off.fir[0][0][0], 1.0f);
+    EXPECT_FLOAT_EQ(off.fir[0][1][0], 0.0f);
+    EXPECT_FLOAT_EQ(off.roomCutCapDb, 0.0f);
+    // 23 = 12 dB → la corrección cabe: cola y crossfeed presentes.
+    HcrPlan deep{};
+    ASSERT_TRUE(compileWithEstimates(modeControls(HcrMode::kFocus, 12.0f), m,
+                                     kSr48, est, deep));
+    EXPECT_TRUE(deep.isValid());
+    EXPECT_TRUE(validatePlan(deep, kSr48));
+    EXPECT_EQ(deep.taps, 49u);
+    EXPECT_GT(deep.fir[0][0][48], 0.0f);
+    EXPECT_GT(deep.fir[0][1][0], 0.0f);
+    EXPECT_FLOAT_EQ(deep.roomCutCapDb, 12.0f);
+    // 23 = 6 dB (default): el tope 0.499 no muerde en los valores APROX
+    // actuales (a+b ≈ 0.088) → mismo FIR que con 12 dB.
+    HcrPlan def{};
+    ASSERT_TRUE(compileWithEstimates(modeControls(HcrMode::kFocus, 6.0f), m,
+                                     kSr48, est, def));
+    EXPECT_NEAR(def.fir[0][0][48], deep.fir[0][0][48], 1e-6f);
+    EXPECT_NEAR(def.fir[0][1][0], deep.fir[0][1][0], 1e-6f);
+}
+
+TEST(HcrPlanner537, PlanCarriesBifurcationAndReserve) {
+    const RoomModalStateSpace m = prior();
+    const HcrAproxEstimates est{};
+    HcrControlsV2 c = modeControls(HcrMode::kFocus, 6.0f);
+    c.perceptualTransition = 40.0f;
+    c.transitionHysteresis = 30.0f;
+    c.reserveMargin = 55.0f;
+    HcrPlan p{};
+    ASSERT_TRUE(compileWithEstimates(c, m, kSr48, est, p));
+    EXPECT_TRUE(p.isValid());
+    EXPECT_NEAR(p.bifurcationTransition, 0.40f, 1e-6f);
+    EXPECT_NEAR(p.bifurcationHysteresis, 0.30f, 1e-6f);
+    EXPECT_FLOAT_EQ(p.reserveMargin, 55.0f);
+}

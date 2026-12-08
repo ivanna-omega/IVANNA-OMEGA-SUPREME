@@ -257,6 +257,44 @@ bool compileWithEstimates(const HcrControlsV2& controls,
         }
     }
 
+    // ── 2.5.537: MODOS (control 01) ─────────────────────────────────────
+    // FOCUS/HALO/IMPACT/CINEMA daban el mismo plan bit a bit (solo
+    // REFERENCE difería, por mix=0). Cada modo modula mezcla, apertura
+    // y FIR con factores v1 documentados, para afinar de oído: FOCUS es
+    // la referencia (factores 1.0 exactos, el sonido no cambia); HALO
+    // más difuso (más mezcla, más apertura, más crossfeed); IMPACT más
+    // directo (menos cola retardada y menos crossfeed, más mezcla);
+    // CINEMA más ancho (más mezcla, más apertura, más crossfeed).
+    // Se aplica DESPUÉS de la degradación M2 (un modo no puede burlar
+    // el cerrojo de alcanzabilidad inflando ξ). REFERENCE ya es
+    // identidad (active=false). ORBIT y LIVE_ARRAY los pone sanitize()
+    // en FOCUS (gates M7/N3).
+    double modeTapGain = 1.0;    // escala la cola retardada (a)
+    double modeXfeedGain = 1.0;  // escala el crossfeed (b)
+    if (active) {
+        double modeMixGain = 1.0;
+        double modeXiAdd = 0.0;  // suma hacia 1: xi += add·(1−xi)
+        double modeXiMul = 1.0;
+        switch (static_cast<HcrMode>(controls.mode)) {
+            case HcrMode::kHalo:
+                modeMixGain = 1.25; modeXiAdd = 0.15;
+                modeTapGain = 1.2; modeXfeedGain = 1.3;
+                break;
+            case HcrMode::kImpact:
+                modeMixGain = 1.15; modeXiMul = 0.85;
+                modeTapGain = 0.5; modeXfeedGain = 0.7;
+                break;
+            case HcrMode::kCinema:
+                modeMixGain = 1.3; modeXiAdd = 0.25;
+                modeTapGain = 1.1; modeXfeedGain = 1.5;
+                break;
+            default:  // kFocus, kReference (inactivo), kOrbit/kLiveArray (ya en FOCUS)
+                break;
+        }
+        mix = clamp01(mix * modeMixGain);
+        xi = clamp01(xi * modeXiMul + modeXiAdd * (1.0 - xi * modeXiMul));
+    }
+
     // Candidato FIR: identidad de base (sin H medida no hay ajuste
     // válido, lección v1.0), modulado SOLO por curvatura/flujo activos.
     // El transporte de fase vive en la causalidad del plan (tap 0 =
@@ -283,20 +321,51 @@ bool compileWithEstimates(const HcrControlsV2& controls,
         const double bBase = kAproxFlowCrossfeedGain * flow * phi;
         const double bRl = bBase * (1.0 + (0.5 - direction));  // R -> L
         const double bLr = bBase * (1.0 + (direction - 0.5));  // L -> R
+        // 2.5.537 — modos: la cola retardada y el crossfeed escalan por
+        // modo (HALO/CINEMA más, IMPACT menos; FOCUS 1.0 exacto).
+        double aScaled = a * modeTapGain;
+        double bRlScaled = bRl * modeXfeedGain;
+        double bLrScaled = bLr * modeXfeedGain;
+        // 2.5.537 — CORTE MÁXIMO (control 23): la corrección FIR recorta
+        // el camino directo (1−a−b) para abrir cola (a) y crossfeed (b);
+        // maxCutDb es el tope de ese recorte por fila. Con 0 dB no hay
+        // recorte (FIR identidad: la corrección se apaga); con 6 dB
+        // (default) el tope 0.499 no muerde en los valores APROX
+        // actuales (a+b << 0.5) y el sonido no cambia; con 12 dB caben
+        // correcciones más profundas. Escala (a,b) en proporción: la
+        // fila sigue sumando 1.0 y el mono DC sigue en 1.0.
+        const double cutCap =
+            1.0 - std::pow(10.0, -static_cast<double>(controls.maxCutDb) / 20.0);
+        const double worst =
+            std::max(aScaled + bRlScaled, aScaled + bLrScaled);
+        if (worst > cutCap && worst > 0.0) {
+            const double s = cutCap / worst;
+            aScaled *= s;
+            bRlScaled *= s;
+            bLrScaled *= s;
+        }
         // Fila o: directo (1−a−b) + retardado a + cruce b ⇒ Σ|fir| = 1.0,
         // mono DC = 1.0, side DC = 1−2b ≥ 0.5, tap directo ≥ 0.5.
         for (uint32_t o = 0; o < 2; ++o) {
-            const double b = (o == 0) ? bRl : bLr;
-            plan.fir[o][o][0] = static_cast<float>(1.0 - a - b);
+            const double b = (o == 0) ? bRlScaled : bLrScaled;
+            plan.fir[o][o][0] = static_cast<float>(1.0 - aScaled - b);
             plan.fir[o][1 - o][0] = static_cast<float>(b);
-            if (a > 0.0) plan.fir[o][o][k] = static_cast<float>(a);
+            if (aScaled > 0.0) plan.fir[o][o][k] = static_cast<float>(aScaled);
         }
-        plan.taps = (a > 0.0) ? (k + 1) : 1;
+        plan.taps = (aScaled > 0.0) ? (k + 1) : 1;
         // Registro de procedencia: la modulación se aplicó con
         // estimaciones APROX (nunca presentarla como N3/medida).
         plan.aproxEstimated =
             (estimates.aproxEstimated && (curv > 0.0 || flow > 0.0)) ? 1u : 0u;
     }
+    // 2.5.537 — el plan porta los controles 23/26/27/30 al renderer
+    // (antes no los portaba y nadie los leía en el camino de audio).
+    plan.roomCutCapDb = controls.maxCutDb;
+    plan.bifurcationTransition =
+        static_cast<float>(clamp01(static_cast<double>(controls.perceptualTransition) / 100.0));
+    plan.bifurcationHysteresis =
+        static_cast<float>(clamp01(static_cast<double>(controls.transitionHysteresis) / 100.0));
+    plan.reserveMargin = controls.reserveMargin;
     plan.generation = sNextGeneration.fetch_add(1, std::memory_order_relaxed);
     plan.seal();
     if (!validatePlan(plan, sampleRate)) {

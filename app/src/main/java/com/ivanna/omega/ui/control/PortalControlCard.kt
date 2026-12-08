@@ -297,7 +297,9 @@ private fun sanitizeHcrState(s: HcrUiState, profileLevel: Int, isAprox: Boolean 
         }
     }
     if (profileLevel < 2) out = out.copy(roomCorrection = 0f, maxBoostDb = 0f) // 21/22
-    if (isAprox) out = out.copy(maxBoostDb = 0f) // 22 APROX (2.5.523): solo corte, nunca refuerzo
+    // 2.5.537 (control 21): APROX no es una respuesta medida — la
+    // corrección de sala exige barrido medido (espejo del sanitize C++).
+    if (isAprox) out = out.copy(maxBoostDb = 0f, roomCorrection = 0f) // 22/21 APROX
     if (profileLevel < 1) out = out.copy(halo = 0f) // 17 N1+
     if (out.mode == 3 && !orbitAllowed(profileLevel, trajectoryConfidence)) out = out.copy(mode = 1) // ORBIT → FOCUS
     return out
@@ -626,11 +628,10 @@ private val HCR_SLIDERS: List<HcrSliderSpec> = listOf(
         id = "21", title = "Corrección de sala",
         get = { it.roomCorrection }, set = { s, v -> s.copy(roomCorrection = v) },
         range = 0f..100f, format = "%.0f", unit = "",
-        what = "Corrige la sala de forma suave. Con perfil APROX la corrección es estimada (modelo de sala + datasheets); con barrido, medida.",
-        how = "En 0 está apagado.",
-        recommended = "0 hasta N2.",
+        what = "Corrige la sala de forma suave con la respuesta medida del barrido. Sin barrido no hay corrección: la perilla queda en 0 y no finge una.",
+        how = "En 0 está apagado. Con barrido medido, súbelo y escucha cómo se doma la sala.",
+        recommended = "0 hasta el barrido medido.",
         calibration = "N2+ con respuesta medida de la sala (barrido): corrección medida.",
-        calibrationAprox = "Corrección estimada (modelo); el barrido la hace medida. La perilla ya funciona en 100.",
         enabled = { profileLevel -> profileLevel >= 2 },
         lockedReason = { "Bloqueado en 0: sin respuesta medida no hay corrección (N2+)." }
     ),
@@ -1000,18 +1001,20 @@ fun PortalControlCard(
                 HcrChip("2.0", 1, state.layout, true) { apply(state.copy(layout = 1)) }
                 HcrChip("2.1", 2, state.layout, true) { apply(state.copy(layout = 2)) }
             }
+            // 2.5.537: los chips 5.1/7.1/7.1.4 NO se muestran — el render
+            // es estéreo 2×2 y no existe renderer multicanal; antes se
+            // mostraban seleccionados mientras el nativo seguía en 2.1
+            // (el coerceIn de DSPBridge los recortaba en silencio).
+            // ARRAY sigue visible pero bloqueado (exige N3+), con su motivo.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                HcrChip("5.1", 3, state.layout, true) { apply(state.copy(layout = 3)) }
-                HcrChip("7.1", 4, state.layout, true) { apply(state.copy(layout = 4)) }
-                HcrChip("7.1.4", 5, state.layout, true) { apply(state.copy(layout = 5)) }
                 HcrChip("ARRAY", 6, state.layout, profileLevel >= 3) { apply(state.copy(layout = 6)) }
             }
             HcrSpecText(
                 what = "Qué sistema de altavoces tienes conectado. «2.0» = 2 canales de salida; «2.1» = sistema de bocinas con sub. AUTO solo declara lo que el sistema entrega de verdad.",
-                how = "Elige tu sistema; en el Genezi deja 2.1. Los modos multicanal exigen que el sistema entregue esos canales de verdad.",
+                how = "Elige tu sistema; en el Genezi deja 2.1. El render es estéreo 2×2: los modos multicanal (5.1/7.1/7.1.4) no existen aún en el teléfono y no se ofrecen.",
                 recommended = "2.1 (Genezi: 2 canales de salida + sub).",
                 calibration = "N0+; ARRAY exige N3+ (perfil de array medido)."
             )
@@ -1468,20 +1471,25 @@ private fun HcrSlider(
     val value = spec.get(state)
     // 2.5.523: con perfil APROX el 22 (refuerzo máximo) queda bloqueado en
     // 0 dB — corrección solo de corte; el resto de sliders N2 sí se liberan.
+    // 2.5.537: con perfil APROX el 21 (corrección de sala) también queda
+    // bloqueado en 0 — APROX no es una respuesta medida (espejo del
+    // sanitize C++). El resto de sliders N2 sí se liberan.
     // 2.5.528 ítem 1: con perfil APROX los 10–13 se DESBLOQUEAN como
     // ESTIMADOS (sin malla medida ni sensor; tope 50 por sanitize). El
     // `enabled` del spec solo conoce el nivel, así que el desbloqueo APROX
     // vive aquí, con el mismo patrón que aproxLocked. Sin APROX, el gate
     // N3 del spec sigue intacto.
-    val aproxLocked = isAprox && spec.id == "22"
+    val aproxLocked = isAprox && (spec.id == "22" || spec.id == "21")
     val aproxCurvatureUnlocked =
         isAprox && (spec.id == "10" || spec.id == "11" || spec.id == "12" || spec.id == "13")
     // 2.5.531: la puerta por ESTADO (27 solo con la 26 activa) se suma
     // a la puerta por nivel; el desbloqueo APROX no la salta.
     val enabled = (spec.enabled(profileLevel) || aproxCurvatureUnlocked) &&
         !aproxLocked && spec.enabledState(state)
-    val lockedReason = if (aproxLocked) {
+    val lockedReason = if (aproxLocked && spec.id == "22") {
         "Bloqueado en 0 dB: perfil APROX (sintético, sin medición) — corrección solo de corte."
+    } else if (aproxLocked) {  // 21
+        "Bloqueado en 0: perfil APROX (sintético, sin medición) — sin respuesta medida no hay corrección."
     } else if (enabled) null else spec.lockedReason(profileLevel)
     // 2.5.531 (control 21): con APROX se muestra el texto de estimada.
     val calibrationText = if (isAprox) spec.calibrationAprox ?: spec.calibration else spec.calibration

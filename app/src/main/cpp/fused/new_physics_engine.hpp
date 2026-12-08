@@ -634,6 +634,17 @@ private:
         const int eqIdx = std::clamp(static_cast<int>(controls_.eqClass), 0, 6);
         const double kappa    = kKappaTable[eqIdx];
         const double xtalkMix = static_cast<double>(controls_.crosstalkCompMix);
+        // [537] La mezcla del operador S es un BLEND hacia la inversa
+        // completa: mix=1.0 es la inversa total (wDiag=+0.28, grave mono
+        // en oído 0.94x, -0.5 dB a través de la planta); más allá NO hay
+        // "más inversa". Con mix>1 la diagonal pasa a NEGATIVA (wDiag=
+        // -0.077 con κ=0.979, D_max=0.18 dB) y el grave mono cae a 0.42x
+        // (-7.5 dB) a través de la planta, además de invertir la
+        // diferencia estéreo: esa es la caída de volumen al prender
+        // FÍSICA NUEVA con el xtalk en 1.5 (OVERDRIVE). El 1.5 sigue
+        // vigente para el ILD (Sigma, ildExp, donde sí está diseñado);
+        // aquí el blend se satura en 1.0. Verificado por modelo (537).
+        const double xtalkMixS = std::min(xtalkMix, 1.0);
         const double thetaSpk = kSpanDegTable[eqIdx] * kPi / 180.0;
         const double tauXtalk = (static_cast<double>(controls_.headRadiusM) / 343.0)
                                 * (thetaSpk + std::sin(thetaSpk));
@@ -681,7 +692,7 @@ private:
             // Operador S de cancelación de diafonía 2x2 en base de Paridad (±)
             std::complex<double> wDiag{1.0, 0.0};
             std::complex<double> wCross{0.0, 0.0};
-            if (kappa > 1e-4 && xtalkMix > 1e-5) {
+            if (kappa > 1e-4 && xtalkMixS > 1e-5) {
                 const double fCut = 1800.0;
                 const std::complex<double> hShadow =
                     std::complex<double>(1.0, 0.35 * f / fCut) /
@@ -699,8 +710,8 @@ private:
                 const std::complex<double> w00 = 0.5 * (wPlus + wMinus);
                 const std::complex<double> w01 = 0.5 * (wPlus - wMinus);
 
-                wDiag  = 1.0 + xtalkMix * (w00 - 1.0);
-                wCross = xtalkMix * w01;
+                wDiag  = 1.0 + xtalkMixS * (w00 - 1.0);
+                wCross = xtalkMixS * w01;
 
                 if (k == 0 || k == kFftSize / 2) {
                     wDiag  = {wDiag.real(), 0.0};

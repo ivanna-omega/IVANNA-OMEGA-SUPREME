@@ -179,6 +179,11 @@ endfunction()
 ivanna_add_test(gammatone_numerical_stability LABELS dsp)
 ivanna_add_test(no_denormals_low_level LABELS dsp)
 ivanna_add_test(test_phase_oracle_kalman LABELS fused)
+# OMNIFIELD 537: el clamp [0.5, 2.0] del level-match por canal saturaba
+# (tonos 4 kHz R +8.56 dB, 8 kHz L -6.56 dB, banda ancha R +1.77 dB,
+# estéreo L>>R colapsado); fix a [0.1, 10.0] en spatial/OmniField.hpp.
+# Solo incluye el header (sin FUSED_CHAIN_SOURCES).
+ivanna_add_test(test_537_omnifield_level_match LABELS fused)
 ivanna_add_test(dsp_core_stability LABELS dsp)
 # Fatigue Mitigator local (v2.5.428): high-cut IIR 1er orden en Ruta A.
 ivanna_add_test(test_fatigue_highcut LABELS dsp)

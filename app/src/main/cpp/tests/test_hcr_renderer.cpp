@@ -680,3 +680,123 @@ TEST(HcrRendererAprox528, CurvatureAndFlowChangeTheRender) {
 }
 
 }  // namespace
+
+// ── 2.5.537: BIFURCACIÓN (26/27) y RESERVA (30) en el renderer ─────────────
+// Antes: PerceptualBifurcation y TransducerReserveModel existían pero
+// nadie las instanciaba en producción; los controles 26/27/30 no sonaban.
+// Ahora el renderer las lleva y el plan les trae los parámetros.
+// FIR 0.5/0.5 (taps=2): con un impulso, out[1] = 0.5·mezcla_efectiva.
+//   · transición=0 → mezcla = 0.35 → out[1] ≈ 0.175.
+//   · transición=100 + entrada mono (h=−2) → m→−1, mezcla 0.35·0.5=0.175
+//     → out[1] ≈ 0.0875.
+//   · transición=100 + entrada lado puro (h=+2) → m→+1, mezcla 0.35·1.5=0.525
+//     → out[1] ≈ 0.2625.
+// Reserva: DC 1.5 (pico +3.5 dBFS, RMS +3.5 dBFS; límite pico 0 dBFS,
+// RMS −6 dBFS) → headroom −9.52 dB → allowGain 0.334 → salida ≈ 0.50
+// con slew (el primer bloque aún está cerca de 1.5); DC 0.5 no cambia.
+namespace {
+
+HcrPlan makePlan537(uint64_t generation, float mix, float xi,
+                    float transition, float hysteresis, float reserveMargin) {
+    HcrPlan p{};
+    p.generation = generation;
+    p.profileLevel = 1;
+    p.taps = 2;
+    p.mix = mix;
+    p.xi = xi;
+    p.setIdentity(mix, xi);
+    p.taps = 2;
+    for (uint32_t o = 0; o < 2; ++o) {
+        p.fir[o][o][0] = 0.5f;
+        p.fir[o][o][1] = 0.5f;
+    }
+    p.bifurcationTransition = transition;
+    p.bifurcationHysteresis = hysteresis;
+    p.reserveMargin = reserveMargin;
+    p.seal();
+    return p;
+}
+
+void fillImpulse(StereoBuffers& b, uint32_t frames, bool side) {
+    std::fill(b.inL.begin(), b.inL.end(), 0.0f);
+    std::fill(b.inR.begin(), b.inR.end(), 0.0f);
+    b.inL[0] = 1.0f;
+    b.inR[0] = side ? -1.0f : 1.0f;
+    (void)frames;
+}
+
+}  // namespace
+
+TEST(HcrRenderer537, BifurcationTransitionZeroIsNoop) {
+    HcrRenderer r;
+    prepareReady(r);
+    ASSERT_TRUE(r.publishPlan(makePlan537(1, 0.35f, 0.5f, 0.0f, 0.5f, 70.0f)));
+    StereoBuffers b(kBlock);
+    for (int i = 0; i < 10; ++i) {
+        fillImpulse(b, kBlock, /*side=*/true);
+        r.process(b.in, b.out, 2, 2, kBlock);
+    }
+    EXPECT_NEAR(b.outL[1], 0.175f, 0.01f);
+    EXPECT_NEAR(b.outR[1], -0.175f, 0.01f);
+    EXPECT_TRUE(allFinite(b.outL, kBlock));
+    EXPECT_TRUE(allFinite(b.outR, kBlock));
+}
+
+TEST(HcrRenderer537, BifurcationMonoDrivesFocusSideDrivesHalo) {
+    // Mono (h=−2): la mezcla baja a la mitad.
+    {
+        HcrRenderer r;
+        prepareReady(r);
+        ASSERT_TRUE(r.publishPlan(makePlan537(1, 0.35f, 0.5f, 1.0f, 0.0f, 70.0f)));
+        StereoBuffers b(kBlock);
+        for (int i = 0; i < 10; ++i) {
+            fillImpulse(b, kBlock, /*side=*/false);
+            r.process(b.in, b.out, 2, 2, kBlock);
+        }
+        EXPECT_NEAR(b.outL[1], 0.0875f, 0.01f);
+        EXPECT_NEAR(b.outR[1], 0.0875f, 0.01f);
+    }
+    // Lado puro (h=+2): la mezcla sube a 1.5×.
+    {
+        HcrRenderer r;
+        prepareReady(r);
+        ASSERT_TRUE(r.publishPlan(makePlan537(1, 0.35f, 0.5f, 1.0f, 0.0f, 70.0f)));
+        StereoBuffers b(kBlock);
+        for (int i = 0; i < 10; ++i) {
+            fillImpulse(b, kBlock, /*side=*/true);
+            r.process(b.in, b.out, 2, 2, kBlock);
+        }
+        EXPECT_NEAR(b.outL[1], 0.2625f, 0.01f);
+        EXPECT_NEAR(b.outR[1], -0.2625f, 0.01f);
+    }
+}
+
+TEST(HcrRenderer537, ReserveClampsHotBlockAndLeavesNormalAlone) {
+    // Bloque caliente (DC 1.5): la reserva baja la salida a ≈0.50 con
+    // slew — el primer bloque aún está cerca de 1.5 (sin corte brusco).
+    {
+        HcrRenderer r;
+        prepareReady(r);
+        ASSERT_TRUE(r.publishPlan(makePlan537(1, 0.35f, 0.5f, 0.0f, 0.5f, 70.0f)));
+        StereoBuffers b(kBlock);
+        b.fillDc(1.5f, kBlock);
+        r.process(b.in, b.out, 2, 2, kBlock);
+        EXPECT_GT(maxAbs(b.outL, kBlock), 1.4f);
+        for (int i = 0; i < 30; ++i) r.process(b.in, b.out, 2, 2, kBlock);
+        EXPECT_NEAR(maxAbs(b.outL, kBlock), 0.50f, 0.06f);
+        EXPECT_NEAR(maxAbs(b.outR, kBlock), 0.50f, 0.06f);
+        EXPECT_TRUE(allFinite(b.outL, kBlock));
+        EXPECT_TRUE(allFinite(b.outR, kBlock));
+    }
+    // Bloque normal (DC 0.5): bit-idéntico (la reserva es 1.0 exacto).
+    {
+        HcrRenderer r;
+        prepareReady(r);
+        ASSERT_TRUE(r.publishPlan(makePlan537(1, 0.35f, 0.5f, 0.0f, 0.5f, 70.0f)));
+        StereoBuffers b(kBlock);
+        b.fillDc(0.5f, kBlock);
+        for (int i = 0; i < 5; ++i) r.process(b.in, b.out, 2, 2, kBlock);
+        EXPECT_NEAR(maxAbs(b.outL, kBlock), 0.5f, 1e-6f);
+        EXPECT_NEAR(maxAbs(b.outR, kBlock), 0.5f, 1e-6f);
+    }
+}

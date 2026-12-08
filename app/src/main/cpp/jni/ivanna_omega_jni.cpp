@@ -6234,6 +6234,12 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeLoadVolterraKernelPackage(
         LOGE("[IvannaNativeLib] Volterra kernel HOLOS rechazado: %d "
              "(HOLOS sigue con su aproximado)", stHolos);
     }
+    // 2.5.537 — LOGI de éxito: sin esta línea la carga a HOLOS solo dejaba
+    // rastro si se rechazaba (LOGE); tras el arranque no quedaba prueba en
+    // vivo de que el kernel .ivk1 cargó. No cambia conducta.
+    if (stHolos == 0) {
+        LOGI("[IvannaNativeLib] Volterra kernel HOLOS cargado (Genezi .ivk1)");
+    }
     if (st == ivanna::dsp::VolterraLoadStatus::Ok) {
         // Restaura el estado que el usuario tenía: el kernel solo suena si
         // Volterra estaba encendido. Si estaba apagado, queda cargado pero
@@ -6324,6 +6330,11 @@ Java_com_ivanna_omega_core_IvannaNativeLib_nativeReplaceVolterraKernelPackage(
     if (stHolosRep != 0) {
         LOGE("[IvannaNativeLib] Volterra kernel HOLOS rechazo en reemplazo: %d "
              "(HOLOS conserva su kernel previo)", stHolosRep);
+    }
+    // 2.5.537 — LOGI de éxito (igual que en la carga inicial): sin esta
+    // línea el reemplazo a HOLOS solo dejaba rastro si se rechazaba.
+    if (stHolosRep == 0) {
+        LOGI("[IvannaNativeLib] Volterra kernel HOLOS reemplazado (Genezi .ivk1)");
     }
     if (st == ivanna::dsp::VolterraLoadStatus::Ok) {
         g_volterra_engine.setEnabled(g_volterra_enabled.load(std::memory_order_acquire));

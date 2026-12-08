@@ -103,8 +103,12 @@ if [ -x "$ASRCD_BIN" ] && [ ! -f "$STATE/pal_asr.off" ]; then
             # FASE 4 (536): pin a los núcleos grandes A78 (cpu6-7), igual
             # que el daemon (ver abajo). Fail-soft: si no hay taskset, se
             # sigue igual y queda registrado en el log.
+            # 537 — SINTAXIS TOYBOX: `taskset -pc 6,7` NO existe en el taskset
+            # de Android (toybox no tiene -c); en el arranque de la 536 dio
+            # "taskset: Unknown option 'c'" y daemon/asrcd quedaron en 0-7.
+            # La forma toybox es `taskset -p <máscara-hex> <pid>` (c0 = 6-7).
             if command -v taskset >/dev/null 2>&1; then
-                taskset -pc 6,7 "$(pidof ivanna_asrcd | awk '{print $1}')" >> "$LOG" 2>&1 || true
+                taskset -p c0 "$(pidof ivanna_asrcd | awk '{print $1}')" >> "$LOG" 2>&1 || true
             fi
             setprop persist.ivanna.asrcd.active 1 2>/dev/null
         else
@@ -240,12 +244,13 @@ else
 fi
 
 # Load the decision engine if present; keep boot compatible with older packages.
+# 537 — FAIL-SOFT: antes un core corrupto/ausente mataba service.sh aquí
+# (exit 1) y el daemon NUNCA arrancaba, aunque el audio y el daemon estuvieran
+# sanos. Ahora solo se registra y se sigue: el gate de abajo ya contempla el
+# motor ausente (gate legacy) y el revive cubre el resto.
 CORE="$MODDIR/core/ivanna_autonomous_core.sh"
 if [ -f "$CORE" ]; then
-    . "$CORE" || {
-        echo "$(date) ERROR: no se pudo cargar el motor autónomo" >> "$LOG"
-        exit 1
-    }
+    . "$CORE" || echo "$(date) ERROR: no se pudo cargar el motor autónomo — se sigue con gate legacy" >> "$LOG"
 fi
 
 # SAFMUS: map whole-device resource conditions before starting the shared daemon.
@@ -322,15 +327,35 @@ else
 fi
 
 # Detección de bucles de choque continuos
+# 537 — AUTO-REVIVE (orden de Esse 2026-12-08 16:13 CST): antes, 5 caídas
+# seguidas dejaban el módulo muerto en .safe_mode PARA SIEMPRE (hasta que
+# alguien lo quitara a mano). Ahora se intenta PRIMERO volver al módulo bueno
+# que vive dentro del teléfono (core/ivanna_revive.sh) y reiniciar una vez;
+# solo si no hay respaldo bueno, si es la misma versión o si esta versión ya
+# se revivió una vez, se cae al .safe_mode de siempre (y se sale limpio con
+# exit 0: el script terminó, no hay nada más que hacer en este arranque).
 CRASH_COUNT_FILE="$STATE/daemon_crash_streak"
 CRASHES=$(cat "$CRASH_COUNT_FILE" 2>/dev/null || echo 0)
 # Contador corrupto/no numérico: tratar como 0 (evita "integer expression expected").
 case "$CRASHES" in ''|*[!0-9]*) CRASHES=0 ;; esac
 if [ "$CRASHES" -ge 5 ]; then
-    echo "$(date) FATAL: 5 caídas consecutivas de ivanna_daemon. Activando .safe_mode" >> "$LOG"
+    MODULE_VER=$(grep '^version=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2)
+    MODULE_VER="${MODULE_VER:-desconocida}"
+    if [ -f "$MODDIR/core/ivanna_revive.sh" ]; then
+        . "$MODDIR/core/ivanna_revive.sh"
+        if ivanna_try_rollback "$MODDIR" "$MODULE_VER" "daemon_crash_streak=$CRASHES"; then
+            echo "$(date) REVIVE: modulo bueno restaurado sobre $MODULE_VER; reiniciando para revivir" >> "$LOG"
+            sync 2>/dev/null
+            reboot 2>/dev/null || setprop sys.powerctl reboot 2>/dev/null
+            exit 0
+        fi
+    else
+        echo "$(date) REVIVE: core/ivanna_revive.sh ausente — sin rollback posible" >> "$LOG"
+    fi
+    echo "$(date) FATAL: 5 caídas consecutivas de ivanna_daemon y sin rollback posible. Activando .safe_mode" >> "$LOG"
     touch "$MODDIR/.safe_mode"
     setprop persist.ivanna.daemon_active 0 2>/dev/null
-    exit 1
+    exit 0
 fi
 
 rm -f "$STATE/daemon.pid"
@@ -399,8 +424,10 @@ echo "$PID" > "$STATE/daemon.pid"
 # para que no compita con el táctil ni con los servicios en los A55. Sin
 # SCHED_FIFO: hace I/O y la prioridad RT se reserva a los hilos de audio
 # medidos. Fail-soft: si no hay taskset, se sigue igual.
+# 537 — SINTAXIS TOYBOX: `taskset -pc 6,7` NO existe en Android (ver el
+# asrcd arriba); `taskset -p c0` es la forma toybox (c0 = cpu6-7).
 if command -v taskset >/dev/null 2>&1; then
-    taskset -pc 6,7 "$PID" >> "$LOG" 2>&1 || true
+    taskset -p c0 "$PID" >> "$LOG" 2>&1 || true
 fi
 
 # El daemon crea los archivos con 0660 root:root; se abre lectura a la app
@@ -517,3 +544,77 @@ else
     echo $((CRASHES + 1)) > "$CRASH_COUNT_FILE"
 fi
 
+
+# ═══════════════════════════════════════════════════════════════════════════
+# FASE 4 (537) — AFINIDAD DE AUDIO EN ARRANQUE + VIGILANTE DE HILOS
+# En caliente (2026-12-08) se movieron a c0 (cpu6-7) las IRQ de audio movibles
+# (dwc3 = USB, el camino al Genezi; swr_master_irq = SoundWire). Las demás
+# (glink-native-adsp, wcd937x, swr_wake_irq) NO se pueden mover: el kernel
+# rechaza la escritura y se dejan como están, sin forzar. Aquí se reaplica lo
+# movible en cada arranque, descubierto POR NOMBRE en /proc/interrupts (los
+# números de IRQ cambian entre arranques y con el kernel de A16; el nombre no).
+# Fail-soft: si no se puede escribir, queda registrado y se sigue.
+for _irq in $(awk '$NF=="dwc3" || $NF=="swr_master_irq" {print $1}' /proc/interrupts 2>/dev/null | tr -d ':'); do
+    case "$_irq" in ''|*[!0-9]*) continue ;; esac
+    if echo c0 > "/proc/irq/$_irq/smp_affinity" 2>/dev/null; then
+        echo "$(date) FASE4-IRQ: irq $_irq -> c0 (efectiva $(cat /proc/irq/$_irq/effective_affinity 2>/dev/null || echo '?'))" >> "$LOG"
+    else
+        echo "$(date) FASE4-IRQ: irq $_irq NO se pudo mover (kernel la rechaza; se deja)" >> "$LOG"
+    fi
+done
+unset _irq
+
+# Los hilos FastMixer/AudioOut_* de audioserver nacen cuando suena audio (no
+# existen en un arranque en frío), así que un vigilante en fondo los pinea
+# cuando aparecen. Solo esos dos nombres (nunca AudioIn, binder, ni los
+# hilos "effect" del HAL, que viven en otro proceso). LÍMITE DEL CPUSET
+# (medido 2026-12-08): audioserver vive en /foreground (0-6), así que el pin
+# efectivo es cpu6 (máscara 0x40), NO 6-7; el cpuset NO se toca aquí (decisión
+# de Esse pendiente). Se comprueba la afinidad real antes de pinear (así los
+# TID reutilizados se vuelven a pinear y no hace falta lista), y los fallos se
+# registran una sola vez por TID para no inundar el log.
+if command -v taskset >/dev/null 2>&1; then
+    (
+        _failed=""
+        while :; do
+            _as=$(pidof audioserver 2>/dev/null | awk '{print $1}')
+            if [ -n "$_as" ] && [ -d "/proc/$_as/task" ]; then
+                for _t in /proc/$_as/task/*; do
+                    _tid=${_t##*/}
+                    _comm=$(cat "$_t/comm" 2>/dev/null)
+                    case "$_comm" in
+                        FastMixer|AudioOut_*)
+                            _aff=$(grep Cpus_allowed_list "/proc/$_tid/status" 2>/dev/null | awk '{print $2}')
+                            if [ "$_aff" != "6" ] && [ "$_aff" != "6-7" ]; then
+                                case " $_failed " in
+                                    *" $_tid "*) ;;
+                                    *)
+                                        if taskset -p c0 "$_tid" >/dev/null 2>&1; then
+                                            echo "$(date) FASE4-PIN: $_comm ($_tid) -> c0 (efectivo $(grep Cpus_allowed_list /proc/$_tid/status 2>/dev/null | awk '{print $2}'))" >> "$LOG"
+                                        else
+                                            _failed="$_failed $_tid"
+                                            echo "$(date) FASE4-PIN: $_comm ($_tid) NO se pudo pinear (se deja; no se reintenta)" >> "$LOG"
+                                        fi
+                                        ;;
+                                esac
+                            fi
+                            ;;
+                    esac
+                done
+            fi
+            sleep 15 2>/dev/null || sleep 15
+        done
+    ) >/dev/null 2>&1 &
+fi
+
+# 537 — AUTO-REVIVE: copia de revive.sh + helper en $STATE, para que el camino
+# de rescate (agente de firmware) y Esse los tengan a mano aunque el directorio
+# del módulo esté dañado. Se refresca en cada arranque (la copia de $STATE es
+# la de reserva; la del módulo es la fuente). Solo si existen y no están vacíos.
+if [ -s "$MODDIR/revive.sh" ]; then
+    cp -f "$MODDIR/revive.sh" "$STATE/revive.sh" 2>/dev/null
+    chmod 755 "$STATE/revive.sh" 2>/dev/null
+fi
+if [ -s "$MODDIR/core/ivanna_revive.sh" ]; then
+    cp -f "$MODDIR/core/ivanna_revive.sh" "$STATE/ivanna_revive.sh" 2>/dev/null
+fi

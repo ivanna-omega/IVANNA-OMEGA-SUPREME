@@ -44,7 +44,9 @@
 #include <atomic>
 #include <cstdint>
 
+#include "PerceptualBifurcation.hpp"  // 2.5.537: controles 26/27
 #include "PortalHcrTypes.hpp"  // portal::hcr::{HcrPlan, HcrTelemetryV2}, portal::PortalLayout
+#include "TransducerReserveModel.hpp"  // 2.5.537: control 30
 
 namespace portal::hcr {
 
@@ -147,6 +149,20 @@ private:
 
     // Mezcla HCR efectiva con slew (escritura RT, lectura en telemetry()).
     std::atomic<float> mixCurrent_{0.0f};
+
+    // 2.5.537 — consumo de los controles 26/27/30 (antes muertos: las
+    // clases existían pero nadie las instanciaba en producción).
+    // Bifurcación Focus↔Halo: máquina de estados RT-segura; sus
+    // parámetros (transición/histéresis) los trae el plan activo y se
+    // actualizan por bloque (setParams no toca m_/régimen).
+    // Reserva del transductor: modelo de límites + térmica. Vive aquí
+    // (y no "fuera del renderer" como decía la cabecera) porque ningún
+    // punto de inserción exterior lo instancia en producción y este es
+    // el único punto que comparten la Ruta A y la Ruta B. El
+    // SafetyLimiter independiente sigue aguas abajo.
+    PerceptualBifurcation bifurcation_{};
+    TransducerReserveModel reserve_{geneziConservativeLimit()};
+    float reserveGainCurrent_ = 1.0f;  // ganancia aplicada, con slew (5 ms)
 
     // Tiempos de bloque (escritura RT, lectura off-RT en telemetry()).
     // Anillo de atómicos: sin locks en ningún lado.

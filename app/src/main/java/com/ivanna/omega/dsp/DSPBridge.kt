@@ -633,6 +633,11 @@ object DSPBridge {
         preferenceLearning: Boolean = false
     ) {
         if (!loaded) return
+        // 2.5.537: `layout.coerceIn(0, 2)` se CONSERVA como red de
+        // seguridad aunque la UI ya no ofrece 5.1/7.1/7.1.4 — una
+        // preferencia vieja guardada (3/4/5) seguiría llegando aquí, y
+        // sin el recorte el JNI rechazaría el setHcrControls entero
+        // (y con él todo el HCR). El valor aplicado real sigue siendo 2.1.
         runCatching {
             nativeSetHcrControls(
                 enabled, layout.coerceIn(0, 2), mode.coerceIn(0, 6),

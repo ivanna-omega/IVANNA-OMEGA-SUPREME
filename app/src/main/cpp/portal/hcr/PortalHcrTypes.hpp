@@ -351,6 +351,13 @@ struct HcrControlsV2 {
         }
         if (aproxProfile) {  // 2.5.523: APROX = solo corte, nunca refuerzo
             maxBoostDb = 0.0f;
+            // 2.5.537 (control 21): APROX no es una respuesta medida: la
+            // corrección de sala exige H medida (hDbByBand) de un perfil
+            // N2 medido, no estimado. Sin ella el control queda en 0 con
+            // su motivo en pantalla (igual que ORBIT hasta medir). La
+            // etapa EQ de 10 bandas llega con el perfil medido; no se
+            // finge una corrección con datos sintéticos.
+            roomCorrection = 0.0f;
         }
         // ORBIT gated (M7): sin N2 o sin confianza de trayectoria → FOCUS.
         if (mode == static_cast<uint32_t>(HcrMode::kOrbit) &&
@@ -472,7 +479,21 @@ struct HcrPlan {
     float bassCrossoverHz = 80.0f;
     uint32_t bassCrossoverOwner = 0;  // HcrBassCrossoverOwner
 
-    uint32_t checksum = 0;  // FNV-1a sobre [generation .. bassCrossoverOwner]
+    // 2.5.537 — consumo de los controles 23/26/27/30 (antes muertos, el
+    // plan no los portaba y nadie los leía en el camino de audio).
+    // roomCutCapDb: tope de corte (control 23) que el compilador aplica
+    // a la corrección FIR (a+b ≤ 1-10^(-cap/20)). bifurcationTransition /
+    // bifurcationHysteresis: controles 26/27 (0..1) que el renderer usa
+    // para la máquina Focus↔Halo. reserveMargin: control 30 (0..100)
+    // para el modelo de reserva del transductor. Están antes del
+    // checksum (lo cubre, como bass*) y no cruzan proceso (el plan vive
+    // en el doble slot interno): no cambian ningún ABI.
+    float roomCutCapDb = 6.0f;
+    float bifurcationTransition = 0.0f;
+    float bifurcationHysteresis = 0.5f;
+    float reserveMargin = 70.0f;
+
+    uint32_t checksum = 0;  // FNV-1a sobre [generation .. reserveMargin]
 
     void setIdentity(float mixValue = 0.0f, float xiValue = 0.0f) noexcept {
         for (uint32_t o = 0; o < 2; ++o)
@@ -502,6 +523,19 @@ struct HcrPlan {
             return false;
         if (!std::isfinite(bassCrossoverHz) || bassCrossoverHz < 40.0f ||
             bassCrossoverHz > 160.0f)
+            return false;
+        // 2.5.537: los campos de consumo 23/26/27/30, en rango.
+        if (!std::isfinite(roomCutCapDb) || roomCutCapDb < 0.0f ||
+            roomCutCapDb > 12.0f)
+            return false;
+        if (!std::isfinite(bifurcationTransition) ||
+            bifurcationTransition < 0.0f || bifurcationTransition > 1.0f)
+            return false;
+        if (!std::isfinite(bifurcationHysteresis) ||
+            bifurcationHysteresis < 0.0f || bifurcationHysteresis > 1.0f)
+            return false;
+        if (!std::isfinite(reserveMargin) || reserveMargin < 0.0f ||
+            reserveMargin > 100.0f)
             return false;
         for (uint32_t o = 0; o < 2; ++o)
             for (uint32_t i = 0; i < 2; ++i)

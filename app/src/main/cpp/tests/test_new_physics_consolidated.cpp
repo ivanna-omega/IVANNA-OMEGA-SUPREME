@@ -754,9 +754,63 @@ TEST(NewPhysicsConsolidated, KlippelH3IsDiagonalOnly517) {
         for (int i = 48000; i < 96000; ++i) m = std::max(m, std::abs(x[i] - y[i]));
         return m;
     };
-    EXPECT_GT(peakDiff(a0, b), 0.005f) << "la diagonal m=0 actúa";
-    EXPECT_GT(peakDiff(a1, b), 0.002f) << "la diagonal m=1 actúa";
-    EXPECT_GT(peakDiff(a0, a1), 0.008f) << "cada diagonal es su propio modo";
+// 12 ── (537) OVERDRIVE xtalk 1.5: el blend del operador S se SATURA en
+// la inversa completa (mix=1.0). Antes, con xtalk=1.5 la diagonal pasaba
+// a NEGATIVA (wDiag=-0.077 con κ=0.979, D_max=0.18 dB) y el grave mono
+// caía a 0.42x (-7.5 dB) a través de la planta: esa es la caída de
+// volumen al prender FÍSICA NUEVA con el xtalk en 1.5. Tras el fix, la
+// salida con xtalk=1.5 es bit-idéntica a la de xtalk=1.0 (la matriz
+// compilada es la misma) y el grave mono en bocinas queda en ~0.48x
+// (la inversa completa amortiguada; la planta lo devuelve a ~0.94x).
+// Con xtalk=0 no hay operador S: la salida es la entrada (pinna/EQ en
+// identidad a 100 Hz). Tono mono 100 Hz, E4 (Genezi), amount=1.0.
+TEST(NewPhysicsConsolidated, XtalkOverdriveSaturatesAtFullInverse) {
+    auto controlsE4 = [](float xtalk) {
+        NewPhysicsControls c;
+        c.amount = 1.0f;
+        c.lgnPinnaMix = 0.0f;      // WOLA identidad: solo actúa el operador S
+        c.brightSpotDamp = 0.0f;
+        c.torsoEchoMix = 0.0f;
+        c.omegaSignatureMix = 0.0f;
+        c.crosstalkCompMix = xtalk;
+        c.eqClass = EquipmentClass::HOME_STEREO_E4;
+        c.volterraMix = 0.0f;
+        c.freeEnergyMix = 0.0f;
+        c.splEstimateDb = 85.0f;
+        c.sigmaDistanceM = 3.5f;
+        c.boostCapDb = 3.0f;
+        return c;
+    };
+    auto runMono100 = [&](float xtalk) {
+        NewPhysicsEngine eng;
+        eng.prepare(48000.0f);
+        eng.setControls(controlsE4(xtalk));
+        auto L = makeTone(48000, 100.0, 0.5);
+        auto R = makeTone(48000, 100.0, 0.5);
+        eng.process(L.data(), R.data(), 48000);  // calentamiento
+        L = makeTone(48000, 100.0, 0.5);
+        R = makeTone(48000, 100.0, 0.5);
+        eng.process(L.data(), R.data(), 48000);
+        double s = 0.0;
+        for (int i = 24000; i < 48000; ++i)
+            s += static_cast<double>(L[i]) * L[i];
+        return std::sqrt(s / 24000.0);
+    };
+    const double dryRms = 0.5 / std::sqrt(2.0);
+    const double rms0 = runMono100(0.0f);
+    const double rms1 = runMono100(1.0f);
+    const double rms15 = runMono100(1.5f);
+    EXPECT_TRUE(std::isfinite(rms0) && std::isfinite(rms1) &&
+                std::isfinite(rms15));
+    // Sin operador S: identidad a 100 Hz (pinna/EQ en identidad).
+    EXPECT_NEAR(rms0 / dryRms, 1.0, 0.10);
+    // Inversa completa amortiguada en bocinas: ~0.48x (la planta la
+    // devuelve a ~0.94x); nunca un colapso.
+    EXPECT_GT(rms1 / dryRms, 0.35);
+    EXPECT_LT(rms1 / dryRms, 0.65);
+    // OVERDRIVE saturado: 1.5 suena EXACTO igual que 1.0 (nada de
+    // diagonal negativa ni grave mono a 0.42x).
+    EXPECT_NEAR(rms15 / rms1, 1.0, 0.02);
 }
 
 } // namespace

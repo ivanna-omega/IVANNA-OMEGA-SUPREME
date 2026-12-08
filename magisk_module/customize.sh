@@ -40,6 +40,36 @@ run_low_priority() {
     fi
 }
 
+# 537 — AUTO-REVIVE (orden de Esse 2026-12-08 16:13 CST): antes de instalar el
+# módulo nuevo, guardar el módulo que YA está instalado como "módulo bueno"
+# dentro del teléfono (/data/adb/ivanna_omega/good-module), para que el teléfono
+# pueda volver solo a él si la versión nueva falla. Solo se refresca si el
+# módulo actual es BUENO DE VERDAD: el marcador ivanna_omega_last_boot_ok
+# existe (service.sh solo lo toca cuando el daemon está vivo y el socket listo).
+# Si el marcador NO existe (el módulo actual nunca arrancó sano), NO se pisa
+# el respaldo anterior: el bueno viejo sigue siendo mejor que uno sospechoso.
+# Se copia por staging (good-module.new) para no dejar el respaldo a medias si
+# la copia falla; sin .safe_mode/disable/remove (el bueno arranca limpio).
+_OLD_MOD="/data/adb/modules/ivanna_omega_supreme"
+_GOOD_MOD="/data/adb/ivanna_omega/good-module"
+if [ -d "$_OLD_MOD" ] && [ -f "$_OLD_MOD/module.prop" ] && [ -f /data/adb/ivanna_omega_last_boot_ok ]; then
+    _OLD_VER=$(grep '^version=' "$_OLD_MOD/module.prop" 2>/dev/null | cut -d= -f2)
+    _OLD_VER="${_OLD_VER:-desconocida}"
+    ui_print "- Respaldo del módulo bueno ($_OLD_VER) para auto-revive"
+    rm -rf "${_GOOD_MOD}.new" 2>/dev/null
+    if run_low_priority cp -a "$_OLD_MOD" "${_GOOD_MOD}.new" 2>/dev/null && \
+       [ -f "${_GOOD_MOD}.new/module.prop" ] && [ -x "${_GOOD_MOD}.new/system/bin/ivanna_daemon" ]; then
+        rm -f "${_GOOD_MOD}.new/.safe_mode" "${_GOOD_MOD}.new/disable" "${_GOOD_MOD}.new/remove" 2>/dev/null
+        printf 'version=%s\nfecha=%s\nnota=Respaldo del modulo bueno tomado en la instalacion (daemon sano comprobado por marcador).\n' "$_OLD_VER" "$(date)" > "${_GOOD_MOD}.new/GOOD_MODULE_STAMP" 2>/dev/null
+        rm -rf "$_GOOD_MOD" 2>/dev/null
+        mv "${_GOOD_MOD}.new" "$_GOOD_MOD" 2>/dev/null
+        ui_print "  ✓ Módulo bueno guardado en /data/adb/ivanna_omega/good-module"
+    else
+        ui_print "  ⚠ no se pudo guardar el módulo bueno (se conserva el respaldo anterior si lo había)"
+        rm -rf "${_GOOD_MOD}.new" 2>/dev/null
+    fi
+fi
+
 # Verify every staged file byte-for-byte and reject unexpected/missing files.
 verify_tree_equal() {
     VERIFY_SRC="$1"
