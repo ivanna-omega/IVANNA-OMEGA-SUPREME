@@ -754,6 +754,11 @@ TEST(NewPhysicsConsolidated, KlippelH3IsDiagonalOnly517) {
         for (int i = 48000; i < 96000; ++i) m = std::max(m, std::abs(x[i] - y[i]));
         return m;
     };
+    EXPECT_GT(peakDiff(a0, b), 0.005f) << "la diagonal m=0 actúa";
+    EXPECT_GT(peakDiff(a1, b), 0.002f) << "la diagonal m=1 actúa";
+    EXPECT_GT(peakDiff(a0, a1), 0.008f) << "cada diagonal es su propio modo";
+}
+
 // 12 ── (537) OVERDRIVE xtalk 1.5: el blend del operador S se SATURA en
 // la inversa completa (mix=1.0). Antes, con xtalk=1.5 la diagonal pasaba
 // a NEGATIVA (wDiag=-0.077 con κ=0.979, D_max=0.18 dB) y el grave mono
