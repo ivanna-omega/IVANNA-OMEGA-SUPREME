@@ -215,10 +215,31 @@ object RoomMeasurement {
             }
             var got = 0
             var readsSinceCheck = 0
+            var liveMicChecked = false
             while (got < rec.size && isActive) {
                 val n = rcd.read(rec, got, min(4800, rec.size - got), AudioRecord.READ_BLOCKING)
                 if (n <= 0) break
                 got += n
+                // Sonda de micrófono vivo 2.5.535 — tras el primer 0,5 s
+                // (24 000 muestras = 5 lecturas de 4800): si el pico es
+                // cero exacto, el mic no está entrando (el DAC se llevó la
+                // entrada) y se falla en <1 s con el motivo real, en vez
+                // de grabar 35 s de silencio y marcar −180 dBFS en la
+                // ráfaga. Umbral −150 dBFS: un mic vivo jamás baja de ahí
+                // (ruido propio ~−70…−50 dBFS). Integrada en el bucle
+                // para no retrasar la escritura ni falsear la latencia.
+                if (!liveMicChecked && got >= s2n(0.5f)) {
+                    liveMicChecked = true
+                    var livePeak = 0f
+                    for (i in 0 until s2n(0.5f)) livePeak = max(livePeak, abs(rec[i]))
+                    val livePeakDb = db(livePeak)
+                    Log.i(TAG, "sonda mic vivo: pico ${"%.1f".format(java.util.Locale.ROOT, livePeakDb)} dBFS en 0.5 s")
+                    if (livePeakDb < -150f) {
+                        return@withContext Outcome.Failure(
+                            "el micrófono da ceros con el DAC puesto (pico ${"%.1f".format(java.util.Locale.ROOT, livePeakDb)} dBFS en 0.5 s)"
+                        )
+                    }
+                }
                 onProgress(got.toFloat() / rec.size)
                 // Re-anclaje ~1 s (Ruta A): si Android movió la entrada al
                 // USB en mitad de la medición, se corrige en caliente (2.5.527).

@@ -341,9 +341,12 @@ object RoomSweepSession {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             ?: return "Sin AudioManager"
         val types = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }.toIntArray()
+        // FIX 2.5.535 — el mensaje sonaba a que el DAC hiciera falta para
+        // GRABAR; el DAC solo hace falta para SONAR (sin él no suena el
+        // Genezi). El que graba es el micrófono del teléfono (regla de Esse).
         if (!RouteBDeviceGate.hasUsbDac(types) &&
             !types.contains(AudioDeviceInfo.TYPE_USB_HEADSET))
-            return "Conecta el DAC USB (JieLi) antes de medir: sin él no suena el Genezi."
+            return "El DAC es solo para que suene el Genezi. El que graba es el micrófono del teléfono: si la entrada se va al USB, la medición no se graba."
         val mode = TransducerProfileFactory.resolveMode(types, UsbDacTarget.SPEAKERS)
         if (mode != TransducerMode.SPEAKERS_GENEZI)
             return "La salida no es Genezi (modo $mode): pon la salida en bocinas."
@@ -527,10 +530,31 @@ object RoomSweepSession {
             }
             var got = 0
             var readsSinceCheck = 0
+            var liveMicChecked = false
             while (got < rec.size && isActive) {
                 val n = rcd.read(rec, got, min(4800, rec.size - got), AudioRecord.READ_BLOCKING)
                 if (n <= 0) break
                 got += n
+                // Sonda de micrófono vivo 2.5.535 — tras el primer 0,5 s
+                // (24 000 muestras = 5 lecturas de 4800): si el pico es
+                // cero exacto, el mic no está entrando (el DAC se llevó la
+                // entrada) y se falla en <1 s con el motivo real, en vez
+                // de grabar 35 s de silencio y marcar −180 dBFS en la
+                // ráfaga. Umbral −150 dBFS: un mic vivo jamás baja de ahí
+                // (ruido propio ~−70…−50 dBFS). Integrada en el bucle
+                // para no retrasar la escritura ni falsear la latencia.
+                if (!liveMicChecked && got >= s2n(0.5f)) {
+                    liveMicChecked = true
+                    var livePeak = 0f
+                    for (i in 0 until s2n(0.5f)) livePeak = max(livePeak, abs(rec[i]))
+                    val livePeakDb = db(livePeak)
+                    Log.i(TAG, "sonda mic vivo: pico ${"%.1f".format(java.util.Locale.ROOT, livePeakDb)} dBFS en 0.5 s")
+                    if (livePeakDb < -150f) {
+                        return@withContext TakeResult.Fail(
+                            "el micrófono da ceros con el DAC puesto (pico ${"%.1f".format(java.util.Locale.ROOT, livePeakDb)} dBFS en 0.5 s)"
+                        )
+                    }
+                }
                 onProgress(got.toFloat() / rec.size)
                 if (micPort != null && ++readsSinceCheck >= 10) {
                     readsSinceCheck = 0

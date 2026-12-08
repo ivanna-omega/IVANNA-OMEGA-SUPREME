@@ -1,3 +1,10 @@
+# v2.5.535 (825) - 2026-12-07 — MICRÓFONO VS DAC: MENSAJES + SONDA DE MIC VIVO
+
+- **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.534 (824) a **2.5.535 (825)**. Push directo a main por orden de Esse (sin ramas).
+- **MICRÓFONO VS DAC (medición 2026-12-07).** El barrido Genezi y la medición de sala salían en silencio total (ráfaga −180 dBFS) con el DAC JieLi puesto, y el mensaje del precheck sonaba a que el DAC hiciera falta para grabar. (1) Mensajes corregidos: el DAC es solo para que suene el Genezi; el que graba es el micrófono del teléfono (regla de Esse). El precheck SIGUE exigiendo el DAC (sin él no suena el Genezi); solo cambia el motivo que se muestra. (2) Sonda de micrófono vivo en los 3 caminos (Genezi, sala, multipunto): tras el primer 0,5 s de toma, si el pico es cero exacto (pico < −150 dBFS) la toma falla en <1 s con el motivo real («el micrófono da ceros con el DAC puesto») en vez de grabar 14/35 s de silencio. Integrada en el bucle de lectura para no falsear la latencia. Sin VOICE_RECOGNITION (UNPROCESSED crudo). **Sin cambios de sonido.**
+- **REENGANCHE (diagnóstico completo, sin cambio de código).** La hipótesis del bloqueo del conteo NO se confirma: a las 21:01 la sesión nueva 2361 ya estaba descubierta y la vieja 1985 ya no estaba en las refs; el efecto murió ~20:57:40 durante los brincos USB↔bocinas, y el vigilante estaba en backoff (6 pulsos en la última hora). Por eso el daemon NO se toca en esta versión.
+- **PENDIENTE DE VERIFICACIÓN.** CI completa tras el push. En el G85 tras instalar: correr un barrido con el DAC puesto y ver el fallo rápido con el motivo real si el mic da ceros; y la medición de sala.
+
 # v2.5.534 (824) - 2026-12-07 — FASE 1 PLAN MAGISTRAL: REPARAR LA RAÍZ DEL PUENTE
 
 - **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.533 (823) a **2.5.534 (824)**. Push directo a main por orden de Esse (sin ramas).
