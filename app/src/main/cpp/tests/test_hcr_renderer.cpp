@@ -745,13 +745,19 @@ TEST(HcrRenderer537, BifurcationTransitionZeroIsNoop) {
 
 TEST(HcrRenderer537, BifurcationMonoDrivesFocusSideDrivesHalo) {
     // Mono (h=−2): la mezcla baja a la mitad.
+    // 537-fix3: la dinámica es lenta por diseño (τ_m = 0.5 s, dm/dt ≈
+    // 4/s con h=±2 y transition=1): m solo llega a ±0.11 en 10 bloques
+    // (27 ms) y la mezcla queda en 0.945/1.055 en vez de 0.5/1.5. m
+    // satura en ±1 a los ~0.25 s (≈95 bloques); 200 bloques (0.53 s)
+    // dan margen. La dinámica es correcta (τ_m conservador del spec);
+    // el error era del test, que pedía convergencia en 27 ms.
     {
         HcrRenderer r;
         prepareReady(r);
         ASSERT_TRUE(r.publishPlan(makePlan537(1, 0.35f, 0.5f, 1.0f, 0.0f, 70.0f)));
     r.setBypass(false);  // 537-fix2: prepare() deja bypass=1
         StereoBuffers b(kBlock);
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < 200; ++i) {
             fillImpulse(b, kBlock, /*side=*/false);
             r.process(b.in, b.out, 2, 2, kBlock);
         }
@@ -765,7 +771,7 @@ TEST(HcrRenderer537, BifurcationMonoDrivesFocusSideDrivesHalo) {
         ASSERT_TRUE(r.publishPlan(makePlan537(1, 0.35f, 0.5f, 1.0f, 0.0f, 70.0f)));
     r.setBypass(false);  // 537-fix2: prepare() deja bypass=1
         StereoBuffers b(kBlock);
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < 200; ++i) {
             fillImpulse(b, kBlock, /*side=*/true);
             r.process(b.in, b.out, 2, 2, kBlock);
         }
