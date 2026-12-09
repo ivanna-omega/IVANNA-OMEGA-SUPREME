@@ -338,7 +338,21 @@ void HcrRenderer::process(const float* const* input, float* const* output,
         reserve_.update(static_cast<float>(peak),
                         static_cast<float>(std::sqrt(rmsAcc / (2.0 * nFrames))),
                         static_cast<float>(dt));
-        reserveTarget = reserve_.allowGain();
+        // 2.5.537-fix2: la reserva en el camino de audio es guarda de
+        // RECORTE (pico), no de potencia. El límite RMS/térmico es lento
+        // (lo llevan los tiers y la telemetría); aplicar allowGain() por
+        // RMS a cada bloque enmudece progresivamente señales normales:
+        // DC 0.5 (RMS justo en el límite −6 dBFS) caía a 0.987 y DC 1.0
+        // a ~0.48 por el derating térmico (T_ss → T_max). La ganancia
+        // solo se aplica cuando el pico del bloque supera el límite DURO
+        // de pico estático (0 dBFS, sin derating); el VALOR sigue siendo
+        // allowGain() (RMS manda: DC 1.5 → 0.334 → salida 0.50).
+        const float staticPeakLimit =
+            std::pow(10.0f, reserve_.limits().maxPeakDbfs / 20.0f);
+        reserveTarget =
+            (static_cast<float>(peak) > staticPeakLimit)
+                ? reserve_.allowGain()
+                : 1.0f;
     }
 
     // Mezcla objetivo: 0 sin plan, con bypass, o en tier 5 (PHA OFF).

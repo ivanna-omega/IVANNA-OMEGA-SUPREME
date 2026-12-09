@@ -184,12 +184,19 @@ Metrics goldenGnzEngaged() {
     g.xtalk = -4.355;
     return g;
 }
+// Re-captura 2.5.537 (CI fix2): la cadena HP cambió por los dos fixes de
+// matemática de la 537 — el blend del operador S ya no invierte la
+// diagonal con xtalk 1.5 (antes wDiag −0.077) y el level-match de
+// OmniField ya no se satura en [0.5, 2.0] (a 4 kHz pedía 0.19 y a 8 kHz
+// 3.1–4.3). SPK/GNZ no cambian. Valores medidos en la CI de la 537
+// (GOLDEN HP_engaged, run 48190622290): el fr8k cae a −39.374 porque el
+// operador S viejo sumaba energía artificial en la muesca de 8 kHz.
 Metrics goldenHpEngaged() {
     Metrics g;
-    g.thdn = -51.900; g.rmsL = 0.153037; g.rmsR = 0.244315; g.peakL = 0.216690;
-    const double fr[8] = {-6.118, -9.795, -16.441, -16.307, -35.631, -10.432, -16.726, -11.452};
+    g.thdn = -48.201; g.rmsL = 0.174307; g.rmsR = 0.247311; g.peakL = 0.246469;
+    const double fr[8] = {-6.118, -9.795, -15.263, -15.174, -35.631, -11.210, -39.374, -9.793};
     for (int i = 0; i < 8; ++i) g.fr[i] = fr[i];
-    g.xtalk = -5.411;
+    g.xtalk = -8.748;
     return g;
 }
 Metrics goldenSpkRt60Aln060() {

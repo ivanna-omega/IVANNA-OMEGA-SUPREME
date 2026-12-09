@@ -22,7 +22,8 @@ namespace {
 portal::hcr::HcrControlsV2 controlsN2Aprox() {
     portal::hcr::HcrControlsV2 c =
         portal::hcr::HcrControlsV2::defaultsActive20();
-    c.roomCorrection = 50.0f;  // N2: sobrevive con APROX (es corte)
+    c.roomCorrection = 50.0f;  // 2.5.537: APROX la lleva a 0 en sanitize
+                               // (control 21 exige H medida)
     c.maxBoostDb = 2.0f;       // APROX: sanitize lo fuerza a 0
     return c;
 }
@@ -30,8 +31,9 @@ portal::hcr::HcrControlsV2 controlsN2Aprox() {
 }  // namespace
 
 // Sin perfil fijado rige N1 (comportamiento previo); con el APROX N2 el
-// plan y la telemetría llevan 2, la corrección N2 sobrevive y el boost
-// APROX queda en 0 (solo corte).
+// plan y la telemetría llevan 2, el boost APROX queda en 0 (solo corte)
+// y la corrección de sala queda en 0 (2.5.537: el control 21 exige H
+// medida; APROX no es una respuesta medida).
 TEST(HcrProfileLevel527, AproxN2StampsPlanAndTelemetry) {
     ivanna::fused::FusedChain chain;
     chain.prepare(48000.0);
@@ -45,7 +47,7 @@ TEST(HcrProfileLevel527, AproxN2StampsPlanAndTelemetry) {
     ASSERT_TRUE(chain.hcrArmed());
     EXPECT_EQ(chain.hcrTelemetry().profileLevel, 2u);
     EXPECT_FLOAT_EQ(chain.hcrControls().maxBoostDb, 0.0f);
-    EXPECT_FLOAT_EQ(chain.hcrControls().roomCorrection, 50.0f);
+    EXPECT_FLOAT_EQ(chain.hcrControls().roomCorrection, 0.0f);
 }
 
 // Mismos controles, nivel distinto: el plan debe recompilarse (el

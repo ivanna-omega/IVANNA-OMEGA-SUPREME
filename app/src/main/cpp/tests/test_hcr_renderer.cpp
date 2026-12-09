@@ -731,6 +731,7 @@ TEST(HcrRenderer537, BifurcationTransitionZeroIsNoop) {
     HcrRenderer r;
     prepareReady(r);
     ASSERT_TRUE(r.publishPlan(makePlan537(1, 0.35f, 0.5f, 0.0f, 0.5f, 70.0f)));
+    r.setBypass(false);  // 537-fix2: prepare() deja bypass=1
     StereoBuffers b(kBlock);
     for (int i = 0; i < 10; ++i) {
         fillImpulse(b, kBlock, /*side=*/true);
@@ -748,6 +749,7 @@ TEST(HcrRenderer537, BifurcationMonoDrivesFocusSideDrivesHalo) {
         HcrRenderer r;
         prepareReady(r);
         ASSERT_TRUE(r.publishPlan(makePlan537(1, 0.35f, 0.5f, 1.0f, 0.0f, 70.0f)));
+    r.setBypass(false);  // 537-fix2: prepare() deja bypass=1
         StereoBuffers b(kBlock);
         for (int i = 0; i < 10; ++i) {
             fillImpulse(b, kBlock, /*side=*/false);
@@ -761,6 +763,7 @@ TEST(HcrRenderer537, BifurcationMonoDrivesFocusSideDrivesHalo) {
         HcrRenderer r;
         prepareReady(r);
         ASSERT_TRUE(r.publishPlan(makePlan537(1, 0.35f, 0.5f, 1.0f, 0.0f, 70.0f)));
+    r.setBypass(false);  // 537-fix2: prepare() deja bypass=1
         StereoBuffers b(kBlock);
         for (int i = 0; i < 10; ++i) {
             fillImpulse(b, kBlock, /*side=*/true);
@@ -778,6 +781,7 @@ TEST(HcrRenderer537, ReserveClampsHotBlockAndLeavesNormalAlone) {
         HcrRenderer r;
         prepareReady(r);
         ASSERT_TRUE(r.publishPlan(makePlan537(1, 0.35f, 0.5f, 0.0f, 0.5f, 70.0f)));
+    r.setBypass(false);  // 537-fix2: prepare() deja bypass=1
         StereoBuffers b(kBlock);
         b.fillDc(1.5f, kBlock);
         r.process(b.in, b.out, 2, 2, kBlock);
@@ -793,6 +797,7 @@ TEST(HcrRenderer537, ReserveClampsHotBlockAndLeavesNormalAlone) {
         HcrRenderer r;
         prepareReady(r);
         ASSERT_TRUE(r.publishPlan(makePlan537(1, 0.35f, 0.5f, 0.0f, 0.5f, 70.0f)));
+    r.setBypass(false);  // 537-fix2: prepare() deja bypass=1
         StereoBuffers b(kBlock);
         b.fillDc(0.5f, kBlock);
         for (int i = 0; i < 5; ++i) r.process(b.in, b.out, 2, 2, kBlock);

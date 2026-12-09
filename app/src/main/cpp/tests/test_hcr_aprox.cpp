@@ -102,8 +102,12 @@ TEST(HcrAprox, SanitizeCutOnly) {
     c.sanitize(2, 0.0f, /*aproxProfile=*/true);
     EXPECT_FLOAT_EQ(c.maxBoostDb, 0.0f)
         << "APROX: corrección solo de corte, nunca refuerzo";
-    EXPECT_FLOAT_EQ(c.roomCorrection, 50.0f)
-        << "APROX: la corrección (cortes) sigue permitida";
+    // 2.5.537: con perfil APROX la corrección de sala queda en 0 (el
+    // control 21 exige respuesta H medida; APROX no es una respuesta
+    // medida). Antes sobrevivía en 50 como "corte"; la decisión 537 es
+    // bloquearla en 0 igual que el control 22 en 0 dB.
+    EXPECT_FLOAT_EQ(c.roomCorrection, 0.0f)
+        << "APROX 537: sin H medida no hay corrección de sala";
     EXPECT_FLOAT_EQ(c.maxCutDb, 6.0f);
     EXPECT_TRUE(c.isValid());
 

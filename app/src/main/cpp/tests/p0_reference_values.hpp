@@ -3,20 +3,23 @@
 // GENERADO por scripts/p0_freeze.sh — NUNCA editar a mano.
 // Un cambio intencional del motor exige re-congelar y revisar el
 // diff de valores como cambio de producto, no como ruido.
-// RE-BASELINE 2026-12-01 (F1/B2, fix PR #25): Levels, THD+N (~-20 dB más
-// limpio por B2/NEURO limpio), TruePeak hot y silencio re-congelados con
-// la cadena post-F1 (TΩ) + B2; latencia e IMD sin cambio. CPU p50/p99
-// re-medidos en esta VM (ver p0_reference.json).
+// RE-BASELINE 2.5.537 (CI fix2, run 48190622290): los dos fixes de
+// matemática de la 537 cambian la cadena — el blend del operador S ya no
+// invierte la diagonal con xtalk 1.5 y el level-match de OmniField ya no
+// se satura en [0.5, 2.0]. Valores re-medidos en la CI (mensajes de
+// Failure del run; los segmentos dentro de tolerancia conservan su valor
+// 2026-12-01). Solo cambian Levels (sine/noise/clicks/hot), netGain L,
+// truePeak HOT y THD+N L; latencia, IMD, silencio y CPU sin cambio.
 namespace p0 {
 inline constexpr bool kFrozen = true;
-inline constexpr char kFrozenFrom[] = "CONGELADO post-fix APEX+NEURO (scripts/p0_freeze.sh --final)";
+inline constexpr char kFrozenFrom[] = "RE-BASELINE 2.5.537 (fixes S/OmniField, medido en CI run 48190622290)";
 inline constexpr char kReferenceId[] = "p0_reference_v1";
 // Niveles: RMS y pico de salida por segmento [sine, imd, noise, clicks, hot] (dBFS).
-inline constexpr double kSegOutRmsDbL[5] = {-23.524104, -14.787923, -17.206153, -33.060552, -14.547258};
-inline constexpr double kSegOutRmsDbR[5] = {-19.820004, -16.852139, -24.449889, -39.716617, -10.534600};
-inline constexpr double kSegOutPeakDbL[5] = {-20.460392, -11.011464, -4.039220, -4.679905, -11.460983};
-inline constexpr double kSegOutPeakDbR[5] = {-16.761927, -12.603300, -10.902144, -13.629733, -7.443559};
-inline constexpr double kNetGainDbL = -6.234864;
+inline constexpr double kSegOutRmsDbL[5] = {-22.256094, -14.787923, -15.956188, -31.743407, -13.381512};
+inline constexpr double kSegOutRmsDbR[5] = {-19.733646, -16.852139, -25.430008, -40.543578, -10.431985};
+inline constexpr double kSegOutPeakDbL[5] = {-19.221105, -11.011464, -2.605778, -3.459649, -10.299124};
+inline constexpr double kSegOutPeakDbR[5] = {-16.676349, -12.603300, -11.952570, -14.782857, -7.338300};
+inline constexpr double kNetGainDbL = -5.439798;
 inline constexpr double kNetGainDbR = -6.057311;
 // Latencia (muestras).
 inline constexpr double kLatencyXcorrL = 1271.040841;
@@ -25,9 +28,9 @@ inline constexpr double kLatencyImpulseL = 1271.000000;
 inline constexpr double kLatencyImpulseR = 1290.000000;
 // True peak (dBTP).
 inline constexpr double kTruePeakDbTp = -0.245232;
-inline constexpr double kTruePeakHotDbTp = -6.882721;
+inline constexpr double kTruePeakHotDbTp = -6.631996;
 // THD+N (dB) e IMD SMPTE (dB).
-inline constexpr double kThdnDbL = -50.599530;
+inline constexpr double kThdnDbL = -46.598851;
 inline constexpr double kThdnDbR = -50.337193;
 inline constexpr double kImdDbL = -22.977359;
 inline constexpr double kImdDbR = -11.498511;

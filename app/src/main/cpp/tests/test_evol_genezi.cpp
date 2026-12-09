@@ -1055,11 +1055,16 @@ TEST(EvolGenezi, EngageDipFrequencySweep) {
     // d250 era EXPECT_GT(0.0) (sobre-impulso +4.21 pre-F1/B2); post-F1/B2
     // es hueco −5.13 dB: el pin bilateral ±1.0 es MÁS exigente que la
     // cota unilateral que reemplaza. Tolerancias sin cambio (1.0).
+    // Re-captura 2.5.537 (CI fix2): d4000 −5.83 (antes −4.04): el
+    // level-match de OmniField ya no se satura en [0.5, 2.0] y a 4 kHz
+    // aplica la ganancia correcta 0.19 (antes el piso 0.5 dejaba +8.4 dB),
+    // así que el hueco de enganche a 4 kHz es 1.79 dB más profundo.
+    // d250/d500/d977/d2000 sin cambio.
     EXPECT_NEAR(d250, -5.13, 1.0);
     EXPECT_NEAR(d500, -6.45, 1.0);
     EXPECT_NEAR(d977, -12.21, 1.0);
     EXPECT_NEAR(d2000, -3.27, 1.0);
-    EXPECT_NEAR(d4000, -4.04, 1.0);
+    EXPECT_NEAR(d4000, -5.83, 1.0);
     FusedControls h500;
     zero7(h500);
     setOp(h500, 1, 1.0f);
