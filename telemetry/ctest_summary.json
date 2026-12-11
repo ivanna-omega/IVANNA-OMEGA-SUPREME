@@ -1,1 +1,8 @@
-{"badge_label":"1120/1120","duration_sec":68.76,"failed":0,"pass_rate_percent":100,"passed":1120,"total":1120}
+{
+  "passed": 2296,
+  "failed": 0,
+  "total": 2296,
+  "pass_rate_percent": 100,
+  "duration_sec": 652.73,
+  "badge_label": "2296/2296"
+}
