@@ -24,14 +24,14 @@ buildscript {
             // (ese era el lector de Lint, otro componente, y el flag
             // -Xmetadata-version sigue prohibido); aquí el que falla ES el
             // compilador de los tests, y el 2.4.21 lee metadata 2.4.0/2.3.0/2.2.0.
-            force("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.4.21")
+            force("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.5.0")
         }
     }
 }
 
 plugins {
     id("com.android.application") version "8.5.2" apply false
-    id("org.jetbrains.kotlin.android") version "2.4.21" apply false
-    id("org.jetbrains.kotlin.plugin.serialization") version "2.4.21" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
+    id("org.jetbrains.kotlin.android") version "2.5.0" apply false
+    id("org.jetbrains.kotlin.plugin.serialization") version "2.5.0" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
 }
