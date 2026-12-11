@@ -6,9 +6,15 @@
 //   · decodificación bit-exacta → Δdecodificación = 0 por definición;
 //   · DSP con los 7 amounts en 0 → Δdsp = 0 (nada activo, nada altera).
 // Todo lo demás es "sin estimar" hasta P2 audible / P3 calibrado / P10.
+//
+// Incremento 2026-12-11: desglose 9x6 por familia (celda desconocida
+// explícita, nunca sumada), totales/validez por familia en el
+// certificado, sello timestamp+profileId inyectado por el caller y
+// formatCertificate() pura (una línea de log estable, sin I/O).
 #include "total_conservation.hpp"
 
 #include <cmath>
+#include <cstdio>
 
 namespace ivanna::fused::total_conservation {
 
@@ -21,22 +27,69 @@ namespace {
 inline constexpr double kTwinConfidenceGlobal = 0.46;
 inline constexpr double kTwinConfidenceThreshold = 0.80;
 
-StageDelta unestimated(const char* reason) noexcept {
-    StageDelta d;
-    d.estimated = false;
-    d.deltaDb = 0.0;
-    d.confidence = 0.0;
-    d.reason = reason;
+// Cierra los invariantes del desglose 9x6: una celda estimada con
+// valor no finito o negativo se degrada a desconocida (fail-closed,
+// nunca se suma); deltaDb = suma de celdas estimadas; estimated solo
+// si las 6 celdas están estimadas, y si no, confidence = 0.
+StageDelta finalize(StageDelta d) noexcept {
+    double sum = 0.0;
+    bool complete = true;
+    for (std::size_t f = 0; f < kNumFamilies; ++f) {
+        if (d.familyEstimated[f] &&
+            (!std::isfinite(d.familyDb[f]) || d.familyDb[f] < 0.0)) {
+            d.familyEstimated[f] = false;
+        }
+        if (d.familyEstimated[f]) {
+            sum += d.familyDb[f];
+        } else {
+            d.familyDb[f] = 0.0;  // sin dato, no un cero medido
+            complete = false;
+        }
+    }
+    d.deltaDb = sum;
+    d.estimated = complete;
+    if (!complete) {
+        d.confidence = 0.0;
+    }
     return d;
 }
 
+// Etapa desconocida: las 6 celdas explícitamente sin estimar.
+StageDelta unestimated(const char* reason) noexcept {
+    StageDelta d;
+    d.reason = reason;
+    return finalize(d);
+}
+
+// Cero medido por definición: 6 ceros ESTIMADOS (no celdas vacías).
 StageDelta zeroMeasured(const char* reason) noexcept {
     StageDelta d;
-    d.estimated = true;
-    d.deltaDb = 0.0;
     d.confidence = 1.0;
     d.reason = reason;
-    return d;
+    for (std::size_t f = 0; f < kNumFamilies; ++f) {
+        d.familyDb[f] = 0.0;
+        d.familyEstimated[f] = true;
+    }
+    return finalize(d);
+}
+
+// profileId corto y seguro para una línea de log: truncado a
+// kProfileIdMaxChars, fuera de [A-Za-z0-9._-] se sustituye por '_'
+// (un espacio o un salto de línea rompería el formato estable).
+void copyProfileId(PlaybackCertificate& cert, const char* profileId) noexcept {
+    cert.profileId.fill('\0');
+    if (profileId == nullptr) {
+        return;
+    }
+    for (std::size_t i = 0; i < PlaybackCertificate::kProfileIdMaxChars &&
+                            profileId[i] != '\0';
+         ++i) {
+        const char c = profileId[i];
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                        c == '-';
+        cert.profileId[i] = ok ? c : '_';
+    }
 }
 
 }  // namespace
@@ -71,14 +124,30 @@ StageDelta estimateDelta(Stage stage, const StageInput& input) noexcept {
             bool anyActive = false;
             for (double a : input.operatorAmounts) {
                 if (!std::isfinite(a)) {
-                    // Fail-closed: un amount no finito no permite afirmar
-                    // que nada altera; el término queda sin estimar.
+                    // Fail-closed: un amount no finito (NaN/inf) no
+                    // permite afirmar que nada altera.
                     return unestimated(
                         "sin estimar: amount de operador no finito");
+                }
+                if (a < 0.0) {
+                    // Amount fuera de [0,1]: entrada inválida, no se
+                    // afirma el cero (fail-closed).
+                    return unestimated(
+                        "sin estimar: amount de operador fuera de rango");
                 }
                 if (a > 0.0) {
                     anyActive = true;
                 }
+            }
+            if (input.conservationActive) {
+                // La conservación P2 activa aplica ganancia: altera la
+                // señal y esa alteración no está medida por familia.
+                // Antes este flag se ignoraba y se afirmaba Δ=0 con la
+                // conservación encendida; eso era un cero inventado.
+                return unestimated(
+                    "sin estimar: conservacion P2 activa, alteracion no "
+                    "medida en el banco adversarial (P1/P2 audible "
+                    "pendiente)");
             }
             if (!anyActive) {
                 return zeroMeasured(
@@ -118,28 +187,61 @@ StageDelta estimateDelta(Stage stage, const StageInput& input) noexcept {
 PlaybackCertificate buildCertificate(const StageInput& input,
                                      std::uint64_t trackIndex,
                                      std::uint32_t ivannaVersionCode) noexcept {
+    return buildCertificate(input, trackIndex, ivannaVersionCode, 0, nullptr);
+}
+
+PlaybackCertificate buildCertificate(const StageInput& input,
+                                     std::uint64_t trackIndex,
+                                     std::uint32_t ivannaVersionCode,
+                                     std::int64_t timestampUnixMs,
+                                     const char* profileId) noexcept {
     PlaybackCertificate cert;
     cert.trackIndex = trackIndex;
     cert.ivannaVersionCode = ivannaVersionCode;
+    cert.timestampUnixMs = timestampUnixMs > 0 ? timestampUnixMs : 0;
+    copyProfileId(cert, profileId);
     cert.totalDb = 0.0;
     cert.estimatedStages = 0;
     cert.confidence = 1.0;
+    cert.familyTotalsDb.fill(0.0);
+    cert.familyValid.fill(true);
     for (std::size_t s = 0; s < kNumStages; ++s) {
         Stage stage = static_cast<Stage>(s);
         cert.stages[s] = estimateDelta(stage, input);
         const StageDelta& d = cert.stages[s];
-        if (d.estimated) {
+        // Agregación celda a celda (9x6): la celda desconocida no suma
+        // e invalida su familia; una celda estimada con valor inválido
+        // (no finito/negativo) tampoco suma (fail-closed).
+        bool stageComplete = true;
+        for (std::size_t f = 0; f < kNumFamilies; ++f) {
+            if (d.familyEstimated[f] && std::isfinite(d.familyDb[f]) &&
+                d.familyDb[f] >= 0.0) {
+                cert.familyTotalsDb[f] += d.familyDb[f];
+            } else {
+                cert.familyValid[f] = false;
+                stageComplete = false;
+            }
+        }
+        if (stageComplete && d.estimated) {
             ++cert.estimatedStages;
-            cert.totalDb += d.deltaDb;
             if (d.confidence < cert.confidence) {
                 cert.confidence = d.confidence;
             }
         }
     }
-    cert.totalValid = (cert.estimatedStages == kNumStages);
+    for (std::size_t f = 0; f < kNumFamilies; ++f) {
+        cert.totalDb += cert.familyTotalsDb[f];
+    }
+    bool allFamiliesValid = true;
+    for (bool v : cert.familyValid) {
+        allFamiliesValid = allFamiliesValid && v;
+    }
+    cert.totalValid =
+        (cert.estimatedStages == kNumStages) && allFamiliesValid;
     if (!cert.totalValid) {
-        // Con etapas sin estimar, el total es un piso y la confianza es 0:
-        // el certificado no finge saber lo que no sabe.
+        // Con celdas sin estimar, el total y los totales por familia
+        // son pisos y la confianza es 0: el certificado no finge saber
+        // lo que no sabe.
         cert.confidence = 0.0;
     }
     // Suprimir el warning de variable sin uso si el umbral cambia: el
@@ -147,6 +249,85 @@ PlaybackCertificate buildCertificate(const StageInput& input,
     (void)kTwinConfidenceGlobal;
     (void)kTwinConfidenceThreshold;
     return cert;
+}
+
+namespace {
+
+// dB para el log: 3 decimales fijos; no finito/negativo = sin-estimar.
+std::string fmtDb(double v) {
+    if (!std::isfinite(v) || v < 0.0) {
+        return "sin-estimar";
+    }
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.3f", v);
+    return buf;
+}
+
+std::string fmtConf(double v) {
+    if (!std::isfinite(v) || v < 0.0 || v > 1.0) {
+        return "sin-estimar";
+    }
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.3f", v);
+    return buf;
+}
+
+}  // namespace
+
+std::string formatCertificate(const PlaybackCertificate& cert) {
+    // profileId acotado y saneado también aquí: un certificado armado
+    // a mano sin NUL o con espacios no rompe la línea de log.
+    std::string profile;
+    for (char c : cert.profileId) {
+        if (c == '\0') {
+            break;
+        }
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                        c == '-';
+        profile += ok ? c : '_';
+    }
+    if (profile.empty()) {
+        profile = "-";
+    }
+    char head[256];
+    std::snprintf(head, sizeof(head),
+                  "p7_cert v=%u track=%llu ts_ms=%lld profile=%s "
+                  "stages=%zu/%zu total_db=%s total_valid=%d conf=%s",
+                  static_cast<unsigned>(cert.ivannaVersionCode),
+                  static_cast<unsigned long long>(cert.trackIndex),
+                  static_cast<long long>(cert.timestampUnixMs), profile.c_str(),
+                  cert.estimatedStages, kNumStages,
+                  fmtDb(cert.totalDb).c_str(), cert.totalValid ? 1 : 0,
+                  fmtConf(cert.confidence).c_str());
+    std::string out(head);
+    out += " fam_db[";
+    for (std::size_t f = 0; f < kNumFamilies; ++f) {
+        if (f > 0) {
+            out += ',';
+        }
+        out += familyName(static_cast<Family>(f));
+        out += '=';
+        out += fmtDb(cert.familyTotalsDb[f]);
+    }
+    out += "] fam_valid=";
+    for (bool v : cert.familyValid) {
+        out += v ? '1' : '0';
+    }
+    out += " stage_est=";
+    for (const StageDelta& d : cert.stages) {
+        out += d.estimated ? '1' : '0';
+    }
+    out += " xi10=";
+    if (cert.hasTenthDimension &&
+        std::isfinite(cert.tenthDimensionAction)) {
+        char buf[40];
+        std::snprintf(buf, sizeof(buf), "%.6f", cert.tenthDimensionAction);
+        out += buf;
+    } else {
+        out += "sin-estimar";
+    }
+    return out;
 }
 
 const char* stageName(Stage stage) noexcept {

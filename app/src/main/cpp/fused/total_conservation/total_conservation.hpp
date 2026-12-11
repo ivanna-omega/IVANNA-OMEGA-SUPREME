@@ -31,6 +31,22 @@
 //   · Percepción estimada → sin estimar: la aporta P10 cuando exista.
 //     Antes de P10 este término NO se inventa.
 //
+// INCREMENTO 2026-12-11 (desglose 9x6 + certificado sellable):
+//   · StageDelta desglosa cada etapa en las 6 familias (familyDb +
+//     familyEstimated por celda). deltaDb = suma SOLO de celdas
+//     estimadas; una celda desconocida no suma y se declara explícita
+//     (familyEstimated=false), nunca se rellena con un cero inventado.
+//     Los tres ceros actuales son 6 ceros estimados por etapa; el resto
+//     es desconocido explícito por celda (conversión/amplificación/
+//     transductor/sala/posición pre-P3; percepción pre-P10).
+//   · PlaybackCertificate agrega familyTotalsDb[6] (piso: suma de
+//     celdas estimadas) y familyValid[6] (válida solo si las 9 etapas
+//     estiman esa familia).
+//   · timestampUnixMs y profileId los INYECTA el caller (el módulo sigue
+//     puro: no lee reloj ni I/O). Default timestamp 0 = sin sellar.
+//   · formatCertificate() es pura: una línea de log estable, sin I/O;
+//     quien llama decide dónde persistirla.
+//
 // El módulo NO procesa audio, NO toca buffers, NO tiene estado global y
 // NO hace I/O: funciones puras (entrada → Δ / certificado). Por eso es
 // seguro llamarlo desde cualquier hilo y su test puede probar que la
@@ -44,6 +60,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <string>
 
 namespace ivanna::fused::total_conservation {
 
@@ -97,13 +114,25 @@ struct StageInput {
     bool conservationActive = false;
 };
 
-// Δ de UNA etapa, en dB de pérdida (magnitud, >= 0).
-// estimated=false significa "sin estimar": el término NO se conoce y NO
-// se suma al Δtotal. deltaDb queda en 0.0 y confidence en 0.0 en ese caso.
+// Δ de UNA etapa desglosado en las 6 familias (matriz 9x6 del plan
+// §2.1). Invariantes que estimateDelta() garantiza y el test exige:
+//   · deltaDb == suma de familyDb[f] sobre las celdas con
+//     familyEstimated[f]==true (las desconocidas NO suman).
+//   · Celda desconocida: familyEstimated[f]==false y familyDb[f]==0.0
+//     (el 0.0 es "sin dato", no una medición de cero; lo distingue el
+//     flag, nunca el valor).
+//   · estimated==true SOLO si las 6 celdas están estimadas (etapa
+//     completa). Una etapa parcial o desconocida tiene estimated=false
+//     y confidence=0.0 (fail-closed), aunque deltaDb sea el piso de
+//     sus celdas conocidas.
+//   · Toda celda estimada es finita y >= 0; un valor NaN/inf/negativo
+//     se degrada a celda desconocida, nunca se suma.
 struct StageDelta {
     bool estimated = false;
-    double deltaDb = 0.0;    // magnitud de la pérdida en dB (>= 0, finita)
-    double confidence = 0.0; // confianza en [0,1]; 0 si no estimado
+    double deltaDb = 0.0;    // suma de celdas estimadas (piso si parcial)
+    double confidence = 0.0; // confianza en [0,1]; 0 si etapa incompleta
+    std::array<double, kNumFamilies> familyDb{};
+    std::array<bool, kNumFamilies> familyEstimated{};
     // Razón legible del estado: "medido", o por qué está sin estimar.
     const char* reason = "sin estimar";
 };
@@ -126,6 +155,21 @@ struct PlaybackCertificate {
     double confidence = 0.0;
     // Número de etapas estimadas (0..9).
     std::size_t estimatedStages = 0;
+    // Totales por familia (plan §2.1): familyTotalsDb[f] = suma de las
+    // celdas estimadas de esa familia en las 9 etapas. Es un PISO
+    // mientras familyValid[f]==false; válida solo si las 9 etapas
+    // estiman esa familia. totalDb == suma de familyTotalsDb.
+    std::array<double, kNumFamilies> familyTotalsDb{};
+    std::array<bool, kNumFamilies> familyValid{};
+    // Sello inyectado por el caller (módulo puro: no lee reloj).
+    // 0 = sin sellar. Un valor negativo se normaliza a 0 (fail-closed:
+    // no se finge una fecha anterior a la época Unix).
+    std::int64_t timestampUnixMs = 0;
+    // Perfil activo corto inyectado por el caller (p. ej. "reference"),
+    // truncado a kProfileIdMaxChars y saneado a [A-Za-z0-9._-] para que
+    // la línea de log sea estable; vacío = sin perfil declarado.
+    static constexpr std::size_t kProfileIdMaxChars = 16;
+    std::array<char, kProfileIdMaxChars + 1> profileId{};
     // ── Ξ_10 — ACCIÓN D10 (CORONA D10, 2026-11-25) ─────────────────────
     // Campo MEDIDO, fuera de las 9 etapas: NO entra en totalDb ni en
     // totalValid (la acción hamiltoniana es adimensional, no una pérdida
@@ -145,6 +189,26 @@ struct PlaybackCertificate {
 PlaybackCertificate buildCertificate(const StageInput& input,
                                      std::uint64_t trackIndex,
                                      std::uint32_t ivannaVersionCode) noexcept;
+
+// Igual que la anterior, con sello inyectado por el caller:
+// timestampUnixMs (0 = sin sellar) y profileId corto (nullptr = vacío).
+// Sigue siendo pura: no lee reloj, no hace I/O, no toca audio.
+PlaybackCertificate buildCertificate(const StageInput& input,
+                                     std::uint64_t trackIndex,
+                                     std::uint32_t ivannaVersionCode,
+                                     std::int64_t timestampUnixMs,
+                                     const char* profileId) noexcept;
+
+// Una línea de log estable del certificado (sin salto de línea final,
+// sin I/O: persistirla es decisión del caller). Formato fijo:
+//   p7_cert v=<version> track=<n> ts_ms=<ms> profile=<id|->
+//     stages=<estimadas>/9 total_db=<dB> total_valid=<0|1> conf=<0..1>
+//     fam_db[timbre=<dB>,tiempo=<dB>,espacio=<dB>,dinamica=<dB>,
+//            textura=<dB>,atencion=<dB>] fam_valid=<6 bits>
+//     stage_est=<9 bits> xi10=<acción|sin-estimar>
+// Un valor no finito o negativo en el certificado se imprime como
+// "sin-estimar", nunca como nan/inf (fail-closed también en el log).
+std::string formatCertificate(const PlaybackCertificate& cert);
 
 // Nombre corto de la etapa, para el log del certificado.
 const char* stageName(Stage stage) noexcept;
