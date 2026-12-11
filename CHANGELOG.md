@@ -1,3 +1,10 @@
+# v2.5.538 (828) - 2026-12-11 — AUDITORÍA COMPLETA EN MAIN + P7 CONSERVACIÓN TOTAL EXTENDIDA (ORDEN DE ESSE)
+
+- **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.537 (827) a **2.5.538 (828)**. Push directo a main por orden de Esse (sin ramas). La 537 ya no se instala aparte: la 538 la incluye.
+- **AUDITORÍA DE 9 PARTES YA EN MAIN.** Los arreglos de la auditoría completa (motor/DSP con parche 192 kHz, Android/HAL, pruebas/build/entrega con umbral 2296/2296 y telemetría real) ya estaban en main y entran en esta release. La Puerta de Perfección sigue roja solo por inventario (PENDIENTES/A_MEDIAS), sin fallos.
+- **P7 CONSERVACIÓN TOTAL EXTENDIDA.** Certificado de conservación desglosado en 9 etapas × 6 familias (timbre/tiempo/espacio/dinámica/textura/atención), con «sin estimar» donde no se sabe y sello por fecha/perfil; 84/84 tests en verde en dos compiladores. No toca el sonido vivo: es medición y certificado, no un efecto nuevo.
+- **SIN VERIFICAR EN TELÉFONO.** Esta release no se ha oído en el Moto G85 (sin root al momento de publicar); el veredicto de escucha queda pendiente de Esse.
+
 # v2.5.537 (827) - 2026-12-08 — ARREGLO DE LA 536 EN CALIENTE + OMNIFIELD (ORDEN DE ESSE)
 
 - **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.536 (826) a **2.5.537 (827)**. Push directo a main por orden de Esse (sin ramas). La 536 ya no se instala aparte: la 537 la incluye.
