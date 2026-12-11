@@ -754,7 +754,13 @@ inline std::string loadOrGenerateAuthSecret(const std::string& path) {
         written += n;
     }
     ::close(fd);
-    if (written != 64) return std::string();
+    if (written != 64) {
+        // P2-1 (2026-12-10): escritura parcial: no dejar un secreto
+        // corrupto que bloquee HMAC para siempre (el próximo arranque
+        // regenera limpio).
+        ::unlink(path.c_str());
+        return std::string();
+    }
     return hex;
 }
 
@@ -1437,12 +1443,19 @@ inline std::string buildStatusReply(const CommandPlaneState& st, uint64_t nowMs,
     // H5: emitir last_writer_uid/pid SOLO cuando hay un escritor registrado
     // (la app los parsea como null si no vienen; -1 no se emite).
     if (lwUid >= 0 && lwPid >= 0) {
-        reply.pop_back();  // quita la '}' de cierre
-        char extra[128];
-        std::snprintf(extra, sizeof(extra),
-            ",\"last_writer_uid\":%d,\"last_writer_pid\":%d}",
-            static_cast<int>(lwUid), static_cast<int>(lwPid));
-        reply += extra;
+        // P2-4 (2026-12-10): solo quitar la '}' si de verdad es la
+        // última (si el snprintf truncó, el JSON ya está roto y quitar un
+        // dígito lo corrompe con campos pegados).
+        if (!reply.empty() && reply.back() == '}') {
+            reply.pop_back();  // quita la '}' de cierre
+            char extra[128];
+            std::snprintf(extra, sizeof(extra),
+                ",\"last_writer_uid\":%d,\"last_writer_pid\":%d}",
+                static_cast<int>(lwUid), static_cast<int>(lwPid));
+            reply += extra;
+        }
+        // Si no termina en '}', el JSON truncado se devuelve tal cual
+        // (parse fallido en el lector, no JSON corrupto con campos pegados).
     }
     return reply;
 }
@@ -3115,8 +3128,17 @@ inline void handleCommandConnection(int cfd, CommandPlaneState& st,
             reply = handleTextCommand(oc.req, st, peerUid, peerPid);
         }
         if (!reply.empty()) {
-            const ssize_t sent = ::send(cfd, reply.data(), reply.size(), MSG_NOSIGNAL);
-            if (sent < 0) break;  // cliente muerto a mitad de respuesta
+            // P2-3 (2026-12-10): un solo send podía dejar la respuesta
+            // truncada en silencio. Enviar hasta completar o error.
+            size_t off = 0;
+            while (off < reply.size()) {
+                const ssize_t sent = ::send(cfd, reply.data() + off,
+                                            reply.size() - off, MSG_NOSIGNAL);
+                if (sent <= 0) break;  // cliente muerto o error: cerrar
+                off += static_cast<size_t>(sent);
+            }
+            if (off < reply.size()) break;  // respuesta truncada: no seguir
+                                             // leyendo comandos en un canal roto
         }
     }
     ::close(cfd);
@@ -3155,15 +3177,23 @@ inline void serveCommandSocket(int listenFd, CommandPlaneState& st,
                 continue;
             }
             st.activeConnections.fetch_add(1, std::memory_order_relaxed);
-            std::thread([cfd, &st, enforcePeerAuth]() noexcept {
-                try {
-                    handleCommandConnection(cfd, st, enforcePeerAuth);
-                } catch (...) {
-                    // Un hilo de conexión nunca tumba el proceso.
-                    ::close(cfd);
-                }
+            try {
+                std::thread([cfd, &st, enforcePeerAuth]() noexcept {
+                    try {
+                        handleCommandConnection(cfd, st, enforcePeerAuth);
+                    } catch (...) {
+                        ::close(cfd);
+                    }
+                    st.activeConnections.fetch_sub(1, std::memory_order_relaxed);
+                }).detach();
+            } catch (...) {
+                // P2-2 (2026-12-10): no se pudo crear el hilo: soltar el
+                // contador y el fd. El bucle de accept SIGUE (antes la
+                // excepción mataba el servidor de comandos entero y el
+                // contador quedaba fugado).
                 st.activeConnections.fetch_sub(1, std::memory_order_relaxed);
-            }).detach();
+                ::close(cfd);
+            }
         }
     } catch (...) {
         // El hilo de comandos nunca tumba el proceso.

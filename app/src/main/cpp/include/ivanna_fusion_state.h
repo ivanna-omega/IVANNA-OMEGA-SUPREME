@@ -100,6 +100,10 @@ typedef struct IvannaFusionState {
     uint64_t servo_updates;      // cuántas veces actualizó el cerebro el ratio
 
     // ── CEREBRO → MÚSCULO: control de la cadena de súper efectos ──────
+    // LEGACY (P2-5, 2026-12-10): estos campos los escribe el daemon
+    // (readFxConfig) pero NINGÚN consumidor en el repo los lee: el control
+    // real de efectos viaja por el snapshot (SET_PERCEPTUAL_STATE). Se
+    // conservan por compatibilidad de ABI; no borrar sin subir de versión.
     // El cerebro decide qué efectos corren y a qué intensidad. Por defecto
     // TODO 0 (neutro): el músculo solo hace ASRC (y ni eso si no hay ratio).
     // El músculo SOLO corre un efecto si su amount > 0. El orden de la

@@ -29,7 +29,10 @@ struct Block {
     uint32_t updates;
     uint32_t reserved;
     uint32_t seq_copy;
-    uint32_t pad;
+    uint32_t pad;  // TASA DEL FLUJO en Hz (0 = desconocida -> 48000).
+                   // La pone el puente (efecto); la lee el asrcd para
+                   // fijar el nominal del servo. 0 mantiene compatibilidad
+                   // con bloques viejos.
 };
 
 static_assert(sizeof(Block) == kShmSize, "Block debe medir 64 bytes");
@@ -46,12 +49,16 @@ public:
     void close();
     bool write(double ratio, double ppm, uint32_t flags,
                int64_t frames, int64_t ts_ns, uint32_t reserved = 0);
+    // Tasa del flujo que se estampa en Block.pad en cada escritura.
+    // 0 = desconocida (comportamiento viejo: nominal 48000).
+    void setStreamRateHz(uint32_t hz) { rate_hz_ = hz; }
     const std::string& path() const { return path_; }
 private:
     int fd_ = -1;
     std::string path_;
     uint32_t seq_ = 0;
     uint32_t updates_ = 0;
+    uint32_t rate_hz_ = 0;
     bool writeRaw(const Block& b);
 };
 

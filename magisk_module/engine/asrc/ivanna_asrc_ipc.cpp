@@ -73,6 +73,7 @@ bool Writer::write(double ratio, double ppm, uint32_t flags,
     b.reserved = reserved;
     b.updates = ++updates_;
 
+    b.pad = rate_hz_;  // tasa del flujo; 0 = desconocida (nominal 48000)
     b.seq = ++seq_;              // impar: escritura en curso
     b.seq_copy = b.seq;
     b.crc = crcOf(b);

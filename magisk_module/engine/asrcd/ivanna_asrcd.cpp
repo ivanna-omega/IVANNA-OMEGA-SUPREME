@@ -190,6 +190,9 @@ int main(int argc, char** argv) {
             const int64_t min_spacing = 500'000'000LL;
             if (age >= 0 && age < 1'000'000'000LL && b.frames != last_frames &&
                 (last_add_ns == 0 || b.ts_ns - last_add_ns >= min_spacing)) {
+                // P2-9: tasa del flujo (Block.pad; 0 = bloque viejo -> 48000).
+                const double stream_hz = (b.pad > 0) ? static_cast<double>(b.pad) : 48000.0;
+                servo.setNominalHz(stream_hz);
                 servo.add(b.ts_ns, b.frames);
                 last_frames = b.frames;
                 last_add_ns = b.ts_ns;

@@ -40,6 +40,10 @@ std::atomic<bool> g_kill_seen{false};
 // el servo usaba el double local correcto, así que el control no se veía
 // afectado — solo la telemetría que lee la app. Ahora 64 bits completos.
 std::atomic<uint64_t> g_applied_ratio_bits{0u};
+// P2-9 (2026-12-10): última tasa del flujo vista en process/processF32.
+// El puente la estampa en Block.pad para que el asrcd fije el nominal del
+// servo; 0 = aún no vista (comportamiento viejo: nominal 48000).
+std::atomic<uint32_t> g_stream_rate_hz{0u};
 
 const char* g_reason = "sin_init";
 
@@ -83,6 +87,7 @@ void publish(double ratio, uint32_t flags, int64_t frames) {
     const uint32_t reserved =
         (g_underflow.load() & 0xFFFFu) |
         ((g_fallbacks.load() & 0xFFFFu) << 16);
+    g_frames_writer->setStreamRateHz(g_stream_rate_hz.load());
     g_frames_writer->write(ratio, (ratio - 1.0) * 1e6, flags, frames,
                            ivanna::asrc::monotonicNs(), reserved);
     g_updates.fetch_add(1);
@@ -128,7 +133,8 @@ void configure(const std::string& ratio_path, const std::string& frames_path,
 }
 
 size_t process(int16_t* buf, size_t frames, int channels, int rate) {
-    (void)rate;
+    // P2-9: la tasa del flujo viaja al asrcd en Block.pad (era (void)rate).
+    if (rate > 0) g_stream_rate_hz.store(static_cast<uint32_t>(rate));
     if (!buf || frames == 0) return frames;
     if (channels < 1 || channels > 2) channels = 2;
 
@@ -209,7 +215,8 @@ size_t process(int16_t* buf, size_t frames, int channels, int rate) {
 // omega_process: el flag asrcHandled lo impide; doble conteo mediría 2x
 // la tasa real y el servo se iría al riel).
 size_t processF32(float* buf, size_t frames, int channels, int rate) {
-    (void)rate;
+    // P2-9: la tasa del flujo viaja al asrcd en Block.pad (era (void)rate).
+    if (rate > 0) g_stream_rate_hz.store(static_cast<uint32_t>(rate));
     if (!buf || frames == 0) return frames;
     if (channels < 1 || channels > 2) channels = 2;
 

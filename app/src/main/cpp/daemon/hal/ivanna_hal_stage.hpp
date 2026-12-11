@@ -198,8 +198,10 @@ public:
                 failures_ = 0;
                 // 5A: engage solo con cerebro vivo + heartbeat fresco +
                 // veredicto LOADED + ASRC habilitado (asrc_bypass == 0).
-                // Hoy el daemon publica asrc_bypass = 1 (BYPASS 0033), así
-                // que engaged_ queda en false y todo pasa limpio.
+                // 531: el daemon ya publica asrc_bypass = 0 (BYPASS 0033
+                // retirado por orden de Esse 2026-12-06); engaged_ puede
+                // ser true cuando el resto se cumple. El motor sigue en
+                // passthrough hasta 5A.
                 engaged_ = brainFresh(st, t0) &&
                            st.verdict == IVANNA_VERDICT_LOADED &&
                            st.asrc_bypass == 0u;

@@ -253,6 +253,7 @@ FxControl readFxConfig() noexcept {
     while (std::fgets(line, sizeof(line), f)) {
         char name[32]; float v = 0;
         if (std::sscanf(line, "%31[^=]=%f", name, &v) != 2) continue;
+        if (!std::isfinite(v)) continue;  // P2-5: "nan"/"inf" no son amounts
         if (v < 0.0f) v = 0.0f; if (v > 1.0f) v = 1.0f;
         if (!std::strcmp(name, "orbe"))     { fx.orbe = v;     if (v > 0) fx.flags |= IVANNA_FX_ORBE; }
         else if (!std::strcmp(name, "holos"))    { fx.holos = v;    if (v > 0) fx.flags |= IVANNA_FX_HOLOS; }
@@ -737,6 +738,16 @@ int main() {
         else verdict = IVANNA_VERDICT_LOADED;
         if (verdict != IVANNA_VERDICT_LOADED) ratio = 1.0f;
 
+        // P2-8 (2026-12-10): el riel del Core es ±500 ppm: publicar la
+        // deriva sin clampar hace que GET_STATUS muestre una corrección que
+        // el efecto NO aplica (el Core la clampa) y el residuo queda
+        // invisible. Se publica el ratio clampado y la deriva cruda queda
+        // en fusion_asrc_drift_ppm (medición honesta). Se clampa la
+        // desviación del ratio FINAL (ya con bypass a 1.0), no la deriva
+        // cruda: en BYPASS el publicado es 1.0, no 1.0005.
+        const double ratioPub =
+            1.0 + std::clamp((ratio - 1.0) * 1e6, -500.0, 500.0) / 1e6;
+
         // 5b. El campo Ψ vivo (el corazón de la fusión).
         // El cerebro actualiza η con la coherencia que mide el músculo
         // (Ec. 4: dη/dt = (η*−η)/τ − λ·L; L = innovación del servo) y
@@ -783,7 +794,7 @@ int main() {
             w.magic = IVANNA_FUSION_MAGIC; w.version = IVANNA_FUSION_VERSION;
             w.generation = ++generation;
             w.session_id = sessionId; w.session_gen = sessionGen;
-            w.ratio = static_cast<float>(ratio);
+            w.ratio = static_cast<float>(ratioPub);
             w.drift_ppm = static_cast<float>(drift);
             w.clock_source = clockSource; w.verdict = verdict;
             w.brain_health = 1; w.ratio_timestamp_ms = nowMs;
@@ -820,6 +831,30 @@ int main() {
                 w.psi_fir_r[i] = psiFirR[i];
             }
             w.psi_fir_gen = psiFirGen;
+            // P2-7 (mitigación mínima, 2026-12-10): el músculo escribe
+            // estos campos por bloque y el daemon a 20 Hz; re-leerlos justo
+            // antes de escribir estrecha la ventana de pérdida de ~50 ms a
+            // microsegundos (sin esto, cada escritura del daemon pisaba al
+            // menos una actualización del músculo y el servo perdía ~la
+            // mitad de las mediciones). La separación durable en su propia
+            // región SHM es trabajo aparte (cambio de ABI).
+            {
+                IvannaFusionState fresh{};
+                if (ivanna_fusion_read(fusion, &fresh) &&
+                    fresh.magic == IVANNA_FUSION_MAGIC) {
+                    w.frames_written = fresh.frames_written;
+                    w.clock_write_ns = fresh.clock_write_ns;
+                    w.clock_mmap_ns = fresh.clock_mmap_ns;
+                    w.clock_mmap_frames = fresh.clock_mmap_frames;
+                    w.stream_rate_hz = fresh.stream_rate_hz;
+                    w.stream_channels = fresh.stream_channels;
+                    w.muscle_health = fresh.muscle_health;
+                    w.muscle_timestamp_ms = fresh.muscle_timestamp_ms;
+                    w.dsp_us_avg = fresh.dsp_us_avg;
+                    w.xrun_count = fresh.xrun_count;
+                    w.frames_passthrough = fresh.frames_passthrough;
+                }
+            }
             ivanna_fusion_write(fusion, &w);
         }
 
@@ -946,7 +981,7 @@ int main() {
             // del keepalive estiraría el pulso a ~4 s en el peor caso).
             if (dirtySnap || metaChanged || keepaliveDue || reengageWatchdog.isPulsing()) {
                 applyFusionToSnapshot(lastSnap, sessionId, sessionGen, ++snapGeneration,
-                                      verdict, drift, ratio,
+                                      verdict, drift, ratioPub,
                                       static_cast<int32_t>(st.clock_source),
                                       psi.eta, psi.coupling(), psiActive,
                                       static_cast<uint64_t>(st.sequence));

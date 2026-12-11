@@ -112,7 +112,12 @@ inline std::vector<AudioSessionRef> parseAudioFlingerSessionRefs(const std::stri
             }
         }
         // Formato antiguo: triples "session pid count" separados por comas.
-        {
+        // P1-2 (2026-12-10): solo si la línea trae comas. Una línea moderna
+        // sin package (4 campos) o truncada por el tope de 256 KB NO es
+        // formato antiguo; interpretarla como triple leería cnt como pid y
+        // pid como cnt (un cnt falso de 12345 haría ganar a una sesión
+        // muerta por ranking).
+        if (line.find(',') != std::string::npos) {
             bool anyTriple = false;
             size_t tpos = 0;
             while (tpos < line.size()) {

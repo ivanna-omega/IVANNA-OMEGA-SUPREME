@@ -19,7 +19,8 @@
 //     de 1 s del daemon, con margen), el fade cae 1 -> 0 con rampa de
 //     100 ms y el snapshot aplicado se mezcla hacia sus DEFAULTS SEGUROS:
 //     amounts (ORBE/HOLOS/NP/Φ) a 0, room_wet/upmix a 0, comp/exc a 0,
-//     target_gain a 1.0. La cadena pasa el audio con los operadores en
+//     drives supremos (multiplicativos) a 0, target_gain a 1.0. La cadena
+//     pasa el audio con los operadores en
 //     bypass bit-exacto: NUNCA es silencio ni se tocan master gain,
 //     flags, EQ, modo ni sesión.
 //   - Cuando el daemon vuelve a publicar, la adopción rearma el watchdog
@@ -52,7 +53,8 @@ inline constexpr uint64_t kSnapshotStaleRampMs = 100u;
 
 // Mezcla un snapshot hacia sus defaults seguros según fade:
 // fade 1 = snapshot tal cual; fade 0 = amounts 0, target_gain 1.0,
-// exc_red/comp_amount/room_wet/upmix a 0. NO toca: intensity, EQ,
+// exc_red/comp_amount/room_wet/upmix a 0, drives supremos a 0. NO toca:
+// intensity, EQ,
 // compresor (threshold), flags (Volterra/HRTF), corrección de sala,
 // NPE, SAF, modo de salida, sesión ni generación. Con fade 0 la cadena
 // pasa el audio con los operadores en bypass bit-exacto (no silencio).
@@ -70,6 +72,16 @@ inline void omega_snapshot_apply_stale_fade(OmegaDspSnapshot& dst,
     dst.room_wet = src.room_wet * f;
     dst.comp_amount = src.comp_amount * f;
     dst.exc_red = src.exc_red * f;
+    // P1-4 (2026-12-10): Ejes Supremos (multiplicativos): con el daemon
+    // muerto no deben quedar clavados en su último valor. Los parámetros
+    // de forma (lambda, umbrales, profundidades, itd) no se tocan: con
+    // drive 0 no actúan.
+    dst.supreme_lattice_bl_drive = src.supreme_lattice_bl_drive * f;
+    dst.supreme_cvnn_harmonic_gain = src.supreme_cvnn_harmonic_gain * f;
+    dst.supreme_cvnn_imd_cancel = src.supreme_cvnn_imd_cancel * f;
+    dst.supreme_cvnn_tape_drive = src.supreme_cvnn_tape_drive * f;
+    dst.supreme_snn_immersivity = src.supreme_snn_immersivity * f;
+    dst.supreme_pinna_wet_mix = src.supreme_pinna_wet_mix * f;
     dst.target_gain = 1.0f + (src.target_gain - 1.0f) * f;
     dst.stampCrc();
 }

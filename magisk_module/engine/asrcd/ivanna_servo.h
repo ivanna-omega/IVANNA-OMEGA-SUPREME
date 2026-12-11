@@ -39,6 +39,12 @@ public:
     void add(int64_t t_ns, int64_t frames);
     void reset();
 
+    // Cambia el nominal (Hz). Si cambia, se descarta la ventana: las
+    // muestras viejas se midieron a la tasa anterior.
+    void setNominalHz(double hz) {
+        if (hz > 0.0 && hz != nominal_) { nominal_ = hz; w_.clear(); }
+    }
+
     // Mediana de pendientes por pares -> ppm respecto al nominal.
     // false si no hay >= 2 muestras con Δt > 0.
     bool estimate(double* ppm_out) const;

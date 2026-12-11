@@ -2159,19 +2159,55 @@ static void omega_apply_new_physics(omega_effect_context_t* ctx, float* L, float
     np->process(L, R, frames);
 }
 
+// Guarda RAII del FPCR (P1-1, 2026-12-10). El hilo de audio es
+// compartido (FastMixer + otros efectos): escribir FTZ/FZ16 en cada bloque
+// sin restaurar cambia el FP de todo el hilo. El efecto es un invitado,
+// no el dueño del hilo.
+struct OmegaFpcrGuard {
+#if defined(__aarch64__)
+    uint64_t saved_ = 0;
+    bool changed_ = false;
+    OmegaFpcrGuard() {
+        uint64_t cur = 0;
+        asm volatile("mrs %0, fpcr" : "=r"(cur));
+        saved_ = cur;
+        const uint64_t want = cur | (1ULL << 24) | (1ULL << 19);
+        if (want != cur) {
+            asm volatile("msr fpcr, %0" :: "r"(want));
+            changed_ = true;
+        }
+    }
+    ~OmegaFpcrGuard() {
+        if (changed_) asm volatile("msr fpcr, %0" :: "r"(saved_));
+    }
+    OmegaFpcrGuard(const OmegaFpcrGuard&) = delete;
+    OmegaFpcrGuard& operator=(const OmegaFpcrGuard&) = delete;
+#elif defined(__arm__)
+    uint32_t saved_ = 0;
+    bool changed_ = false;
+    OmegaFpcrGuard() {
+        uint32_t cur = 0;
+        asm volatile("vmrs %0, fpscr" : "=r"(cur));
+        saved_ = cur;
+        const uint32_t want = cur | (1u << 24);
+        if (want != cur) {
+            asm volatile("vmsr fpscr, %0" :: "r"(want));
+            changed_ = true;
+        }
+    }
+    ~OmegaFpcrGuard() {
+        if (changed_) asm volatile("vmsr fpscr, %0" :: "r"(saved_));
+    }
+    OmegaFpcrGuard(const OmegaFpcrGuard&) = delete;
+    OmegaFpcrGuard& operator=(const OmegaFpcrGuard&) = delete;
+#else
+    OmegaFpcrGuard() = default;
+#endif
+};
+
 static int32_t omega_process(effect_handle_t self,
                              audio_buffer_t *inBuf, audio_buffer_t *outBuf) {
-#if defined(__aarch64__)
-    uint64_t fpcr;
-    asm volatile("mrs %0, fpcr" : "=r"(fpcr));
-    fpcr |= (1ULL << 24) | (1ULL << 19); // FTZ (Flush-To-Zero) + FZ16
-    asm volatile("msr fpcr, %0" :: "r"(fpcr));
-#elif defined(__arm__)
-    uint32_t fpscr;
-    asm volatile("vmrs %0, fpscr" : "=r"(fpscr));
-    fpscr |= (1u << 24);
-    asm volatile("vmsr fpscr, %0" :: "r"(fpscr));
-#endif
+    OmegaFpcrGuard fpcrGuard;  // restaura FPCR al salir de cada bloque
     omega_effect_context_t *ctx = reinterpret_cast<omega_effect_context_t *>(self);
     // FIX (clic al cambiar de app/ventana, EFFECT_CMD_DISABLE): este retorno temprano hacia INALCANZABLE
     // la rampa de salida de masterBypassEnv (wantMasterActive abajo), asi que al deshabilitarse el efecto

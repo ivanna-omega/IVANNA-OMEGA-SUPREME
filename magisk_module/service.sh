@@ -154,8 +154,11 @@ if [ -f "$RUTAB" ]; then
         echo "$(date) RUTAB: árbitro ya vivo (pid $RB_OLD)" >> "$LOG"
     else
         if [ -n "$RB_OLD" ]; then
-            kill -9 "$RB_OLD" 2>/dev/null
-            echo "$(date) RUTAB: instancia previa ($RB_OLD) sin cmdline vivo — relanzando" >> "$LOG"
+            # P3-1 (2026-12-10): peligro PID reutilizado: el cmdline NO es
+            # rutab_link.sh, así que este PID puede ser otro proceso del
+            # sistema. NO se mata: se registra y se arranca la instancia
+            # nueva (rutab tiene su propio guard de instancia única).
+            echo "$(date) RUTAB: pid $RB_OLD ya no es rutab_link.sh (reutilizado) - NO se mata; relanzando" >> "$LOG"
         fi
         nohup sh "$RUTAB" daemon >/dev/null 2>&1 &
         echo "$(date) RUTAB: árbitro lanzado (session discovery 3 s, arbitraje A/B con histéresis, clamp de ejes)" >> "$LOG"
@@ -577,6 +580,19 @@ if command -v taskset >/dev/null 2>&1; then
     (
         _failed=""
         while :; do
+            # P3-2 (2026-12-10): salir si el módulo se desactiva o se
+            # quita (hoy el vigilante sobrevive al módulo).
+            if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] || [ -f "$MODDIR/.safe_mode" ]; then
+                exit 0
+            fi
+            # Acotar la lista de fallidos: los TIDs se reutilizan; un TID
+            # viejo que falló no debe bloquear para siempre el reintento de
+            # un hilo nuevo con ese mismo número. (_failed es una cadena
+            # separada por espacios, no un array: se cuenta por palabras.)
+            set -- $_failed
+            if [ "$#" -gt 32 ]; then
+                _failed=""
+            fi
             _as=$(pidof audioserver 2>/dev/null | awk '{print $1}')
             if [ -n "$_as" ] && [ -d "/proc/$_as/task" ]; then
                 for _t in /proc/$_as/task/*; do
