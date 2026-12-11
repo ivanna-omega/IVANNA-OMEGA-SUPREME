@@ -169,7 +169,10 @@ public:
     // Constante del one-pole de suavizado de delay/ganancia (~5 ms @48k):
     // lo bastante rápida para seguir gestos de UI, lo bastante lenta para
     // que el cambio de delay sea un glide inaudible en vez de un salto.
+    // AUDIT P2: era 0.004 fijo por muestra (5.2 ms @48k, 1.3 ms @192k);
+    // ahora smoothCoeff_ escala con la SR (0.004 @48k, idéntico).
     static constexpr float kSmoothCoeff   = 0.004f;
+    float                  smoothCoeff_   = kSmoothCoeff;
 
     bool init(float sampleRate, int blockSize, int numSpeakers = 16) noexcept;
     void reset() noexcept;

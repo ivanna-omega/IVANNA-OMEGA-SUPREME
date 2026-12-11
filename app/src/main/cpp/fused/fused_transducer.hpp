@@ -104,7 +104,10 @@ class FusedTransducer {
 public:
     // Trozo interno de proceso == Ivanna::BLOCK_SIZE (128 frames).
     static constexpr int kChunkFrames = 128;
-    // Longitud de kernel Volterra: 64 taps == K del kernel PZ1D/Genezi.
+    // Longitud de kernel Volterra a la tasa de calibración (48 kHz):
+    // 64 taps == K del kernel PZ1D/Genezi. prepare() la escala con la
+    // tasa (VolterraH2Symmetric::setSampleRate: 256 @192k) para conservar
+    // el lapso temporal de 1.33 ms.
     static constexpr std::uint32_t kVolterraKernelLength = 64;
 
     FusedTransducer();
@@ -131,6 +134,9 @@ public:
     // MOTO_G85_PZ1D, K=64, fs 48 kHz): el .ivk1 (moto_g85_pz1d.ivk1 /
     // genezy_mhc_pz1d.ivk1) se aplica dentro de volterra_. Hilo de CONTROL,
     // nunca el de audio. Devuelven el VolterraLoadStatus (0 = Ok).
+    // TASA MASTER (v2.5.526 Fase 2): si prepare() fijó otra tasa, el
+    // paquete de calibración 48k/64 se RE-MUESTREA a la K del motor
+    // (256 @192k) al cargar; el envelope y la K ya escalan en prepare().
     // setVolterraEnabled/isVolterraEnabled gobiernan el envelope del motor
     // (contrato: deshabilitar antes de loadKernelPackage; en éxito restaurar
     // según la preferencia del usuario; cargar != habilitar).

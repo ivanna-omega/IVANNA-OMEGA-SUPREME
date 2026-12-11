@@ -138,6 +138,11 @@ public:
     // Estéreo double in-place. Neutro → no toca el buffer.
     void process(double* left, double* right, int frames) noexcept;
     bool isNeutral() const noexcept { return controls_.isNeutral(); }
+    // Tasa efectiva vigente (AUDITORÍA 3MUSES PARTE 3): prepare() la
+    // fija a [8000, 192000] y cae a 48000 fuera de rango — a 384k el
+    // operador corre con coeficientes de 48k sobre muestras de 384k.
+    // Accesor para tests/telemetría de tasa.
+    double sampleRate() const noexcept { return sampleRate_; }
     void reset() noexcept;
     // RE-SEED Γ (2026-11-26): pide/cancela el re-seed del estimador Γ de
     // HOLOS (passthrough a holos_). Lo pide FusedChain al detectar fin

@@ -18,6 +18,11 @@ void FusedTransducer::prepare(double sampleRate) noexcept {
                           : 48000.0;
     sampleRate_ = sr;
     const float fsr = static_cast<float>(sr);
+    // Tasa master (v2.5.526 Fase 2): el Volterra se re-configura con la
+    // fs real ANTES de cualquier carga de kernel — el envelope (8/18/35
+    // ms) y la longitud de kernel (64 @48k, 256 @192k) escalan con la
+    // tasa; un kernel ya cargado se re-muestrea, no se pierde.
+    volterra_.setSampleRate(sr);
     transient_.prepare(fsr);
     emf_.prepare(fsr, ivanna::spatial::TsParams{});
     temporal_.prepare(fsr);

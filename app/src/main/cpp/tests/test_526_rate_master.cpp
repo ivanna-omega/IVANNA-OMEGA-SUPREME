@@ -32,11 +32,14 @@
 // ~30 ms) y ratio 192k/48k en [0.7, 1.43].
 //
 // Lo que NO verifica (caveats documentados en render_2112.cpp):
-//   - El kernel .ivk1 (48 kHz, K=64) NO se re-muestrea: a 96k sus taps
-//     cubren la mitad de tiempo. El polo es rate-aware, el kernel no.
-//   - HRTF/SOFA a 96/192k sin verificar; TΩ STFT colapsa igual que el
-//     HPSS (mitigación: TΩ OFF para renders). El header WAV a 96/192k
-//     se verifica con el driver render_2112 --rate (no en este gtest).
+//   - HRTF/SOFA a 96/192k sin verificar. El header WAV a 96/192k se
+//     verifica con el driver render_2112 --rate (no en este gtest).
+//   - El kernel .ivk1 (48 kHz, K=64) AHORA se re-muestrea a la K del
+//     motor (v2.5.526 Fase 2: 256 @192k) y TΩ escala su STFT con la tasa
+//     (2048 @192k); lo que este test NO afirma es la fidelidad fina de
+//     ese re-muestreo (interpolación lineal/bilineal) ni del XTC a 192k:
+//     eso lo miden los tests dedicados (Volterra 192k, TOmega 192k) y
+//     el smoke del driver render_2112 --rate 192000.
 #include <cmath>
 #include <cstddef>
 #include <iostream>

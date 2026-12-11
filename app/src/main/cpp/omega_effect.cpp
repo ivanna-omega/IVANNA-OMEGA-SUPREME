@@ -310,6 +310,7 @@ struct omega_effect_context_t {
     // atomics conservan sus defaults (amount 0 = bypass bit-exacto).
     ivanna::newphys::NewPhysicsEngine* newPhysicsEngine = nullptr;
     bool newPhysicsInitAttempted = false; // lazy init ya intentado (1 vez)
+    uint32_t npPreparedSr = 0; // tasa con la que se preparó el motor Φ (re-prepare si cambia)
     // ── PHA-6 V2 HCR (Ruta B, spec §9.5, V2.1 M2/M3) ─────────────────────
     // Renderer PROPIO del efecto (NO el de la cadena: la cadena en Ruta B
     // lleva tag "RutaB" y su HCR está apagado ahí para no renderizar el
@@ -2107,6 +2108,7 @@ static void omega_apply_new_physics(omega_effect_context_t* ctx, float* L, float
             const uint32_t sr = (ctx->lastConfiguredSr >= 8000u && ctx->lastConfiguredSr <= 384000u)
                                     ? ctx->lastConfiguredSr : 48000u;
             np->prepare(static_cast<float>(sr));
+            ctx->npPreparedSr = sr;
             // v2.5.483: órganos v3 despiertos con los mismos defaults que
             // Ruta A (sub-graves, Klippel H2+H3 aproximados, cola rir_0101).
             // Una sola vez, en el init lazy (no en creación ni dlopen);
@@ -2132,6 +2134,19 @@ static void omega_apply_new_physics(omega_effect_context_t* ctx, float* L, float
             ctx->newPhysicsEngine = np;
             // Sin evento rtlog: reutilizar kFusionCreated mentiría en la
             // telemetría (ese evento significa "FusionEngine creado").
+        }
+    }
+    // Re-prepare del motor Φ ante cambio de tasa de sesión (auditoría
+    // Parte 1, 2026-12-10): el NPE se preparaba UNA vez en el init lazy
+    // y quedaba con la tasa vieja si el DAC cambiaba (48k ↔ 96k/192k),
+    // con STFT/Volterra/cola calibrados para la tasa anterior. Mismo
+    // patrón que lpcPreparedSr (re-prepare del LPC de Ruta B).
+    {
+        const uint32_t sr = (ctx->lastConfiguredSr >= 8000u && ctx->lastConfiguredSr <= 384000u)
+                                ? ctx->lastConfiguredSr : 48000u;
+        if (ctx->newPhysicsEngine && ctx->npPreparedSr != sr) {
+            ctx->newPhysicsEngine->prepare(static_cast<float>(sr));
+            ctx->npPreparedSr = sr;
         }
     }
     auto* np = ctx->newPhysicsEngine;

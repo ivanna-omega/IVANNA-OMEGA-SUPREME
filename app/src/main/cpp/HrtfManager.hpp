@@ -16,7 +16,7 @@
 namespace Ivanna {
 #ifndef IVANNA_HRTF_TAPS_DEFINED
 #define IVANNA_HRTF_TAPS_DEFINED
-constexpr size_t HRTF_TAPS = 128;
+constexpr size_t HRTF_TAPS = 128;  // HRIR 2.67 ms @48k → 0.67 ms @192k (decisión GORE 2026-12-10, auditoría Parte 1 E10: se acepta la HRIR de 0.67 ms a 192k; rehacer búferes para 512 taps exige búferes dinámicos + NEON, mejora futura, no bug)
 #endif
 constexpr int XFADE_FRAMES = 128;
 
@@ -255,13 +255,16 @@ private:
     std::atomic<bool>  m_xfadeTrigger{false};
     bool               m_xfading = false;
     size_t             m_xfadePos = 0;
+    // AUDIT P2: el crossfade duraba XFADE_FRAMES bloques FIJOS (128×128
+    // muestras = 341 ms @48k, solo 85 ms @192k). Ahora dura ~341 ms a
+    // toda SR (128 @48k, idéntico). Lo fija prepare().
+    size_t             m_xfadeFramesTotal = XFADE_FRAMES;
 
     std::atomic<float> m_intrinsicCurvature{0.15f};
     // LGN (2026-11-18): SR real de la sesión (la fija prepare(); el ctor
     // asume 48 kHz). synthesizeHrtf() la usa para convertir los retardos
-    // del pabellón (segundos) a muestras. Sin ella los retardos del
-    // pabellón no se pueden calcular: el resto de la síntesis (ITD 18
-    // muestras, crossfeed 14) sigue asumiendo 48 kHz como antes.
+    // del pabellón (segundos) a muestras, el ITD (Ley de Curvatura) y el
+    // crossfeed (~290 us, AUDIT P2) a muestras.
     std::atomic<float> m_sampleRate{48000.0f};
     // LGN (2026-11-18): true = pabellón activo (default); false = esfera
     // sola (fallback). Ver setPinnaEnabled().

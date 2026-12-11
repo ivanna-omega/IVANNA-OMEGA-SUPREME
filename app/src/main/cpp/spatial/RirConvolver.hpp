@@ -55,8 +55,8 @@ public:
     // (Gardner / Wefers): particionar el IR en head corto (latencia 0,
     // procesado en el bloque actual) + cola larga (overlap-save por bloques,
     // latencia de 1 bloque, inaudible en el rango de reverb).
-    static constexpr int MAX_IR_TAIL  = 16384;            // ~341 ms @48k de cola
-    static constexpr int TAIL_PARTS   = MAX_IR_TAIL / BLOCK; // 32 particiones de cola
+    static constexpr int MAX_IR_TAIL  = 65536;            // ~341 ms @192k de cola (128 particiones; decisión GORE 2026-12-10: cola completa a 192k, ~12.6 MB)
+    static constexpr int TAIL_PARTS   = MAX_IR_TAIL / BLOCK; // 128 particiones de cola
     static constexpr int MAX_IR_TOTAL = MAX_IR + MAX_IR_TAIL;
     static constexpr float TAIL_LATENCY_BUDGET_MS = 20.0f;
 
@@ -67,8 +67,15 @@ public:
     }
 
     void setSampleRate(int sampleRate) noexcept {
-        if (sampleRate >= 8000 && sampleRate <= 384000)
+        if (sampleRate >= 8000 && sampleRate <= 384000) {
             sampleRate_.store(sampleRate, std::memory_order_relaxed);
+            // AUDIT P2: el crossfade de IR dura ~42.7 ms a toda tasa
+            // (4 bloques de 512 @48k); a 192k son 16 bloques. 48k: 4 exacto.
+            xfadeBlocksTotal_ =
+                std::max(1, static_cast<int>(std::lround(0.0426667 * sampleRate / 512.0)));
+            // F3: re-muestrear el kernel True-Stereo a la fs del stream.
+            resampleTrueStereoKernel(sampleRate);
+        }
     }
     int sampleRate() const noexcept { return sampleRate_.load(std::memory_order_relaxed); }
     bool tailLatencyWithinBudget() const noexcept {
@@ -110,6 +117,10 @@ public:
     float transauralXtcStrength() const noexcept { return xtcStrength_.load(std::memory_order_relaxed); }
     void applySofaCoupling(const float q[7]) noexcept;
     float wetScale() const noexcept  { return wetScale_.load(std::memory_order_relaxed); }
+    // Wet efectivo suavizado vigente (AUDITORÍA 3MUSES PARTE 3:
+    // telemetría/test del fundido wet τ = 10 ms; lo lee el test de
+    // tasa tras procesar N muestras con setWetDry(1)).
+    double wetNow() const noexcept { return wetNow_; }
     float rt60Delta() const noexcept { return rt60Delta_.load(std::memory_order_relaxed); }
     // true si el acoplamiento SAF vigente difiere del horneado en la IR cargada.
     bool couplingStale() const noexcept;
@@ -224,9 +235,24 @@ private:
     std::vector<float> rawL_, rawR_;         // IR cruda para re-acoplar en vivo
     std::atomic<float> trueStereoCross_{0.18f}; // Matriz True-Stereo 4-caminos (LL, LR, RL, RR)
     std::atomic<float> xtcStrength_{0.0f};      // Crossmix experimental de cola RIR; no es XTC físico calibrado
-    alignas(64) double crossHistL_[32] = {};
-    alignas(64) double crossHistR_[32] = {};
+    // F3 (auditoría Parte 1, 2026-12-10): anillo True-Stereo/Woodworth
+    // re-muestreado a la fs del stream. El kernel medido a 48k (32 taps
+    // = 0.667 ms) se comprime 4× a 192k (0.167 ms) si no se re-muestrea;
+    // el retardo Woodworth de 11 muestras (229 µs @48k) serían 57 µs
+    // @192k (harían falta 44 muestras). Anillo de 128 taps (32 @48k →
+    // 128 @192k) y kernel re-muestreado por interpolación lineal en
+    // resampleTrueStereoKernel() (ver setSampleRate).
+    static constexpr int CROSS_HIST_SIZE = 128;
+    alignas(64) double crossHistL_[CROSS_HIST_SIZE] = {};
+    alignas(64) double crossHistR_[CROSS_HIST_SIZE] = {};
     int crossWriteIdx_ = 0;
+    double crossKernel_[CROSS_HIST_SIZE] = {};  // kernel True-Stereo re-muestreado
+    int crossTaps_ = 32;    // taps activos del kernel (32 @48k → 128 @192k)
+    int crossDelay_ = 11;   // retardo Woodworth en muestras (11 @48k → 44 @192k)
+    // Re-muestrea el kernel True-Stereo medido a 48k a la fs del stream
+    // (interpolación lineal). Definida en RirConvolver.cpp (el kernel
+    // vive en SofaSafRirMasterKnowledge.hpp).
+    void resampleTrueStereoKernel(int sampleRate) noexcept;
     double xtcLpL_ = 0.0, xtcLpR_ = 0.0;
     double xtcBassL_ = 0.0, xtcBassR_ = 0.0;
     double dcX1L_ = 0.0, dcY1L_ = 0.0;
@@ -235,6 +261,13 @@ private:
     // de ganancia = tronido). Se suaviza por muestra con un one-pole.
     double wetNow_    = 0.0;   // wet efectivo suavizado (muestra a muestra)
     double wetSmooth_ = 0.0;   // coef. one-pole; 0 = se deriva de sampleRate
+    // AUDIT P2 (2026-12-10): SR con la que se derivó wetSmooth_. El coef.
+    // era exp(-1/(48000*0.010)) FIJO: a 192k el tau era 2.5 ms en vez de
+    // 10 ms. Se re-deriva cuando cambia la SR (ver process()).
+    int lastWetSmoothSr_ = 0;
+    // AUDIT P2: bloques del crossfade de IR en TIEMPO (~42.7 ms): 4 @48k,
+    // 16 @192k. XFADE_BLOCKS queda como default/48k.
+    int xfadeBlocksTotal_ = XFADE_BLOCKS;
     float lastSynthRt60_ = -1.0f;
     int   lastSynthSr_   = 0;
     std::atomic<bool>  loaded_{false};

@@ -249,14 +249,27 @@ public:
 
     // Compila las FIR desde el espectro TΩ (matriz 2x2 por bin, 257 bins).
     // Ramas: [0]=m00 (L->L), [1]=m01 (R->L), [2]=m10 (L->R), [3]=m11 (R->R).
+    // srcFft = N de la STFT que compiló el espectro (512 @48k, 2048 @192k).
+    // El espectro compilado lleva bins a fs/srcFft (93.75 Hz @192k); el
+    // kernel D10 es una FFT de 512 con bins a fs/512 (375 Hz @192k), así
+    // que se DIEZMA por step = srcFft/512 (toma m[step*k]). Sin diezmar,
+    // a 192k leería los primeros 257 bins (0..24 kHz) como si cubrieran
+    // 0..96 kHz y el XTC saldría estirado 4× en frecuencia. A 48k
+    // step = 1: comportamiento histórico exacto.
     void updateFromCompiledSpectrum(
-        const std::array<apex::ComplexMatrix2x2, apex::kMaxUnifiedBins>& m) noexcept {
+        const std::array<apex::ComplexMatrix2x2, apex::kMaxUnifiedBins>& m,
+        int srcFft = kFftSizeD10) noexcept {
+        const int step = (srcFft >= kFftSizeD10 &&
+                          (srcFft % kFftSizeD10) == 0)
+                             ? (srcFft / kFftSizeD10)
+                             : 1;
         for (int branch = 0; branch < 4; ++branch) {
             // Buffer hermítico de 512 puntos: DC y Nyquist forzados reales,
             // espejo conjugado para k = 1..255.
             scratch_.fill(std::complex<double>(0.0, 0.0));
             for (int k = 0; k < kFftBinsD10; ++k) {
-                const std::complex<double> v = branchValue(m[static_cast<std::size_t>(k)], branch);
+                const std::complex<double> v = branchValue(
+                    m[static_cast<std::size_t>(step * k)], branch);
                 if (k == 0 || k == kFftBinsD10 - 1) {
                     scratch_[static_cast<std::size_t>(k)] =
                         std::complex<double>(std::isfinite(v.real()) ? v.real() : 0.0, 0.0);

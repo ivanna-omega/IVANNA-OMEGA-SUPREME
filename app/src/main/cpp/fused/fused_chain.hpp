@@ -28,8 +28,9 @@
 // NOTA HONESTA — DOUBLE INTERNO EN LOS 8 OPERADORES (v2.5.486, 2026-11-20;
 // reemplaza la nota "DOUBLE SOLO EN LAS FRONTERAS" del 2026-11-18, que ya
 // NO es cierta): la labor grande pasó el plano de SEÑAL a double 64-bit
-// en los 7 operadores + NEURO·Ω (commits b10266c2 + 4c04b26f): ORBE·Ω,
-// HOLOS·Ω, SALA VIVA, VOLTERRA·Ω, ARMONÍA, PULSO, Φ/OmniField y NEURO·Ω
+// en los 8 operadores (commits b10266c2 + 4c04b26f; CUERPO RESONANTE se
+// sumó en 2.5.532, también en double): ORBE·Ω, HOLOS·Ω (Φ/OmniField),
+// SALA VIVA, VOLTERRA·Ω, ARMONÍA, PULSO, CUERPO RESONANTE y NEURO·Ω
 // corren su matemática interna en double; los envoltorios float de compat
 // (X = float histórico bit-idéntico, Xd = double) quedan para la API
 // externa y para la ruta Hexagon/DSP (el DSP es float por hardware). El
@@ -65,6 +66,10 @@
 // intencional, no precisión. Nada de esto vende double donde hay carácter.
 //
 // F1/472 (2026-11-18) — TΩ CONECTADO, DOBLE EN LA CADENA:
+// [F-11, auditoría 2026-12-10: SUPERSEDED 2026-11-20 por la nota v2.5.486
+//  de arriba — los operadores seriales pasaron el plano de SEÑAL a
+//  double 64-bit; la frase "siguen con matemática interna float32" de
+//  abajo ya NO es cierta y se deja solo como registro histórico.]
 // La etapa espectral TΩ (ver miembros tOmega* abajo) corre en double
 // 64-bit de extremo a extremo: Reloj 2 compila M[k] (T_XTC Kirkeby
 // mono-renormalizado × fase mínima cepstral × espacial) y Reloj 1 la
@@ -261,6 +266,14 @@ public:
     }
     void setNeutral() noexcept;
     bool isNeutral() const noexcept { return userControls_.isNeutral(); }
+    // PART1-2 (auditoría 2026-12-10, E-CHAIN-2): puerta del fast-path
+    // neutro de Ruta B (IvannaFusionCore::processStereo). isNeutral() solo
+    // no basta: con un fundido de modo pendiente, una rampa de parámetros
+    // en curso o wets aún en 1.0, saltarse process() congela el fundido /
+    // la rampa y la cadena queda en passthrough neutro aunque los controles
+    // ya pidan otra cosa. En neutro estable (sin pendiente, sin rampa,
+    // wets a 0) devuelve true y el ahorro de CPU se mantiene.
+    bool neutralFastPathOk() const noexcept;
     void reset() noexcept;
     void setRouteTag(const char* tag) noexcept;
     const char* routeTag() const noexcept { return routeTag_; }
@@ -867,16 +880,29 @@ private:
     //   LR4 +4.0 en subgraves — ver computeSpeakersMatrixBin); el soporte
     //   temporal queda |τ| ≤ 64 muestras por fase mínima + regularización
     //   (sin FFT 1024: no hizo falta).
-    // Reloj 1 (applyTOmega, cada hop 128, N=512, 257 bins): 1 FFT + 1 IFFT
-    //   empaquetadas z = L + jR; Y[k] = M[k]·X[k] + T_FDL[k] (T_FDL = 0 en
-    //   F1: la cola difusa >80 ms vive en HOLOS·Ω serial); OLA Hann con
-    //   ganancia COLA 2.0 a hop 128 (×0.5 al emitir). Simetría hermítica
-    //   exacta en DC y Nyquist (Im{Y[0]} = Im{Y[256]} = 0, residual <1e-14).
-    //   En host Reloj 1 corre en double (no hay NEON); la especialización
-    //   float32-NEON es trabajo F3 para el G85, no F1.
-    // Puerta: volumetricEnabled && !neutral && SPEAKERS (mismo interruptor
-    //   que la matriz volumétrica; sin toggle propio de TΩ).
+    // Reloj 1 (applyTOmega, hop = N/4, N escala con fs, bins = N/2+1):
+    //   1 FFT + 1 IFFT empaquetadas z = L + jR; Y[k] = M[k]·X[k] + T_FDL[k]
+    //   (T_FDL = 0 en F1: la cola difusa >80 ms vive en HOLOS·Ω serial);
+    //   OLA Hann con ganancia COLA 2.0 a hop N/4 (×0.5 al emitir).
+    //   Simetría hermítica exacta en DC y Nyquist (Im{Y[0]} = Im{Y[N/2]} = 0,
+    //   residual <1e-14). En host Reloj 1 corre en double (no hay NEON);
+    //   la especialización float32-NEON es trabajo F3 para el G85, no F1.
+    //   ESCALA CON FS (v2.5.526 Fase 2, tasa master — ver tOmegaFftFor):
+    //   N=512/hop=128 @48k, 1024/256 @96k, 2048/512 @192k, 4096/1024 @384k.
+    //   La ventana temporal queda en 10.67 ms y los bins en 93.75 Hz a toda
+    //   tasa; con N fijo a 512 la ventana caía a 2.67 ms @192k y los bins
+    //   a 375 Hz, y el XTC de Kirkeby quedaba submuestreado en graves
+    //   (el "colapso" de la auditoría 192k). La matriz volumétrica LEGACY
+    //   (kVolFft/kVolHop) NO escala: su N=512 queda congelado.
     static constexpr int kTOmegaHop = 128;
+    // FFT de TΩ para una tasa: potencia de 2 que mantiene la ventana en
+    // ~10.67 ms (512 muestras @48 kHz). Escala 1/2/4/8 para 48/96/192/384k.
+    static constexpr int tOmegaFftFor(double sampleRate) noexcept {
+        int scale = 1;
+        while (48000.0 * static_cast<double>(scale) < sampleRate && scale < 8)
+            scale *= 2;
+        return kVolFft * scale;
+    }
     apex::UnifiedFieldWorkspace tOmegaWs_;  // M[k] vive en ws.outMatrix
     // ── CORONA D10 (2026-11-25): kernel LTI 2×2 + árbitro ─────────────
     // El kernel LTI (compilado desde tOmegaWs_.outMatrix en
@@ -911,9 +937,16 @@ private:
     int d10DryDelayWp_ = 0;
     float effectiveTonalAmount_ = 0.0f;  // solo hilo de audio
     bool d10TelemetryValid_ = false;     // solo hilo de audio
-    std::array<std::complex<double>, kVolBins> tOmegaYl_{}, tOmegaYr_{};
-    std::array<std::complex<double>, kVolFft> tOmegaPack_{};
-    std::array<std::complex<double>, kVolBins> tOmegaFdlL_{}, tOmegaFdlR_{};
+    // Tamaño STFT vigente de TΩ (lo fija prepareTOmega() desde sampleRate_):
+    // N = tOmegaFft_, hop = tOmegaHop_ (= N/4), bins = tOmegaBins_ (= N/2+1).
+    // A 48k son los valores históricos (512/128/257); a 192k son 2048/512/1025.
+    int tOmegaFft_ = kVolFft;
+    int tOmegaHop_ = kTOmegaHop;
+    int tOmegaBins_ = kVolBins;
+    std::vector<std::complex<double>> tOmegaYl_{}, tOmegaYr_{};
+    std::vector<std::complex<double>> tOmegaPack_{};
+    std::vector<std::complex<double>> tOmegaFdlL_{}, tOmegaFdlR_{};
+    std::vector<double> tOmegaWin_{};  // ventana Hann periódica (N vigente)
     std::vector<double> tOmegaHistL_, tOmegaHistR_;  // anillo historia (N)
     std::vector<double> tOmegaOlaL_, tOmegaOlaR_;    // acumulador OLA (N)
     std::vector<double> tOmegaOutL_, tOmegaOutR_;    // FIFO salida (anillo)

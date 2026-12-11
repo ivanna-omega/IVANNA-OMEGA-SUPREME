@@ -397,7 +397,15 @@ public:
             // engaged→neutro con FIFO no vacío se descartan hasta 128
             // frames (2.67 ms, un clic único en la transición); a cambio
             // el neutro estable es latencia cero y CPU cero.
-            if (fusedChain_.isNeutral() && !fusedChain_.spatial().hasActiveTail()) {
+            // PART1-2 (auditoría 2026-12-10, E-CHAIN-2): isNeutral() solo
+            // NO basta. Con un fundido de modo pendiente (p. ej. neutro +
+            // cambio a SPEAKERS enganchado), saltarse processFloat congela
+            // el fundido para siempre: la cadena queda en passthrough
+            // neutro aunque los controles ya pidan el modo nuevo.
+            // neutralFastPathOk() exige además: sin fundido pendiente, sin
+            // rampa de parámetros y wets a 0. En neutro estable es true y
+            // el ahorro se mantiene.
+            if (fusedChain_.neutralFastPathOk() && !fusedChain_.spatial().hasActiveTail()) {
                 resetFifo();
                 return;
             }

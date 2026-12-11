@@ -1053,8 +1053,13 @@ struct ModalFeedbackRt {
     double sd = 0.020;  // [m²]
 
     ModalFeedbackRt() = default;
+    // AUDIT P2: el paso h era 1/kFsAudio FIJO (48k). Si esto se cableara
+    // a 192k, el oscilador avanzaría 4x rápido en tiempo. fs es ahora
+    // parámetro opcional (default kFsAudio = 48k, bit-idéntico); sin
+    // llamador de producción hoy (solo tests), es latente.
     ModalFeedbackRt(const std::vector<RoomMode>& allModes, const Vec3& rs,
-                    const TransducerParams& p, std::size_t kRt = 10) {
+                    const TransducerParams& p, std::size_t kRt = 10,
+                    double fs = kFsAudio) {
         sd = p.sd;
         std::vector<std::pair<double, const RoomMode*>> ranked;
         for (const RoomMode& m : allModes)
@@ -1063,7 +1068,7 @@ struct ModalFeedbackRt {
                   [](const auto& a, const auto& b) { return a.first > b.first; });
         const std::size_t n = std::min(kRt, ranked.size());
         modes.reserve(n);
-        const double h = 1.0 / kFsAudio;
+        const double h = 1.0 / (fs > 0.0 ? fs : kFsAudio);
         for (std::size_t i = 0; i < n; ++i) {
             ModeRt mr;
             mr.osc.init(ranked[i].second->omega, ranked[i].second->zeta, h);

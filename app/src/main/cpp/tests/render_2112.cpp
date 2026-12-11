@@ -17,14 +17,16 @@
 // v2.5.526 (kFs parametrizado): la tasa ya no es una constante de
 // compilación. CAVEATS a tasa master (96/192k, medidos en la 526):
 //  - HPSS se bypasea bit-exacto a fs > 96 kHz (FusedSplit Fase 3, 525).
-//  - TΩ STFT (kVolFft=512) tiene el mismo colapso de ventana que el HPSS;
-//    para renders a 96/192k usar IVANNA_TOMEGA=0 (slot 68, sonido sin TΩ).
-//  - El kernel Volterra .ivk1 está calibrado a 48 kHz (K=64 taps): a 96k
-//    sus taps cubren la mitad de tiempo (0.67 ms en vez de 1.33 ms); el
-//    polo Laguerre SÍ es rate-aware (525 Fase 2, tau 12.5 ms a toda tasa)
-//    pero el kernel empaquetado NO se re-muestrea. Render a tasa master
-//    con Volterra exige re-muestreo del kernel (trabajo 526 Fase 2) o
-//    Volterra 0. NO es "tasa master" renderizar a 48k y upsamplear.
+//  - TΩ STFT ESCALA con la tasa (v2.5.526 Fase 2): N=512/hop=128 @48k,
+//    2048/512 @192k, ventana 10.67 ms y bins 93.75 Hz constantes; el
+//    kernel D10 diezma el espectro compilado a sus 257 bins. Ya NO hace
+//    falta IVANNA_TOMEGA=0 para renders a 96/192k (queda como override).
+//  - El kernel Volterra .ivk1 (48 kHz, K=64 taps) se RE-MUESTREA al
+//    cargar a la K del motor (256 @192k, 1.33 ms; H1 lineal + H2
+//    bilineal con 1/R y 1/R² para conservar la ganancia discreta) y el
+//    envelope (8/18/35 ms) se re-configura con la fs real en prepare().
+//    El polo Laguerre SÍ es rate-aware (525 Fase 2, tau 12.5 ms a toda
+//    tasa). NO es "tasa master" renderizar a 48k y upsamplear.
 //  - HRTF/SOFA: las HRIR se reconstruyen desde PCA a la tasa de prepare;
 //    su validez a 96/192k no está verificada (ORBE usa HRTF 0 en GENEZI).
 // A 48k (default) el comportamiento es bit-idéntico al de la 522/525:

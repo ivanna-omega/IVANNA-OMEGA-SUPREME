@@ -111,17 +111,21 @@ public:
     void reset() noexcept;
     static const char* name() noexcept { return "PULSO"; }
 
+    // Neutro AUDIBLE (PART1-4, auditoría 2026-12-10, E-DYN-1): ignora
+    // upmixImmersivity (lo gobierna el Operador Espacial, no este
+    // operador). Si esto es true, process() no toca el buffer aunque
+    // controls_.isNeutral() sea false por el upmixImmersivity solo.
+    // Público para que FusedChain atribuya la actividad al operador que
+    // realmente procesa (antes telemetry_.active[6] decía "PULSO activo"
+    // con solo upmix, cuando el trabajo lo hace ORBE).
+    bool audioNeutral() const noexcept;
+
     // Ratio y umbral efectivos tras el mapeo de punch (para tests /
     // telemetría). No tocan el audio.
     float effectiveRatio() const noexcept;
     float effectiveThresholdDb() const noexcept;
 
 private:
-    // Neutro AUDIBLE: ignora upmixImmersivity (lo gobierna el
-    // Operador Espacial, no este operador). Si esto es true, process()
-    // no toca el buffer aunque controls_.isNeutral() sea false por el
-    // upmixImmersivity solo.
-    bool audioNeutral() const noexcept;
     void applyControls() noexcept;
     void updateVoiceCoeffs() noexcept;
     void voiceShelf(double* left, double* right, int frames) noexcept;

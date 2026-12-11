@@ -53,6 +53,34 @@ RirConvolver::RirConvolver() {
     fdlImL_.assign(totalFloats, 0.);
     fdlReR_.assign(totalFloats, 0.);
     fdlImR_.assign(totalFloats, 0.);
+    // F3: kernel True-Stereo con la tasa por defecto (48k = kernel medido).
+    resampleTrueStereoKernel(48000);
+}
+
+// F3 (auditoría Parte 1, 2026-12-10): re-muestrear el kernel True-Stereo
+// medido a 48 kHz a la tasa del stream por interpolación lineal
+// (32 → 32·sr/48000 taps; 128 @192k) y escalar el retardo Woodworth
+// (11 muestras @48k → 44 @192k). Sin esto, a 192k el kernel se comprime
+// 4× en tiempo y la matriz true-stereo deja de ser la medida.
+void RirConvolver::resampleTrueStereoKernel(int sampleRate) noexcept {
+    const double fs = (sampleRate >= 8000 && sampleRate <= 384000)
+                          ? static_cast<double>(sampleRate) : 48000.0;
+    const int taps = std::clamp(static_cast<int>(std::lround(32.0 * fs / 48000.0)),
+                                16, CROSS_HIST_SIZE);
+    crossTaps_ = taps;
+    crossDelay_ = std::clamp(static_cast<int>(std::lround(11.0 * fs / 48000.0)),
+                             1, taps - 1);
+    for (int i = 0; i < taps; ++i) {
+        const double pos = (taps > 1)
+                               ? static_cast<double>(i) * 31.0 / static_cast<double>(taps - 1)
+                               : 0.0;
+        const int lo = static_cast<int>(pos);
+        const double frac = pos - static_cast<double>(lo);
+        const int hi = (lo + 1 < 32) ? lo + 1 : 31;
+        crossKernel_[i] = static_cast<double>(ivanna::master::kMasterTrueStereoCrossKernel[lo]) * (1.0 - frac)
+                        + static_cast<double>(ivanna::master::kMasterTrueStereoCrossKernel[hi]) * frac;
+    }
+    for (int i = taps; i < CROSS_HIST_SIZE; ++i) crossKernel_[i] = 0.0;
 }
 
 void RirConvolver::applySofaCoupling(const float q[7]) noexcept {
@@ -103,7 +131,15 @@ void RirConvolver::synthesizeMasterStudioBrir(float rt60S, int sampleRate) noexc
     if (!needsMasterStudioBrirSynthesis(rt60, sr)) {
         return;
     }
-    const int irLen = std::min(MAX_IR + 4 * BLOCK, static_cast<int>(rt60 * static_cast<float>(sr)));
+    // AUDIT P2+P3 (fusión 2026-12-10): el tope era MAX_IR + 4*BLOCK = 2560
+    // muestras FIJAS: 53.3 ms @48k pero solo 13.3 ms @192k (erTap3 caía en
+    // la última muestra y la cola se cortaba al ~76% de su amplitud
+    // inicial). Tope EN TIEMPO: 53.33 ms a toda tasa (2560 @48k,
+    // bit-idéntico) sin pasar MAX_IR_TOTAL (la versión P3 sin ese tope
+    // lo superaría a 384k: 20480 > 16896).
+    const int irLen = std::min({MAX_IR_TOTAL,
+                                static_cast<int>(2560.0 * sr / 48000.0),
+                                static_cast<int>(rt60 * static_cast<float>(sr))});
     std::vector<float> irL(irLen, 0.0f), irR(irLen, 0.0f);
 
     // Reflexiones tempranas de sala de control ITU-R BS.1116
@@ -172,10 +208,13 @@ void RirConvolver::load(const float* irL, const float* irR, int irLen) noexcept 
     // ("desfase y eco" en Amazon Prime Video / Netflix).
     // Detectamos el inicio directo en los primeros 1024 frames, alineamos al origen y suprimimos la réplica
     // directa redundante para que la convolución inyecte únicamente el campo reverberante limpio.
+    // AUDIT P2: la búsqueda de onset cubría 1024 muestras FIJAS (21.3 ms
+    // @48k, solo 5.3 ms @192k: un ToF >5.3 ms no se detectaba). Ahora es
+    // EN TIEMPO (1024 @48k, exacto; 4096 @192k).
     int onsetIdx = 0;
     if (irLen >= 128) {
         double maxVal = 0.0;
-        const int searchRange = std::min(irLen / 2, 1024);
+        const int searchRange = std::min(irLen / 2, 1024 * sampleRate_ / 48000);
         for (int i = 0; i < searchRange; ++i) {
             const double aL = std::fabs(irL[i]);
             const double aR = std::fabs(irR[i]);
@@ -208,13 +247,16 @@ void RirConvolver::load(const float* irL, const float* irR, int irLen) noexcept 
     meanR /= static_cast<double>(safeLen);
 
     double energySum = 0.0;
-    const int fadeLen = std::min(64, safeLen / 4);
+    // AUDIT P2: fade 64 muestras (1.33 ms @48k) y notch directo 16
+    // (0.33 ms @48k) eran fijos en muestras; ahora en tiempo (idénticos @48k).
+    const int fadeLen = std::min(64 * sampleRate_ / 48000, safeLen / 4);
+    const double notchLen = 16.0 * static_cast<double>(sampleRate_) / 48000.0;
     for (int i = 0; i < safeLen; ++i) {
         double vL = (std::isfinite(srcL[i]) ? static_cast<double>(srcL[i]) : 0.0) - meanL;
         double vR = (std::isfinite(srcR[i]) ? static_cast<double>(srcR[i]) : 0.0) - meanR;
         // Supresión suave de espiga directa en origen (primeras 8 muestras) para evitar comb-filter con dry
-        if (onsetIdx > 0 && i < 16) {
-            const double directNotch = 0.15 + 0.85 * (static_cast<double>(i) / 16.0);
+        if (onsetIdx > 0 && i < notchLen) {
+            const double directNotch = 0.15 + 0.85 * (static_cast<double>(i) / notchLen);
             vL *= directNotch;
             vR *= directNotch;
         }
@@ -238,12 +280,14 @@ void RirConvolver::load(const float* irL, const float* irR, int irLen) noexcept 
 
     // SAF rt60Delta: envolvente exponencial que cambia la pendiente de decaimiento
     // (T' = T0*(1+delta)); 60 dB de caida = 3*ln10 por T. Solo desde 1 ms (cola/reflexiones).
+    // AUDIT P2: el inicio era i=48 fijo (1 ms @48k, 0.25 ms @192k); ahora en tiempo.
     if (std::fabs(snapRt) > 1e-3) {
         const double sr = static_cast<double>(sampleRate_.load(std::memory_order_relaxed));
         const double T0 = 0.34, T1 = T0 * (1.0 + snapRt);
         const double k = 6.9077553 * (1.0 / T1 - 1.0 / T0) / sr;  // por muestra
-        for (int i = 48; i < safeLen; ++i) {
-            const double g = std::min(3.0, std::exp(-k * static_cast<double>(i - 48)));
+        const int envStart = 48 * sampleRate_ / 48000;
+        for (int i = envStart; i < safeLen; ++i) {
+            const double g = std::min(3.0, std::exp(-k * static_cast<double>(i - envStart)));
             normIrL[i] *= g; normIrR[i] *= g;
         }
     }
@@ -271,7 +315,11 @@ void RirConvolver::load(const float* irL, const float* irR, int irLen) noexcept 
         const int off = MAX_IR + p * BLOCK;
         const int plen = (off + BLOCK <= safeLen) ? BLOCK : (safeLen - off);
         // Atenuación progresiva por partición para impedir acumulación resonante cuando se suben RT60 y Wet
-        const double partDamp = 1.0 / std::sqrt(1.0 + 0.35 * static_cast<double>(p));
+        // AUDIT P2: era 1/sqrt(1+0.35*p) por partición; a 192k hay 4x más
+        // particiones por ms y el amortiguamiento por unidad de tiempo era
+        // 4x más débil. Ahora es por tiempo (idéntico @48k).
+        const double partDamp = 1.0 / std::sqrt(1.0 + 0.35 * static_cast<double>(p) *
+                                                48000.0 / static_cast<double>(sampleRate_));
         double* tre = &pendTailIrReL_[(size_t)p * FFT_SIZE];
         double* tim = &pendTailIrImL_[(size_t)p * FFT_SIZE];
         for (int i = 0; i < plen; ++i) tre[i] = normIrL[off + i] * partDamp;
@@ -312,17 +360,23 @@ void RirConvolver::load(const float* irL, const float* irR, int irLen) noexcept 
 
     for (int i = 0; i < len; ++i) {
         // Aplicar realce de claridad directa/temprana acoplado al perfil SOFA-SAF
-        const double gain = (i < 64) ? eBoost : 1.0;
+        // AUDIT P2: el realce cubría i<64 fijo (1.33 ms @48k, 0.33 ms @192k);
+        // ahora en tiempo (idéntico @48k).
+        const double gain = (i < 64 * sampleRate_ / 48000) ? eBoost : 1.0;
         pendIrReL_[i] = normIrL[i] * gain;
         pendIrReR_[i] = normIrR[i] * gain;
     }
 
     // ── Binauralización SOFA-SAF de reflexiones tempranas (i >= 48, >1 ms @48k) ──
-    if (len > 64 && decorrel_.load(std::memory_order_relaxed) > 0.05) {
+    // AUDIT P2: el umbral era 48 fijo (1 ms @48k, 0.25 ms @192k); ahora en
+    // tiempo (idéntico @48k). El kernel dip kMasterSofaP0 sigue en taps de
+    // 48k (maxK=31 sin re-muestrear): residual anotado en el reporte.
+    const int binStart = 48 * sampleRate_ / 48000;
+    if (len > binStart && decorrel_.load(std::memory_order_relaxed) > 0.05) {
         const double latScale = 0.06 * decorrel_.load(std::memory_order_relaxed);
-        for (int i = len - 1; i >= 48; --i) {
+        for (int i = len - 1; i >= binStart; --i) {
             double accLat = 0.0;
-            const int maxK = std::min(i - 48, 31);
+            const int maxK = std::min(i - binStart, 31);
             for (int k = 0; k <= maxK; ++k) {
                 const double mid = 0.5 * (pendIrReL_[i - k] + pendIrReR_[i - k]);
                 const double dip = (ivanna::master::kMasterSofaP0[k] - ivanna::master::kMasterSofaP0[128 + k]) * 8.0;
@@ -421,8 +475,15 @@ void RirConvolver::process(double* L, double* R, int frames) noexcept {
     enableRirDenormalGuard();   // FTZ/DAZ en el hilo de audio
     const double wetTarget = std::clamp(static_cast<double>(wetDry_.load(std::memory_order_relaxed)), 0.0, 1.0);
 
-    if (wetSmooth_ <= 0.) {
-        wetSmooth_ = (double)std::exp(-1.0 / (48000.0 * 0.010));  // ~10 ms @48k
+    // AUDIT P2+P3 (fusión 2026-12-10): el coef. era exp(-1/(48000*0.010))
+    // FIJO: tau de 480 muestras a cualquier SR (10 ms @48k, 2.5 ms @192k).
+    // Ahora se deriva de la SR real (idéntico @48k) y se re-deriva solo
+    // si cambia la SR (guarda lastWetSmoothSr_, evita exp() por bloque);
+    // el piso 8000 cubre una SR no inicializada.
+    const int srNow = std::max(8000, sampleRate_.load(std::memory_order_relaxed));
+    if (wetSmooth_ <= 0. || lastWetSmoothSr_ != srNow) {
+        wetSmooth_ = (double)std::exp(-1.0 / (static_cast<double>(srNow) * 0.010));  // ~10 ms a toda SR
+        lastWetSmoothSr_ = srNow;
     }
 
     // Soft Suspension: cuando tanto el target como el suavizado están en 0,
@@ -455,7 +516,7 @@ void RirConvolver::process(double* L, double* R, int frames) noexcept {
             std::memcpy(oldIrImL_, irImL_, sizeof oldIrImL_);
             std::memcpy(oldIrReR_, irReR_, sizeof oldIrReR_);
             std::memcpy(oldIrImR_, irImR_, sizeof oldIrImR_);
-            xfadeBlocks_ = XFADE_BLOCKS;
+            xfadeBlocks_ = xfadeBlocksTotal_;
         }
         overlapLen_ = pendOverlapLen_;
         std::memcpy(irReL_, pendIrReL_, sizeof irReL_);
@@ -483,7 +544,7 @@ void RirConvolver::process(double* L, double* R, int frames) noexcept {
         if (xfadeBlocks_ > 0) {
             --xfadeBlocks_;
             const double alpha = std::clamp(
-                static_cast<double>(xfadeBlocks_) / static_cast<double>(XFADE_BLOCKS),
+                static_cast<double>(xfadeBlocks_) / static_cast<double>(xfadeBlocksTotal_),
                 0.0, 1.0);
             const double beta = 1.0 - alpha;
             for (int i = 0; i < FFT_SIZE; ++i) {
@@ -624,9 +685,18 @@ void RirConvolver::process(double* L, double* R, int frames) noexcept {
         const double xtcAmt  = xtcStrength_.load(std::memory_order_relaxed);
         const double safWetScale = wetScale_.load(std::memory_order_relaxed);
         double evIn = 0.0, evOut = 0.0;
-        constexpr double kBassCoeff = 0.028; // ~220 Hz @ 48 kHz (preserva impacto en graves)
-        constexpr double kShadowLp  = 0.36;  // Sombra acústica craneal de Woodworth (~3.2 kHz)
-        constexpr double kDcPole    = 0.9993; // ~5 Hz DC blocker en la cola reverberante
+        // (AUDITORÍA 3MUSES PARTE 3, 2026-12-10) Coeficientes por
+        // muestra derivados de la SR vigente (antes fijos a 48k):
+        // kBassCoeff: one-pole ~220 Hz (0.028 @48k); kDcPole: DC
+        // blocker ~5 Hz (0.9993 @48k). Fijos, a 192k el paso-bajo de
+        // graves cortaba a ~880 Hz y el DC blocker a ~21 Hz (a 384k,
+        // ~43 Hz: ya muerde el subgrave de la cola). kShadowLp (0.36,
+        // ~3.2 kHz, solo rama XTC experimental OFF) queda como está.
+        const double srD = std::max(
+            8000.0, (double)sampleRate_.load(std::memory_order_relaxed));
+        const double kBassCoeff = 1.0 - std::exp(-2.0 * 3.14159265358979323846 * 220.0 / srD);
+        const double kShadowLp  = 0.36;  // Sombra acústica craneal de Woodworth (~3.2 kHz)
+        const double kDcPole    = std::exp(-2.0 * 3.14159265358979323846 * 5.0 / srD);
 
         for (int i = 0; i < n; ++i) {
             wn = wetTarget + ws * (wn - wetTarget);
@@ -645,21 +715,21 @@ void RirConvolver::process(double* L, double* R, int frames) noexcept {
             const double cleanR = rawConvR - dcX1R_ + kDcPole * dcY1R_;
             dcX1R_ = rawConvR; dcY1R_ = cleanR;
 
-            // Actualizar línea de retardo circular de 32 taps para acoplamiento contralateral (LR/RL) y XTC
-            crossWriteIdx_ = (crossWriteIdx_ - 1) & 31;
+            // Actualizar línea de retardo circular (F3: 128 taps) para acoplamiento contralateral (LR/RL) y XTC
+            crossWriteIdx_ = (crossWriteIdx_ - 1) & (CROSS_HIST_SIZE - 1);
             crossHistL_[crossWriteIdx_] = cleanL;
             crossHistR_[crossWriteIdx_] = cleanR;
 
             double wetL = cleanL;
             double wetR = cleanR;
 
-            // 1. Matriz True-Stereo 4-Caminos (LL + RL -> L, RR + LR -> R) con kernel SOFA de 32 taps
+            // 1. Matriz True-Stereo 4-Caminos (LL + RL -> L, RR + LR -> R) con kernel SOFA re-muestreado a la fs del stream (F3: crossTaps_ taps)
             if (tsCross > 0.001) {
                 double crossFromR = 0.0;
                 double crossFromL = 0.0;
-                for (int k = 1; k < 32; ++k) {
-                    const int idx = (crossWriteIdx_ + k) & 31;
-                    const double tap = ivanna::master::kMasterTrueStereoCrossKernel[k];
+                for (int k = 1; k < crossTaps_; ++k) {
+                    const int idx = (crossWriteIdx_ + k) & (CROSS_HIST_SIZE - 1);
+                    const double tap = crossKernel_[k];
                     crossFromR += crossHistR_[idx] * tap;
                     crossFromL += crossHistL_[idx] * tap;
                 }
@@ -679,8 +749,8 @@ void RirConvolver::process(double* L, double* R, int frames) noexcept {
                 const double hiL = outL - xtcBassL_;
                 const double hiR = outR - xtcBassR_;
 
-                // Retardo interaural Woodworth (~11 muestras @ 48 kHz = 229 us para altavoces a +-30 deg)
-                const int delayIdx = (crossWriteIdx_ + 11) & 31;
+                // Retardo interaural Woodworth (F3: crossDelay_ muestras = 229 us a toda tasa; 11 @48k, 44 @192k, para altavoces a +-30 deg)
+                const int delayIdx = (crossWriteIdx_ + crossDelay_) & (CROSS_HIST_SIZE - 1);
                 xtcLpL_ += kShadowLp * (crossHistL_[delayIdx] - xtcLpL_);
                 xtcLpR_ += kShadowLp * (crossHistR_[delayIdx] - xtcLpR_);
 

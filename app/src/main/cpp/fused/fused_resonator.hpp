@@ -27,6 +27,11 @@ public:
     ResonatorControls controls() const noexcept { return controls_; }
     void process(double* left, double* right, int frames) noexcept;
     bool isNeutral() const noexcept { return controls_.isNeutral() && !resonator_.hasActiveTail(); }
+    // Tasa efectiva vigente (AUDITORÍA 3MUSES PARTE 3): prepare() la
+    // fija a [8000, 192000] y cae a 48000 fuera de rango — a 384k el
+    // operador corre con coeficientes de 48k sobre muestras de 384k.
+    // Accesor para tests/telemetría de tasa.
+    double sampleRate() const noexcept { return sampleRate_; }
     void reset() noexcept;
     static const char* name() noexcept { return "CUERPO RESONANTE"; }
 

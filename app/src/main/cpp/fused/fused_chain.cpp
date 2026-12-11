@@ -1,4 +1,4 @@
-// fused_chain.cpp — FUSIÓN MAGISTRAL: la cadena única de los 7 operadores.
+// fused_chain.cpp — FUSIÓN MAGISTRAL: la cadena única de los 8 operadores.
 // Núcleo C++ compartido (Ruta A y Ruta B). Ver fused_chain.hpp.
 #include "fused/fused_chain.hpp"
 #include "fused/ivanna_apex_kernel.hpp"
@@ -9,6 +9,12 @@
 #include <cstring>
 
 namespace ivanna::fused {
+
+// Dueño único del dt del Kalman global (auditoría Parte 1, 2026-12-10):
+// la fs real de la sesión (phase_oracle.cpp). Débil con respaldo no-op:
+// si phase_oracle.cpp no está enlazado (algunos tests host), la llamada
+// no hace nada; cuando está enlazado, la definición fuerte gana.
+extern "C" __attribute__((weak)) void kalmanSetSampleRate(float) {}
 
 // ── PHA-6 V2 HCR — helpers off-RT (spec §9.4, V2.1 M2/M7) ────────────────
 // Layout canónico: portal::hcr::geneziN1Layout() (M4, topología Genezi
@@ -38,7 +44,24 @@ static void hcrDisarm(portal::hcr::HcrRenderer& renderer,
 #endif
 
 void FusedChain::prepare(double sampleRate) noexcept {
-    sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
+    // F-01 (auditoría 2026-12-10): misma guarda que FusedSpatial /
+    // FusedListenerRoom / NewPhysicsEngine: isfinite + [8000, 192000].
+    // Tope de cadena 192 kHz (decisión de Esse 2026-12-10: 192 es el
+    // tope): la tasa se valida (finita y en [8000, 384000], el rango
+    // plausible) y se SUJETA a [8000, 192000] — pedir 384k da 192k
+    // (el máximo coherente), no 48k. Una tasa absurda (inf, NaN, 1e9,
+    // negativa, cero) cae al 48000 seguro (F-01, fijado por test).
+    // Antes solo se exigía > 0.0: +inf pasaba (inf > 0.0) y 1e9 se
+    // aceptaba (con +inf el wet ramp se congela y chainTime_ no
+    // avanza; con 1e9 la rampa de 30 ms tardaría 30M de muestras).
+    // Los demás topes 384k/768k quedan como cotas superiores que la
+    // cadena ya no alcanza.
+    sampleRate_ = (std::isfinite(sampleRate) && sampleRate >= 8000.0 &&
+                   sampleRate <= 384000.0)
+                      ? std::min(sampleRate, 192000.0)
+                      : 48000.0;
+    // Dueño único del dt del Kalman global: la fs real de la sesión.
+    kalmanSetSampleRate(static_cast<float>(sampleRate_));
     brain_.prepare(sampleRate_);
     spatial_.prepare(sampleRate_);
     field_.prepare(sampleRate_);
@@ -168,13 +191,23 @@ void FusedChain::setControls(const FusedControls& c) noexcept {
         if (!std::isfinite(modeFadeGain_)) modeFadeGain_ = 1.0;
         return;
     }
+    // PART1-1 (auditoría 2026-12-10, E-CHAIN-1): el camino inmediato
+    // invalida el pendiente VIEJO. Si había un fundido de salida en curso
+    // por un cambio de modo anterior, este push (sin cambio de modo) ya es
+    // la última palabra: dejar el pendiente válido haría que
+    // applyModeFadePending() aplicara el modo rancio al llegar la ganancia
+    // a 0, revirtiendo el modo recién aplicado. Solo se invalida el
+    // CONTENIDO (la fase y la ganancia se dejan: el fundido completa con
+    // gracia hasta 0 y el apply con pendiente inválido solo pasa a IN sin
+    // tocar controles).
+    modeFadePendingValid_ = false;
     // Sin fundido: el flag del struct gobierna volumetricEnabled_ AHORA.
     volumetricEnabled_.store(nc.tOmegaEnabled, std::memory_order_relaxed);
     userControls_ = nc;
     distributeControls();
 }
 
-// Reparte userControls_ a los 7 operadores (sin detección de modo).
+// Reparte userControls_ a los 8 operadores (sin detección de modo).
 void FusedChain::distributeControls() noexcept {
     // FUSIÓN HOMOGÉNEA 518 (Vía 3, U2): la parte estática de la
     // resolución se aplica aquí — cubre setControls, avance de rampa y
@@ -470,6 +503,23 @@ void FusedChain::advanceParamRampHop() noexcept {
 void FusedChain::setNeutral() noexcept {
     userControls_.setNeutral();
     setControls(userControls_);
+}
+
+// PART1-2 (auditoría 2026-12-10, E-CHAIN-2): ver comentario en el header.
+bool FusedChain::neutralFastPathOk() const noexcept {
+    if (!isNeutral()) return false;
+    // Fundido de modo en curso o pendiente por aplicar: process() debe
+    // correr para que el fundido avance (saltárselo lo congela).
+    if (modeFadePhase_ != ModeFadePhase::DONE || modeFadePendingValid_) return false;
+    // Rampa de parámetros en curso: process() debe correr para avanzarla.
+    if (paramRampActive()) return false;
+    // Wets aún en 1.0 (o a medio camino): el fast-path los congelaría en
+    // 1.0 al re-enganchar, sin la rampa de 30 ms que previene el click.
+    if (chainWet_ != 0.0) return false;
+    for (int i = 0; i < kNumOperators; ++i) {
+        if (opWet_[i] != 0.0) return false;
+    }
+    return true;
 }
 
 void FusedChain::reset() noexcept {
@@ -843,18 +893,18 @@ void FusedChain::blendOperatorWet(double* l, double* r, const double* dryL,
 void FusedChain::warmTOmegaHistory(const double* l, const double* r,
                                    int frames) noexcept {
     if (!l || !r || frames <= 0) return;
-    if (tOmegaHistL_.size() < static_cast<std::size_t>(kVolFft)) return;
+    if (tOmegaHistL_.size() < static_cast<std::size_t>(tOmegaFft_)) return;
     for (int n = 0; n < frames; ++n) {
         tOmegaHistL_[static_cast<std::size_t>(tOmegaHistWp_)] =
             std::isfinite(l[n]) ? l[n] : 0.0;
         tOmegaHistR_[static_cast<std::size_t>(tOmegaHistWp_)] =
             std::isfinite(r[n]) ? r[n] : 0.0;
-        tOmegaHistWp_ = (tOmegaHistWp_ + 1) % kVolFft;
+        tOmegaHistWp_ = (tOmegaHistWp_ + 1) % tOmegaFft_;
         ++tOmegaInTotal_;
         // Sin calcular frames: solo se adelanta el horario para que el
         // próximo frame caiga cerca del presente (el prime del pendiente
         // lo fuerza a la siguiente muestra al enganchar).
-        if (tOmegaInTotal_ == tOmegaNextFrameAt_) tOmegaNextFrameAt_ += kTOmegaHop;
+        if (tOmegaInTotal_ == tOmegaNextFrameAt_) tOmegaNextFrameAt_ += tOmegaHop_;
     }
 }
 
@@ -1006,20 +1056,35 @@ void FusedChain::applyVolumetric(double* l, double* r, int frames) noexcept {
 }
 
 // ── TΩ (F1/472): kernel 2×2 64-bit conectado a FusedChain ───────────────
-// Reloj 2 (compile, double) + Reloj 1 (apply, hop 128 empaquetado L+jR).
+// Reloj 2 (compile, double) + Reloj 1 (apply, hop N/4 empaquetado L+jR).
 // Ver fused_chain.hpp para el contrato completo (orden M[k], puertas,
-// COLA, hermítica). La ventana Hann es la misma que la volumétrica
-// (volWin_, N=512 periódica).
+// COLA, hermítica). La ventana Hann es PROPIA de TΩ (tOmegaWin_, N vigente
+// periódica): a 48k es la misma tabla que la volumétrica (512), a 192k es
+// de 2048. La volumétrica LEGACY sigue con volWin_ de 512.
 void FusedChain::prepareTOmega() noexcept {
-    tOmegaHistL_.assign(static_cast<std::size_t>(kVolFft), 0.0);
-    tOmegaHistR_.assign(static_cast<std::size_t>(kVolFft), 0.0);
-    tOmegaOlaL_.assign(static_cast<std::size_t>(kVolFft), 0.0);
-    tOmegaOlaR_.assign(static_cast<std::size_t>(kVolFft), 0.0);
-    const std::size_t fifoCap = static_cast<std::size_t>(kVolFft + kFusedMaxBlockFrames);
+    // Tamaño STFT vigente: escala con fs para mantener la ventana en
+    // 10.67 ms (ver tOmegaFftFor). Los vectores se dimensionan aquí;
+    // resetTOmega() solo los pone a cero (nunca re-dimensiona en audio).
+    tOmegaFft_ = tOmegaFftFor(sampleRate_);
+    tOmegaHop_ = tOmegaFft_ / 4;
+    tOmegaBins_ = tOmegaFft_ / 2 + 1;
+    tOmegaWin_.assign(static_cast<std::size_t>(tOmegaFft_), 0.0);
+    for (int n = 0; n < tOmegaFft_; ++n) {
+        const double ph = 2.0 * apex::kPi * static_cast<double>(n) / static_cast<double>(tOmegaFft_);
+        tOmegaWin_[static_cast<std::size_t>(n)] = 0.5 - 0.5 * std::cos(ph);
+    }
+    tOmegaYl_.assign(static_cast<std::size_t>(tOmegaBins_), std::complex<double>(0.0, 0.0));
+    tOmegaYr_.assign(static_cast<std::size_t>(tOmegaBins_), std::complex<double>(0.0, 0.0));
+    tOmegaPack_.assign(static_cast<std::size_t>(tOmegaFft_), std::complex<double>(0.0, 0.0));
+    tOmegaFdlL_.assign(static_cast<std::size_t>(tOmegaBins_), std::complex<double>(0.0, 0.0));
+    tOmegaFdlR_.assign(static_cast<std::size_t>(tOmegaBins_), std::complex<double>(0.0, 0.0));
+    tOmegaHistL_.assign(static_cast<std::size_t>(tOmegaFft_), 0.0);
+    tOmegaHistR_.assign(static_cast<std::size_t>(tOmegaFft_), 0.0);
+    tOmegaOlaL_.assign(static_cast<std::size_t>(tOmegaFft_), 0.0);
+    tOmegaOlaR_.assign(static_cast<std::size_t>(tOmegaFft_), 0.0);
+    const std::size_t fifoCap = static_cast<std::size_t>(tOmegaFft_ + kFusedMaxBlockFrames);
     tOmegaOutL_.assign(fifoCap, 0.0);
     tOmegaOutR_.assign(fifoCap, 0.0);
-    tOmegaFdlL_.fill(std::complex<double>(0.0, 0.0));
-    tOmegaFdlR_.fill(std::complex<double>(0.0, 0.0));
     tOmegaWs_.outMatrix.fill(apex::ComplexMatrix2x2{});
     tOmegaWs_.minPhaseBuf.fill(std::complex<double>(1.0, 0.0));
     resetTOmega();
@@ -1034,7 +1099,7 @@ void FusedChain::resetTOmega() noexcept {
     std::fill(tOmegaOutR_.begin(), tOmegaOutR_.end(), 0.0);
     tOmegaHistWp_ = 0;
     tOmegaInTotal_ = 0;
-    tOmegaNextFrameAt_ = kVolFft;
+    tOmegaNextFrameAt_ = tOmegaFft_;
     tOmegaOutWp_ = 0;
     tOmegaOutRp_ = 0;
     tOmegaOutLen_ = 0;
@@ -1054,14 +1119,15 @@ void FusedChain::compileTOmega() noexcept {
     // En F1 es plana (0 dB): el tonal lo aplica ARMONÍA serial y
     // duplicarlo colorearía dos veces. El cepstrum corre igual (g_eq = 1
     // exacto) para que la estructura M = T_XTC · (g_eq·I) quede cableada.
-    std::array<double, kVolBins> magDb{};
-    magDb.fill(0.0);
-    apex::buildMinimumPhaseSpectrum64(magDb.data(), kVolFft,
+    // N vigente (tOmegaFft_): la fase mínima se construye a la resolución
+    // de la STFT que suena (2048 @192k), no a la de 48k.
+    std::vector<double> magDb(static_cast<std::size_t>(tOmegaBins_), 0.0);
+    apex::buildMinimumPhaseSpectrum64(magDb.data(), tOmegaFft_,
                                       tOmegaWs_.minPhaseBuf.data(), tOmegaWs_);
 
     const bool speakers = ivanna::omega_output_is_speakers_like(tOmegaSnapshot_.mode);
-    for (int k = 0; k < kVolBins; ++k) {
-        const double freq = static_cast<double>(k) * sampleRate_ / static_cast<double>(kVolFft);
+    for (int k = 0; k < tOmegaBins_; ++k) {
+        const double freq = static_cast<double>(k) * sampleRate_ / static_cast<double>(tOmegaFft_);
         const std::complex<double> gEq =
             tOmegaWs_.minPhaseBuf[static_cast<std::size_t>(k)];
         // T_XTC: Kirkeby mono-renormalizado en SPEAKERS; identidad en
@@ -1085,8 +1151,13 @@ void FusedChain::compileTOmega() noexcept {
     // si cambió el snapshot (modo/fs/geometría Genezi) o tras reset; en
     // régimen la matriz NO cambia por bloque, así que el morph NO se
     // reinicia constantemente y el kernel LTI es correcto en régimen.
+    // TASA MASTER: se pasa el N vigente (tOmegaFft_) para que el kernel
+    // diezme el espectro compilado (bins a 93.75 Hz) a sus 257 bins
+    // (375 Hz @192k); sin él leería los primeros 257 bins como si
+    // cubrieran 0..fs/2 y el XTC saldría estirado 4× en frecuencia.
     if (d10Engine_.isEnabled()) {
-        d10Engine_.ltiKernel().updateFromCompiledSpectrum(tOmegaWs_.outMatrix);
+        d10Engine_.ltiKernel().updateFromCompiledSpectrum(tOmegaWs_.outMatrix,
+                                                         tOmegaFft_);
     }
 }
 
@@ -1094,7 +1165,7 @@ void FusedChain::applyTOmega(double* l, double* r, int frames) noexcept {
     if (!l || !r || frames <= 0) return;
     // Fail-closed: sin buffers (prepare no corrido) o sin matriz
     // compilada, passthrough (no se aplica nada a ciegas).
-    if (tOmegaHistL_.size() < static_cast<std::size_t>(kVolFft) || tOmegaOutL_.empty()) return;
+    if (tOmegaHistL_.size() < static_cast<std::size_t>(tOmegaFft_) || tOmegaOutL_.empty()) return;
     if (!tOmegaCompiled_) return;
     const std::size_t fifoCap = tOmegaOutL_.size();
     const int fifoCapI = static_cast<int>(fifoCap);
@@ -1103,27 +1174,27 @@ void FusedChain::applyTOmega(double* l, double* r, int frames) noexcept {
             std::isfinite(l[n]) ? l[n] : 0.0;
         tOmegaHistR_[static_cast<std::size_t>(tOmegaHistWp_)] =
             std::isfinite(r[n]) ? r[n] : 0.0;
-        tOmegaHistWp_ = (tOmegaHistWp_ + 1) % kVolFft;
+        tOmegaHistWp_ = (tOmegaHistWp_ + 1) % tOmegaFft_;
         ++tOmegaInTotal_;
         if (tOmegaInTotal_ != tOmegaNextFrameAt_) continue;
-        tOmegaNextFrameAt_ += kTOmegaHop;
+        tOmegaNextFrameAt_ += tOmegaHop_;
         // Frame: últimos N muestras (en orden), ventana Hann, empaquetado
         // z = L + jR en UN solo buffer (1 FFT en vez de 2).
-        for (int i = 0; i < kVolFft; ++i) {
-            const int idx = (tOmegaHistWp_ + i) % kVolFft;
-            const double w = volWin_[static_cast<std::size_t>(i)];
+        for (int i = 0; i < tOmegaFft_; ++i) {
+            const int idx = (tOmegaHistWp_ + i) % tOmegaFft_;
+            const double w = tOmegaWin_[static_cast<std::size_t>(i)];
             tOmegaPack_[static_cast<std::size_t>(i)] = {
                 tOmegaHistL_[static_cast<std::size_t>(idx)] * w,
                 tOmegaHistR_[static_cast<std::size_t>(idx)] * w};
         }
-        apex::fftRadix2Double(tOmegaPack_.data(), kVolFft, false);
+        apex::fftRadix2Double(tOmegaPack_.data(), tOmegaFft_, false);
         // Desempaquetar X_L/X_R (Z[k] = XL[k] + j·XR[k]):
         //   XL = (Z[k] + conj(Z[N-k])) / 2
         //   XR = (Z[k] - conj(Z[N-k])) / (2j) = -0.5j · (Z[k] - conj(Z[N-k]))
         // Aplicar Y[k] = M[k]·X[k] + T_FDL[k]; DC y Nyquist reales.
-        for (int k = 0; k < kVolBins; ++k) {
+        for (int k = 0; k < tOmegaBins_; ++k) {
             const std::complex<double> zk = tOmegaPack_[static_cast<std::size_t>(k)];
-            const int nk = (k == 0) ? 0 : (kVolFft - k);
+            const int nk = (k == 0) ? 0 : (tOmegaFft_ - k);
             const std::complex<double> znk = tOmegaPack_[static_cast<std::size_t>(nk)];
             const std::complex<double> diff = zk - std::conj(znk);
             const std::complex<double> xL = 0.5 * (zk + std::conj(znk));
@@ -1135,11 +1206,11 @@ void FusedChain::applyTOmega(double* l, double* r, int frames) noexcept {
                                       tOmegaFdlL_[static_cast<std::size_t>(k)];
             std::complex<double> yR = M.m10 * xL + M.m11 * xR +
                                       tOmegaFdlR_[static_cast<std::size_t>(k)];
-            // DC (k=0) y Nyquist (k=256) de una señal real DEBEN ser
+            // DC (k=0) y Nyquist (k=N/2) de una señal real DEBEN ser
             // reales: se conserva la parte real (la imaginaria es espuria
             // para una señal real; mismo forzado que
             // applyUnifiedMatrix2x2, residual <1e-14 tras IFFT).
-            if (k == 0 || k == kVolFft / 2) {
+            if (k == 0 || k == tOmegaFft_ / 2) {
                 yL = std::complex<double>(yL.real(), 0.0);
                 yR = std::complex<double>(yR.real(), 0.0);
             }
@@ -1148,26 +1219,26 @@ void FusedChain::applyTOmega(double* l, double* r, int frames) noexcept {
         }
         // Reempaquetar W[k] = YL[k] + j·YR[k] (hermítico:
         // W[N-k] = conj(YL[k] - j·YR[k])) y UN solo IFFT.
-        for (int k = 0; k < kVolBins; ++k) {
+        for (int k = 0; k < tOmegaBins_; ++k) {
             const std::complex<double> yL = tOmegaYl_[static_cast<std::size_t>(k)];
             const std::complex<double> yR = tOmegaYr_[static_cast<std::size_t>(k)];
             tOmegaPack_[static_cast<std::size_t>(k)] = std::complex<double>(
                 yL.real() - yR.imag(), yL.imag() + yR.real());
-            if (k > 0 && k < kVolFft / 2) {
+            if (k > 0 && k < tOmegaFft_ / 2) {
                 const std::complex<double> d =
                     yL - std::complex<double>(0.0, 1.0) * yR;
-                tOmegaPack_[static_cast<std::size_t>(kVolFft - k)] = std::conj(d);
+                tOmegaPack_[static_cast<std::size_t>(tOmegaFft_ - k)] = std::conj(d);
             }
         }
-        apex::fftRadix2Double(tOmegaPack_.data(), kVolFft, true);
+        apex::fftRadix2Double(tOmegaPack_.data(), tOmegaFft_, true);
         // Overlap-add al acumulador (Re = L, Im = R del IFFT empaquetado).
-        for (int i = 0; i < kVolFft; ++i) {
+        for (int i = 0; i < tOmegaFft_; ++i) {
             tOmegaOlaL_[static_cast<std::size_t>(i)] += tOmegaPack_[static_cast<std::size_t>(i)].real();
             tOmegaOlaR_[static_cast<std::size_t>(i)] += tOmegaPack_[static_cast<std::size_t>(i)].imag();
         }
         // Emitir los primeros H del acumulador a la FIFO de salida, con
-        // ganancia COLA 0.5 (Hann análisis, hop 128, N=512: Σw = 2.0).
-        for (int i = 0; i < kTOmegaHop; ++i) {
+        // ganancia COLA 0.5 (Hann análisis, hop N/4: Σw = 2.0).
+        for (int i = 0; i < tOmegaHop_; ++i) {
             if (tOmegaOutLen_ < fifoCapI) {
                 tOmegaOutL_[static_cast<std::size_t>(tOmegaOutWp_)] =
                     0.5 * tOmegaOlaL_[static_cast<std::size_t>(i)];
@@ -1178,13 +1249,13 @@ void FusedChain::applyTOmega(double* l, double* r, int frames) noexcept {
             }
         }
         // Desplazar el acumulador H a la izquierda (cola a cero).
-        for (int i = 0; i < kVolFft - kTOmegaHop; ++i) {
+        for (int i = 0; i < tOmegaFft_ - tOmegaHop_; ++i) {
             tOmegaOlaL_[static_cast<std::size_t>(i)] =
-                tOmegaOlaL_[static_cast<std::size_t>(i + kTOmegaHop)];
+                tOmegaOlaL_[static_cast<std::size_t>(i + tOmegaHop_)];
             tOmegaOlaR_[static_cast<std::size_t>(i)] =
-                tOmegaOlaR_[static_cast<std::size_t>(i + kTOmegaHop)];
+                tOmegaOlaR_[static_cast<std::size_t>(i + tOmegaHop_)];
         }
-        for (int i = kVolFft - kTOmegaHop; i < kVolFft; ++i) {
+        for (int i = tOmegaFft_ - tOmegaHop_; i < tOmegaFft_; ++i) {
             tOmegaOlaL_[static_cast<std::size_t>(i)] = 0.0;
             tOmegaOlaR_[static_cast<std::size_t>(i)] = 0.0;
         }
@@ -1573,7 +1644,7 @@ void FusedChain::pushEffectiveControls() noexcept {
 
     // ── 8. CONSERVACIÓN PERCEPTUAL (árbitro de campo, 2026-11-21) ────────
     // La capa recibe la config del usuario y los AMOUNTS EFECTIVOS de los
-    // 7 operadores (de `eff`, no de userControls_: el guardián y el
+    // 8 operadores (de `eff`, no de userControls_: el guardián y el
     // arbitraje ya los modularon). El amount es la confianza de la
     // propuesta de cada operador: 0 = inactivo (no propone nada).
     // Proxies (documentados, no medidos): ARMONÍA no tiene un amount único
@@ -1725,7 +1796,7 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
         // (al llegar la ganancia a 0); el chunk siguiente ya debe ver el
         // modo nuevo. Por eso apex/tOmega/ITD se calculan por chunk.
         // ── IVANNA-APEX: el camino de transitorios solo engancha cuando hay ───
-        // procesamiento que proteger. Si la cadena es NEUTRA (los 7 operadores
+        // procesamiento que proteger. Si la cadena es NEUTRA (los 8 operadores
         // en bypass), el APEX se salta por completo: process() es bit-idéntico
         // al anterior (sin splitter ni suma), preservando la garantía de
         // neutralidad bit-exacta del chain (NeutralIsBitExactFloat). El APEX
@@ -1840,7 +1911,7 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
         // Etapa de acondicionamiento a la entrada de la cadena, ANTES de
         // NEURO·Ω y del splitter APEX: la señal COMPLETA (no solo el
         // sostenido) pasa por la separación transitorio/tonal. No
-        // reordena los 7 operadores canónicos. En bypass (controles
+        // reordena los 8 operadores canónicos. En bypass (controles
         // neutros) no toca el buffer (bit-exacto, latencia 0); con el
         // split activo la STFT retrasa 384 muestras y el fundido wet
         // ~20 ms tapa el enganche. Los controles se re-fijan por chunk
@@ -1851,7 +1922,7 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
 
         if (apex) {
             // ── APEX 1: separar transitorio/sostenido (muestra a muestra) ──
-            // El SOSTENIDO es lo que procesan los 7 operadores; el
+            // El SOSTENIDO es lo que procesan los 8 operadores; el
             // TRANSITORIO se guarda para sumarlo al final sin procesar.
             for (int i = 0; i < chunk; ++i) {
                 double tL, tR, sL, sR;
@@ -1903,6 +1974,10 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
         pushEffectiveControls();
 
         // 1..7 en orden canónico. Cada operador es bit-transparente en neutro.
+        // PART1-4 (E-DYN-1): active[6] usa la neutralidad AUDIBLE de PULSO,
+        // no la del struct: con solo upmixImmersivity, PULSO no procesa
+        // nada (el upmix lo hace ORBE) y la telemetría no debe decir que
+        // PULSO está activo. Los demás operadores usan su isNeutral().
         const bool active[8] = {
             brainActive,
             !spatial_.isNeutral(),
@@ -1910,7 +1985,7 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
             !listenerRoom_.isNeutral(),
             !transducer_.isNeutral(),
             !tonal_.isNeutral(),
-            !dynamics_.isNeutral(),
+            !dynamics_.audioNeutral(),
             !resonator_.isNeutral(),
         };
         runOperator(spatial_, 1, active[1]);
@@ -1933,7 +2008,7 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
         }
 
         // ── 8. CONSERVACIÓN PERCEPTUAL (árbitro de campo, 2026-11-21) ────
-        // Tras los 7 operadores + transitorios APEX, antes de TΩ. Mide el
+        // Tras los 8 operadores + transitorios APEX, antes de TΩ. Mide el
         // estado de campo por banda, arbitra las propuestas de los 7
         // operadores y aplica la ganancia de conservación (<= 1, con rampa
         // por muestra). Con amount=0 no toca el buffer (bit-exacto) y el
@@ -1943,7 +2018,7 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
         chainTime_ += static_cast<double>(chunk) / sampleRate_;
 
         // ── PHA-6 V2 HCR (Ruta A, spec §9.4) ─────────────────────────────
-        // Posición: tras los 7 operadores + APEX + conservación, antes de
+        // Posición: tras los 8 operadores + APEX + conservación, antes de
         // TΩ (XTC). Arbitraje (§9.4 + V2.1 M2):
         //   · HEADPHONES (o UNKNOWN): HCR OFF — la ruta binaural
         //     ORBE/HRTF sigue intacta. El gate speakers-like de abajo es
@@ -2205,6 +2280,18 @@ void FusedChain::process(double* left, double* right, int frames) noexcept {
 
         offset += chunk;
         remaining -= chunk;
+    }
+
+    // PART1-3 (auditoría 2026-12-10, E-NAN-3): saneo final de la salida.
+    // En neutro process() es passthrough bit-exacto y un NaN de entrada
+    // salía tal cual; processFloat() ya lo sanea al convertir (NaN ->
+    // 0.0f). Con los operadores enganchados el cerebro sanea la entrada,
+    // pero este saneo cierra la puerta para cualquier NaN generado río
+    // abajo (drenaje de TΩ, conservación). Audio finito: bit-idéntico (el
+    // saneo solo toca lo no finito).
+    for (int i = 0; i < frames; ++i) {
+        if (!std::isfinite(left[i])) left[i] = 0.0;
+        if (!std::isfinite(right[i])) right[i] = 0.0;
     }
 }
 

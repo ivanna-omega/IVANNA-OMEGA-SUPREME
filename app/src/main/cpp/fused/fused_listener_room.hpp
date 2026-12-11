@@ -187,6 +187,12 @@ private:
     double sampleRate_ = 48000.0;
     bool prepared_ = false;
     bool processed_ = false;  // ya corrió process() con audio real
+    // AUDIT P2 (BUG L1): prepare() fue el fallback de process() a 48k.
+    // Si process() corrió antes que un prepare() real, la BRIR quedaba
+    // congelada a 48k (el guard !processed_ impedía re-hornear). Un
+    // prepare() real PUEDE re-hornear/recargar/warmup una vez mientras
+    // este flag esté activo; prepare() lo limpia. Flujo normal: falso.
+    bool fallbackPrepared_ = false;
     bool rirWarmed_ = false;  // wetNow_ del convolver asentado a 1.0
     // FALLO 5: la IR cargada es la BRIR Master Studio sintetizada (no de
     // dataset) y el RT60 con el que se sintetizó. prepare() la re-hornea

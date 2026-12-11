@@ -167,6 +167,28 @@ public:
 
     uint32_t kernelLength() const noexcept { return m_kernel_length; }
 
+    // ── TASA MASTER (v2.5.526 Fase 2, 192 kHz) ──────────────────────────
+    // Tasa de calibración del kernel .ivk1 (48 kHz, K=64 taps = 1.33 ms).
+    static constexpr double kCalibrationSampleRateHz = 48000.0;
+    static constexpr uint32_t kCalibrationKernelLength = 64;
+    // Longitud de kernel para una tasa: escala con fs para conservar el
+    // lapso temporal del kernel (64 @48k, 128 @96k, 256 @192k, 512 @384k;
+    // la escala es potencia de 2, con tope 1024 = max_kernel_length de
+    // la política .ivk1). A 48k devuelve 64 exacto (sin cambio).
+    static uint32_t kernelLengthForSampleRate(double sampleRateHz) noexcept;
+    // Tasa vigente del motor. La fija prepare() (FusedTransducer) ANTES
+    // de cargar el kernel: re-configura el envelope de transición con la
+    // fs real (antes quedaba fijo a 48 kHz del ctor y a 192k corría 4×
+    // rápido) y, si la K derivada cambia, reconstruye el almacenamiento
+    // a la nueva K RE-MUESTREANDO el kernel vivo (H1 lineal + H2
+    // bilineal, con 1/R y 1/R² para conservar la ganancia discreta) en
+    // vez de perderlo. SOLO en prepare()/hilo de CONTROL, nunca desde
+    // process(): reasigna delay lines (memalign/free). Si hay un
+    // process() en vuelo (m_active_processes != 0) NO reconstruye (deja
+    // la K vieja; el envelope sí se actualiza) — fail-safe.
+    void setSampleRate(double sampleRateHz) noexcept;
+    double sampleRateHz() const noexcept { return m_sample_rate_hz; }
+
     /**
      * Activa/desactiva la corrección H2 (para bypass A/B testing)
      */
@@ -216,6 +238,8 @@ public:
 private:
     uint32_t m_kernel_length;
     uint32_t m_channels;
+    // Tasa vigente (la fija setSampleRate; el ctor nace a 48 kHz).
+    double m_sample_rate_hz = 48000.0;
 
     // Kernel lineal h1 (FIR de compensación) — double (F2/486).
     double* m_h1 = nullptr;
@@ -266,6 +290,12 @@ private:
     bool m_h1_identity = true;
     bool m_h2_active = false;
     void releaseStorage() noexcept;
+    // Reconstruye la lista dispersa H2 desde m_h2/m_h2_sparse_count
+    // (misma lógica que applyKernels; la usa también setSampleRate tras
+    // re-muestrear el kernel vivo). Hilo de CONTROL, sin procesos activos.
+    // Devuelve false solo si hay coeficientes no nulos y la asignación
+    // falla (entonces el llamador reporta AllocFailed).
+    bool rebuildH2SparseList() noexcept;
     // h2_kernel == nullptr equivale a H2 = 0 (sólo ruta de paquete).
     // requireSilent=true exige m_dsp_silent (vía normal); =false lo omite
     // (solo replaceKernelPackage cuando probó que no hay bloques fluyendo:

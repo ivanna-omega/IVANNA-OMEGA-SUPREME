@@ -83,19 +83,25 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <vector>
 
 namespace ivanna::fused {
 
 class SdrfDiffuseField {
 public:
     static constexpr int kWgCount = 6;
-    static constexpr int kWgBufSize = 4096;  // potencia de 2 > 2779
+    // AUDIT P2: el búfer era 4096 con clamp 32..3900: a 192k las guías
+    // 4, 5 y 6 colapsaban a la MISMA longitud 3900 (las longitudes
+    // inconmensurables se destruían -> modos coincidentes, resonancia
+    // metálica). 32768 cubre la guía 6 hasta 384k (22230 muestras);
+    // a 48k las longitudes son idénticas (máx 2779). ~1.5 MB por instancia.
+    static constexpr int kWgBufSize = 32768;  // potencia de 2 > 30000
     static constexpr int kNumZetaZeros = 32;
 
     SdrfDiffuseField() { prepare(48000.0); }
 
     // (Re)construye las longitudes para la tasa (fórmula del port: baseMs
-    // por log2 del primo de Weil, redondeo al entero, clamp 32..3900) y
+    // por log2 del primo de Weil, redondeo al entero, clamp 32..30000) y
     // las constantes de suavizado/envolvente. Idempotente.
     void prepare(double sampleRate) noexcept {
         if (prepared_ && sampleRate == sampleRate_) return;
@@ -106,7 +112,7 @@ public:
                 std::log(static_cast<double>(kWeilPrimes[k])) / std::log(2.0);
             const double ms = baseMs[k] * (0.78 + 0.14 * pScale);
             const long v = std::lround(ms * 0.001 * sampleRate_);
-            wgLengths_[k] = static_cast<int>(std::max(32L, std::min(3900L, v)));
+            wgLengths_[k] = static_cast<int>(std::max(32L, std::min(30000L, v)));
         }
         aF_ = 1.0 - std::exp(-1.0 / (0.004 * sampleRate_));
         aS_ = 1.0 - std::exp(-1.0 / (0.055 * sampleRate_));
@@ -379,8 +385,11 @@ private:
         varR_ += aS_ * (xR * xR - varR_);
         const double eta =
             clampd((covLR_ / std::sqrt(varL_ * varR_ + 1e-12)) * 0.5 + 0.5, 0.0, 1.0);
-        qSmooth_ += 0.015 * (clampd(std::max(0.0, envFast_ - envSlow_) * 4.5, -1.0, 1.0) -
-                             qSmooth_);
+        // AUDIT P2: el paso era 0.015 fijo por muestra (tau ~1.39 ms @48k,
+        // 4x más rápido a 192k); ahora en tiempo (idéntico @48k).
+        qSmooth_ += 0.015 * (48000.0 / sampleRate_) *
+                    (clampd(std::max(0.0, envFast_ - envSlow_) * 4.5, -1.0, 1.0) -
+                     qSmooth_);
 
         // 1) NEXO: 6 etapas Gray-Markel ortogonales en serie.
         double sL = xL, sR = xR;
@@ -488,7 +497,13 @@ private:
     double alphaSlew_ = 0.00083299;
     double bypassStep_ = 0.00130208;
     int wgLengths_[kWgCount] = {168, 293, 599, 1008, 1742, 2779};
-    double wgBuf_[kWgCount][kWgBufSize] = {};
+    // PART1-FIX (stack-overflow HrtfGateWhenOrbeOff, 2026-12-10): era
+    // double wgBuf_[6][32768] EN LÍNEA (1.5 MB por instancia, tras el
+    // aumento kWgBufSize 4096→32768 de la auditoría); dos FusedChain en
+    // pila del test sumaban 9.6 MB > 8 MB. En heap (vector) el tamaño
+    // de audio se conserva y sizeof(SdrfDiffuseField) vuelve a ~200 KB.
+    // La sintaxis wgBuf_[k][i] no cambia.
+    std::vector<std::array<double, kWgBufSize>> wgBuf_{kWgCount};
     int wgWrite_[kWgCount] = {0, 0, 0, 0, 0, 0};
     double wgAp_[kWgCount] = {};
     double nexoL_[6] = {};

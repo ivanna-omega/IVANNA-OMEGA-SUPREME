@@ -26,7 +26,12 @@
 
 namespace ivanna::fused::apex {
 
-inline constexpr int kMaxUnifiedFft = 512;
+// Techo de la FFT unificada (v2.5.526 Fase 2, tasa master): 4096 cubre
+// la STFT TΩ escalada con la tasa (512 @48k, 1024 @96k, 2048 @192k,
+// 4096 @384k) con ventana temporal constante de 10.67 ms. El HPSS
+// (FusedSplit) sigue con su N=512 fijo y su bypass >96 kHz por diseño;
+// este techo solo levanta el límite, no cambia su rejilla.
+inline constexpr int kMaxUnifiedFft = 4096;
 inline constexpr int kMaxUnifiedBins = kMaxUnifiedFft / 2 + 1;
 inline constexpr double kPiUnified = 3.14159265358979323846;
 

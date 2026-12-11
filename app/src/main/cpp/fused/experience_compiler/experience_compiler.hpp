@@ -60,6 +60,12 @@ inline constexpr std::size_t kNumComponents = 7;
 
 // 7 operadores, mismo orden canónico que perceptual_mpc (ORBE, HOLOS,
 // SALA VIVA, VOLTERRA, ARMONÍA, PULSO, NEURO).
+// NOTA (decisión GORE 2026-12-10, auditoría Parte 1 F-14): P8 cubre 7
+// operadores; CUERPO RESONANTE (8º, 2.5.532) NO está cableado aquí.
+// Exige re-medición leave-one-out (HEADPHONES y GENEZI) + subir
+// kNumOperators/kNumComponents a 8 + fijar nc.resonator.amount. Hoy
+// mitigado: el resonador nace en bypass, así que el trim "neto 0.0 dB"
+// es correcto mientras no se active con P8.
 inline constexpr std::size_t kNumOperators = 7;
 
 // Vector de experiencia E: 7 componentes en [0,1] + incertidumbre por

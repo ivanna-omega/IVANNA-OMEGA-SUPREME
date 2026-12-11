@@ -87,11 +87,24 @@ public:
 
     float env_attack  = 0.001f;
     float env_release = 0.010f;
+    // Constantes de tiempo de la envolvente en ms (AUDITORÍA 3MUSES
+    // PARTE 3, 2026-12-10): env_attack/env_release son coeficientes POR
+    // MUESTRA. Fijos a 0.001/0.010, a 48k son τ ≈ 20.8 ms / 2.08 ms,
+    // pero a 192k corrían 4× más rápido en tiempo real (5.2 / 0.52 ms).
+    // init() los deriva de fs con estas τ en ms, así el comportamiento
+    // en ms es invariante con la tasa; a 48k los valores son los
+    // históricos (1−exp(−1/(τ·fs)): 0.0009995 / 0.0099502).
+    static constexpr float kEnvAttackTauMs  = 20.8333f;  // ≈1000 muestras @48k
+    static constexpr float kEnvReleaseTauMs = 2.08333f;  // ≈100 muestras @48k
 
     void init(uint32_t sr) noexcept {
+        const float fs = (sr >= 8000u) ? static_cast<float>(sr) : 48000.0f;
+        // Coeficientes por muestra desde τ en ms (invariantes en ms).
+        env_attack  = 1.0f - std::exp(-1.0f / (kEnvAttackTauMs  * 0.001f * fs));
+        env_release = 1.0f - std::exp(-1.0f / (kEnvReleaseTauMs * 0.001f * fs));
         for (int b = 0; b < BEB_BANDS; ++b) {
-            filtersL[b].set_bandpass(BEB_FREQS[b], (float)sr);
-            filtersR[b].set_bandpass(BEB_FREQS[b], (float)sr);
+            filtersL[b].set_bandpass(BEB_FREQS[b], fs);
+            filtersR[b].set_bandpass(BEB_FREQS[b], fs);
         }
         reset();
     }
@@ -129,8 +142,22 @@ public:
         // detector that bypasses envelope attack lag. Blend at KALMAN_BLEND.
         const float vel = phase_oracle_tick((xL + xR) * 0.5f);
         const float abs_vel = vel < 0.f ? -vel : vel;
-        // Soft-normalize: empirical peak ~5000 at 48kHz, ±1 signal
-        const float x = abs_vel * (1.0f / 5000.0f);
+        // Soft-normalize con la escala CALIBRADA del puente
+        // (phase_oracle_bridge.hpp: |vel| pico ≈ 39 en un ataque 0→0.8,
+        // cue ≈ 0.97; medida host PhaseKalman3 @96 kHz). La escala vieja
+        // 1/5000 era del filtro anterior (DT=1/384000, state[1]=1000
+        // fantasma) y MATABA el cue (ataque real daba 0.008 — ver
+        // phase_oracle.cpp: "antes 1/5000 mataba el cue"): el refinado
+        // Kalman aportaba ~0.3% en vez del 35% diseñado. Con 1/40 el
+        // ataque 0→0.8 da t_kalman ≈ 0.97 como calibra el puente.
+        // NOTA DE TASA: state[1] es velocidad en unidades/s (el núcleo
+        // usa dt real), pero el Kalman global se inicializa con dt fijo
+        // 1/96000 (phase_oracle.cpp kalmanInit) aunque el stream sea
+        // 48k/192k: la escala 1/40 es la calibrada a ese dt. Cablear la
+        // fs real al Kalman global es trabajo pendiente (el global lo
+        // comparten NPE, HyperState y pd_engine: hay que decidir un
+        // único dueño de su dt).
+        const float x = abs_vel * (1.0f / 40.0f);
         const float x2 = x * x;
         const float t_kalman = x * (27.f + x2) / (27.f + 9.f * x2);  // fast tanh
         const float t_iir = transient * INV * 4.f;

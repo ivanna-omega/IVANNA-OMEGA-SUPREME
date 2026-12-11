@@ -52,11 +52,16 @@ namespace ivanna::newphys {
 class NewPhysicsEngine {
 public:
     static constexpr int kHopSize   = 128;
-    static constexpr int kFftSize   = 512;
+    static constexpr int kFftSize   = 512;  // WOLA fija 512: ventana 2.67 ms, bins 375 Hz @192k (decisión GORE 2026-12-10, auditoría Parte 1: se acepta; escalar a 2048/512 es refactor grande de búferes std::array fijos y el parche 192 no lo cubre)
     static constexpr int kHalfBins  = kFftSize / 2 + 1; // 257
     static constexpr int kOlsFft    = 256;
     static constexpr int kOlsBins   = kOlsFft / 2 + 1;  // 129
     static constexpr int kRoomParts = 24;               // 24 * 128 = 3072 taps (64 ms @ 48k)
+    // PART1-5 (auditoría 2026-12-10, E-NP-2): la cola UPOLA debe durar
+    // 64 ms a CUALQUIER tasa: a 192 kHz hacen falta 96 partes (12288
+    // taps) y a 384 kHz 192. kRoomParts sigue siendo el valor a 48 kHz;
+    // roomParts_ (miembro) es el vigente según prepare(). Tope: 192.
+    static constexpr int kRoomPartsMax = 192;           // 192 * 128 = 24576 taps (64 ms @ 384k)
     static constexpr int kLagOrder  = 6;
     static constexpr int kLagTri21  = (kLagOrder * (kLagOrder + 1)) / 2; // 21
     static constexpr int kSubStages = 6;
@@ -72,6 +77,13 @@ public:
 
     void prepare(float sampleRate) noexcept {
         sampleRate_ = (sampleRate >= 8000.0f && sampleRate <= 384000.0f) ? sampleRate : 48000.0f;
+
+        // PART1-5 (E-NP-2): partes UPOLA según la tasa para conservar 64 ms
+        // de cola (24 @48k, 48 @96k, 96 @192k, 192 @384k). A 48 kHz el
+        // comportamiento es idéntico al anterior.
+        roomParts_ = (sampleRate_ <= 48000.0f) ? kRoomParts
+                     : (sampleRate_ <= 96000.0f) ? 48
+                     : (sampleRate_ <= 192000.0f) ? 96 : kRoomPartsMax;
 
         freeEnergy_.prepare(sampleRate_, kHopSize);
         prepareSubBassIir();
@@ -106,7 +118,8 @@ public:
         }
 
         // Pre-reservar memoria FDL de sala UPOLA fuera del hilo RT
-        const size_t totalFdl = static_cast<size_t>(kRoomParts) * kOlsBins;
+        // (PART1-5: se reserva según roomParts_, no kRoomParts fijo).
+        const size_t totalFdl = static_cast<size_t>(roomParts_) * kOlsBins;
         fdlL_.assign(totalFdl, {0.0f, 0.0f});
         fdlR_.assign(totalFdl, {0.0f, 0.0f});
         hRoomLL_.assign(totalFdl, {0.0f, 0.0f});
@@ -221,6 +234,9 @@ public:
 
     // v2.5.483 — telemetría de órganos para la UI (lecturas puras).
     bool roomTailActive() const noexcept { return roomTailActive_; }
+
+    // Partes UPOLA vigentes (PART1-5): 24 @48k, 48 @96k, 96 @192k, 192 @384k.
+    [[nodiscard]] int roomParts() const noexcept { return roomParts_; }
     float roomTailMix() const noexcept { return roomTailMix_; }
     float klippelH3Mix() const noexcept { return h3Mix_; }
     bool geneziKernel() const noexcept { return geneziKernel_; }
@@ -271,8 +287,21 @@ public:
         // y sigue estable (< 1.0). Regla: cualquier clamp sobre un
         // parámetro calibrado debe admitir el valor calibrado a la tasa
         // máxima aceptada (384000, ver prepare()).
-        lagPole_ = std::clamp(pole, 0.2f, 0.9999f);
+        // PART1-5b (auditoría 2026-12-10, E-NP-2): el default 0.9983 es
+        // τ=12.5 ms A 48 kHz; a otra tasa el banco quedaba con otro τ
+        // (a 192k, 3.1 ms; a 384k, 1.5 ms). Si el llamador no fijó polo
+        // (literal default exacto) y la tasa no es 48 kHz, derivarlo de
+        // fs como hace prepareKlippelVolterra(). A 48 kHz el
+        // comportamiento es bit-idéntico (PoleDefault517 lo exige).
+        // F-02: NaN == "sin polo especificado" -> tratar como el default
+        // (std::clamp(NaN) devuelve NaN y contaminaría la salida).
+        float poleArg = pole;
+        if (!std::isfinite(poleArg)) poleArg = 0.9983f;
+        const float poleEff = (poleArg == 0.9983f && sampleRate_ != 48000.0f)
+            ? std::exp(-1.0f / (0.0125f * sampleRate_)) : poleArg;
+        lagPole_ = std::clamp(poleEff, 0.2f, 0.9999f);
         lagSqrt1mp2_ = std::sqrt(1.0f - lagPole_ * lagPole_);
+        lagPoleRate_ = sampleRate_;  // F-04: tasa a la que se fijó el polo.
         klippelLoaded_ = true;
         geneziKernel_ = false; // carga genérica: el polo Genezi no aplica
         telemetry_.kernelLoaded = 1;
@@ -297,7 +326,10 @@ public:
                                   const float* irRL, const float* irRR,
                                   int totalLen, float tailMix = 1.0f) noexcept {
         roomTailActive_ = false;
-        roomTailMix_ = std::clamp(tailMix, 0.0f, 1.0f);
+        // F-03 (auditoría 2026-12-10): NaN -> 0.0, mismo patrón que
+        // setRoomTailMix (std::clamp(NaN) devuelve NaN y la mezcla de
+        // la cola sacaba NaN por la salida).
+        roomTailMix_ = std::isfinite(tailMix) ? std::clamp(tailMix, 0.0f, 1.0f) : 0.0f;
         if (!prepared_ || !irLL || !irRR || totalLen <= kHopSize) return false;
 
         std::fill(hRoomLL_.begin(), hRoomLL_.end(), std::complex<float>{0.0f, 0.0f});
@@ -305,7 +337,7 @@ public:
         std::fill(hRoomRL_.begin(), hRoomRL_.end(), std::complex<float>{0.0f, 0.0f});
         std::fill(hRoomRR_.begin(), hRoomRR_.end(), std::complex<float>{0.0f, 0.0f});
 
-        const int avail = std::min(totalLen - kHopSize, kRoomParts * kHopSize);
+        const int avail = std::min(totalLen - kHopSize, roomParts_ * kHopSize);
         const int usedParts = (avail + kHopSize - 1) / kHopSize;
         std::array<std::complex<float>, kOlsFft> buf{};
 
@@ -828,8 +860,8 @@ private:
         }
 
         std::array<std::complex<float>, kOlsBins> accL{}, accR{};
-        for (int p = 0; p < kRoomParts; ++p) {
-            const int pastSlot = (fdlHead_ - p - 1 + kRoomParts) % kRoomParts;
+        for (int p = 0; p < roomParts_; ++p) {
+            const int pastSlot = (fdlHead_ - p - 1 + roomParts_) % roomParts_;
             const size_t xBase = static_cast<size_t>(pastSlot) * kOlsBins;
             const size_t hBase = static_cast<size_t>(p) * kOlsBins;
             for (int k = 0; k < kOlsBins; ++k) {
@@ -856,7 +888,7 @@ private:
             roomCarryL_[i] = olsBuf_[kHopSize + i].real();
             roomCarryR_[i] = olsBuf_[kHopSize + i].imag();
         }
-        fdlHead_ = (fdlHead_ + 1) % kRoomParts;
+        fdlHead_ = (fdlHead_ + 1) % roomParts_;
     }
 
     // ── Banco Modal Sub-100 Hz en 64-bit double ────────────────────────────────
@@ -956,6 +988,27 @@ private:
         if (geneziKernel_) {
             lagPole_ = std::exp(-1.0f / (0.0125f * sampleRate_));
             lagSqrt1mp2_ = std::sqrt(1.0f - lagPole_ * lagPole_);
+            lagPoleRate_ = sampleRate_;
+        } else if (klippelLoaded_ && lagPoleRate_ != sampleRate_ &&
+                   lagPole_ > 0.0f && lagPole_ < 1.0f) {
+            // F-04 (auditoría 2026-12-10): con kernel de wakeV3Organs
+            // (loadKlippelH2H3, el camino vivo en Ruta A y B), un
+            // re-prepare a otra tasa dejaba el polo viejo (τ 4× más corto
+            // a 192k). Preservar τ al cambiar la tasa: el default
+            // canónico se re-deriva (12.5 ms) y un polo explícito se
+            // re-escala como P^(fs_vieja/fs_nueva).
+            float newPole;
+            if (lagPole_ == 0.9983f) {
+                newPole = std::exp(-1.0f / (0.0125f * sampleRate_));
+            } else {
+                const double logP = std::log(static_cast<double>(lagPole_));
+                newPole = static_cast<float>(std::exp(
+                    logP * static_cast<double>(lagPoleRate_) /
+                    static_cast<double>(sampleRate_)));
+            }
+            lagPole_ = std::clamp(newPole, 0.2f, 0.9999f);
+            lagSqrt1mp2_ = std::sqrt(1.0f - lagPole_ * lagPole_);
+            lagPoleRate_ = sampleRate_;
         }
         resetKlippelVolterra();
     }
@@ -970,8 +1023,15 @@ private:
 
     float processKlippelBlock(float* L, float* R, int n, float mix, float splDb, bool thermalActive) noexcept {
         const float splScale = klippelSplScale(splDb); // ley canónica §18-2
-        const float gThL = thermalActive ? thermalGain(dTvL_) : 1.0f;
-        const float gThR = thermalActive ? thermalGain(dTvR_) : 1.0f;
+        // PART1-6 (auditoría 2026-12-10, E-NP-1): el header promete
+        // volterraMix = 0 -> "identidad exacta", pero la ganancia térmica
+        // se aplicaba siempre (hasta +1.41 dB) con kernel cargado y clase
+        // de altavoz, coloreando la señal con el slider en 0. Con mix 0
+        // NO se aplica. El estado térmico SÍ sigue evolucionando abajo
+        // (stepThermal), así que al re-enganchar la bobina retoma su
+        // temperatura real en vez de arrancar fría.
+        const float gThL = (thermalActive && mix > 1e-6f) ? thermalGain(dTvL_) : 1.0f;
+        const float gThR = (thermalActive && mix > 1e-6f) ? thermalGain(dTvR_) : 1.0f;
 
         double sqSumL = 0.0, sqSumR = 0.0;
         float peakCorr = 0.0f;
@@ -1137,6 +1197,9 @@ private:
     std::vector<std::complex<float>> fdlL_, fdlR_;
     std::vector<std::complex<float>> hRoomLL_, hRoomLR_, hRoomRL_, hRoomRR_;
     int fdlHead_ = 0;
+    // PART1-5 (E-NP-2): partes UPOLA vigentes (las fija prepare() según
+    // fs para conservar 64 ms de cola; 24 a 48 kHz, 96 a 192 kHz).
+    int roomParts_ = kRoomParts;
     bool roomTailActive_ = false;
     float roomTailMix_ = 1.0f;
 
@@ -1149,6 +1212,10 @@ private:
     bool geneziKernel_ = false; // [V3] kernel Genezi: polo calibrado 0.9983
     float h3Mix_ = 1.0f;        // v2.5.483: mezcla H3 diagonal (1.0 = completo)
     float lagPole_ = 0.9983f, lagSqrt1mp2_ = 0.0583f;  // §18-6: default 0.9983 (τ≈12.2 ms @48k), no 0.72
+    // F-04: tasa a la que se fijó lagPole_ vigente (la pone
+    // loadKlippelH2H3 y prepareKlippelVolterra); prepareKlippelVolterra
+    // la usa para preservar τ si la tasa cambia sin recargar el kernel.
+    float lagPoleRate_ = 48000.0f;
     float dcPole_ = 0.998f, excAlpha_ = 0.057f;
     std::array<float, kLagOrder> uL_{}, uR_{}, uPrevL_{}, uPrevR_{};
     std::array<float, kLagTri21> c2L_{}, c2R_{};

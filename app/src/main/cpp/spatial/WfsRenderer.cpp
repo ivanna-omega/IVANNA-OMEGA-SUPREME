@@ -47,6 +47,9 @@ bool WfsRendererT<Scalar>::init(float sampleRate, int blockSize, int numSpeakers
     if (numSpeakers > kMaxSpeakers) numSpeakers = kMaxSpeakers;
     sampleRate_  = sampleRate;
     blockSize_   = blockSize;
+    // AUDIT P2: el one-pole de delay/ganancia dura ~5.2 ms a toda SR
+    // (0.004 @48k, idéntico; 0.001 @192k).
+    smoothCoeff_ = kSmoothCoeff * 48000.0f / sampleRate;
     // Fase 2 (geometría 3D real): si ya se cargó un layout explícito
     // (setSpeakerLayout3D llamado antes de esta init(), p.ej. desde
     // omega_apply_snapshot antes de la primera activación perezosa de
@@ -474,8 +477,8 @@ void WfsRendererT<Scalar>::process(const Scalar* const* objectInputs, int numObj
                 }
                 spk += directWave * tap.gainSmooth * slot.actEnv;
                 // Suavizado por muestra: persecución glitch-free del objetivo.
-                tap.delaySmooth += (tap.delayTarget - tap.delaySmooth) * kSmoothCoeff;
-                tap.gainSmooth  += (tap.gainTarget  - tap.gainSmooth)  * kSmoothCoeff;
+                tap.delaySmooth += (tap.delayTarget - tap.delaySmooth) * smoothCoeff_;
+                tap.gainSmooth  += (tap.gainTarget  - tap.gainSmooth)  * smoothCoeff_;
                 // Snap: error sub-audible -> clavar al objetivo. Elimina la
                 // persecucion asintotica en regimen denormal y la deriva.
                 if (std::fabs(tap.delayTarget - tap.delaySmooth) < Scalar(5e-3))

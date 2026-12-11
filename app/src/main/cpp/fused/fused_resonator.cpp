@@ -39,7 +39,23 @@ void FusedResonator::pushParamsToEngine() noexcept {
 void FusedResonator::process(double* left, double* right, int frames) noexcept {
     if (left == nullptr || right == nullptr || frames <= 0) return;
     if (!prepared_) prepare(sampleRate_);
+    // PART1-3 (auditoría 2026-12-10, E-NAN-1): sanear la entrada ANTES de
+    // delegar. Un NaN envenena envSlow_ del detector de golpes de
+    // ModalResonator de forma permanente (la recurrencia NaN nunca se
+    // recupera: el detector deja de disparar para siempre hasta reset) y
+    // sale por la salida (la mezcla suma el dry crudo). Patrón de la casa
+    // (FusedDynamics: no finito -> 0.0).
+    for (int i = 0; i < frames; ++i) {
+        if (!std::isfinite(left[i])) left[i] = 0.0;
+        if (!std::isfinite(right[i])) right[i] = 0.0;
+    }
     resonator_.process(left, right, frames);
+    // Saneo de salida (cinturón y tirantes: el banco modal solo ve entrada
+    // finita, pero un estado interno corrupto no debe salir jamás).
+    for (int i = 0; i < frames; ++i) {
+        if (!std::isfinite(left[i])) left[i] = 0.0;
+        if (!std::isfinite(right[i])) right[i] = 0.0;
+    }
 }
 
 void FusedResonator::reset() noexcept {

@@ -139,6 +139,11 @@ void HrtfManagerT<Scalar>::prepare(float sampleRate) noexcept {
     // LGN (2026-11-18): la SR real de la sesión; synthesizeHrtf() la usa
     // para los retardos del pabellón (segundos → muestras).
     m_sampleRate.store(sr, std::memory_order_relaxed);
+    // AUDIT P2: el crossfade entre bancos dura ~341 ms a toda SR
+    // (128 bloques de BLOCK_SIZE @48k, idéntico).
+    m_xfadeFramesTotal = static_cast<size_t>(std::max(
+        1L, std::lround(0.341333 * static_cast<double>(sr) /
+                        static_cast<double>(BLOCK_SIZE))));
     // Solo la envolvente: sus tiempos (8/18/35 ms) se convierten a muestras
     // con sampleRate en SupremeTransitionEnvelope::setTarget(), así que con
     // esto las rampas duran lo diseñado en ms a 96/192 kHz. configure() no
@@ -210,9 +215,11 @@ void HrtfManagerT<Scalar>::synthesizeHrtf(float yaw, float pitch, float roll, in
     // para alinearlo (xcorr dice +416 µs, centroide dice -102 µs, y
     // alinear por centroide EMPEORA el ITD sintetizado a -13 muestras).
     // El fix correcto es un HRIR frontal real (SOFA medido a 0°), no un
-    // alineado del par PCA. Queda pendiente (SofaHRTFLoader no lee el
-    // SOFA). El ITD de azimut (Ley de Curvatura, abajo) sí es correcto y
-    // se suma sobre el par tal cual.
+    // alineado del par PCA. Queda pendiente para la vía SINTÉTICA (sin
+    // dataset): SofaHRTFLoader SÍ lee Data.IR de verdad desde v2.5.472
+    // (Fase 2 ítem D), así que con dataset medido la vía medida ya es
+    // la correcta. El ITD de azimut (Ley de Curvatura, abajo) sí es
+    // correcto y se suma sobre el par tal cual.
     //
     // MEDICIÓN evol-hrtf (2026-11-26, Python sobre la base viva): la
     // asimetría NO es un desfase corregible — la base PCA es MONOAURAL.
@@ -288,9 +295,13 @@ void HrtfManagerT<Scalar>::synthesizeHrtf(float yaw, float pitch, float roll, in
         if (tapR < static_cast<int>(HRTF_TAPS)) {
             m_hrtfRR[bank][HRTF_TAPS - 1 - tapR] = hrirR[n] * normR;
         }
-        // Crossfeed acústico natural de sombra cefálica (~14 muestras = 290 us)
-        const int crossTapL = tapL + 14;
-        const int crossTapR = tapR + 14;
+        // Crossfeed acústico natural de sombra cefálica (~290 us).
+        // AUDIT P2: era tapL + 14 FIJO (290 us @48k, solo 73 us @192k);
+        // ahora en tiempo: round(0.00029*sr) = 14 @48k (idéntico).
+        const int crossDelay = static_cast<int>(std::lround(
+            0.00029 * static_cast<double>(m_sampleRate.load(std::memory_order_relaxed))));
+        const int crossTapL = tapL + crossDelay;
+        const int crossTapR = tapR + crossDelay;
         if (crossTapL < static_cast<int>(HRTF_TAPS)) {
             m_hrtfRL[bank][HRTF_TAPS - 1 - crossTapL] = hrirL[n] * normL * 0.12f;
         }
@@ -452,11 +463,11 @@ void HrtfManagerT<Scalar>::processBinauralSceneImpl(Scalar* left, Scalar* right)
     Scalar xfadeW = Scalar(0.0);
     bool  doXfade = m_xfading;
     if (doXfade) {
-        xfadeW = static_cast<Scalar>(m_xfadePos + 1) / static_cast<Scalar>(XFADE_FRAMES);
+        xfadeW = static_cast<Scalar>(m_xfadePos + 1) / static_cast<Scalar>(m_xfadeFramesTotal);
         // Curva coseno para evitar bump de energía
         xfadeW = Scalar(0.5) * (Scalar(1.0) - std::cos(xfadeW * Scalar(3.141592653589793)));
         m_xfadePos++;
-        if (m_xfadePos >= XFADE_FRAMES) {
+        if (m_xfadePos >= m_xfadeFramesTotal) {
             m_activeBank.store(bankB, std::memory_order_release);
             m_xfading  = false;
             m_xfadePos = 0;

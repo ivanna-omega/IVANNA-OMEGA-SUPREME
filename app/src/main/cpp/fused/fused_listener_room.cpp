@@ -84,7 +84,9 @@ void FusedListenerRoom::prepare(double sampleRate) noexcept {
     // pre-stream (!processed_): a mitad de stream la BRIR queda como
     // está, igual que en HOLOS·Ω (que jamás re-sintetiza tras prepare()).
     // Una IR de dataset (setRir) nunca se sobrescribe aquí.
-    if (!processed_ && rirSynthesized_ &&
+    // AUDIT P2: salvo si el prepare anterior fue el fallback de process()
+    // (fallbackPrepared_): entonces un prepare() real SÍ re-hornea.
+    if ((!processed_ || fallbackPrepared_) && rirSynthesized_ &&
         rir_.needsMasterStudioBrirSynthesis(synthRt60_,
                                             static_cast<int>(sampleRate_))) {
         rir_.synthesizeMasterStudioBrir(synthRt60_,
@@ -95,11 +97,12 @@ void FusedListenerRoom::prepare(double sampleRate) noexcept {
     // SR (pre-stream), se recarga re-resampleada a la SR vigente — mismo
     // patrón que la BRIR de arriba. Sin esto la IR quedaría a la SR vieja
     // y su RT60 efectivo cambiaría. Solo pre-stream, igual que arriba.
-    if (!processed_ && !rirSynthesized_ && datasetRt60_ > 0.0f &&
+    if ((!processed_ || fallbackPrepared_) && !rirSynthesized_ && datasetRt60_ > 0.0f &&
         static_cast<int>(sampleRate_) != datasetSr_) {
         tryLoadDatasetRoom(datasetRt60_, static_cast<float>(sampleRate_));
     }
-    if (rir_.isLoaded() && !rirWarmed_ && !processed_) warmupRir();
+    if (rir_.isLoaded() && !rirWarmed_ && (!processed_ || fallbackPrepared_)) warmupRir();
+    fallbackPrepared_ = false;  // este prepare() fue real, no fallback
     prepared_ = true;
 }
 
@@ -201,10 +204,11 @@ bool FusedListenerRoom::tryLoadDatasetRoom(float rt60S, float sampleRateHz) noex
         Ivanna::RirDataset::resampleLinear(irL, wavSr, sr);
         Ivanna::RirDataset::resampleLinear(irR, wavSr, sr);
     }
-    // El convolver trunca duro a MAX_IR_TOTAL (16896 muestras = 352 ms
-    // @48 kHz; a 16 kHz cabe la IR completa de 1.0 s). La ventana T20
-    // (-5..-25 dB) de estas salas cae dentro de los primeros ~300 ms,
-    // así que el RT60 percibido se conserva aunque la cola se recorte.
+    // El convolver trunca duro a MAX_IR_TOTAL (66048 muestras = 344 ms
+    // @192 kHz, 1.376 s @48 kHz; a 16 kHz cabe la IR completa de 1.0 s).
+    // La ventana T20 (-5..-25 dB) de estas salas cae dentro de los
+    // primeros ~300 ms, así que el RT60 percibido se conserva aunque la
+    // cola se recorte.
     const int irLen = static_cast<int>(std::min<size_t>(
         irL.size(), static_cast<size_t>(Ivanna::RirConvolver::MAX_IR_TOTAL)));
     if (irLen <= 0) return false;
@@ -273,12 +277,19 @@ void FusedListenerRoom::warmupRir() noexcept {
     if (!rir_.isLoaded()) return;
     // Dos búferes separados: process() escribe L y luego lee R; con el
     // mismo búfer, R leería la salida de L.
-    double zL[512] = {};
-    double zR[512] = {};
+    // PART1-FIX (stack-overflow HrtfGateWhenOrbeOff, 2026-12-10): eran
+    // double zL[512]/zR[512] EN PILA (8192 B); el compilador los inlinaba
+    // en prepare()/setRir()/synthesizeMasterStudioBrir() y la cadena
+    // rebasaba los 8 MB de pila. En heap no cuestan pila.
+    std::vector<double> zL(512, 0.0), zR(512, 0.0);
     rir_.setWetDry(1.0f);
-    // wetNow_ es un one-pole por muestra con ws = exp(-1/(48000*0.010));
-    // 8192 muestras lo asientan a 1 - e^-17 (~4e-8 de residuo).
-    for (int i = 0; i < 8192; i += 512) rir_.process(zL, zR, 512);
+    // wetNow_ es un one-pole por muestra con ws = exp(-1/(sr*0.010))
+    // (AUDIT P2: antes era fijo a 48k). 0.17 s lo asientan a 1 - e^-17
+    // (~4e-8 de residuo) a toda SR: 8192 muestras @48k (idéntico),
+    // 32640 @192k.
+    const int warmSamples =
+        std::max(8192, static_cast<int>(std::ceil(0.17 * sampleRate_)));
+    for (int i = 0; i < warmSamples; i += 512) rir_.process(zL.data(), zR.data(), 512);
     rirWarmed_ = true;
 }
 
@@ -431,7 +442,10 @@ void FusedListenerRoom::process(double* left, double* right, int frames) noexcep
         }
         return;
     }
-    if (!prepared_) prepare(48000.0);  // una vez; aloca el scratch
+    // AUDIT P2: el fallback a 48k queda marcado: si luego llega un
+    // prepare() real, prepare() re-hornea/recarga/warmup una vez
+    // (fallbackPrepared_) en vez de congelar la sala a 48k.
+    if (!prepared_) { prepare(48000.0); fallbackPrepared_ = true; }  // una vez; aloca el scratch
     if (dryL_.size() < static_cast<std::size_t>(kFusedMaxBlockFrames) ||
         dryR_.size() < static_cast<std::size_t>(kFusedMaxBlockFrames) ||
         diffuseInL_.size() < static_cast<std::size_t>(kChunkFrames) ||
@@ -454,6 +468,18 @@ void FusedListenerRoom::process(double* left, double* right, int frames) noexcep
                              static_cast<std::size_t>(n));
         }
 
+        // PART1-3 (auditoría 2026-12-10, E-NAN-2): sanear la entrada
+        // ANTES de guardar el dry. dryL_/dryR_ se guardan crudos y la
+        // mezcla final de processChunk los usa tal cual
+        // (l[i] = a*dryL[i] + b*l[i]): un NaN de entrada salía como NaN
+        // aunque los sub-motores saneen sus propias entradas.
+        for (int i = 0; i < n; ++i) {
+            double& xl = left[offset + i];
+            double& xr = right[offset + i];
+            if (!std::isfinite(xl)) xl = 0.0;
+            if (!std::isfinite(xr)) xr = 0.0;
+        }
+
         // Dry post-hearing para la mezcla RIR de potencia constante.
         std::memcpy(dryL_.data(), left + offset,
                     static_cast<std::size_t>(n) * sizeof(double));
@@ -469,6 +495,13 @@ void FusedListenerRoom::process(double* left, double* right, int frames) noexcep
 
         offset += n;
         remaining -= n;
+    }
+    // PART1-3 (E-NAN-2): saneo de salida. Con la entrada saneada la salida
+    // debe ser finita; esto cierra la puerta a cualquier NaN generado por
+    // un sub-motor (RIR/SDRF/corrección) sin tocar el audio finito.
+    for (int i = 0; i < frames; ++i) {
+        if (!std::isfinite(left[i])) left[i] = 0.0;
+        if (!std::isfinite(right[i])) right[i] = 0.0;
     }
     processed_ = true;
 }

@@ -3661,6 +3661,28 @@ if(IVANNA_SAN_FLAGS)
 endif()
 gtest_discover_tests(test_fused_chain PROPERTIES LABELS fused)
 
+# ── AUDITORÍA SUB-PARTE 1/3 (2026-12-10) — NÚCLEO DSP Y OPERADORES ──────────
+# Regresiones E-CHAIN-1/2, E-DYN-1, E-TONAL-1 (caracterización), E-NAN-1/2/3,
+# E-NP-1/2. Usa FUSED_CHAIN_SOURCES como test_fused_chain: la macro
+# ivanna_add_test NO enlaza (FusedChain arrastra ModalResonator,
+# Psychoacoustics, EvolutionaryEQ, TinyML, etc., fuera de
+# ivanna_dsp_under_test).
+add_executable(test_part1_audit
+  test_part1_audit.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_part1_audit PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_part1_audit PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+)
+target_compile_options(test_part1_audit PRIVATE -Wall -Wextra)
+target_link_libraries(test_part1_audit PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_part1_audit PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_part1_audit PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_part1_audit PROPERTIES LABELS fused)
+
 # ── VÍA 1, 518 — FÍSICA NUEVA en 2.0+ (auditoría) ───────────────────────────
 # Arnés de medición host sobre la FusedChain real: GENEZI/SPEAKERS, sala
 # Genezi 4.0×7.0 m. Solo 2.0+; nada de audífonos. NO lee el snapshot
@@ -4643,6 +4665,51 @@ if(IVANNA_SAN_FLAGS)
   target_link_options(test_526_rate_master PRIVATE ${IVANNA_SAN_FLAGS})
 endif()
 gtest_discover_tests(test_526_rate_master PROPERTIES LABELS fused)
+
+# ── test_526_rate_192_tomega_volterra: 192k nativo (2.5.526 Fase 2) ─────
+# Volterra re-muestreado a 192k (K=256, lapso 1.33 ms) + envelope con la
+# fs real + TΩ con STFT escalada (N=2048 @192k) por ambas rutas (LTI y
+# espectral). Lee el .ivk1 PZ1D real del repo (calibración 48k/64).
+add_executable(test_526_rate_192_tomega_volterra
+  test_526_rate_192_tomega_volterra.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_526_rate_192_tomega_volterra PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_526_rate_192_tomega_volterra PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+  IVANNA_PZ1D_IVK1_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../assets/kernels/moto_g85_pz1d.ivk1"
+)
+target_compile_options(test_526_rate_192_tomega_volterra PRIVATE -Wall -Wextra)
+target_link_libraries(test_526_rate_192_tomega_volterra PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_526_rate_192_tomega_volterra PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_526_rate_192_tomega_volterra PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_526_rate_192_tomega_volterra PROPERTIES LABELS fused)
+
+# ── test_526_rate_part3: auditoría 3MUSES parte 3 (matemáticas y tasas) ───
+# Sección A: arreglos de la auditoría (BEB τ en ms, cue Kalman 1/40,
+# RirConvolver fundido wet 10 ms + BRIR 53.3 ms, cadena no neutra 192k).
+# Sección B: pins de huecos ABIERTOS en main (FALLAN a propósito):
+# Volterra rampa 8 ms a 192k (cubre parche-192), STFT/cola NPE fijas
+# en muestras (el parche NO las toca), tope 192k de Field/Resonator
+# a 384k. No "arreglar" el test: hay que arreglar el motor.
+add_executable(test_526_rate_part3
+  test_526_rate_part3.cpp
+  ${FUSED_CHAIN_SOURCES}
+)
+target_include_directories(test_526_rate_part3 PRIVATE .. ../include ../neuromorphic ../dsp host_stubs)
+target_compile_definitions(test_526_rate_part3 PRIVATE
+  IVANNA_SOFA_ASSET_DIR="${IVANNA_SOFA_ASSET_DIR}"
+  IVANNA_PZ1D_IVK1_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../assets/kernels/moto_g85_pz1d.ivk1"
+)
+target_compile_options(test_526_rate_part3 PRIVATE -Wall -Wextra)
+target_link_libraries(test_526_rate_part3 PRIVATE GTest::gtest_main ivanna_dsp_under_test Threads::Threads m)
+if(IVANNA_SAN_FLAGS)
+  target_compile_options(test_526_rate_part3 PRIVATE ${IVANNA_SAN_FLAGS})
+  target_link_options(test_526_rate_part3 PRIVATE ${IVANNA_SAN_FLAGS})
+endif()
+gtest_discover_tests(test_526_rate_part3 PROPERTIES LABELS fused)
 
 # ── render_2112: renderer offline por la FusedChain real (SONIC 523) ───────
 # Driver con su propio main() (sin gtest): alimenta un WAV 48 kHz por la
