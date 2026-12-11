@@ -151,12 +151,11 @@ public:
         // Kalman aportaba ~0.3% en vez del 35% diseñado. Con 1/40 el
         // ataque 0→0.8 da t_kalman ≈ 0.97 como calibra el puente.
         // NOTA DE TASA: state[1] es velocidad en unidades/s (el núcleo
-        // usa dt real), pero el Kalman global se inicializa con dt fijo
-        // 1/96000 (phase_oracle.cpp kalmanInit) aunque el stream sea
-        // 48k/192k: la escala 1/40 es la calibrada a ese dt. Cablear la
-        // fs real al Kalman global es trabajo pendiente (el global lo
-        // comparten NPE, HyperState y pd_engine: hay que decidir un
-        // único dueño de su dt).
+        // usa dt real). Desde la Auditoría Parte 1 (2026-12-10) el dt
+        // del Kalman global lo fija kalmanSetSampleRate() con la fs
+        // real de la sesión desde FusedChain::prepare() (dueño único),
+        // así que la velocidad ya es la derivada verdadera a toda tasa
+        // y la escala 1/40 calibrada @96 kHz se mantiene.
         const float x = abs_vel * (1.0f / 40.0f);
         const float x2 = x * x;
         const float t_kalman = x * (27.f + x2) / (27.f + 9.f * x2);  // fast tanh

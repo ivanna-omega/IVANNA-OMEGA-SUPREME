@@ -161,6 +161,16 @@ Metrics measureCase(const char* name, const FusedControls& c) {
     return m;
 }
 
+// Re-captura Auditoría Parte 1 (2026-12-11): el detector BEB se
+// re-escaló (1/5000 -> 1/40, el cue Kalman pasa de ~0.3% al 35%
+// diseñado), el Kalman global usa dt con la fs real de la sesión
+// (antes fijo 1/96000) y su estado se reinicia en cada prepare().
+// Solo se movió thdn fuera de tolerancia (SPK -80.678 -> -81.088,
+// GNZ -75.973 -> -75.254, HP -48.201 -> -48.121, RT60 -80.672 ->
+// -81.084); rms/peak/fr/xtalk quedaron dentro de tolerancia y se
+// re-capturan igual. Captura x2 procesos: GOLDEN idénticos, y los
+// hashes de SPK_engaged/xtc_on/upmix/harman/repeat ahora coinciden
+// entre sí (el efecto posicional desapareció con el reset).
 // Literales post-F1/B2 (518: TΩ sustituye la matriz WOLA + NEURO limpio;
 // re-captura 2026-12-01, captura ×2 procesos idénticos, fix31-shard3).
 // La cadena nueva es correcta (F1 recupera ~13 dB del cerebro, B2 limpia
@@ -170,18 +180,18 @@ Metrics measureCase(const char* name, const FusedControls& c) {
 // SPK_rt60_div == SPK_rt60_aln (C1), repetición idéntica.
 Metrics goldenSpkEngaged() {
     Metrics g;
-    g.thdn = -80.678; g.rmsL = 0.400606; g.rmsR = 0.401594; g.peakL = 0.566570;
-    const double fr[8] = {-7.428, -15.360, -12.429, -7.945, -15.423, -14.413, -19.583, -19.782};
+    g.thdn = -81.088; g.rmsL = 0.400524; g.rmsR = 0.401512; g.peakL = 0.566454;
+    const double fr[8] = {-7.429, -15.361, -12.431, -7.947, -15.424, -14.414, -19.585, -19.782};
     for (int i = 0; i < 8; ++i) g.fr[i] = fr[i];
-    g.xtalk = -5.667;
+    g.xtalk = -5.668;
     return g;
 }
 Metrics goldenGnzEngaged() {
     Metrics g;
-    g.thdn = -75.973; g.rmsL = 0.285168; g.rmsR = 0.299611; g.peakL = 0.403388;
-    const double fr[8] = {-7.440, -13.940, -10.866, -10.899, -5.914, -7.746, -14.110, -15.522};
+    g.thdn = -75.254; g.rmsL = 0.285114; g.rmsR = 0.299560; g.peakL = 0.403312;
+    const double fr[8] = {-7.442, -13.941, -10.867, -10.901, -5.915, -7.747, -14.111, -15.522};
     for (int i = 0; i < 8; ++i) g.fr[i] = fr[i];
-    g.xtalk = -4.355;
+    g.xtalk = -4.356;
     return g;
 }
 // Re-captura 2.5.537 (CI fix2): la cadena HP cambió por los dos fixes de
@@ -193,18 +203,18 @@ Metrics goldenGnzEngaged() {
 // operador S viejo sumaba energía artificial en la muesca de 8 kHz.
 Metrics goldenHpEngaged() {
     Metrics g;
-    g.thdn = -48.201; g.rmsL = 0.174307; g.rmsR = 0.247311; g.peakL = 0.246469;
-    const double fr[8] = {-6.118, -9.795, -15.263, -15.174, -35.631, -11.210, -39.374, -9.793};
+    g.thdn = -48.121; g.rmsL = 0.174276; g.rmsR = 0.247281; g.peakL = 0.246417;
+    const double fr[8] = {-6.119, -9.796, -15.265, -15.176, -35.627, -11.211, -39.386, -9.793};
     for (int i = 0; i < 8; ++i) g.fr[i] = fr[i];
-    g.xtalk = -8.748;
+    g.xtalk = -8.749;
     return g;
 }
 Metrics goldenSpkRt60Aln060() {
     Metrics g;
-    g.thdn = -80.672; g.rmsL = 0.399097; g.rmsR = 0.399962; g.peakL = 0.564463;
-    const double fr[8] = {-7.466, -15.408, -12.462, -7.978, -15.436, -14.375, -19.148, -19.469};
+    g.thdn = -81.084; g.rmsL = 0.399016; g.rmsR = 0.399880; g.peakL = 0.564346;
+    const double fr[8] = {-7.467, -15.409, -12.464, -7.980, -15.437, -14.376, -19.149, -19.470};
     for (int i = 0; i < 8; ++i) g.fr[i] = fr[i];
-    g.xtalk = -5.719;
+    g.xtalk = -5.720;
     return g;
 }
 

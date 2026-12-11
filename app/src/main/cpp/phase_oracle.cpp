@@ -54,29 +54,41 @@ static bool g_kalmanInitialized = false;
 
 // Dueño ÚNICO del dt del Kalman global (auditoría Parte 1, 2026-12-10):
 // la fs real de la sesión. Solo esta función (re)inicializa el dt.
-// Si la tasa no cambió, no se toca el estado (no se resetea el filtro).
 // La cadena la llama en FusedChain::prepare() con la tasa de la sesión;
 // NPE, HyperStateOperator y pd_engine solo LEEN vía phase_oracle_velocity()
 // y nunca tocan el dt. Sin esta llamada, el dt quedaba fijo en 1/96000
 // aunque el stream fuera 48k/192k y la velocidad salía 2× desviada.
+//
+// prepare() = sesión nueva: el estado se REINICIA siempre, también si la
+// tasa no cambió, igual que cada operador de la cadena resetea en su
+// prepare(). La primera versión de este arreglo hacía no-op si la tasa
+// era la misma y el estado sobrevivía entre sesiones: rompía el
+// determinismo (HyperStateOperator.Deterministic y ChainAB en CI,
+// 2026-12-11: la segunda corrida partía del estado de la primera).
 extern "C" void kalmanSetSampleRate(float sampleRate) noexcept {
     const float fs = (std::isfinite(sampleRate) && sampleRate >= 8000.f &&
                       sampleRate <= 192000.f) ? sampleRate : 48000.f;
-    static float lastRate = 0.f;
-    if (g_kalmanInitialized && fs == lastRate) return;
-    lastRate = fs;
-    g_kalman.k.init(fs);
+    g_kalman.k.init(fs);  // dt de la sesión + estado limpio
     g_kalmanInitialized = true;
 }
 
 __attribute__((hot))
 void kalmanInit() {
-    // Solo inicializa si nadie lo hizo antes (kalmanSetSampleRate es el
-    // dueño único del dt). Respaldo 96 kHz = calibración del puente
-    // (biquad_envelope_bank.hpp), para cuando la tasa es desconocida.
-    // Q/R quedan con los defaults calibrados del núcleo; Kotlin puede
-    // sobreescribir Q en runtime vía nativeSetPhaseParameters.
-    if (g_kalmanInitialized) return;
+    // Contrato histórico: kalmanInit() RESETEA el Kalman global (así lo
+    // documenta y lo usa test_hyper_state_operator: "reset del Kalman
+    // global compartido"). El dt NO se toca si el dueño ya lo fijó con
+    // la fs de la sesión; solo si nadie inicializó se usa el respaldo
+    // 96 kHz = calibración del puente (biquad_envelope_bank.hpp), para
+    // cuando la tasa es desconocida. Q/R quedan con los defaults
+    // calibrados del núcleo; Kotlin puede sobreescribir Q en runtime
+    // vía nativeSetPhaseParameters. Los llamadores de producción
+    // (nativePredictSamples, phase_oracle_tick) ya se protegen con su
+    // propio flag de una-sola-vez, así que restaurar el reset aquí no
+    // cambia el camino vivo.
+    if (g_kalmanInitialized) {
+        g_kalman.k.reset();  // estado limpio, dt de la sesión intacto
+        return;
+    }
     kalmanSetSampleRate(96000.f);
 }
 
