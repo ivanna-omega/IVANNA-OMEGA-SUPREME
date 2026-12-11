@@ -196,8 +196,12 @@ class TestPerfectionGateThresholds(unittest.TestCase):
         # fallos de carga sin relación con el pase, 2 verdes en
         # re-run/aislamiento y el 3o — test_route_a_asrc coste —
         # flaky preexistente ya documentado en la 522).
-        self.assertEqual(gate.THRESHOLDS["ctest_expected_total"], 2179)
-        self.assertEqual(gate.THRESHOLDS["ctest_expected_passed"], 2179)
+        # 2026-12-11 (auditoría Parte 3, E2-2): 2179 → 2296 en vista
+        # de la Puerta (2267 medido por la Puerta sobre 47820ba
+        # Parte 2 + 28 entradas nuevas de la Parte 1 123fb92e + 1
+        # entrada determinista E1-2). Ver perfection_gate.py.
+        self.assertEqual(gate.THRESHOLDS["ctest_expected_total"], 2296)
+        self.assertEqual(gate.THRESHOLDS["ctest_expected_passed"], 2296)
         self.assertEqual(gate.THRESHOLDS["sofa_expected_total"], 694)
         self.assertTrue(gate.THRESHOLDS_VERSION)
 

@@ -109,7 +109,7 @@ jobs:
         run: |
           set -o pipefail
           rc=0
-          ctest --test-dir build-tests --output-on-failure 2>&1 | tee ctest_last.log || rc=${PIPESTATUS[0]}
+          ctest --test-dir build-tests --output-on-failure -LE QUARANTINED 2>&1 | tee ctest_last.log || rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
             fails=$(grep -E "^\s*[0-9]+ - .*\((Failed|Timeout|SEGFAULT|Subprocess aborted|Exception)" ctest_last.log | sed 's/^ *//' | tr '\n' ';' | cut -c1-600)
             detail=$(grep -E "Failure|Expected|Actual|which is|SUMMARY:|medido:" ctest_last.log | head -8 | tr '\n' ' ' | cut -c1-700)
@@ -1391,7 +1391,16 @@ jobs:
           DEMO_APK_NAME="ivanna-omega-supreme-demo-${GITHUB_SHA}.apk"
           FLYER_TAG="docs/release_media/ivanna_promo_flyer_${TAG}.png"
           FLYER_CANONICAL="docs/release_media/ivanna_promo_flyer.png"
-          NOTES="Build automatico desde commit ${GITHUB_SHA} (run #${GITHUB_RUN_NUMBER})."
+          # Notas del release desde el CHANGELOG de esta versión (E3-3):
+          # extrae la sección `# vX.Y.Z (CODE) ...` hasta la siguiente
+          # entrada `# v`. Si no se encuentra, cae al mensaje genérico.
+          NOTES=$(awk -v tag="$TAG" '
+            /^# v[0-9]+\.[0-9]+\.[0-9]+ / { if (found) exit; if ($2 == tag) { found=1; print; next } }
+            found { print }
+          ' CHANGELOG.md)
+          if [ -z "$NOTES" ]; then
+            NOTES="Build automatico desde commit ${GITHUB_SHA} (run #${GITHUB_RUN_NUMBER})."
+          fi
           STAGE_TAG="staging-${GITHUB_SHA}-${GITHUB_RUN_ID}"
 
           # Manifiesto de integridad publicado junto al Release (antes solo existia en el staging draft).

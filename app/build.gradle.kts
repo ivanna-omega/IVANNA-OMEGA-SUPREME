@@ -334,7 +334,21 @@ tasks.register("validateUnifiedVersion") {
             "❌ DESALINEACIÓN DE VERSIÓN: version.properties=${vp.getProperty("versionName")}(${vp.getProperty("versionCode")}) " +
                 "pero module.prop=${moduleVersion}(${moduleCode}). Edita version.properties y sincroniza module.prop."
         }
-        logger.lifecycle("✅ Unified Version: ${vp.getProperty("versionName")} (${vp.getProperty("versionCode")}) — APK == módulo")
+        // E2-3: las otras 2 piezas visibles también deben llevar la versión actual.
+        val versionName = vp.getProperty("versionName")
+        val versionCode = vp.getProperty("versionCode")
+        val changelogFirst = rootProject.file("CHANGELOG.md").readLines()
+            .firstOrNull { it.startsWith("# v") } ?: ""
+        check(changelogFirst.contains("v$versionName") && changelogFirst.contains("($versionCode)")) {
+            "❌ CHANGELOG desalineado: la primera entrada debe ser `# v$versionName ($versionCode) ...`, " +
+                "pero es `$changelogFirst`. Actualiza CHANGELOG.md con la versión actual."
+        }
+        val readme = rootProject.file("README.md").readText()
+        check(readme.contains("version-$versionName") && readme.contains("releases/tag/v$versionName")) {
+            "❌ README desalineado: el badge y el enlace al release deben llevar v$versionName. " +
+                "Actualiza README.md con la versión actual."
+        }
+        logger.lifecycle("✅ Unified Version: ${vp.getProperty("versionName")} (${vp.getProperty("versionCode")}) — APK == módulo == CHANGELOG == README")
     }
 }
 tasks.named("preBuild") { dependsOn("validateUnifiedVersion") }

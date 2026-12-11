@@ -201,8 +201,17 @@ THRESHOLDS = {
     # load avg ~10; flaky ya documentado en la 522). El objetivo
     # sigue siendo 2179 en verde; el total integrado queda fijado
     # (cierra el PROVISIONAL de la 522).
-    "ctest_expected_total": 2179,
-    "ctest_expected_passed": 2179,
+    # 2026-12-11 (auditoría Parte 3, E2-2): la suite crece de 2179 a
+    # 2296 en vista de la Puerta. Medido: la Puerta sobre 47820ba
+    # (Parte 2) midió 2267/2267; la Parte 1 (123fb92e) añade 28
+    # entradas gtest_discover (test_part1_audit 14 +
+    # test_526_rate_part3 8 + test_526_rate_192_tomega_volterra 6;
+    # la CI de 123fb92e corrió 2296 en total sin excluir cuarentena
+    # = 2295 en vista de Puerta) y E1-2 añade +1 entrada
+    # determinista (test_perf_auditor_deterministic). 2267+28+1=2296.
+    # El umbral sigue la medición real, no se baja para dar cero.
+    "ctest_expected_total": 2296,
+    "ctest_expected_passed": 2296,
     "sofa_expected_total": 694,
 }
 

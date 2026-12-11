@@ -127,8 +127,7 @@ endforeach()
 # LABELS QUARANTINED) etiqueta TODOS los tests descubiertos de ese binario
 # con QUARANTINED (propiedad CTest LABELS). Sin LABELS el comportamiento es
 # idéntico al de antes. Los tests en cuarentena NO bloquean la puerta por
-# push/PR (scripts/run_ctest.sh corre con -LE QUARANTINED — línea pendiente,
-# ver reporte C11) y corren en el carril semanal
+# push/PR (scripts/run_ctest.sh corre con -LE QUARANTINED) y corren en el carril semanal
 # (.github/workflows/tests-quarantined-weekly.yml, lunes 04:23 UTC, 90 min)
 # y en el self-hosted, donde la carga es conocida. Salida: N noches verdes
 # seguidas (se proponen 4, a confirmar por Esse — propuesta, no dato medido)
@@ -1808,10 +1807,16 @@ add_test(NAME test_perf_auditor COMMAND test_perf_auditor)
 # (tests-quarantined-weekly.yml) y en el self-hosted, donde la carga es
 # conocida. Salida: 4 noches verdes seguidas (N=4, propuesta a confirmar,
 # no dato medido) → se quita esta etiqueta. Los otros 3 casos del binario
-# (latencia por muestras, estabilidad numérica) son deterministas y viajan
-# con el binario por granularidad CTest (add_test registra el binario
-# entero); si el consejo quiere afinarlo, se parte con --gtest_filter.
+# (latencia por muestras, estabilidad numérica) son deterministas:
+# E1-2 (auditoría Parte 3) los parte con --gtest_filter en una entrada
+# propia SIN cuarentena, para que sí corran en la puerta por push/PR.
+# La entrada test_perf_auditor (binario entero, con el caso flaky de
+# wall-clock) se queda en cuarentena tal cual.
 set_tests_properties(test_perf_auditor PROPERTIES LABELS "acoustic;QUARANTINED")
+add_test(NAME test_perf_auditor_deterministic
+  COMMAND test_perf_auditor
+    --gtest_filter=PerfAuditorTest.ZeroAddedAlgorithmicLatency:PerfAuditorTest.MeasuredLatencyIsARealMeasurementNotAConstant:PerfAuditorTest.NumericalStabilityNoNaNOrDenormals)
+set_tests_properties(test_perf_auditor_deterministic PROPERTIES LABELS acoustic)
 
 # EJE 2/4 — auditoria 2026-09-24: canal_resonance_boost_db e itdScale_
 # (HrtfPersonalizer) estaban calculados pero sin ningun consumidor real.
