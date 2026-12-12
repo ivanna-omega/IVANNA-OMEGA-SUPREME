@@ -33,6 +33,8 @@ import kotlin.math.sqrt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -232,6 +234,22 @@ object RoomSweepSession {
      * si se cancela (el llamador la deja pasar, no la convierte en fallo).
      */
     suspend fun run(
+        context: Context,
+        points: List<SweepPoint> = defaultPoints(5),
+        onPhase: (Phase) -> Unit
+    ): SweepResult {
+        // FIX 2.5.543 — sensor pausado en toda la sesión multipunto (ver
+        // MeasurementOutput.SensorPauseGate): tenía el micrófono ocupado
+        // y cada toma nacía en ceros.
+        MeasurementOutput.acquireSensorPause()
+        try {
+            return runInner(context, points, onPhase)
+        } finally {
+            MeasurementOutput.releaseSensorPause(context)
+        }
+    }
+
+    private suspend fun runInner(
         context: Context,
         points: List<SweepPoint> = defaultPoints(5),
         onPhase: (Phase) -> Unit
@@ -435,6 +453,7 @@ object RoomSweepSession {
         if (minRec <= 0 || minTrk <= 0) return@withContext TakeResult.Fail("Este teléfono no admite la medición (formato de audio)")
         var recorder: AudioRecord? = null
         var track: AudioTrack? = null
+        var writer: Job? = null
         try {
             recorder = try {
                 AudioRecord(MediaRecorder.AudioSource.UNPROCESSED, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
@@ -513,7 +532,11 @@ object RoomSweepSession {
                 }
                 MicRouteAnchor.drainPendingInput(rcd)
             }
-            trk.play()
+            try { trk.play() } catch (t: Throwable) {
+                return@withContext TakeResult.Fail("La salida de audio no arrancó para medir: revisa el DAC y el volumen, y repite")
+            }
+            if (trk.playState != AudioTrack.PLAYSTATE_PLAYING)
+                return@withContext TakeResult.Fail("La salida de audio no arrancó para medir: revisa el DAC y el volumen, y repite")
             if (micPort != null) {
                 when (val c = MicRouteAnchor.confirmRoutedBuiltin(micPort)) {
                     is MicRouteAnchor.ConfirmOutcome.Confirmed -> {
@@ -531,10 +554,16 @@ object RoomSweepSession {
                 }
                 MicRouteAnchor.drainPendingInput(rcd)
             }
-            val writer = launch {
+            writer = launch {
                 var off = 0
                 while (off < seq.size && isActive) {
-                    val n = trk.write(seq, off, min(9600, seq.size - off), AudioTrack.WRITE_BLOCKING)
+                    // FIX 2.5.543 — write sobre pista liberada no truena.
+                    val n = try {
+                        trk.write(seq, off, min(9600, seq.size - off), AudioTrack.WRITE_BLOCKING)
+                    } catch (t: IllegalStateException) {
+                        Log.w(TAG, "write sobre pista muerta: ${t.message}")
+                        -1
+                    }
                     if (n <= 0) break
                     off += n
                 }
@@ -578,15 +607,18 @@ object RoomSweepSession {
                     }
                 }
             }
-            writer.join()
+            writer?.join()
             if (got < rec.size) return@withContext TakeResult.Fail("La grabación se interrumpió")
         } catch (t: Throwable) {
             if (t is kotlin.coroutines.cancellation.CancellationException) throw t
             Log.w(TAG, "toma falló: ${t.message}")
-            return@withContext TakeResult.Fail("Error de audio: ${t.message}")
+            return@withContext TakeResult.Fail("No se pudo medir: revisa el DAC, el volumen y repite en silencio")
         } finally {
             runCatching { recorder?.stop() }; runCatching { recorder?.release() }
-            runCatching { track?.stop() }; runCatching { track?.release() }
+            // FIX 2.5.543 — esperar al escritor antes de liberar la pista.
+            runCatching { track?.stop() }
+            withContext(NonCancellable) { writer?.cancelAndJoin() }
+            runCatching { track?.release() }
         }
         var peak = 0f
         for (v in rec) peak = max(peak, abs(v))

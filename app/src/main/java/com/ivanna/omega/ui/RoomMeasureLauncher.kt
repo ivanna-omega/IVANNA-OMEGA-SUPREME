@@ -137,7 +137,9 @@ class RoomMeasureLauncher internal constructor(
                     throw t
                 }
                 applyRoom(prevGains, prevEnabled)
-                status = "Falló la calibración; se restauró el perfil previo: ${t.message ?: "error desconocido"}"
+                // FIX 2.5.543 — nunca el error técnico en inglés en pantalla.
+                android.util.Log.w("RoomMeasureLauncher", "medición falló: ${t.message}")
+                status = "No se pudo completar la medición y dejé tu perfil como estaba. Revisa el DAC y el volumen, y repite en silencio."
             } finally {
                 busy = false
                 measurementInFlight.set(false)

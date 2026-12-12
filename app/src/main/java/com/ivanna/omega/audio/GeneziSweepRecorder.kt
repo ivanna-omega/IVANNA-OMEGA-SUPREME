@@ -27,6 +27,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -114,7 +117,18 @@ object GeneziSweepRecorder {
     }
 
     /** Ejecuta lo+hi. El llamador debe tener RECORD_AUDIO concedido. */
-    suspend fun run(context: Context, onProgress: (Float) -> Unit): Outcome = withContext(Dispatchers.IO) {
+    suspend fun run(context: Context, onProgress: (Float) -> Unit): Outcome {
+        // FIX 2.5.543 — sensor pausado en todo el barrido (ver
+        // MeasurementOutput.SensorPauseGate), igual que hacía la UI.
+        MeasurementOutput.acquireSensorPause()
+        try {
+            return runInner(context, onProgress)
+        } finally {
+            MeasurementOutput.releaseSensorPause(context)
+        }
+    }
+
+    private suspend fun runInner(context: Context, onProgress: (Float) -> Unit): Outcome = withContext(Dispatchers.IO) {
         precheck(context)?.let { return@withContext Outcome.Failure(it) }
         if (!IvannaNativeLib.isLoaded) return@withContext Outcome.Failure("El motor nativo no está cargado")
         val essLo = loadEss(context, ESS_LO_NAME) ?: return@withContext Outcome.Failure("No se pudo leer $ESS_LO_NAME")
@@ -191,6 +205,7 @@ object GeneziSweepRecorder {
 
         var recorder: AudioRecord? = null
         var track: AudioTrack? = null
+        var writer: Job? = null
         try {
             recorder = try {
                 AudioRecord(MediaRecorder.AudioSource.UNPROCESSED, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
@@ -281,7 +296,8 @@ object GeneziSweepRecorder {
                 }
                 MicRouteAnchor.drainPendingInput(rcd)
             }
-            trk.play()
+            if (!MeasurementOutput.playChecked(opened))
+                return@withContext LevelResult.Fail("La salida de audio no arrancó para medir: revisa el DAC y el volumen, y repite")
             // Segunda confirmación: al arrancar la pista la ruta se
             // (re)decide — la salida al DAC puede llevarse la entrada al
             // USB justo cuando va a sonar la ráfaga. Sin confirmar aquí,
@@ -304,7 +320,7 @@ object GeneziSweepRecorder {
                 }
                 MicRouteAnchor.drainPendingInput(rcd)
             }
-            val writer = launch {
+            writer = launch {
                 MeasurementOutput.writeMonoSequence(opened, seq) { isActive }
             }
             var got = 0
@@ -349,17 +365,20 @@ object GeneziSweepRecorder {
                 }
             }
             if (micStatus.reanchorCount > 0) Log.i(TAG, "barrido: mic re-anclado ${micStatus.reanchorCount} veces")
-            writer.join()
+            writer?.join()
             if (got < rec.size) return@withContext LevelResult.Fail("La grabación se interrumpió")
         } catch (t: Throwable) {
             // Hallazgo app 513 (H8): ver RoomMeasurement.kt — la cancelación
             // se re-lanza, no se convierte en Fail.
             if (t is kotlin.coroutines.cancellation.CancellationException) throw t
             Log.w(TAG, "barrido falló: ${t.message}")
-            return@withContext LevelResult.Fail("Error de audio: ${t.message}")
+            return@withContext LevelResult.Fail("No se pudo medir: revisa el DAC, el volumen y repite en silencio")
         } finally {
             runCatching { recorder?.stop() }; runCatching { recorder?.release() }
-            runCatching { track?.stop() }; runCatching { track?.release() }
+            // FIX 2.5.543 — esperar al escritor antes de liberar la pista.
+            runCatching { track?.stop() }
+            withContext(NonCancellable) { writer?.cancelAndJoin() }
+            runCatching { track?.release() }
         }
         // Rechazo por saturación (igual que RoomMeasurement.analyze).
         var peak = 0f

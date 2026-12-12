@@ -221,7 +221,8 @@ fun ControlTabScreen(
                     }
                 }
             } catch (t: Throwable) {
-                sweepStatus = "Barrido fallido: ${t.message ?: "error desconocido"}"
+                android.util.Log.w("ControlTab", "barrido falló: ${t.message}")
+                sweepStatus = "El barrido no se pudo completar. Revisa el DAC y el volumen, y repite en silencio."
             } finally {
                 dsp.value = prevDsp; dsp.value.pushToNative()
                 applyRoom(prevRoomGains, prevRoomEnabled)

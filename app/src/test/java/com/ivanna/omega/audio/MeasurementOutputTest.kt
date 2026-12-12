@@ -38,6 +38,32 @@ class MeasurementOutputTest {
         assertEquals(2, MeasurementOutput.Spec(2, AudioFormat.ENCODING_PCM_16BIT).bytesPerSample)
     }
 
+    // FIX 2.5.543 — la guarda que pausa el sensor (tenía el micrófono
+    // ocupado y Medir sala nacía en ceros) con sesiones anidadas.
+    @Test
+    fun sensorPauseGateNested() {
+        val gate = MeasurementOutput.SensorPauseGate()
+        // Sensor encendido: la primera medición lo para…
+        assertTrue(gate.acquire(running = true))
+        // …una anidada (validación → sala) no lo vuelve a parar…
+        assertFalse(gate.acquire(running = false))
+        // …y al salir la anidada NO se reanuda todavía.
+        assertFalse(gate.release())
+        // Al salir la de fuera sí se reanuda.
+        assertTrue(gate.release())
+    }
+
+    @Test
+    fun sensorPauseGateAlreadyStopped() {
+        val gate = MeasurementOutput.SensorPauseGate()
+        // La UI ya lo paró: ni parar ni reanudar aquí.
+        assertFalse(gate.acquire(running = false))
+        assertFalse(gate.release())
+        // Y la siguiente sesión con sensor encendido sí lo para.
+        assertTrue(gate.acquire(running = true))
+        assertTrue(gate.release())
+    }
+
     @Test
     fun usbOutputTypes() {
         assertTrue(MeasurementOutput.isUsbOutputType(AudioDeviceInfo.TYPE_USB_DEVICE))

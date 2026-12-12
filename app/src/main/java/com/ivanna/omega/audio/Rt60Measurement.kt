@@ -1,7 +1,6 @@
 package com.ivanna.omega.audio
 
 import android.content.Context
-import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -99,12 +98,12 @@ object Rt60Measurement {
             val minRec = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT
             )
-            val minTrk = AudioTrack.getMinBufferSize(
-                SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT
-            )
-            if (minRec <= 0 || minTrk <= 0) return@withContext Outcome.Failure("Este teléfono no admite la medición (formato de audio)")
+            if (minRec <= 0) return@withContext Outcome.Failure("Este teléfono no admite la medición (formato de audio)")
             var recorder: AudioRecord? = null
             var track: AudioTrack? = null
+            var writer: kotlinx.coroutines.Job? = null
+            // FIX 2.5.543 — sensor pausado (tenía el micrófono ocupado).
+            MeasurementOutput.acquireSensorPause()
             try {
                 recorder = try {
                     AudioRecord(
@@ -150,21 +149,11 @@ object Rt60Measurement {
                             Log.w(TAG, "ancla del mic falló (${outcome.reason}): se sigue con el ruteo por defecto")
                     }
                 }
-                val trk: AudioTrack = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                            .setSampleRate(SAMPLE_RATE)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
-                    )
-                    .setBufferSizeInBytes(maxOf(minTrk * 2, SAMPLE_RATE * 2))
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
+                // FIX 2.5.543 — salida común estéreo con DAC preferido;
+                // la pista mono sin comprobar nacía muerta con el DAC.
+                val opened = MeasurementOutput.open(am, SAMPLE_RATE)
+                    ?: return@withContext Outcome.Failure("No se pudo abrir la salida de audio para medir (ni por el DAC ni por la bocina)")
+                val trk: AudioTrack = opened.track
                 track = trk
                 // Secuencia: silencio + ráfaga de ruido blanco + cola (la grabación ya corre).
                 val burstN = (BURST_S * SAMPLE_RATE).toInt()
@@ -175,7 +164,6 @@ object Rt60Measurement {
                     burst[i] = AMPLITUDE * ((seed ushr 33).toFloat() / (1L shl 31).toFloat() * 2f - 1f)
                 }
                 val silenceN = (SILENCE_S * SAMPLE_RATE).toInt()
-                val silence = FloatArray(silenceN) // ceros
                 rcd.startRecording()
                 // FIX 2.5.531 — Confirmar la ruta ENRUTADA antes de sonar
                 // (tras arrancar la grabación y tras arrancar la pista) y
@@ -204,7 +192,8 @@ object Rt60Measurement {
                     }
                     MicRouteAnchor.drainPendingInput(rcd)
                 }
-                trk.play()
+                if (!MeasurementOutput.playChecked(opened))
+                    return@withContext Outcome.Failure("La salida de audio no arrancó para medir: revisa el DAC y el volumen, y repite")
                 if (micPort != null) {
                     when (val c = MicRouteAnchor.confirmRoutedBuiltin(micPort)) {
                         is MicRouteAnchor.ConfirmOutcome.Confirmed -> {
@@ -223,19 +212,12 @@ object Rt60Measurement {
                     }
                     MicRouteAnchor.drainPendingInput(rcd)
                 }
-                val writer = launch {
-                    var off = 0
-                    while (off < silenceN && isActive) {
-                        val w = trk.write(silence, off, minOf(4800, silenceN - off), AudioTrack.WRITE_BLOCKING)
-                        if (w <= 0) break
-                        off += w
-                    }
-                    off = 0
-                    while (off < burstN && isActive) {
-                        val w = trk.write(burst, off, minOf(4800, burstN - off), AudioTrack.WRITE_BLOCKING)
-                        if (w <= 0) break
-                        off += w
-                    }
+                writer = launch {
+                    // Silencio + ráfaga como una sola secuencia mono;
+                    // MeasurementOutput la duplica en estéreo si toca.
+                    val seq = FloatArray(silenceN + burstN)
+                    burst.copyInto(seq, silenceN)
+                    MeasurementOutput.writeMonoSequence(opened, seq) { isActive }
                 }
                 var got = 0
                 var readsSinceCheck = 0
@@ -259,16 +241,22 @@ object Rt60Measurement {
                     }
                 }
                 if (micStatus.reanchorCount > 0) Log.i(TAG, "RT60: mic re-anclado ${micStatus.reanchorCount} veces")
-                writer.join()
+                writer?.join()
                 if (got < totalN) return@withContext Outcome.Failure("La grabación se interrumpió")
             } catch (t: Throwable) {
+                if (t is kotlin.coroutines.cancellation.CancellationException) throw t
                 Log.w(TAG, "RT60 falló: ${t.message}")
-                return@withContext Outcome.Failure("Error de audio: ${t.message}")
+                return@withContext Outcome.Failure("No se pudo medir: revisa el DAC, el volumen y repite en silencio")
             } finally {
                 runCatching { recorder?.stop() }
                 runCatching { recorder?.release() }
+                // FIX 2.5.543 — esperar al escritor antes de liberar.
                 runCatching { track?.stop() }
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    writer?.let { it.cancel(); it.join() }
+                }
                 runCatching { track?.release() }
+                MeasurementOutput.releaseSensorPause(context)
             }
             val burstEnd = ((SILENCE_S + BURST_S) * SAMPLE_RATE).toInt()
             Outcome.Success(computeRt60(rec, burstEnd))

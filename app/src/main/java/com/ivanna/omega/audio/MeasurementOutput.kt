@@ -1,5 +1,6 @@
 package com.ivanna.omega.audio
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
@@ -51,6 +52,67 @@ object MeasurementOutput {
             type == AudioDeviceInfo.TYPE_USB_ACCESSORY
 
     class Opened(val track: AudioTrack, val spec: Spec, val deviceName: String?)
+
+    /**
+     * FIX 2.5.543 — CAUSA RAÍZ de que Medir sala siguiera fallando en la 542
+     * con "Unable to retrieve AudioTrack pointer for write()":
+     * el sensor acústico (RealAcousticSensor, encendido por defecto) tiene
+     * el micrófono UNPROCESSED ocupado en continuo. El barrido Genezi y la
+     * comprobación stock-vs-magistral SÍ lo paran antes de medir (por eso
+     * el barrido salía listo: latencia 180/290 ms en la captura de Esse
+     * 2026-12-12 08:42), pero Medir sala y la calibración multipunto NO.
+     * La segunda captura nacía en ceros, la sonda de micrófono vivo
+     * abortaba a los 0.5 s y el finally liberaba la pista MIENTRAS el hilo
+     * escritor seguía escribiendo: ese write sobre pista liberada truena
+     * con el mensaje en inglés y tapaba el motivo real.
+     * Ahora TODA medición pausa el sensor al entrar y lo reanuda al salir
+     * (con contador para sesiones anidadas: validación → barrido/sala).
+     * Si el sensor ya estaba parado (la UI lo paró), no se reanuda aquí.
+     */
+    class SensorPauseGate {
+        private var depth = 0
+        private var wasRunning = false
+        /** true si hay que parar el sensor ahora. */
+        @Synchronized fun acquire(running: Boolean): Boolean {
+            if (depth == 0) wasRunning = running
+            depth++
+            return depth == 1 && wasRunning
+        }
+        /** true si hay que reanudar el sensor ahora. */
+        @Synchronized fun release(): Boolean {
+            if (depth > 0) depth--
+            return depth == 0 && wasRunning
+        }
+    }
+
+    private val sensorGate = SensorPauseGate()
+
+    fun acquireSensorPause() {
+        if (sensorGate.acquire(RealAcousticSensor.isRunning)) {
+            Log.i(TAG, "sensor acústico pausado para medir (tenía el micrófono ocupado)")
+            runCatching { RealAcousticSensor.stop() }
+        }
+    }
+
+    fun releaseSensorPause(context: Context) {
+        if (sensorGate.release()) {
+            Log.i(TAG, "sensor acústico reanudado tras medir")
+            runCatching { RealAcousticSensor.start(context.applicationContext) }
+        }
+    }
+
+    /** Arranca la pista y comprueba que quedó sonando; false si nació muerta. */
+    fun playChecked(opened: Opened): Boolean {
+        val track = opened.track
+        if (track.state != AudioTrack.STATE_INITIALIZED) return false
+        return try {
+            track.play()
+            track.playState == AudioTrack.PLAYSTATE_PLAYING
+        } catch (t: Throwable) {
+            Log.w(TAG, "play falló: ${t.message}")
+            false
+        }
+    }
 
     /**
      * Abre la primera pista que quede INICIALIZADA. Devuelve null si ningún
@@ -113,6 +175,20 @@ object MeasurementOutput {
         val track = opened.track
         val spec = opened.spec
         if (track.state != AudioTrack.STATE_INITIALIZED) return false
+        // FIX 2.5.543 — un write sobre pista liberada/invalidada truena con
+        // IllegalStateException en inglés; aquí se convierte en false y el
+        // llamador dice el motivo en simple. Nunca sale la excepción.
+        return try {
+            writeMonoSequenceInner(opened, seq, isActive)
+        } catch (t: IllegalStateException) {
+            Log.w(TAG, "write sobre pista muerta: ${t.message}")
+            false
+        }
+    }
+
+    private fun writeMonoSequenceInner(opened: Opened, seq: FloatArray, isActive: () -> Boolean): Boolean {
+        val track = opened.track
+        val spec = opened.spec
         val chunkFrames = 4800
         var off = 0
         while (off < seq.size && isActive()) {

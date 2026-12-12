@@ -1,3 +1,14 @@
+# v2.5.543 (833) - 2026-12-12 — MEDIR SALA: EL SENSOR TENÍA EL MICRÓFONO OCUPADO (CAPTURA DE ESSE)
+
+Esse probó la 542 y Medir sala seguía fallando con el mensaje en inglés "Unable to retrieve AudioTrack pointer for write()".
+
+- **CAUSA RAÍZ.** El sensor acústico, encendido por defecto, tiene el micrófono ocupado en continuo. El barrido Genezi y la comprobación stock-vs-magistral sí lo paran antes de medir (por eso el barrido salía listo en la misma captura: latencia 180/290 ms), pero Medir sala y la calibración multipunto no. La captura de la medición nacía en ceros, la sonda abortaba a los 0.5 s y al salir se liberaba la pista mientras el escritor seguía escribiendo: ese choque era el mensaje en inglés, y tapaba el motivo real.
+- **ARREGLO EN TODAS LAS RUTAS.** Toda medición (sala rápida, ciclo comprobado, barrido Genezi, multipunto 3/5/9 y comprobación) pausa el sensor al entrar y lo reanuda al salir, con contador para sesiones anidadas. Si la pantalla ya lo paró, no se toca.
+- **SIN CHOQUE AL SALIR.** Antes de liberar la pista se espera a que el escritor termine, en las tres rutas; un write sobre pista muerta ya no truena, se convierte en fallo dicho en simple. También se comprueba que la pista quedó sonando antes de escribir.
+- **MENSAJES EN SIMPLE.** Fuera el inglés técnico de la pantalla de medición y del barrido: ahora dice qué pasó y qué hacer.
+- **SIN VERIFICAR EN TELÉFONO.** Falta la prueba de Esse: instala la 543, DAC + Genezi, Medir sala. Si mide, la nota de sala y su veredicto de escucha mandan.
+- **BUMP DE VERSION.** Los cinco lugares pasan de 2.5.542 (832) a **2.5.543 (833)**. Push directo a main por orden de Esse (sin ramas).
+
 # v2.5.542 (832) - 2026-12-12 — MEDICIÓN MULTIPUNTO, NOTA DE SALA Y CHEQUEO DE CABLES (ORDEN DE ESSE)
 
 Ideas tipo RoomCurve llevadas a IVANNA con código propio (RoomCurve es GPL-3.0; no se copió código).

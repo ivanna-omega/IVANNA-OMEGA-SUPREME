@@ -19,6 +19,9 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -92,6 +95,10 @@ object RoomMeasurement {
 
         var recorder: AudioRecord? = null
         var track: AudioTrack? = null
+        var writer: Job? = null
+        // FIX 2.5.543 — pausar el sensor que tiene el micrófono ocupado
+        // (ver MeasurementOutput.SensorPauseGate); se reanuda en el finally.
+        MeasurementOutput.acquireSensorPause()
         try {
             recorder = try {
                 AudioRecord(MediaRecorder.AudioSource.UNPROCESSED, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
@@ -177,7 +184,8 @@ object RoomMeasurement {
                 }
                 MicRouteAnchor.drainPendingInput(rcd)
             }
-            trk.play()
+            if (!MeasurementOutput.playChecked(opened))
+                return@withContext Outcome.Failure("La salida de audio no arrancó para medir: revisa el DAC y el volumen, y repite")
             // Segunda confirmación: al arrancar la pista la ruta se
             // (re)decide — la salida al DAC puede llevarse la entrada al
             // USB justo cuando va a sonar la ráfaga.
@@ -199,7 +207,7 @@ object RoomMeasurement {
                 }
                 MicRouteAnchor.drainPendingInput(rcd)
             }
-            val writer = launch {
+            writer = launch {
                 MeasurementOutput.writeMonoSequence(opened, seq) { isActive }
             }
             var got = 0
@@ -244,7 +252,7 @@ object RoomMeasurement {
                 }
             }
             if (micStatus.reanchorCount > 0) Log.i(TAG, "medición: mic re-anclado ${micStatus.reanchorCount} veces")
-            writer.join()
+            writer?.join()
             if (got < rec.size) return@withContext Outcome.Failure("La grabación se interrumpió")
         } catch (t: Throwable) {
             // Hallazgo app 513 (H8): tragar CancellationException rompe la
@@ -252,10 +260,16 @@ object RoomMeasurement {
             // Failure en vez de cancelarse). Se re-lanza.
             if (t is kotlin.coroutines.cancellation.CancellationException) throw t
             Log.w(TAG, "medición falló: ${t.message}")
-            return@withContext Outcome.Failure("Error de audio: ${t.message}")
+            return@withContext Outcome.Failure("No se pudo medir: revisa el DAC, el volumen y repite en silencio")
         } finally {
             runCatching { recorder?.stop() }; runCatching { recorder?.release() }
-            runCatching { track?.stop() }; runCatching { track?.release() }
+            // FIX 2.5.543 — parar la pista y ESPERAR al escritor antes de
+            // liberarla: liberar con el escritor escribiendo tronaba con
+            // el mensaje en inglés y tapaba el motivo real del fallo.
+            runCatching { track?.stop() }
+            withContext(NonCancellable) { writer?.cancelAndJoin() }
+            runCatching { track?.release() }
+            MeasurementOutput.releaseSensorPause(context)
         }
         analyze(rec)
     }
@@ -293,6 +307,24 @@ object RoomMeasurement {
      * Ejecutar desde una corrutina de trabajo; cada transacción puede durar hasta ~70 s.
      */
     suspend fun runVerified(
+        context: Context,
+        previousGains: FloatArray?,
+        previousEnabled: Boolean,
+        applyCorrection: (FloatArray?, Boolean) -> Unit,
+        onProgress: (Float) -> Unit
+    ): VerifiedOutcome {
+        // FIX 2.5.543 — sensor pausado durante TODO el ciclo (las dos
+        // mediciones); la guarda interna de run() es anidada y no lo
+        // reanuda entre una y otra.
+        MeasurementOutput.acquireSensorPause()
+        try {
+            return runVerifiedInner(context, previousGains, previousEnabled, applyCorrection, onProgress)
+        } finally {
+            MeasurementOutput.releaseSensorPause(context)
+        }
+    }
+
+    private suspend fun runVerifiedInner(
         context: Context,
         previousGains: FloatArray?,
         previousEnabled: Boolean,
