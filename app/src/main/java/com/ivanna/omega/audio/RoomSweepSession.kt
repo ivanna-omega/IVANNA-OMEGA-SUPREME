@@ -162,6 +162,7 @@ object RoomSweepSession {
             -1.6f, 1.0f
         )
         return when {
+            count <= 3 -> listOf(seat, left, right)
             count <= 5 -> listOf(seat, left, right, front, back)
             count <= 7 -> listOf(seat, left, right, front, back, standing, backLeft)
             else -> listOf(seat, left, right, front, back, standing, backLeft, frontRight, corner)
@@ -238,8 +239,8 @@ object RoomSweepSession {
         activeJob = coroutineContext[Job]
         suspend fun emit(p: Phase) = withContext(Dispatchers.Main) { onPhase(p) }
         try {
-            if (points.size < 4 || points.size > 9) {
-                val r = "Hacen falta entre 4 y 9 puntos para medir la sala con holdout."
+            if (points.size < 3 || points.size > 9) {
+                val r = "Elige entre 3 y 9 lugares para medir tu sala."
                 emit(Phase.Failed(r))
                 return@withContext SweepResult(0, "", 0, 0, 0f, 0f, 0f, false, false, false, false, r)
             }
@@ -604,7 +605,10 @@ object RoomSweepSession {
         var maxLevel = 0f
         val env = ArrayList<Float>()
         var p = 0
-        while (p + win <= rec.size - s2n(0.3f)) {
+        // FIX 2.5.542 — misma ventana acotada que RoomMeasurement: buscar
+        // en toda la grabación inventaba latencias absurdas (7150 ms).
+        val burstSearchEnd = min(rec.size - s2n(0.3f), s2n(SILENCE_S + BURST_S + TAIL_S))
+        while (p + win <= burstSearchEnd) {
             val seg = rec.copyOfRange(p, p + win)
             val a = IvannaNativeLib.nativeRoomLockIn(seg, seg.size, SAMPLE_RATE, 1000f)
             env.add(a); maxLevel = max(maxLevel, a)
@@ -716,7 +720,7 @@ object RoomSweepSession {
         // Holdout: puntos guardados para validar (no entran en el ajuste).
         val holdoutIdx = when {
             n >= 5 -> setOf(1, n - 2)
-            n == 4 -> setOf(1)
+            n >= 3 -> setOf(1)
             else -> emptySet()
         }
         val fit = analyses.filter { it.v.take.pointIndex !in holdoutIdx }
@@ -851,10 +855,24 @@ object RoomSweepSession {
             .putBoolean("installed", installed)
             .apply()
 
+        // Chequeo de cables/lados (2.5.542): nivel por bocina en los
+        // puntos laterales; si el lado contrario suena más fuerte en
+        // ambos lados, los cables L/R están cruzados.
+        val sideTakes = points.indices.mapNotNull { idx ->
+            val hi = analyses.filter { it.v.take.pointIndex == idx && it.v.take.levelName == "alto" }
+            val l = hi.firstOrNull { it.v.take.speaker == Speaker.LEFT }?.v?.peakDbfsOverall
+            val r = hi.firstOrNull { it.v.take.speaker == Speaker.RIGHT }?.v?.peakDbfsOverall
+            if (l != null && r != null) SpeakerSideCheck.Take(points[idx].xM, l, r) else null
+        }
+        val sideMessage = SpeakerSideCheck.message(SpeakerSideCheck.verdict(sideTakes))
+        // Nota de sala 0-100 desde el error de comprobación + historial.
+        val roomScore = RoomScore.scoreFromErrorDb(holdoutErr)
+        RoomScore.record(context, roomScore, roomScore, n)
         val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date())
         val message = buildString {
             append("Medición del $stamp: $n puntos, perfil N$effectiveLevel medido (antes APROX). ")
-            append("Error de holdout %.1f dB. ".format(Locale.ROOT, holdoutErr))
+            append("Nota de tu sala: $roomScore de 100 (${RoomScore.label(roomScore)}), medida en $n lugares y promediada. ")
+            if (sideMessage != null) append("$sideMessage ")
             append("Confianza de trayectoria %.2f. ".format(Locale.ROOT, trajectoryConfidence))
             if (orbitOpen) append("ORBIT abierto. ") else append("ORBIT aún cerrado (confianza < 0.65). ")
             if (boostOpen) append("Refuerzo abierto hasta %.1f dB. ".format(Locale.ROOT, headroomMin))

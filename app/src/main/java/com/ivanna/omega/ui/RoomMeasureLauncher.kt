@@ -120,7 +120,7 @@ class RoomMeasureLauncher internal constructor(
                         // alimenta a Φ de inmediato (CALIBRADO), sin esperar
                         // a reconectar el DAC.
                         runCatching { AudioRouteManager.syncDacCalibratedProfile() }
-                        status = "Medición lista y comprobada: tu sala quedó corregida."
+                        status = "Medición lista y comprobada con la corrección puesta. Nota de tu sala: ${out.scoreBefore} → ${out.scoreAfter} de 100."
                     }
                     is RoomMeasurement.VerifiedOutcome.Failure -> {
                         applyRoom(prevGains, prevEnabled)

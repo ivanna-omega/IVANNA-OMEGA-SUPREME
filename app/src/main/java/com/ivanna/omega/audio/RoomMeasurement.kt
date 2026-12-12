@@ -263,7 +263,8 @@ object RoomMeasurement {
 
     sealed class VerifiedOutcome {
         data class Success(val gainsDb: FloatArray, val latencyMs: Int, val beforeErrorDb: Float,
-                           val afterErrorDb: Float, val decisionId: Long) : VerifiedOutcome()
+                           val afterErrorDb: Float, val decisionId: Long,
+                           val scoreBefore: Int = 0, val scoreAfter: Int = 0) : VerifiedOutcome()
         data class Failure(val reason: String, val rolledBack: Boolean, val decisionId: Long) : VerifiedOutcome()
     }
 
@@ -355,7 +356,13 @@ object RoomMeasurement {
             return VerifiedOutcome.Failure(reason, true, id)
         }
         auditDecision(context, id, "COMMITTED", "verified_improvement", beforeError, afterError, false)
-        return VerifiedOutcome.Success(baseline.gainsDb, baseline.latencyMs, beforeError, afterError, id)
+        // Nota de sala 0-100 antes/después + historial (2.5.542). La
+        // verificación ya mide con la corrección aplicada: esa segunda
+        // medición es la que da la nota final.
+        val scoreBefore = RoomScore.scoreFromErrorDb(beforeError)
+        val scoreAfter = RoomScore.scoreFromErrorDb(afterError)
+        RoomScore.record(context, scoreBefore, scoreAfter, 1)
+        return VerifiedOutcome.Success(baseline.gainsDb, baseline.latencyMs, beforeError, afterError, id, scoreBefore, scoreAfter)
     }
 
     /** RMS residual from the 250 Hz–2 kHz reference, only reliable points between 50 Hz and 6 kHz. */

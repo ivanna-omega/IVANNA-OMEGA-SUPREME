@@ -1,3 +1,15 @@
+# v2.5.542 (832) - 2026-12-12 — MEDICIÓN MULTIPUNTO, NOTA DE SALA Y CHEQUEO DE CABLES (ORDEN DE ESSE)
+
+Ideas tipo RoomCurve llevadas a IVANNA con código propio (RoomCurve es GPL-3.0; no se copió código).
+
+- **MEDICIÓN EN VARIOS LUGARES, A ELEGIR.** La calibración guiada ahora deja elegir 3, 5 o 9 lugares con el teléfono (antes 5 fijos); promedia los lugares y guarda uno o dos para comprobar el ajuste sin usarlos en el cálculo.
+- **NOTA DE TU SALA 0-100 CON HISTORIAL.** Cada medición deja nota antes/después (desde el error tonal medido) y queda guardada en el historial del teléfono (últimas 20) para comparar cómo va tu sala.
+- **CHEQUEO DE CABLES CRUZADOS.** Con los lugares laterales se revisa que la bocina izquierda suene más fuerte a la izquierda y la derecha a la derecha; si pasa al revés en ambos lados, avisa en simple que los cables L/R parecen cruzados.
+- **COMPROBACIÓN YA CORREGIDO.** La medición rápida ya medía una segunda vez con la corrección puesta y revertía si no mejoraba; ahora esa comprobación da la nota final y se dice en simple.
+- **INCLUYE 540+541.** Salida de medición estéreo con DAC preferido, latencia falsa corregida y mensajes en simple. La 542 es la que se instala.
+- **SIN VERIFICAR EN TELÉFONO.** Falta la prueba de Esse con DAC + Genezi. Siguiente paso si hace falta: historial visible en pantalla con gráfica (hoy la nota se dice al terminar y el historial queda guardado).
+- **BUMP DE VERSION.** Los cinco lugares pasan de 2.5.541 (831) a **2.5.542 (832)**. Push directo a main por orden de Esse (sin ramas).
+
 # v2.5.541 (831) - 2026-12-12 — LATENCIA FALSA DE LA MEDICIÓN CORREGIDA (ORDEN DE ESSE)
 
 - **LATENCIA FALSA 7150 ms CORREGIDA.** Con el DAC conectado la comprobación reportaba "Latencia fuera de rango (7150 ms)" y revertía. Causa: la señal de prueba se buscaba en toda la grabación; si llegaba débil por el DAC, el máximo salía de un tono tardío y la latencia calculada era absurda. Ahora se busca solo en su ventana posible (silencio + señal + margen); si no llega ahí, se dice en simple que no llegó a tiempo.

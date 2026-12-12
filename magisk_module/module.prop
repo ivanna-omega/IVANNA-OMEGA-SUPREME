@@ -1,7 +1,7 @@
 id=ivanna_omega_supreme
 name=IVANNA OMEGA SUPREME
-version=v2.5.541
-versionCode=831
+version=v2.5.542
+versionCode=832
 author=Luis Uriel Pimentel Pérez (Gore TNS)
-description=Motor perceptual de audio para Android 13+ (v2.5.541): ORBE + HOLOS + Φ + Volterra. Una nueva forma de escuchar. Historial completo en CHANGELOG.md.
+description=Motor perceptual de audio para Android 13+ (v2.5.542): ORBE + HOLOS + Φ + Volterra. Una nueva forma de escuchar. Historial completo en CHANGELOG.md.
 updateJson=https://raw.githubusercontent.com/ivanna-omega/IVANNA-OMEGA-SUPREME/main/magisk_module/update.json

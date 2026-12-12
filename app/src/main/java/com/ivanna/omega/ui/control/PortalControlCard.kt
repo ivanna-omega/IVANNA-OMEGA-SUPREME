@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -734,6 +735,7 @@ fun PortalControlCard(
     // 2.5.531 (frente 10, control 31): fase de la sesión de barrido.
     val sweepScope = rememberCoroutineScope()
     var sweepPhase by remember { mutableStateOf<RoomSweepSession.Phase>(RoomSweepSession.Phase.Idle) }
+    var sweepPoints by remember { mutableStateOf(5) }
 
     // Lee telemetría HCR + id del perfil cargado (una sola lectura).
     fun readTelemetry(): HcrTelemetryUi = runCatching {
@@ -1298,15 +1300,33 @@ fun PortalControlCard(
             when (val phase = sweepPhase) {
                 is RoomSweepSession.Phase.Idle -> {
                     Text(
-                        text = "La sesión mide tu sala con barridos por altavoz (volumen moderado). " +
-                            "Son 5 puntos: asiento, lados, delante y detrás. Tarda unos 15 minutos, " +
-                            "en silencio, y te va guiando punto por punto. Genezi en flat, sub ON, surround OFF.",
+                        text = "La sesión mide tu sala con barridos por bocina (volumen moderado), " +
+                            "en silencio, guiándote lugar por lugar con el teléfono. Al final promedia " +
+                            "los lugares, te da la nota de tu sala y revisa que los cables izquierdo y " +
+                            "derecho no estén cruzados. Genezi en flat, sub ON, surround OFF.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        text = "¿En cuántos lugares mido? Más lugares, mejor promedio.",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    Row {
+                        for (n in listOf(3, 5, 9)) {
+                            if (sweepPoints == n) {
+                                Button(onClick = { sweepPoints = n }) { Text("$n lugares") }
+                            } else {
+                                OutlinedButton(onClick = { sweepPoints = n }) { Text("$n lugares") }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                    }
                     Button(onClick = {
                         sweepScope.launch {
-                            RoomSweepSession.run(context) { p -> sweepPhase = p }
+                            RoomSweepSession.run(
+                                context,
+                                RoomSweepSession.defaultPoints(sweepPoints)
+                            ) { p -> sweepPhase = p }
                         }
                     }) {
                         Text("INICIAR CALIBRACIÓN")
