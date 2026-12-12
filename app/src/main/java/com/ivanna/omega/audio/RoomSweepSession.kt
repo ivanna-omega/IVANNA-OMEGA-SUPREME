@@ -478,6 +478,16 @@ object RoomSweepSession {
                 .setBufferSizeInBytes(max(minTrk * 2, SAMPLE_RATE * 2))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
+            // FIX 2.5.540 — comprobar que la pista nació viva y fijar el
+            // DAC USB como salida preferida; sin esto el primer write
+            // tronaba con el DAC conectado.
+            if (trk.state != AudioTrack.STATE_INITIALIZED) {
+                runCatching { trk.release() }
+                return@withContext TakeResult.Fail("No se pudo abrir la salida de audio para medir (ni por el DAC ni por la bocina)")
+            }
+            am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                ?.firstOrNull { it.isSink && MeasurementOutput.isUsbOutputType(it.type) }
+                ?.let { usb -> runCatching { trk.setPreferredDevice(usb) } }
             track = trk
             rcd.startRecording()
             if (micPort != null) {

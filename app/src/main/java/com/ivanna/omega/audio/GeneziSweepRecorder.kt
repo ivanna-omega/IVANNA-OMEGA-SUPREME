@@ -187,8 +187,7 @@ object GeneziSweepRecorder {
         val seq = buildSequence(ess)
         val rec = FloatArray(seq.size + s2n(TAIL_S))
         val minRec = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT)
-        val minTrk = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
-        if (minRec <= 0 || minTrk <= 0) return@withContext LevelResult.Fail("Este teléfono no admite la medición (formato de audio)")
+        if (minRec <= 0) return@withContext LevelResult.Fail("Este teléfono no admite la medición (formato de audio)")
 
         var recorder: AudioRecord? = null
         var track: AudioTrack? = null
@@ -240,17 +239,12 @@ object GeneziSweepRecorder {
                 }
             }
 
-            val trk: AudioTrack = AudioTrack.Builder()
-                .setAudioAttributes(AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                .setAudioFormat(AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                    .setSampleRate(SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setBufferSizeInBytes(max(minTrk * 2, SAMPLE_RATE * 2))
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
+            // FIX 2.5.540 — salida estéreo primero con estado comprobado y
+            // DAC USB como preferida (MeasurementOutput). La pista mono sin
+            // comprobar nacía muerta con el DAC y tronaba en el primer write.
+            val opened = MeasurementOutput.open(am, SAMPLE_RATE)
+                ?: return@withContext LevelResult.Fail("No se pudo abrir la salida de audio para medir (ni por el DAC ni por la bocina)")
+            val trk: AudioTrack = opened.track
             track = trk
             rcd.startRecording()
             // FIX 2.5.531 — CONFIRMAR la ruta ANTES de sonar (MicRouteAnchor).
@@ -311,12 +305,7 @@ object GeneziSweepRecorder {
                 MicRouteAnchor.drainPendingInput(rcd)
             }
             val writer = launch {
-                var off = 0
-                while (off < seq.size && isActive) {
-                    val n = trk.write(seq, off, min(4800, seq.size - off), AudioTrack.WRITE_BLOCKING)
-                    if (n <= 0) break
-                    off += n
-                }
+                MeasurementOutput.writeMonoSequence(opened, seq) { isActive }
             }
             var got = 0
             var readsSinceCheck = 0

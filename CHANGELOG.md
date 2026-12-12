@@ -1,3 +1,10 @@
+# v2.5.540 (830) - 2026-12-12 — MEDICIÓN DE SALA CON DAC ARREGLADA (ORDEN DE ESSE)
+
+- **SALIDA DE MEDICIÓN ESTÉREO CON ESTADO COMPROBADO.** La medición de sala y el barrido Genezi creaban la pista de salida en mono y nunca comprobaban que hubiera quedado inicializada; con el DAC USB estéreo conectado la pista nacía muerta y el primer intento de escritura tronaba ("Unable to retrieve AudioTrack pointer for write()", captura de Esse 2026-12-12). Nuevo `MeasurementOutput`: estéreo primero duplicando el tono en ambos canales, respaldo escalonado de formato (float → PCM16 → mono), DAC USB como salida preferida explícita, pista muerta liberada y siguiente formato probado, mensaje simple si ninguna salida abre. El micrófono interno sigue anclado y confirmado como antes. `RoomSweepSession` también comprueba estado y fija el DAC preferido.
+- **PRUEBA NUEVA.** `MeasurementOutputTest`: orden estéreo-primero, máscaras/bytes por formato y tipos de salida USB.
+- **SIN VERIFICAR EN TELÉFONO.** Falta la prueba de Esse: Medir sala con DAC + Genezi. Hasta oírla/verla medir no se afirma que ya mide.
+- **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.539 (829) a **2.5.540 (830)**. Push directo a main por orden de Esse (sin ramas).
+
 # v2.5.539 (829) - 2026-12-12 — HUECOS USB DE RESONADA CERRADOS Y SUPERADOS (ORDEN DE ESSE)
 
 - **PERFILES POR DAC.** Cada DAC USB guarda su perfil por VID/PID/nombre: modo bit-perfect o procesado IVANNA, techo de sample rate, volumen, balance, pad de arranque 0-3000 ms, pausa en llamada y ORBE/HOLOS/sala propios de ese DAC (Resonada no liga el perfil al motor perceptual; IVANNA sí). Al conectar se carga y se aplica el techo y el volumen; el pad queda armado para el primer bloque.
