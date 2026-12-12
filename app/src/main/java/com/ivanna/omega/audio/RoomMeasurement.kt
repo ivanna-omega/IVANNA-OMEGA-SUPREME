@@ -306,14 +306,14 @@ object RoomMeasurement {
             is Outcome.Failure -> {
                 applyCorrection(previousGains, previousEnabled)
                 auditDecision(context, id, "ROLLED_BACK", "baseline:${result.reason}", rolledBack = true)
-                return VerifiedOutcome.Failure("baseline:${result.reason}", true, id)
+                return VerifiedOutcome.Failure(result.reason, true, id)
             }
         }
         val beforeError = profileError(baseline.levelsDb, baseline.snrDb)
         if (!beforeError.isFinite()) {
             applyCorrection(previousGains, previousEnabled)
             auditDecision(context, id, "ROLLED_BACK", "baseline_profile_unreliable", beforeDb = beforeError, rolledBack = true)
-            return VerifiedOutcome.Failure("baseline_profile_unreliable", true, id)
+            return VerifiedOutcome.Failure("La primera medición no salió confiable: repite en silencio, con el teléfono donde te sientas", true, id)
         }
         val measuredEvidence = baseline.levelsDb.size == POINTS &&
             baseline.snrDb.size == POINTS && beforeError.isFinite() &&
@@ -333,7 +333,7 @@ object RoomMeasurement {
             applyCorrection(previousGains, previousEnabled)
             val reason = "safmus_room_gate:${roomGate.reason}"
             auditDecision(context, id, "ROLLED_BACK", reason, beforeDb = beforeError, rolledBack = true)
-            return VerifiedOutcome.Failure(reason, true, id)
+            return VerifiedOutcome.Failure("La corrección propuesta no pasó la revisión de seguridad: no se aplicó nada", true, id)
         }
         applyCorrection(baseline.gainsDb, true)
         kotlinx.coroutines.delay(800)
@@ -342,15 +342,15 @@ object RoomMeasurement {
             is Outcome.Failure -> {
                 applyCorrection(previousGains, previousEnabled)
                 auditDecision(context, id, "ROLLED_BACK", "verification:${result.reason}", beforeDb = beforeError, rolledBack = true)
-                return VerifiedOutcome.Failure("verification:${result.reason}", true, id)
+                return VerifiedOutcome.Failure("Al comprobar la corrección, la segunda medición falló: ${result.reason}", true, id)
             }
         }
         val afterError = profileError(verified.levelsDb, verified.snrDb)
         // Reject unstable/weak measurements and revert if the measured profile did not improve.
         if (!afterError.isFinite() || beforeError - afterError < 0.25f) {
             applyCorrection(previousGains, previousEnabled)
-            val reason = if (!afterError.isFinite()) "verification_profile_unreliable"
-                else "no_verified_improvement: before=${"%.2f".format(java.util.Locale.ROOT, beforeError)}dB after=${"%.2f".format(java.util.Locale.ROOT, afterError)}dB"
+            val reason = if (!afterError.isFinite()) "La comprobación no salió confiable: repite en silencio"
+                else "La corrección no mejoró tu sala al comprobarla, así que dejé todo como estaba"
             auditDecision(context, id, "ROLLED_BACK", reason, beforeError, afterError, true)
             return VerifiedOutcome.Failure(reason, true, id)
         }
@@ -394,7 +394,14 @@ object RoomMeasurement {
         var maxLevel = 0f
         val env = ArrayList<Float>()
         var p = 0
-        while (p + win <= rec.size - s2n(0.3f)) {
+        // FIX 2.5.540 — la ráfaga se busca SOLO en su ventana posible
+        // (silencio + ráfaga + margen de latencia). Antes se buscaba en
+        // toda la grabación: si la ráfaga llegaba débil por el DAC, el
+        // máximo salía de un tono tardío y la "latencia" daba absurdos
+        // como 7150 ms (captura de Esse 2026-12-12), revirtiendo una
+        // medición que pudo ser buena.
+        val burstSearchEnd = min(rec.size - s2n(0.3f), s2n(SILENCE_S + BURST_S + TAIL_S))
+        while (p + win <= burstSearchEnd) {
             val seg = rec.copyOfRange(p, p + win)
             val a = IvannaNativeLib.nativeRoomLockIn(seg, seg.size, SAMPLE_RATE, 1000f)
             env.add(a); maxLevel = max(maxLevel, a)
@@ -426,7 +433,7 @@ object RoomMeasurement {
         val onset = onsetIdx * hop                         // muestra de la grabación donde empieza la ráfaga
         val shift = onset - s2n(SILENCE_S)                 // retardo salida→micrófono (latencia real + sala)
         val latencyMs = (shift * 1000L / SAMPLE_RATE).toInt()
-        if (shift < -s2n(0.05f) || shift > s2n(TAIL_S)) return Outcome.Failure("Latencia fuera de rango ($latencyMs ms)")
+        if (shift < -s2n(0.05f) || shift > s2n(TAIL_S)) return Outcome.Failure("La señal de prueba no llegó a tiempo por la salida: revisa el DAC y el volumen, y repite")
 
         // 2) Piso de ruido por frecuencia y nivel de cada tono (ventana estable 0.3–0.8 s)
         val levels = FloatArray(POINTS); val snr = FloatArray(POINTS)

@@ -279,11 +279,11 @@ fun ControlTabScreen(
                         validationStatus = "Validación lista en Download (${out.file}): ${out.summary}"
                     }
                     is com.ivanna.omega.audio.ValidationReport.Outcome.Failure -> {
-                        validationStatus = "Validación fallida: ${out.reason}"
+                        validationStatus = "La comprobación no se pudo completar: ${out.reason}"
                     }
                 }
             } catch (t: Throwable) {
-                validationStatus = "Validación fallida: ${t.message ?: "error desconocido"}"
+                validationStatus = "La comprobación no se pudo completar. Inténtalo otra vez en silencio."
             } finally {
                 dsp.value = prevDsp; dsp.value.pushToNative()
                 applyRoom(prevRoomGains, prevRoomEnabled)

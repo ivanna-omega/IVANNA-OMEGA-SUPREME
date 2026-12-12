@@ -1,3 +1,11 @@
+# v2.5.541 (831) - 2026-12-12 — LATENCIA FALSA DE LA MEDICIÓN CORREGIDA (ORDEN DE ESSE)
+
+- **LATENCIA FALSA 7150 ms CORREGIDA.** Con el DAC conectado la comprobación reportaba "Latencia fuera de rango (7150 ms)" y revertía. Causa: la señal de prueba se buscaba en toda la grabación; si llegaba débil por el DAC, el máximo salía de un tono tardío y la latencia calculada era absurda. Ahora se busca solo en su ventana posible (silencio + señal + margen); si no llega ahí, se dice en simple que no llegó a tiempo.
+- **MENSAJES EN SIMPLE.** Fuera "verification:", "decisión #", "Validación fallida" y códigos de la pantalla de medición: ahora dice qué pasó y qué hacer, en palabras de cualquier persona. La auditoría interna conserva su registro.
+- **INCLUYE LA 540.** Salida de medición estéreo con estado comprobado y DAC USB preferido. La 541 es la que se instala.
+- **SIN VERIFICAR EN TELÉFONO.** Falta la prueba de Esse: Medir sala con DAC + Genezi.
+- **BUMP DE VERSION.** Los cinco lugares pasan de 2.5.540 (830) a **2.5.541 (831)**. Push directo a main por orden de Esse (sin ramas).
+
 # v2.5.540 (830) - 2026-12-12 — MEDICIÓN DE SALA CON DAC ARREGLADA (ORDEN DE ESSE)
 
 - **SALIDA DE MEDICIÓN ESTÉREO CON ESTADO COMPROBADO.** La medición de sala y el barrido Genezi creaban la pista de salida en mono y nunca comprobaban que hubiera quedado inicializada; con el DAC USB estéreo conectado la pista nacía muerta y el primer intento de escritura tronaba ("Unable to retrieve AudioTrack pointer for write()", captura de Esse 2026-12-12). Nuevo `MeasurementOutput`: estéreo primero duplicando el tono en ambos canales, respaldo escalonado de formato (float → PCM16 → mono), DAC USB como salida preferida explícita, pista muerta liberada y siguiente formato probado, mensaje simple si ninguna salida abre. El micrófono interno sigue anclado y confirmado como antes. `RoomSweepSession` también comprueba estado y fija el DAC preferido.

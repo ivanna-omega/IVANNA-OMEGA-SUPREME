@@ -120,11 +120,11 @@ class RoomMeasureLauncher internal constructor(
                         // alimenta a Φ de inmediato (CALIBRADO), sin esperar
                         // a reconectar el DAC.
                         runCatching { AudioRouteManager.syncDacCalibratedProfile() }
-                        status = "Verificado · error tonal ${"%.2f".format(Locale.ROOT, out.beforeErrorDb)} → ${"%.2f".format(Locale.ROOT, out.afterErrorDb)} dB · decisión #${out.decisionId}"
+                        status = "Medición lista y comprobada: tu sala quedó corregida."
                     }
                     is RoomMeasurement.VerifiedOutcome.Failure -> {
                         applyRoom(prevGains, prevEnabled)
-                        status = "Reversión automática · ${out.reason} · decisión #${out.decisionId}"
+                        status = "No se pudo completar la medición y dejé tu perfil como estaba. ${out.reason}"
                     }
                 }
             } catch (t: Throwable) {
