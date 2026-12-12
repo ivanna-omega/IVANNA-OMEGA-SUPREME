@@ -35,6 +35,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.LockSupport
+import com.ivanna.omega.audio.usb539.DacProfile539
+import com.ivanna.omega.audio.usb539.DacProfileStore539
+import com.ivanna.omega.audio.usb539.RouteSnapshot539
+import com.ivanna.omega.audio.usb539.UsbVolume539
+import com.ivanna.omega.audio.usb539.UsbVolumeResult539
 
 /**
  * Gestor de acceso USB OTG Directo para DACs de audio USB.
@@ -147,6 +152,16 @@ class UsbAudioProManager private constructor(context: Context) {
     // estereo por microtrama => ~85kHz de techo) recibia una configuracion
     // que fisicamente no cabe en su bus.
     @Volatile private var negotiatedSampleRate = 0
+    @Volatile var activeDacProfile539: DacProfile539? = null
+        private set
+    @Volatile var lastVolumeResult539: UsbVolumeResult539? = null
+        private set
+    @Volatile private var padUntilMs539: Long = 0L
+    fun padRemainingMs539(): Long = (padUntilMs539 - System.currentTimeMillis()).coerceAtLeast(0L)
+    fun routeInspectorText539(sourceRateHz: Int? = null, driftPpm: Double? = null): String {
+        val prof = activeDacProfile539
+        return RouteSnapshot539(sourceName = "Fuente", sourceSampleRateHz = sourceRateHz, sourceBits = 24, engineName = "IVANNA", engineSampleRateHz = negotiatedSampleRate.takeIf { it > 0 }, engineBits = 32, outputName = prof?.displayName?.ifBlank { "DAC USB" } ?: "DAC USB", outputSampleRateHz = negotiatedSampleRate.takeIf { it > 0 }, outputBits = 32, driftPpm = driftPpm, bufferFrames = RING_CAPACITY_FRAMES, processingActive = prof?.mode?.name == "IVANNA_PROCESSED", softwareVolumeDb = lastVolumeResult539?.softwareVolumeDb ?: 0f, balance = prof?.balance ?: 0f).renderSimpleText()
+    }
 
     // Buffer lock-free de triple buffering para evitar jitter del GC de Android
     private lateinit var ringBuffer: TripleBufferS32
@@ -219,7 +234,14 @@ class UsbAudioProManager private constructor(context: Context) {
                 if (audioEndpoint != null) break
             }
         }
-        negotiatedSampleRate = audioEndpoint?.let { negotiateSampleRate(it) } ?: 48000
+        val profile539 = runCatching { DacProfileStore539.fromContext(appContext).loadOrDefault(device.vendorId, device.productId, device.productName ?: device.deviceName) }.getOrNull()
+        activeDacProfile539 = profile539
+        negotiatedSampleRate = (audioEndpoint?.let { negotiateSampleRate(it) } ?: 48000).coerceAtMost(profile539?.maxSampleRateHz ?: MAX_SAMPLE_RATE)
+        padUntilMs539 = System.currentTimeMillis() + (profile539?.padMs ?: 0)
+        if (profile539 != null) {
+            lastVolumeResult539 = runCatching { UsbVolume539(appContext).trySetHardwareVolume(profile539.volumeDb, usbIsActiveRoute = true, nameHint = profile539.displayName) }.getOrNull()
+            Log.i(TAG, "Perfil DAC 539: modo=" + profile539.mode + " techo=" + profile539.maxSampleRateHz + " pad=" + profile539.padMs + "ms pausaLlamada=" + profile539.pauseOnCall + " ORBE=" + profile539.orbeAmount + " HOLOS=" + profile539.holosAmount + " sala=" + profile539.roomRt60Sec + "/" + profile539.roomSizeM + "/" + profile539.roomWet + " volumen=" + lastVolumeResult539?.status)
+        }
         runCatching { AudioPipeline.syncHardwareSampleRate(appContext) }
         runCatching { AudioRouteManager.refreshRoute() }
         Log.i(TAG, "DAC Tipo-C conectado en path unificado (${device.productName ?: device.deviceName}) " +

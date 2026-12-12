@@ -28,10 +28,12 @@ public:
                             // maestra SOFA-PCA (ver load()).
         UNSUPPORTED,        // Firma HDF5 OK pero formato fuera del alcance del
                             // lector mínimo (superbloque HDF5 v1/v3, layout
-                            // contiguo, datatype no-float...). HRIR reconstruido
+                            // v4, datatype no-float...). HRIR reconstruido
                             // desde la base maestra SOFA-PCA (fail-closed).
-                            // v0 SÍ se lee desde evol-hrtf (SOFA del módulo):
-                            // solo v1/v3 quedan fuera de alcance.
+                            // v0 SÍ se lee desde evol-hrtf (SOFA del módulo),
+                            // también con OHDR v2 (assets); layout v3
+                            // chunked/contiguo/compacto y SamplingRate
+                            // escalar o [1] se leen de verdad (2.5.539).
         PARSED_MEASURED,    // Data.IR + SourcePosition + Data.SamplingRate
                             // leídos DE VERDAD del archivo (lector HDF5 mínimo,
                             // v2.5.472 Fase 2 ítem D). hrtf() es el par frontal

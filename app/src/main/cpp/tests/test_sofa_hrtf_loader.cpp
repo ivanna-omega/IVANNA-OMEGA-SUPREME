@@ -16,6 +16,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -349,4 +350,177 @@ TEST(SofaMeasuredTest, LoadCachedMeasuredStaysMeasured) {
     EXPECT_TRUE(l.isMeasured());
     EXPECT_EQ(l.hrtf().left, left);
     EXPECT_EQ(l.numPositions(), 710u);
+}
+
+// ── 2.5.539: layout contiguo/compacto + SamplingRate escalar ───────────────
+// SOFA sintético mínimo (superbloque v0, OHDR v1) construido byte a byte:
+// Data.IR [2,2,4] y SourcePosition [2,3] en layout CONTIGUO (lo que escribe
+// h5py sin compresión) y Data.SamplingRate ESCALAR (ndims=0) en layout
+// COMPACTO inline. Antes: VALID_NOT_PARSED + PCA. Ahora: medido de verdad
+// y hrtfAt() selecciona por azimut desde el archivo.
+namespace {
+
+std::string writeSyntheticContiguousSofa(const fs::path& path,
+                                         uint64_t irDeclaredBytes) {
+    std::vector<uint8_t> b(8192, 0);
+    auto put16 = [&b](size_t off, uint16_t v) {
+        b[off] = static_cast<uint8_t>(v & 0xFFu);
+        b[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    };
+    auto put32 = [&b](size_t off, uint32_t v) {
+        for (int i = 0; i < 4; ++i)
+            b[off + static_cast<size_t>(i)] =
+                static_cast<uint8_t>((v >> (8 * i)) & 0xFFu);
+    };
+    auto put64 = [&b](size_t off, uint64_t v) {
+        for (int i = 0; i < 8; ++i)
+            b[off + static_cast<size_t>(i)] =
+                static_cast<uint8_t>((v >> (8 * i)) & 0xFFu);
+    };
+    auto putF = [&b](size_t off, float v) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        for (int i = 0; i < 4; ++i)
+            b[off + static_cast<size_t>(i)] =
+                static_cast<uint8_t>((bits >> (8 * i)) & 0xFFu);
+    };
+    auto putStr = [&b](size_t off, const char* s) {
+        for (size_t i = 0; s[i] != '\0'; ++i) b[off + i] = static_cast<uint8_t>(s[i]);
+    };
+    // Firma + superbloque v0 (offsz 8 en +13, raíz OHDR en 24+5*8=64).
+    const uint8_t sig[8] = {0x89, 'H', 'D', 'F', 0x0D, 0x0A, 0x1A, 0x0A};
+    for (int i = 0; i < 8; ++i) b[static_cast<size_t>(i)] = sig[i];
+    b[8] = 0;    // superbloque v0
+    b[13] = 8;   // tamaño de offsets
+    b[14] = 8;   // tamaño de longitudes
+    put64(64, 128);  // object header raíz en 128
+    // Raíz OHDR v1 en 128: un mensaje tabla de símbolos (0x11).
+    b[128] = 1;
+    put16(130, 1);          // nº mensajes
+    put32(136, 24);         // tamaño del bloque de mensajes
+    put16(144, 0x11);       // tipo
+    put16(146, 16);         // tamaño del cuerpo
+    put64(152, 256);        // B-tree en 256
+    put64(160, 512);        // heap local en 512
+    // B-tree v1 en 256: nivel 0, 1 usado, hijo = SNOD en 320.
+    putStr(256, "TREE");
+    b[261] = 0;             // nivel
+    put16(262, 1);          // usados
+    put64(280, 0);          // clave 0
+    put64(288, 320);        // hijo 0 (SNOD)
+    put64(296, 0);          // clave final
+    // SNOD en 320: 3 entradas de 40 B (nameOff, ohdr, resto a cero).
+    putStr(320, "SNOD");
+    put16(326, 3);
+    put64(328, 0);    put64(336, 1024);  // Data.IR
+    put64(368, 8);    put64(376, 1536);  // SourcePosition
+    put64(408, 24);   put64(416, 2048);  // Data.SamplingRate
+    // Heap local en 512: tamaño del segmento en +8, datos en +24 -> 640.
+    putStr(512, "HEAP");
+    put64(520, 128);
+    put64(536, 640);
+    putStr(640, "Data.IR");
+    putStr(648, "SourcePosition");
+    putStr(664, "Data.SamplingRate");
+    // Dataset OHDR v1: dataspace + datatype float32 + layout.
+    auto dataset = [&](size_t base, const std::vector<uint64_t>& dims,
+                       bool compact, uint64_t dataAddr, uint64_t dataBytes) {
+        b[base] = 1;
+        put16(base + 2, 3);
+        size_t q = base + 16;
+        auto msg = [&](uint16_t type, uint16_t bodySize) {
+            put16(q, type);
+            put16(q + 2, bodySize);
+            const size_t body = q + 8;
+            q += 8 + bodySize;
+            return body;
+        };
+        const uint16_t dspSize =
+            static_cast<uint16_t>(8 + dims.size() * 8);
+        const size_t dsp = msg(0x01, dspSize);
+        b[dsp] = 1;  // dataspace v1: dims en +8
+        b[dsp + 1] = static_cast<uint8_t>(dims.size());
+        for (size_t i = 0; i < dims.size(); ++i) put64(dsp + 8 + i * 8, dims[i]);
+        const size_t dt = msg(0x03, 8);
+        b[dt] = 0x10;  // clase float (1) en el nibble alto
+        put32(dt + 4, 4);
+        if (compact) {
+            const size_t lay = msg(0x08, 8);
+            b[lay] = 3;
+            b[lay + 1] = 0;  // compacto
+            put16(lay + 2, 4);
+            putF(lay + 4, 48000.0f);
+        } else {
+            const size_t lay = msg(0x08, 24);
+            b[lay] = 3;
+            b[lay + 1] = 1;  // contiguo
+            put64(lay + 2, dataAddr);
+            put64(lay + 10, dataBytes);
+        }
+        put32(base + 8, static_cast<uint32_t>(q - (base + 16)));
+    };
+    dataset(1024, {2, 2, 4}, false, 3072, irDeclaredBytes);
+    dataset(1536, {2, 3}, false, 3200, 24);
+    dataset(2048, {}, true, 0, 4);  // escalar compacto: 48000 Hz inline
+    // Datos contiguos: pos0 az0 L=1..4 R=5..8; pos1 az90 L=9..12 R=13..16.
+    for (int i = 0; i < 16; ++i)
+        putF(3072 + static_cast<size_t>(i) * 4, static_cast<float>(i + 1));
+    const float sp[6] = {0.0f, 0.0f, 1.0f, 90.0f, 0.0f, 1.0f};
+    for (int i = 0; i < 6; ++i) putF(3200 + static_cast<size_t>(i) * 4, sp[i]);
+    std::ofstream f(path, std::ios::binary);
+    f.write(reinterpret_cast<const char*>(b.data()),
+            static_cast<std::streamsize>(b.size()));
+    return path.string();
+}
+
+}  // namespace
+
+TEST_F(SofaLoaderTest, ContiguousCompactScalarSofaParsesAsMeasuredByAzimuth) {
+    const std::string p =
+        writeSyntheticContiguousSofa(dir_ / "synthetic.sofa", 64);
+    SofaHRTFLoader l;
+    ASSERT_TRUE(l.load(p));
+    EXPECT_EQ(l.lastStatus(), SofaHRTFLoader::Status::PARSED_MEASURED);
+    EXPECT_TRUE(l.isMeasured());
+    EXPECT_FALSE(l.isReconstructedFromMasterBasis());
+    EXPECT_EQ(l.numPositions(), 2u);
+    EXPECT_EQ(l.tapsPerEar(), 4u);
+    EXPECT_FLOAT_EQ(l.sampleRateHz(), 48000.0f);
+    Ivanna::HRTFIR front, side;
+    ASSERT_TRUE(l.hrtfAt(0.0f, 0.0f, front));
+    ASSERT_TRUE(l.hrtfAt(90.0f, 0.0f, side));
+    EXPECT_EQ(front.left, (std::vector<float>{1.0f, 2.0f, 3.0f, 4.0f}));
+    EXPECT_EQ(front.right, (std::vector<float>{5.0f, 6.0f, 7.0f, 8.0f}));
+    EXPECT_EQ(side.left, (std::vector<float>{9.0f, 10.0f, 11.0f, 12.0f}));
+    EXPECT_EQ(side.right, (std::vector<float>{13.0f, 14.0f, 15.0f, 16.0f}));
+    float az = 0.0f, el = 0.0f, r = 0.0f;
+    ASSERT_TRUE(l.sourcePosition(1, az, el, r));
+    EXPECT_FLOAT_EQ(az, 90.0f);
+    EXPECT_FLOAT_EQ(r, 1.0f);
+}
+
+TEST_F(SofaLoaderTest, ContiguousSizeMismatchFallsBackToPcaNeverMeasured) {
+    // Data.IR declara 60 B para 16 float32 (64 B): tamaño inexacto ->
+    // fail-closed al PCA, nunca un HRIR medido a medias.
+    const std::string p =
+        writeSyntheticContiguousSofa(dir_ / "synthetic_bad.sofa", 60);
+    SofaHRTFLoader l;
+    ASSERT_TRUE(l.load(p));
+    EXPECT_FALSE(l.isMeasured());
+    EXPECT_TRUE(l.isReconstructedFromMasterBasis());
+    EXPECT_EQ(l.numPositions(), 0u);
+}
+
+// HpIR de assets (superbloque v0 + OHDR v2): el dispatch nuevo resuelve sus
+// enlaces, pero la exclusión deliberada sigue: SourcePosition de 1 fila para
+// M IR de audífono no es HRTF direccional -> PCA, nunca "medido".
+TEST(SofaMeasuredTest, AssetHpIrV0OhdrV2StaysReconstructedByDesign) {
+    const std::string dir = sofaAssetDir();
+    if (dir.empty()) GTEST_SKIP() << "sin dir de SOFA";
+    const std::string p = (fs::path(dir) / "hpir_nh10.sofa").string();
+    if (!fs::exists(p)) GTEST_SKIP() << "sin hpir_nh10.sofa en assets";
+    SofaHRTFLoader l;
+    ASSERT_TRUE(l.load(p));
+    EXPECT_FALSE(l.isMeasured());
+    EXPECT_TRUE(l.isReconstructedFromMasterBasis());
 }

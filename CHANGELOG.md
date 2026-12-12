@@ -1,3 +1,12 @@
+# v2.5.539 (829) - 2026-12-12 — HUECOS USB DE RESONADA CERRADOS Y SUPERADOS (ORDEN DE ESSE)
+
+- **PERFILES POR DAC.** Cada DAC USB guarda su perfil por VID/PID/nombre: modo bit-perfect o procesado IVANNA, techo de sample rate, volumen, balance, pad de arranque 0-3000 ms, pausa en llamada y ORBE/HOLOS/sala propios de ese DAC (Resonada no liga el perfil al motor perceptual; IVANNA sí). Al conectar se carga y se aplica el techo y el volumen; el pad queda armado para el primer bloque.
+- **VOLUMEN Y BALANCE.** Intento de volumen por stream/hardware cuando el DAC es la ruta activa, con lectura de vuelta: solo se dice verificado si el índice coincide; si no, respaldo por software con balance L/R y dither TPDF al cuantizar. Sin afirmar hardware que Android no expone.
+- **INSPECTOR DE RUTA.** En Estado de Motores: fuente -> IVANNA -> DAC, sample rate, bits, deriva ppm cuando se conoce, buffer y veredicto simple bit-perfect o procesado con el motivo.
+- **SOFA REAL CON AZIMUT, MÁS AMPLIO.** El lector HDF5 mínimo ahora también lee SOFA de assets con superbloque v0 + OHDR v2, layouts contiguo/compacto/chunked y SamplingRate escalar; Data.IR + SourcePosition (azimut) reales, fail-closed al respaldo PCA si algo no cuadra. HpIR sin dirección sigue en respaldo, honesto.
+- **DSD/DoP: LEGACY/plan, no afirmado.** La cadena viva sigue PCM hasta 192 kHz/24-bit medido; DSD nativo no se declara sin DAC y biblioteca que lo justifiquen y prueba en dispositivo.
+- **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.538 (828) a **2.5.539 (829)**. Push directo a main por orden de Esse (sin ramas).
+
 # v2.5.538 (828) - 2026-12-11 — AUDITORÍA COMPLETA EN MAIN + P7 CONSERVACIÓN TOTAL EXTENDIDA (ORDEN DE ESSE)
 
 - **BUMP DE VERSION.** `version.properties`, `magisk_module/module.prop`, `magisk_module/update.json`, `CHANGELOG.md` y `README.md` pasan de 2.5.537 (827) a **2.5.538 (828)**. Push directo a main por orden de Esse (sin ramas). La 537 ya no se instala aparte: la 538 la incluye.

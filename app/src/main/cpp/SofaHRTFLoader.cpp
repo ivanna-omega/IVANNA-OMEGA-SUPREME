@@ -27,6 +27,17 @@
 // CMakeLists): si libz no está, el parseo falla y se cae al fallback PCA
 // (fail-closed, sin crash). En host se resuelve "libz.so.1" o "libz.so".
 //
+// Ampliación 2.5.539 (solo lector, fail-closed): (1) el dispatch raíz/dataset
+// es por FIRMA del object header, no por versión del superbloque — los SOFA
+// de assets (191 HpIR) traen superbloque v0 con OHDR v2 y antes ni se
+// intentaba resolver sus enlaces; (2) layout v3 contiguo y compacto además
+// del chunked (h5py sin compresión escribe contiguo; un escalar compacto
+// vive inline en el mensaje); (3) Data.SamplingRate escalar (ndims=0, la
+// forma de la convención SOFA) además de [1]; (4) chunk de borde mayor que
+// el resto del dataset se recorta al colocar (HDF5 lo almacena entero).
+// La exclusión deliberada de HpIR (SourcePosition de 1 fila para M IR de
+// audífono, sin dirección) NO cambia: sigue cayendo al fallback PCA.
+//
 // Si el parseo falla por cualquier motivo, load() sigue devolviendo true con
 // el HRIR RECONSTRUIDO desde la base maestra SOFA-PCA (comportamiento
 // histórico, Status::VALID_NOT_PARSED / UNSUPPORTED): el camino de audio
@@ -474,6 +485,13 @@ struct Dataset {
         std::vector<uint64_t> offset;  // posición del chunk en el dataset
     };
     std::vector<Chunk> chunks;
+    // Layout v3: 2=chunked (arriba), 1=contiguo (addr+size en archivo),
+    // 0=compacto (datos inline tras la cabecera del mensaje).
+    enum class Layout { Chunked, Contiguous, Compact };
+    Layout layout = Layout::Chunked;
+    uint64_t dataAddr = 0;   // contiguo: offset en archivo
+    uint64_t dataSize = 0;   // contiguo/compacto: bytes de datos
+    size_t compactOff = 0;   // compacto: offset de los datos inline
 };
 
 // Núcleo común de readDatasetMeta (v2) y readDatasetMetaV0 (v1): los
@@ -501,7 +519,7 @@ bool readDatasetMetaFromMsgs(const std::vector<unsigned char>& d,
     const uint8_t ver = p[dsp->bodyOff];
     if (ver != 1 && ver != 2 && ver != 3) return false;
     const int ndims = p[dsp->bodyOff + 1];
-    if (ndims < 1 || ndims > 8) return false;
+    if (ndims < 0 || ndims > 8) return false;  // 0 = escalar (SamplingRate)
     const size_t dimsOff = (ver == 1) ? 8 : 4;
     if (dsp->bodyLen < dimsOff + (size_t)ndims * 8) return false;
     ds.dims.clear();
@@ -557,26 +575,57 @@ bool readDatasetMetaFromMsgs(const std::vector<unsigned char>& d,
             }
         }
     }
-    // Layout v3 chunked: ver=3, class=2, idx B-tree (8), chunk dims (ndims x u32),
-    // tamaño de elemento (u32). class 0/1 (contiguo/compacto) fuera de alcance.
-    if (lay->bodyLen < 11 + (size_t)ndims * 4 + 4) return false;
-    if (p[lay->bodyOff] != 3 || p[lay->bodyOff + 1] != 2) {
+    // Layout v3: ver=3, class 0=compacto / 1=contiguo / 2=chunked.
+    // Chunked: ndims(1), idx B-tree (8), chunk dims (ndims x u32), tamaño
+    // de elemento (u32). Contiguo: dirección(8) + tamaño(8) (offsz/lensz 8,
+    // como el resto del lector). Compacto: tamaño(u16) + datos inline.
+    // Layout v4 u otra clase: UNSUPPORTED (fail-closed, fallback PCA).
+    if (lay->bodyLen < 2) return false;
+    const uint8_t layVer = p[lay->bodyOff];
+    const uint8_t layClass = p[lay->bodyOff + 1];
+    if (layVer != 3 || layClass > 2) {
         unsupported = true;
         return false;
     }
     uint64_t idxAddr = 0;
-    if (!rd64(p, n, lay->bodyOff + 3, idxAddr)) return false;
-    ds.chunkDims.clear();
-    for (int i = 0; i < ndims; ++i) {
-        uint32_t v = 0;
-        if (!rd32(p, n, lay->bodyOff + 11 + (size_t)i * 4, v)) return false;
-        if (v == 0 || v > 1000000) return false;
-        ds.chunkDims.push_back(v);
+    if (layClass == 2) {
+        if (ndims < 1) return false;  // un escalar no va chunked
+        if (lay->bodyLen < 11 + (size_t)ndims * 4 + 4) return false;
+        ds.layout = Dataset::Layout::Chunked;
+        if (!rd64(p, n, lay->bodyOff + 3, idxAddr)) return false;
+        ds.chunkDims.clear();
+        for (int i = 0; i < ndims; ++i) {
+            uint32_t v = 0;
+            if (!rd32(p, n, lay->bodyOff + 11 + (size_t)i * 4, v)) return false;
+            if (v == 0 || v > 1000000) return false;
+            ds.chunkDims.push_back(v);
+        }
+        uint32_t elem = 0;
+        if (!rd32(p, n, lay->bodyOff + 11 + (size_t)ndims * 4, elem)) return false;
+        if (elem != 4 && elem != 8) return false;
+        ds.elemSize = elem;
+    } else if (layClass == 1) {
+        if (lay->bodyLen < 18) return false;
+        ds.layout = Dataset::Layout::Contiguous;
+        if (!rd64(p, n, lay->bodyOff + 2, ds.dataAddr) ||
+            !rd64(p, n, lay->bodyOff + 10, ds.dataSize))
+            return false;
+        if (ds.dataSize == 0 || ds.dataAddr > n || ds.dataSize > n - ds.dataAddr)
+            return false;
+    } else {
+        if (lay->bodyLen < 4) return false;
+        uint16_t csize = 0;
+        if (!rd16(p, n, lay->bodyOff + 2, csize)) return false;
+        if (csize == 0 || lay->bodyLen < 4 + (size_t)csize) return false;
+        ds.layout = Dataset::Layout::Compact;
+        ds.dataSize = csize;
+        ds.compactOff = lay->bodyOff + 4;
     }
-    uint32_t elem = 0;
-    if (!rd32(p, n, lay->bodyOff + 11 + (size_t)ndims * 4, elem)) return false;
-    if (elem != 4 && elem != 8) return false;
-    ds.elemSize = elem;
+    // Los filtros solo existen en layout chunked; declararlos en contiguo/
+    // compacto es estructura inesperada: fail-closed, no se ignora.
+    if (ds.layout != Dataset::Layout::Chunked &&
+        (ds.hasDeflate || ds.hasShuffle))
+        return false;
     // Datatype: class = body[0]>>4, tamaño = u32 en body+4. Si el mensaje no
     // está (Data.IR, SourcePosition, Data.Delay lo llevan en la continuación
     // OCHK; si ni ahí está, se infiere del tamaño de elemento del layout).
@@ -589,10 +638,25 @@ bool readDatasetMetaFromMsgs(const std::vector<unsigned char>& d,
             unsupported = true;
             return false;
         }
-        if (sz != elem) return false;  // datatype y layout no concuerdan
+        if (ds.layout == Dataset::Layout::Chunked) {
+            if (sz != ds.elemSize) return false;  // datatype y layout no concuerdan
+        } else {
+            ds.elemSize = sz;
+            if (ds.dataSize != total * ds.elemSize) return false;
+        }
     } else {
         ds.dtypeClass = 1;
+        if (ds.layout != Dataset::Layout::Chunked) {
+            // Sin datatype, el tamaño de elemento solo se infiere si la
+            // división es exacta y da 4 u 8 (float32/float64): si no, no
+            // hay forma honesta de saberlo y se rechaza.
+            if (total == 0 || ds.dataSize % total != 0) return false;
+            const uint64_t inferred = ds.dataSize / total;
+            if (inferred != 4 && inferred != 8) return false;
+            ds.elemSize = static_cast<size_t>(inferred);
+        }
     }
+    if (ds.layout != Dataset::Layout::Chunked) return true;  // sin B-tree
     // Chunk B-tree v1: cabecera 24 B, registros de 24+8*ndims B:
     // [tamaño comprimido(8)][offset del chunk ((ndims+1) x u64)][dirección(8)].
     // Validado en MIT (1 chunk) y TU-Berlin (2 chunks: rec1 offset (0,1,0),
@@ -617,12 +681,18 @@ bool readDatasetMetaFromMsgs(const std::vector<unsigned char>& d,
         if (!rd64(p, n, rp + 8 + (size_t)(ndims + 1) * 8, c.addr)) return false;
         if (c.csize == 0 || c.addr + c.csize > n) return false;
         for (int j = 0; j < ndims; ++j)
-            if (c.offset[j] + ds.chunkDims[j] > ds.dims[j]) return false;
+            // El chunk de borde puede sobresalir del dataset (HDF5 lo
+            // almacena entero); placeChunk recorta. Lo que no vale es un
+            // offset fuera del dataset.
+            if (c.offset[j] >= ds.dims[j]) return false;
         ds.chunks.push_back(std::move(c));
     }
     return true;
 }
 
+// Dispatch por firma del object header del dataset, NO por versión del
+// superbloque: hay SOFA con superbloque v0 y OHDR v2 (assets HpIR) y al
+// revés no se ha visto, pero la firma manda en ambos casos.
 bool readDatasetMeta(const std::vector<unsigned char>& d,
                      const std::vector<Link>& links, const char* name,
                      Dataset& ds, bool& unsupported) {
@@ -636,25 +706,13 @@ bool readDatasetMeta(const std::vector<unsigned char>& d,
         }
     if (!found) return false;
     std::vector<Msg> msgs;
-    if (!readOhdrMessages(d, ohdr, msgs)) return false;
-    return readDatasetMetaFromMsgs(d, msgs, ds, unsupported);
-}
-
-// Igual que readDatasetMeta pero con object headers v1 (superbloque v0).
-bool readDatasetMetaV0(const std::vector<unsigned char>& d,
-                       const std::vector<Link>& links, const char* name,
-                       Dataset& ds, bool& unsupported) {
-    size_t ohdr = 0;
-    bool found = false;
-    for (const Link& l : links)
-        if (l.name == name) {
-            ohdr = l.ohdr;
-            found = true;
-            break;
-        }
-    if (!found) return false;
-    std::vector<Msg> msgs;
-    if (!readOhdrMessagesV1(d, ohdr, msgs)) return false;
+    const bool ohdrV2 = ohdr + 4 <= d.size() &&
+                        std::memcmp(d.data() + ohdr, "OHDR", 4) == 0;
+    if (ohdrV2) {
+        if (!readOhdrMessages(d, ohdr, msgs)) return false;
+    } else {
+        if (!readOhdrMessagesV1(d, ohdr, msgs)) return false;
+    }
     return readDatasetMetaFromMsgs(d, msgs, ds, unsupported);
 }
 
@@ -671,9 +729,15 @@ bool placeChunk(const T* src, const std::vector<uint64_t>& chunkDims,
     std::vector<uint64_t> idx(nd, 0);
     for (size_t flat = 0; flat < total; ++flat) {
         size_t oi = 0;
-        for (size_t i = 0; i < nd; ++i) oi += (size_t)(offset[i] + idx[i]) * (size_t)ostr[i];
-        if (oi >= out.size()) return false;
-        out[oi] = static_cast<float>(src[flat]);
+        bool inside = true;  // chunk de borde: la parte fuera se descarta
+        for (size_t i = 0; i < nd; ++i) {
+            if (offset[i] + idx[i] >= dims[i]) inside = false;
+            oi += (size_t)(offset[i] + idx[i]) * (size_t)ostr[i];
+        }
+        if (inside) {
+            if (oi >= out.size()) return false;
+            out[oi] = static_cast<float>(src[flat]);
+        }
         for (size_t i = nd; i-- > 0;) {
             if (++idx[i] < chunkDims[i]) break;
             idx[i] = 0;
@@ -688,6 +752,30 @@ bool readDatasetData(const std::vector<unsigned char>& d, const Dataset& ds,
     uint64_t total = 1;
     for (uint64_t v : ds.dims) total *= v;
     out.assign((size_t)total, 0.0f);
+    if (ds.layout != Dataset::Layout::Chunked) {
+        // Contiguo/compacto: bloque único en orden C, sin filtros (ya
+        // rechazados en la meta). Tamaño exacto validado en la meta.
+        const size_t srcOff = ds.layout == Dataset::Layout::Contiguous
+                                  ? static_cast<size_t>(ds.dataAddr)
+                                  : ds.compactOff;
+        if (ds.dataSize != total * ds.elemSize || srcOff + ds.dataSize > n)
+            return false;
+        std::vector<unsigned char> buf(d.begin() + (ptrdiff_t)srcOff,
+                                       d.begin() + (ptrdiff_t)(srcOff + ds.dataSize));
+        if (ds.elemSize == 8) {
+            const auto* src = reinterpret_cast<const double*>(buf.data());
+            for (size_t i = 0; i < out.size(); ++i)
+                out[i] = static_cast<float>(src[i]);
+        } else if (ds.elemSize == 4) {
+            const auto* src = reinterpret_cast<const float*>(buf.data());
+            for (size_t i = 0; i < out.size(); ++i) out[i] = src[i];
+        } else {
+            return false;
+        }
+        for (float v : out)
+            if (!std::isfinite(v)) return false;
+        return true;
+    }
     uint64_t chunkElems = 1;
     for (uint64_t v : ds.chunkDims) chunkElems *= v;
     const size_t chunkBytes = (size_t)chunkElems * ds.elemSize;
@@ -757,54 +845,48 @@ bool SofaHRTFLoader::parseMeasured(const std::vector<unsigned char>& file,
         return false;
     }
     std::vector<Link> links;
-    // El camino v0 y el v2 comparten readDatasetMetaFromMsgs y
-    // readDatasetData; solo cambia cómo se resuelven los enlaces del
-    // grupo raíz y cómo se parsean los object headers de cada dataset.
+    // Raíz: la dirección sale del superbloque (v0: entrada de tabla de
+    // símbolos; v2: campo fijo), pero CÓMO se resuelven los enlaces lo
+    // decide la firma del object header raíz. Superbloque v0 + OHDR v2
+    // (191 SOFA de assets) antes caía al camino v1 y fallaba en la raíz.
+    uint64_t root = 0;
+    size_t offsz = 8;
     if (p[8] == 0) {
-        // Superbloque v0: tamaño de offsets en p[13] (8 en estos SOFA);
-        // entrada de la tabla de símbolos raíz en 24+4·offsz, con la
-        // dirección del object header raíz en 24+5·offsz (64 con offsz 8).
-        const size_t offsz = p[13];
+        offsz = p[13];
         if (offsz != 4 && offsz != 8) {
             unsupported = true;
             return false;
         }
-        uint64_t root = 0;
         if (!rdOff(p, n, 24 + 5 * offsz, offsz, root)) return false;
+    } else {
+        if (!rd64(p, n, 36, root)) return false;
+    }
+    const bool rootOhdrV2 = root <= n && n - root >= 4 &&
+                            std::memcmp(p + root, "OHDR", 4) == 0;
+    if (rootOhdrV2) {
+        if (!resolveRootLinks(file, (size_t)root, links)) return false;
+    } else if (p[8] == 0) {
         if (!resolveRootLinksV0(file, (size_t)root, offsz, links))
             return false;
     } else {
-        uint64_t root = 0;
-        if (!rd64(p, n, 36, root)) return false;
-        if (!resolveRootLinks(file, (size_t)root, links)) return false;
+        return false;  // superbloque v2 sin OHDR v2 en la raíz: no es lo esperado
     }
 
     Dataset ir, sp, sr;
-    if (p[8] == 0) {
-        if (!readDatasetMetaV0(file, links, "Data.IR", ir, unsupported))
-            return false;
-    } else {
-        if (!readDatasetMeta(file, links, "Data.IR", ir, unsupported))
-            return false;
-    }
+    if (!readDatasetMeta(file, links, "Data.IR", ir, unsupported))
+        return false;
     if (ir.dims.size() != 3 || ir.dims[1] != 2) return false;
-    if (p[8] == 0) {
-        if (!readDatasetMetaV0(file, links, "SourcePosition", sp, unsupported))
-            return false;
-    } else {
-        if (!readDatasetMeta(file, links, "SourcePosition", sp, unsupported))
-            return false;
-    }
+    if (!readDatasetMeta(file, links, "SourcePosition", sp, unsupported))
+        return false;
+    // Filas de SourcePosition == filas de Data.IR, sin broadcast: el HpIR
+    // (1 fila para M IR de audífono en el origen) queda fuera a propósito,
+    // no es HRTF direccional y presentarlo como tal sería falso.
     if (sp.dims.size() != 2 || sp.dims[1] != 3 || sp.dims[0] != ir.dims[0]) return false;
-    if (p[8] == 0) {
-        if (!readDatasetMetaV0(file, links, "Data.SamplingRate", sr,
-                               unsupported))
-            return false;
-    } else {
-        if (!readDatasetMeta(file, links, "Data.SamplingRate", sr, unsupported))
-            return false;
-    }
-    if (sr.dims.size() != 1 || sr.dims[0] != 1) return false;
+    if (!readDatasetMeta(file, links, "Data.SamplingRate", sr, unsupported))
+        return false;
+    // SamplingRate: escalar (ndims=0, convención SOFA) o [1] (catálogo).
+    if (!(sr.dims.empty() || (sr.dims.size() == 1 && sr.dims[0] == 1)))
+        return false;
 
     std::vector<float> irData, spData, srData;
     if (!readDatasetData(file, ir, irData)) return false;

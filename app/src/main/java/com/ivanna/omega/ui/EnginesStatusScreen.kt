@@ -64,6 +64,7 @@ fun EnginesStatusScreen(onBack: () -> Unit) {
     var usbIso         by remember { mutableStateOf(false) }
     var usbStats       by remember { mutableStateOf(IntArray(6)) }
     var usbFeedback    by remember { mutableStateOf(IntArray(4)) }
+    var routeInspector539 by remember { mutableStateOf("") }
     var nativeLoaded   by remember { mutableStateOf(false) }
     var daemonAlive    by remember { mutableStateOf(false) }
     // FIX 4 (v2.5.465) — telemetría de Ruta B en esta pantalla: estado del
@@ -111,6 +112,7 @@ fun EnginesStatusScreen(onBack: () -> Unit) {
             usbIso       = usbMgr.isIsochronous()
             usbStats     = usbMgr.engineStats()
             usbFeedback  = usbMgr.feedbackInfo()
+            routeInspector539 = runCatching { usbMgr.routeInspectorText539() }.getOrDefault("")
 
             // Telemetría adaptativa
             if (nativeLoaded) {
@@ -286,7 +288,7 @@ fun EnginesStatusScreen(onBack: () -> Unit) {
                 detail = if (usbStreaming)
                     "Stream isochronous ($usbIso) directo al endpoint USB · URBs=${usbStats.getOrElse(0) { 0 }}/${usbStats.getOrElse(1) { 0 }} · xruns=${usbStats.getOrElse(3) { 0 }} · UAC fb=${usbFeedback.getOrElse(0) { 0 }}"
                 else
-                    "Conecta un DAC USB OTG compatible.\nEl manager detecta automáticamente CLASS=AUDIO " +
+                    "Inspector de ruta:\n" + routeInspector539 + "\nConecta un DAC USB OTG compatible.\nEl manager detecta automáticamente CLASS=AUDIO " +
                     "SUBCLASS=STREAMING y abre el endpoint sin pasar por AudioFlinger."
             )
 
